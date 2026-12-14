@@ -63,7 +63,7 @@ let events;
 let closed;
 let stderr;
 async function open(toolPermission) {
-  child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
+  child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

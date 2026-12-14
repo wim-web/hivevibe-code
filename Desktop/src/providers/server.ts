@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-export type HelperScript = "agent-status.mjs" | "pi-catalog.mjs" | "limits.mjs" | "login.mjs";
+export type HelperScript = "agent-status.ts" | "pi-catalog.ts" | "limits.ts" | "login.ts";
 
 export function parseJSON(text: string): unknown {
   try { return JSON.parse(text); } catch { return undefined; }

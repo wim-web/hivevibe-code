@@ -84,7 +84,7 @@ export function providerLogin(transport: ProviderTransport, env: NodeJS.ProcessE
     try {
       await mkdir(directory, {recursive: true, mode: 0o700});
       if (closed || login.view.state !== "pending") return login.view;
-      const helper = transport.start("login.mjs", {...env, PI_CODING_AGENT_DIR: directory}, (raw) => {
+      const helper = transport.start("login.ts", {...env, PI_CODING_AGENT_DIR: directory}, (raw) => {
         if (login.view.state !== "pending") return;
         const event = signInEvent.safeParse(raw).data;
         if (!event) return;

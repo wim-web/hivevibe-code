@@ -133,7 +133,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
 
   async function loadCatalog() {
     try {
-      const [event] = await transport.request("pi-catalog.mjs", piEnv, {type: "catalog"},
+      const [event] = await transport.request("pi-catalog.ts", piEnv, {type: "catalog"},
         (event) => catalogEvent.safeParse(event).success);
       const entries = catalogEvent.parse(event).providers;
       if (!entries?.length) throw new Error("Pi model catalog is unavailable.");
@@ -160,7 +160,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
     if (!ids.length) return;
     try {
       const agents = await probes(ids);
-      const events = await transport.request("agent-status.mjs", agentEnv, {type: "status", agents, cancelOnDisconnect: true}, isDone);
+      const events = await transport.request("agent-status.ts", agentEnv, {type: "status", agents, cancelOnDisconnect: true}, isDone);
       for (const event of events) {
         const status = agentStatus.safeParse(event).data;
         if (status && enabled(workspace(), status.provider) && signatures.get(status.provider) === signature(status.provider)) {
@@ -255,12 +255,12 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
       });
       const pi = providers.filter((entry) => entry.kind === "piSignIn");
       const native = providers.filter((entry) => entry.kind === "agentCLI");
-      const read = async (entries: ProviderEntry[], script: "agent-status.mjs" | "limits.mjs",
+      const read = async (entries: ProviderEntry[], script: "agent-status.ts" | "limits.ts",
         env: NodeJS.ProcessEnv, makeCommand: () => Promise<unknown>) => {
         if (!entries.length) return;
         const events = await transport.request(script, env, await makeCommand(), isDone).catch(() => []);
         for (const entry of entries) {
-          const route = script === "limits.mjs" ? piCatalogID(entry.id) : entry.id;
+          const route = script === "limits.ts" ? piCatalogID(entry.id) : entry.id;
           const reading = events.map((event) => providerLimit.safeParse(event).data).find((event) => event?.provider === route);
           const checkedAt = Date.now();
           limits.set(entry.id, {provider: entry.id, name: accountName(entry), checkedAt,
@@ -270,8 +270,8 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
         }
       };
       await Promise.all([
-        read(pi, "limits.mjs", piEnv, async () => ({type: "limits", providers: pi.map(({id}) => piCatalogID(id))})),
-        read(native, "agent-status.mjs", agentEnv, async () => ({
+        read(pi, "limits.ts", piEnv, async () => ({type: "limits", providers: pi.map(({id}) => piCatalogID(id))})),
+        read(native, "agent-status.ts", agentEnv, async () => ({
           type: "limits", agents: await probes(native.map(({id}) => id)), cancelOnDisconnect: true,
         })),
       ]);

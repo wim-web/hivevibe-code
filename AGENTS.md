@@ -13,7 +13,7 @@
 
 macOS と Node.js 26 を使い、[README](README.md) の手順で依存関係を準備する。[PR の検証](.github/workflows/verify.yml) と同じ順序で実行する。
 
-1. 静的チェック、Server のテスト、Remote と Desktop の型チェック・ビルド・テストを実行する。
+1. 静的チェック、Server の型チェックとテスト、Remote と Desktop の型チェック・ビルド・テストを実行する。
 
 ```sh
 node scripts/verify-headless.mjs

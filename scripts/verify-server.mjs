@@ -92,7 +92,7 @@ function send(child, command) {
 }
 
 async function open() {
-  const child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
+  const child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
@@ -118,7 +118,7 @@ async function open() {
       endpoint: `http://127.0.0.1:${server.address().port}/v1`,
     },
   });
-  // A local endpoint has no Pi catalog route; the app reads every Pi provider's models from pi-catalog.mjs.
+  // A local endpoint has no Pi catalog route; the app reads every Pi provider's models from pi-catalog.ts.
   const catalog = await receive(worker, "modelCatalog");
   assert.deepEqual(catalog.models, {});
   const messages = (await receive(worker, "ready")).messages;
