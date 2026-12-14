@@ -224,6 +224,24 @@ it("opens a discussion anchor and confirms a merge before executing it", async (
   });
 });
 
+it("folds timeline comments until they are expanded and remembers the chosen order", async () => {
+  const invoke = requestStub();
+  await render(invoke, { location: { ref: pr, tab: "timeline" } });
+  const timeline = () => parent.querySelector(".gh-timeline")?.textContent;
+  expect(timeline()).toContain("1 comment");
+  expect(timeline()).not.toContain("A discussion comment.");
+  const group = parent.querySelector<HTMLButtonElement>(".gh-group-toggle")!;
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => group.click());
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(timeline()).toContain("A discussion comment.");
+  await clickText("Newest first");
+  expect(parent.textContent).toContain("Oldest first");
+  expect(localStorage.getItem("hvc:github:timeline-newest-first")).toBe("false");
+  await clickText("Summary");
+  expect(parent.querySelector(".gh-summary .gh-timeline")?.textContent).toContain("A discussion comment.");
+});
+
 it("retains an unconfirmed comment across remount and checks it before allowing another", async () => {
   const invoke = requestStub();
   const location = parseGithubLocation(issue.url);
