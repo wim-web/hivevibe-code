@@ -1,4 +1,5 @@
 import type { ThreadState, ToolApproval } from "../domain";
+import { t } from "../i18n";
 import type { SessionEvent } from "../sessions";
 import { ProviderChildren } from "./children";
 import type { ThreadContexts } from "./context";
@@ -57,7 +58,14 @@ export class TurnEvents {
     switch (event.type) {
       case "ready":
         return update({ sessionReady: true, messages: event.messages, commands: event.commands, supportsImages: event.supportsImages, error: undefined });
-      case "history": return update({ messages: event.messages, partial: undefined });
+      case "history": {
+        const delivery = { ...current.queueDelivery };
+        if (current.queueDelivery) {
+          for (const message of event.messages) if (message.queuedID) delete delivery[message.queuedID];
+        }
+        return update({ messages: event.messages, partial: undefined,
+          queueDelivery: Object.keys(delivery).length ? delivery : undefined });
+      }
       case "partial": return update({ partial: event.text });
       case "activity": return update({ activity: event.text });
       case "toolApproval": return this.addApproval({ ...event, threadID: id });
@@ -74,7 +82,13 @@ export class TurnEvents {
         return update({ extensionStatuses: statuses });
       }
       case "inputMode": return update({ inputMode: event.mode });
-      case "queueRejected": return update({ queuePaused: true, error: event.error ?? "Message kept in the queue." });
+      case "steerAccepted": return update({ queueDelivery: { ...current.queueDelivery, [event.queuedID]: "accepted" } });
+      case "queueRejected": {
+        const delivery = { ...current.queueDelivery };
+        delete delivery[event.queuedID];
+        return update({ queueDelivery: Object.keys(delivery).length ? delivery : undefined,
+          queuePaused: true, error: event.error ?? t("Message kept in the queue.", "メッセージはキューに残っています。") });
+      }
       case "compactionSkipped": return update({ activity: undefined });
       case "contextWindow":
       case "contextCompaction":

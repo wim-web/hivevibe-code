@@ -701,6 +701,23 @@ test("steering adds input to the running turn, and is refused once the turn ends
   assert.equal(await agent.steer({ text: "late" }), false);
 });
 
+test("two steers can be pending on one Codex turn without repeating the preceding reply", { timeout: 5000 }, async (t) => {
+  const f = fixture(t);
+  const { agent } = await session(t, f);
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  const result = agent.turn({ text: "wait", signal: controller.signal, onText: () => started.resolve() });
+  await started.promise;
+  const preceding = [];
+  const send = text => agent.steer({ text, onAccepted: prefix => { preceding.push(prefix); return true; } });
+  assert.deepEqual(await Promise.all([send("first"), send("second")]), [true, true]);
+  assert.deepEqual(f.requests("turn/steer").map(({ params }) => [params.expectedTurnId, params.input[0].text]),
+    [["turn-1", "first"], ["turn-1", "second"]]);
+  assert.deepEqual(preceding, ["partial", ""]);
+  controller.abort();
+  await result;
+});
+
 test("a message still streaming when the steer lands keeps the rest of its text", async (t) => {
   const { agent } = await session(t);
   const beforeSteer = [];

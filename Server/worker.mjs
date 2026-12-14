@@ -1194,6 +1194,8 @@ function handleQueuedInput({ type, turnID, queuedID, text, attachments }) {
     const message = { role: "user", content, timestamp: Date.now() };
     steeredMessages.set(message, { queuedID, input });
     session.agent.steer(message);
+    // Pi can hold this input until the current tool finishes. Only history confirms it was consumed.
+    emit({ type: "steerAccepted", turnID, queuedID });
   };
   if (!run.steering && !prepared.images.length) {
     deliver(prepared);

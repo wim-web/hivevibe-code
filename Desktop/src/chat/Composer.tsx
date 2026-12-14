@@ -7,6 +7,7 @@ import {
 import type { ComposerAttachment, QueuedMessage } from "../domain";
 import { fileMentionDragType, parseFileMentionDrag, serializeFileMention } from "../files/links";
 import { t } from "../i18n";
+import { actionError } from "../ui/actionError";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PromptEditor, promptSelection, type PromptElement } from "./PromptEditor";
@@ -37,7 +38,7 @@ interface ComposerProps {
 }
 
 function errorText(error: unknown) {
-  return error instanceof Error ? error.message : t("The action could not be completed.", "操作を完了できませんでした。");
+  return error instanceof Error ? actionError(error) : t("The action could not be completed.", "操作を完了できませんでした。");
 }
 
 // Shared send control and arrow from T3 Code v0.1.16, ComposerPrimaryActions.tsx (MIT).
@@ -98,7 +99,8 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const hasQuestion = !!state.agentQuestions?.length;
   const answering = state.agentQuestions?.some(card => !card.secret && card.questions.length > 0) ?? false;
   const canSteer = isFollowing && state.inputMode === "steer" && !hasQuestion;
-  const canSendNow = !isWorking || canSteer || (isRunning && state.inputMode === "compacting");
+  const canSendNow = !isWorking || canSteer || (isRunning && state.inputMode === "compacting" &&
+    !Object.values(state.queueDelivery ?? {}).includes("skipping"));
   const hasHistory = state.messages.some(({ role }) => role === "user");
   const canSide = !sideChatID && !!chat.onSideChat && (chat.canSideChat ?? true) && hasHistory && !hasQuestion && !editing;
   const canClear = !sideChatID && hasHistory && !hasQuestion && !state.toolApprovals?.length && !editing;
@@ -474,7 +476,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     </div>}
     <PendingCards approvals={state.toolApprovals ?? []} questions={state.agentQuestions ?? []}
       invoke={invoke} chat={chat} stop={stopControl} />
-    {queueHost && queue.length > 0 && createPortal(<QueuedRunsControl items={queue} editing={editing?.id}
+    {queueHost && queue.length > 0 && createPortal(<QueuedRunsControl items={queue} delivery={state.queueDelivery} editing={editing?.id}
       busy={busy} canSend={canSendNow} paused={!!state.queuePaused} canEdit={!busy && !importing && !hasQuestion}
       open={attachment => onPreview(attachment)} edit={beginEdit} cancel={() => void action(endEdit)}
       change={(operation, queuedID) => void action(() => invoke({ action: operation, queuedID }))} />, queueHost)}

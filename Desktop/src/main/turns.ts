@@ -23,7 +23,7 @@ import { emptyState, errorText, WorkspaceState } from "./state";
 type MessageInput = Omit<PromptInput, "turnID"> & { turnID?: string };
 const ended: Partial<ThreadState> = {
   turnID: undefined, activity: undefined, workingSince: undefined, partial: undefined,
-  inputMode: undefined, toolApprovals: undefined, agentQuestions: undefined,
+  inputMode: undefined, toolApprovals: undefined, agentQuestions: undefined, queueDelivery: undefined,
 };
 
 function answerMessage(card: AgentQuestion, answers: QuestionAnswer[]) {
@@ -54,7 +54,6 @@ export class Turns {
   private readonly settled = new Map<string, PromiseWithResolvers<void>>();
   private readonly editing = new Map<string, string>();
   private readonly writes = new Map<string, Promise<void>>();
-  private readonly delivery = new Map<string, string>();
   private closed = false;
   private historyMutation = false;
 
@@ -100,10 +99,8 @@ export class Turns {
     if (event.type === "ready" || event.type === "history") {
       acknowledge(this.state, scope, event.messages, model, false, event.type === "ready");
     }
-    if (event.type === "history" && event.messages.some(m => m.queuedID && m.queuedID === this.delivery.get(id))) this.delivery.delete(id);
-    if (event.type === "compactionSkipped" || event.type === "queueRejected") {
-      if (this.delivery.get(id) !== event.queuedID) return;
-      this.delivery.delete(id);
+    if (event.type === "steerAccepted" || event.type === "compactionSkipped" || event.type === "queueRejected") {
+      if (!this.state.thread(id).queueDelivery?.[event.queuedID]) return;
       if (event.type === "compactionSkipped") {
         try {
           this.state.editThread(id, thread => {
@@ -358,10 +355,15 @@ export class Turns {
           this.resume(threadID);
           return;
         }
-        if (!item || this.delivery.get(id) === item.id) throw new Error("That message is no longer waiting.");
+        if (!item || this.state.thread(id).queueDelivery?.[item.id]) {
+          if (request.action === "beginQueueEdit" || request.action === "queueEdit") {
+            throw new Error(t("This message can no longer be edited.", "このメッセージはもう編集できません。"));
+          }
+          return;
+        }
         if (request.action === "beginQueueEdit") { this.editing.set(id, item.id); return; }
         if (request.action === "queueSendNow" && this.running.has(id)) {
-          if (!this.deliverNow(id, item)) throw new Error("The agent cannot take this message yet.");
+          this.deliverNow(id, item);
           return;
         }
         this.state.editThread(id, current => {
@@ -381,11 +383,13 @@ export class Turns {
 
   private deliverNow(id: string, item: QueuedMessage) {
     const session = this.connections.get(id);
-    if (!session?.turnID || this.delivery.has(id)) return false;
+    const delivery = this.state.thread(id).queueDelivery;
+    if (!session?.turnID || delivery?.[item.id]) return;
+    const skipping = session.inputMode === "compacting";
+    if (skipping && delivery && Object.values(delivery).includes("skipping")) return;
     const input = { turnID: session.turnID, queuedID: item.id, text: item.text, attachments: item.attachments };
-    const sent = session.inputMode === "compacting" ? session.skipCompaction(input) : session.steer(input);
-    if (sent) this.delivery.set(id, item.id);
-    return sent;
+    const sent = skipping ? session.skipCompaction(input) : session.steer(input);
+    if (sent) this.state.update(id, { queueDelivery: { ...delivery, [item.id]: skipping ? "skipping" : "sending" } });
   }
 
   private resume(id: string) {
@@ -393,7 +397,6 @@ export class Turns {
     const { thread } = this.state.writable(id);
     const first = thread.queuedMessages?.[0];
     if (!first) return false;
-    this.delivery.set(id, first.id);
     this.launch({ threadID: id }, { text: first.text, attachments: first.attachments, queuedID: first.id,
       skipCompaction: first.skipCompaction, freshContext: first.freshContext });
     return true;
@@ -458,9 +461,11 @@ export class Turns {
     this.running.set(id, controller);
     this.settled.set(id, Promise.withResolvers<void>());
     this.scopes.set(id, scope);
-    const paused = !sideChatID && !!this.state.thread(id).queuePaused &&
-      !!locate(this.state.workspace(), threadID).thread.queuedMessages?.length;
-    this.state.update(id, { ...ended, phase: "starting", interruptedAfter: undefined, turnID, error: undefined, queuePaused: paused, workingSince: now() });
+    const queue = !sideChatID ? locate(this.state.workspace(), threadID).thread.queuedMessages : undefined;
+    const paused = !!this.state.thread(id).queuePaused && !!queue?.length;
+    const queuedID = queue?.find(item => item.id === prompt.queuedID)?.id;
+    this.state.update(id, { ...ended, phase: "starting", interruptedAfter: undefined, turnID, error: undefined,
+      queuePaused: paused, queueDelivery: queuedID ? { [queuedID]: "sending" } : undefined, workingSince: now() });
     let success = false;
     let followUp: AgentQuestion | undefined;
     try {
@@ -484,7 +489,7 @@ export class Turns {
       }
       await this.runtime.providers.validateDraft(config, prompt.text, prompt.attachments);
       signal.throwIfAborted();
-      if (prompt.queuedID && this.delivery.get(id) === prompt.queuedID && !thread.queuedMessages?.some(q => q.id === prompt.queuedID)) {
+      if (queuedID && !thread.queuedMessages?.some(q => q.id === queuedID)) {
         success = true;
         return "completed";
       }
@@ -536,8 +541,8 @@ export class Turns {
         });
       }
       if (result.error && !signal.aborted) throw new Error(result.error);
-      if (prompt.queuedID && this.delivery.get(id) === prompt.queuedID && !result.handled &&
-          !result.messages.some(m => m.queuedID === prompt.queuedID) && !signal.aborted) {
+      if (queuedID && this.state.thread(id).queueDelivery?.[queuedID] && !result.handled &&
+          !result.messages.some(m => m.queuedID === queuedID) && !signal.aborted) {
         throw new Error("The provider did not accept the queued message.");
       }
       if (!side && result.handled && prompt.queuedID) {
@@ -566,7 +571,6 @@ export class Turns {
       this.running.delete(id);
       this.settled.get(id)?.resolve();
       this.settled.delete(id);
-      this.delivery.delete(id);
       this.events.clear(id);
       if (!this.closed && (success || signal.aborted) && this.state.thread(id).phase !== "failed") {
         const last = this.state.thread(id).messages.at(-1);

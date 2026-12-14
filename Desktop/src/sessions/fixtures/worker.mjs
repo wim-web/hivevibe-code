@@ -131,6 +131,14 @@ input.on("line", (line) => {
       break;
     case "steer":
       if (command.turnID !== active?.turnID) return;
+      if (command.text === "hold until stopped") {
+        emit({ type: "steerAccepted", queuedID: command.queuedID, turnID: command.turnID });
+        return;
+      }
+      if (command.text === "reject only this") {
+        emit({ type: "queueRejected", queuedID: command.queuedID, turnID: command.turnID });
+        return;
+      }
       if (active.text === "reject-steer") {
         emit({ type: "queueRejected", queuedID: command.queuedID, turnID: command.turnID, error: "The phase changed" });
         return finish("first done");
