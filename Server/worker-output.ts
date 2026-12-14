@@ -4,7 +4,7 @@ import {
 
 export interface WorkerEvent {
   type: string;
-  text?: string;
+  text?: string | null;
   [key: string]: unknown;
 }
 

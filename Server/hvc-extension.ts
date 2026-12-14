@@ -1,15 +1,26 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { WorkerEvent } from "./worker-output.ts";
+import type { AgentSession, ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
+
+export interface SlashCommand {
+  name: string;
+  description?: string;
+  source: "builtin" | "extension" | "prompt" | "skill";
+  scope?: string;
+}
+
+export type SkillRef = Pick<Skill, "name" | "filePath">;
 
 /** T3 Code's PI_COMPACT_SLASH_COMMAND: Pi's RPC command list leaves out its TUI builtins, so the app adds /compact. */
-export const compactCommand = {
+export const compactCommand: SlashCommand = {
   name: "compact",
   description: "Summarize the conversation and reduce context usage",
   source: "builtin",
 };
 
 /** T3 Code's parsePiCompactCommand. */
-export function parseCompactCommand(text) {
+export function parseCompactCommand(text: unknown) {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
   if (trimmed === "/compact") return {};
@@ -21,21 +32,23 @@ export function parseCompactCommand(text) {
 }
 
 /** Pi RPC's get_commands: extension commands, prompt templates, then skills. */
-export function sessionCommands(session) {
-  const text = (value) => typeof value === "string" ? value : undefined;
+export function sessionCommands(
+  session: Pick<AgentSession, "extensionRunner" | "promptTemplates" | "resourceLoader">
+) {
+  const text = (value: unknown) => typeof value === "string" ? value : undefined;
   return [
     compactCommand,
     ...session.extensionRunner.getRegisteredCommands()
       .filter(({ invocationName }) => invocationName !== compactCommand.name)
-      .map(({ invocationName, description }) => ({ name: invocationName, description: text(description), source: "extension" })),
-    ...session.promptTemplates.map(({ name, description }) => ({ name, description: text(description), source: "prompt" })),
+      .map(({ invocationName, description }) => ({ name: invocationName, description: text(description), source: "extension" as const })),
+    ...session.promptTemplates.map(({ name, description }) => ({ name, description: text(description), source: "prompt" as const })),
     ...session.resourceLoader.getSkills().skills.map(({ name, description, sourceInfo }) => ({
-      name: `skill:${name}`, description: text(description), source: "skill", scope: text(sourceInfo?.scope),
+      name: `skill:${name}`, description: text(description), source: "skill" as const, scope: text(sourceInfo?.scope),
     })),
   ].filter(({ name }) => typeof name === "string" && name.length > 0);
 }
 
-function stripFrontmatter(text) {
+function stripFrontmatter(text: string) {
   if (!text.startsWith("---")) return text;
   const end = text.indexOf("\n---", 3);
   if (end === -1) return text;
@@ -44,12 +57,15 @@ function stripFrontmatter(text) {
 }
 
 /** T3 Code's skill chips: `$name` anywhere in the message, with the skill's instructions appended. */
-export async function expandSkillChips(text, skills) {
+export async function expandSkillChips<T>(
+  text: T,
+  skills: readonly SkillRef[]
+): Promise<{ text: T | string; failed: SkillRef[] }> {
   if (typeof text !== "string" || !text.includes("$")) return { text, failed: [] };
   const native = /^\/skill:([^ ]+)(?: |$)/.exec(text)?.[1];
   const seen = new Set(native === undefined ? [] : [native]);
-  const blocks = [];
-  const failed = [];
+  const blocks: string[] = [];
+  const failed: SkillRef[] = [];
   for (const match of text.matchAll(/(^|\s)\$([^\s]+)(?=\s|$)/g)) {
     const name = match[2];
     if (seen.has(name)) continue;
@@ -71,8 +87,11 @@ export async function expandSkillChips(text, skills) {
  * first turn when Pi skipped the folder's project resources because the folder is not trusted. `--no-approve` in the
  * Launch arguments turns them off on purpose, so it stays quiet then.
  */
-export function createHvcExtension({ emit, skills, quietUntrusted = false }) {
-  return (pi) => {
+export function createHvcExtension(
+  { emit, skills, quietUntrusted = false }:
+    { emit: (event: WorkerEvent) => void; skills: () => readonly SkillRef[]; quietUntrusted?: boolean }
+) {
+  return (pi: ExtensionAPI) => {
     let trustChecked = false;
     pi.on("before_agent_start", (_event, ctx) => {
       if (trustChecked) return;

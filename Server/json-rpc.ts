@@ -1,18 +1,62 @@
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { AgentError, spawnAgent } from "./agent-exec.ts";
+import type { AgentProcess } from "./agent-exec.ts";
 import { exitDetail } from "./agent-failure.ts";
 
 // JSON-RPC over stdio: Codex and ACP use lines. The Copilot SDK uses Content-Length headers.
 
-function responseError(error, label) {
+export interface JsonRpcOptions {
+  path: string;
+  args: string[];
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  label: string;
+  jsonrpc?: boolean;
+  contentLength?: boolean;
+  onNotification?(method: string, params: unknown): void;
+  onRequest?(method: string, params: unknown): unknown;
+  onClose?(error?: AgentError): void;
+}
+
+export interface JsonRpcCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  onResult?(result: unknown): void;
+}
+
+export type JsonRpcError = AgentError & { rpcCode?: number; data?: unknown };
+
+interface RpcErrorBody {
+  message?: unknown;
+  code?: number;
+  data?: unknown;
+}
+
+interface RpcMessage {
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+  error?: RpcErrorBody;
+  result?: unknown;
+}
+
+interface PendingCall {
+  resolve(result: unknown): void;
+  reject(error: unknown): void;
+  onResult?(result: unknown): void;
+  cleanup(): void;
+}
+
+function responseError(error: RpcErrorBody | undefined, label: string): JsonRpcError {
   const message = typeof error?.message === "string" && error.message ? error.message : `${label} rejected the request.`;
   return Object.assign(new AgentError("rpc_error", message), {
-    rpcCode: Number.isSafeInteger(error?.code) ? error.code : undefined,
+    rpcCode: Number.isSafeInteger(error?.code) ? error!.code : undefined,
     data: error?.data,
   });
 }
 
-async function readFrames(stdout, onMessage) {
+async function readFrames(stdout: Readable, onMessage: (text: string) => void) {
   let buffer = Buffer.alloc(0);
   for await (const chunk of stdout) {
     buffer = Buffer.concat([buffer, chunk]);
@@ -32,18 +76,20 @@ async function readFrames(stdout, onMessage) {
 }
 
 export class JsonRpcProcess {
-  #options;
-  #process;
-  #stopped;
+  #options: JsonRpcOptions;
+  #process!: AgentProcess;
+  #stopped: AgentError | undefined;
   #nextID = 0;
-  #pending = new Map();
-  #answered = new Map();
+  #pending = new Map<unknown, PendingCall>();
+  #answered = new Map<unknown, object>();
 
   /**
    * `onNotification(method, params)` and `onRequest(method, params)` handle what the agent sends; `onRequest` returns
    * the result, or undefined for "method not found". `onClose(error)` runs once when the connection ends.
    */
-  constructor({ path, args, cwd, env, label, jsonrpc = false, contentLength = false, onNotification, onRequest, onClose }) {
+  constructor(
+    { path, args, cwd, env, label, jsonrpc = false, contentLength = false, onNotification, onRequest, onClose }: JsonRpcOptions
+  ) {
     this.#options = { path, args, cwd, env, label, jsonrpc, contentLength, onNotification, onRequest, onClose };
   }
 
@@ -56,7 +102,7 @@ export class JsonRpcProcess {
     const disconnected = () => {
       if (ending || this.#stopped) return;
       ending = true;
-      const settled = new Promise((resolve) => setTimeout(resolve, 500).unref());
+      const settled = new Promise<void>((resolve) => setTimeout(resolve, 500).unref());
       void Promise.race([this.#process.exited, settled]).then(() => {
         const detail = exitDetail(this.#process.stderr());
         this.#stop(new AgentError("unavailable", `${label} disconnected.${detail && " " + detail}`));
@@ -76,12 +122,12 @@ export class JsonRpcProcess {
 
   get stopped() { return this.#stopped; }
 
-  call(method, params, { signal, timeoutMs, onResult } = {}) {
+  call<T = unknown>(method: string, params?: unknown, { signal, timeoutMs, onResult }: JsonRpcCallOptions = {}): Promise<T> {
     if (this.#stopped) return Promise.reject(this.#stopped);
     const { label } = this.#options;
     if (signal?.aborted) return Promise.reject(new AgentError("cancelled", `The ${label} request was cancelled.`));
     const id = ++this.#nextID;
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const abort = () => this.#settle(id, new AgentError("cancelled", `The ${label} request was cancelled.`));
       const timer = timeoutMs && setTimeout(() =>
         this.#settle(id, new AgentError("timeout", `${label} did not answer ${method} in time.`)), timeoutMs);
@@ -97,11 +143,11 @@ export class JsonRpcProcess {
     });
   }
 
-  notify(method, params) {
+  notify(method: string, params?: unknown) {
     return this.#write({ method, ...(params !== undefined && { params }) });
   }
 
-  #settle(id, error, result) {
+  #settle(id: unknown, error?: unknown, result?: unknown) {
     const pending = this.#pending.get(id);
     if (!pending) return;
     this.#pending.delete(id);
@@ -116,24 +162,24 @@ export class JsonRpcProcess {
     }
   }
 
-  async #write(message) {
+  async #write(message: Record<string, unknown>) {
     if (this.#stopped) throw this.#stopped;
     const { label, jsonrpc } = this.#options;
-    let line;
+    let line: string;
     try {
       const body = JSON.stringify(jsonrpc ? { jsonrpc: "2.0", ...message } : message);
       line = this.#options.contentLength ? `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}` : body + "\n";
     }
     catch { throw new AgentError("protocol_error", `Could not encode the ${label} request.`); }
-    await new Promise((resolve, reject) => this.#process.child.stdin.write(line, (error) => {
+    await new Promise<void>((resolve, reject) => this.#process.child.stdin.write(line, (error) => {
       if (error) reject(new AgentError("unavailable", `Could not write to ${label}.`));
       else resolve();
     }));
   }
 
-  #read(line) {
+  #read(line: string) {
     if (this.#stopped || !line.trim()) return;
-    let message;
+    let message: RpcMessage | undefined;
     try { message = JSON.parse(line); } catch { /* handled below */ }
     // Some agents print a banner before the protocol starts.
     if (!message || typeof message !== "object" || Array.isArray(message)) return;
@@ -150,10 +196,10 @@ export class JsonRpcProcess {
     }
   }
 
-  async #answer(id, method, params) {
+  async #answer(id: unknown, method: string, params: unknown) {
     const token = {};
     this.#answered.set(id, token);
-    let reply;
+    let reply: { result: unknown } | { error: { code: number; message: string } };
     try {
       const result = await this.#options.onRequest?.(method, params);
       reply = result === undefined ? { error: { code: -32601, message: "Unsupported request." } } : { result };
@@ -165,7 +211,7 @@ export class JsonRpcProcess {
     await this.#write({ id, ...reply }).catch(() => {});
   }
 
-  #stop(error) {
+  #stop(error?: AgentError) {
     if (this.#stopped) return;
     this.#stopped = error ?? new AgentError("closed", `The ${this.#options.label} connection was closed.`);
     this.#answered.clear();

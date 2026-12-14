@@ -2,18 +2,41 @@ import { randomInt } from "node:crypto";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AuthEvent, AuthOperationOptions, AuthPrompt, Credential, CredentialStore, Provider } from "@earendil-works/pi-ai";
+import type * as PiModels from "@earendil-works/pi-ai/models";
+
+interface AuthFileBackend {
+  withLockAsync<T>(
+    fn: (current: string | undefined) => { result: T; next?: string } | Promise<{ result: T; next?: string }>,
+    options?: AuthOperationOptions
+  ): Promise<T>;
+}
+
+type PresentedPrompt = AuthPrompt & { options?: readonly { id: string; label: string }[]; placeholder?: string };
+
+interface LoginCommand {
+  provider?: string;
+  method?: string;
+  auth?: string;
+}
+
+interface Command extends LoginCommand {
+  type?: string;
+  id?: number;
+  value?: unknown;
+}
 
 // Pi's own choice between its browser callback and a code the user copies, answered from the app's button.
 const codeMethods = new Map([["openai-codex", "device_code"], ["anthropic", "copy_code"]]);
 const providerID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-async function builtinProvider(id) {
+async function builtinProvider(id: string | undefined) {
   if (typeof id !== "string" || !providerID.test(id)) return;
   const { builtinProviders } = await import("@earendil-works/pi-ai/providers/all");
   return builtinProviders().find((provider) => provider.id === id);
 }
 
-function apiKeyCredential(credential) {
+function apiKeyCredential(credential: Credential | undefined) {
   if (credential?.type !== "api_key") return;
   const { key, env } = credential;
   if (key !== undefined && (typeof key !== "string" || !key)) return;
@@ -29,13 +52,13 @@ const { signal } = controller;
 let started = false;
 let finished = false;
 let nextPromptID = randomInt(2 ** 46);
-let pending;
+let pending: { id: number; answer(value: string): void } | undefined;
 
-function emit(step, fields = {}, flushed) {
+function emit(step: string, fields: Record<string, unknown> = {}, flushed?: () => void) {
   process.stdout.write(JSON.stringify({ type: "login", step, ...fields }) + "\n", flushed);
 }
 
-function finish(error) {
+function finish(error?: string) {
   if (finished) return;
   finished = true;
   input.close();
@@ -49,12 +72,12 @@ function cancel() {
   if (!started) finish("cancelled");
 }
 
-function present(prompt) {
+function present(prompt: PresentedPrompt) {
   const promptSignal = prompt.signal ? AbortSignal.any([signal, prompt.signal]) : signal;
   promptSignal.throwIfAborted();
   const id = ++nextPromptID;
   const options = prompt.options?.map(({ id, label }) => ({ id, label }));
-  return new Promise((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     function dismiss() {
       pending = undefined;
       promptSignal.removeEventListener("abort", abort);
@@ -66,7 +89,7 @@ function present(prompt) {
     }
     pending = {
       id,
-      answer(value) {
+      answer(value: string) {
         if (options && !options.some((option) => option.id === value)) return;
         dismiss();
         resolve(value);
@@ -77,7 +100,7 @@ function present(prompt) {
   });
 }
 
-function notify(event) {
+function notify(event: AuthEvent) {
   signal.throwIfAborted();
   switch (event.type) {
     case "info": {
@@ -108,17 +131,17 @@ function notify(event) {
   }
 }
 
-async function login({ provider: id, method, auth = "oauth" }) {
+async function login({ provider: id, method, auth = "oauth" }: LoginCommand) {
   if (auth !== "oauth" && auth !== "apiKey") return finish("invalid_request");
   const provider = await builtinProvider(id);
-  const code = auth === "oauth" ? codeMethods.get(id) : undefined;
+  const code = auth === "oauth" ? codeMethods.get(id!) : undefined;
   if (!(auth === "oauth" ? provider?.auth?.oauth?.login : provider?.auth?.apiKey?.login)) {
     return finish("unsupported_provider");
   }
   if (method !== undefined && (auth !== "oauth" || (method !== "browser" && (method !== "code" || !code)))) {
     return finish("invalid_request");
   }
-  if (auth === "apiKey") return apiKeyLogin(provider);
+  if (auth === "apiKey") return apiKeyLogin(provider!);
   const loginDir = process.env.HVC_LOGIN_DIR;
   if (!loginDir || !isAbsolute(loginDir)) return finish("missing_login_directory");
   const authPath = join(loginDir, "auth.json");
@@ -129,13 +152,15 @@ async function login({ provider: id, method, auth = "oauth" }) {
     process.env.PI_OAUTH_CALLBACK_HOST = "127.0.0.1";
     // Pi 1.6.1 keeps its file backend internal to the coding-agent package.
     const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-    const [{ createModels }, { FileAuthStorageBackend }] = await Promise.all([
+    const [{ createModels }, { FileAuthStorageBackend }]: [
+      typeof PiModels, { FileAuthStorageBackend: new (path: string) => AuthFileBackend }
+    ] = await Promise.all([
       import("@earendil-works/pi-ai/models"),
-      import(new URL("./core/auth-storage.js", sdk)),
+      import(new URL("./core/auth-storage.js", sdk) as URL & string),
     ]);
     const models = createModels({
       credentials: {
-        async modify(id, update, options) {
+        async modify(id: string, update: () => Promise<Credential | undefined>, options?: AuthOperationOptions) {
           const credential = await update();
           if (credential?.type !== "oauth" || typeof credential.access !== "string" || !credential.access ||
               typeof credential.refresh !== "string" || !credential.refresh || !Number.isFinite(credential.expires)) {
@@ -146,7 +171,7 @@ async function login({ provider: id, method, auth = "oauth" }) {
             mkdirSync(loginDir, { recursive: true, mode: 0o700 });
             // Create an empty file exclusively so simultaneous first-time sign-ins share the SDK's lock.
             try { closeSync(openSync(authPath, "wx", 0o600)); }
-            catch (error) { if (error.code !== "EEXIST") throw error; }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
             return await new FileAuthStorageBackend(authPath).withLockAsync((current) => {
               const data = JSON.parse(current?.replace(/^\uFEFF/, "") || "{}");
               if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid auth store");
@@ -157,10 +182,10 @@ async function login({ provider: id, method, auth = "oauth" }) {
             throw error;
           }
         },
-      },
+      } as CredentialStore,
     });
-    models.setProvider(provider);
-    await models.login(id, "oauth", {
+    models.setProvider(provider!);
+    await models.login(id!, "oauth", {
       signal,
       async prompt(prompt) {
         signal.throwIfAborted();
@@ -174,26 +199,27 @@ async function login({ provider: id, method, auth = "oauth" }) {
     }, { agentName: "hvc" });
     finish();
   } catch (error) {
-    const busy = error?.code === "EADDRINUSE" || /^Port \d+ is in use\b/.test(error?.message ?? "");
+    const busy = (error as NodeJS.ErrnoException | undefined)?.code === "EADDRINUSE" ||
+      /^Port \d+ is in use\b/.test((error as Error | undefined)?.message ?? "");
     finish(signal.aborted ? "cancelled" : storeFailed ? "credential_store_failed" : busy ? "callback_unavailable" : "login_failed");
   }
 }
 
 // Pi's API-key entry asks what the provider needs (a key, or for Amazon Bedrock and others a profile or account
 // fields). The app keeps the result in the Keychain, so it goes back over IPC instead of into Pi's auth file.
-async function apiKeyLogin(provider) {
+async function apiKeyLogin(provider: Provider) {
   try {
     const { createModels } = await import("@earendil-works/pi-ai/models");
     const models = createModels({
       credentials: {
-        async modify(_id, update) {
+        async modify(_id: string, update: () => Promise<Credential | undefined>) {
           const credential = apiKeyCredential(await update());
           if (!credential) throw new Error("Invalid API key credential");
           signal.throwIfAborted();
           emit("credential", credential);
-          return { type: "api_key", ...credential };
+          return { type: "api_key" as const, ...credential };
         },
-      },
+      } as CredentialStore,
     });
     models.setProvider(provider);
     await models.login(provider.id, "api_key", {
@@ -212,7 +238,7 @@ async function apiKeyLogin(provider) {
 
 input.on("line", (line) => {
   if (finished || signal.aborted) return;
-  let command;
+  let command: Command | undefined;
   try { command = JSON.parse(line); }
   catch {
     if (!started) finish("invalid_request");

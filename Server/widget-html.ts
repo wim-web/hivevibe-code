@@ -2,6 +2,31 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { html, parse } from "parse5";
+import type { Token } from "parse5";
+import type { Permission } from "./agent-adapter.ts";
+
+interface HtmlNode {
+  nodeName: string;
+  childNodes?: HtmlNode[];
+  content?: HtmlNode;
+  tagName?: string;
+  namespaceURI?: string;
+  attrs?: { name: string; value: string }[];
+  sourceCodeLocation?: Partial<Token.ElementLocation> | null;
+}
+
+export interface WidgetHtmlOptions {
+  cwd: string;
+  toolPermission?: Permission;
+  code: string;
+  path?: string;
+}
+
+interface WidgetImage {
+  src: string;
+  start: number;
+  end: number;
+}
 
 export const maxWidgetCharacters = 400_000;
 const maxWidgetBytes = 8 * 1024 * 1024;
@@ -13,14 +38,14 @@ const darwinNoFollowAny = 0x20000000;
 const fileFlags = constants.O_RDONLY | constants.O_NONBLOCK |
   (process.platform === "darwin" ? darwinNoFollowAny : constants.O_NOFOLLOW);
 
-function isInside(folder, filename) {
+function isInside(folder: string, filename: string) {
   const path = relative(folder, filename);
   return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
 }
 
-function readWorkspaceFile(cwd, root, filename, maxBytes, sizeError) {
+function readWorkspaceFile(cwd: string, root: string, filename: string, maxBytes: number, sizeError: string) {
   if (!isInside(cwd, filename) && !isInside(root, filename)) throw new Error(workspaceError);
-  function fileOperation(operation) {
+  function fileOperation<T>(operation: () => T) {
     try {
       return operation();
     } catch {
@@ -56,7 +81,7 @@ function readWorkspaceFile(cwd, root, filename, maxBytes, sizeError) {
   }
 }
 
-function localImagePath(value) {
+function localImagePath(value: string | undefined) {
   const src = value?.replace(/[\t\r\n]/g, "").trim();
   if (!src || /^(?:[/\\]{2}|[#?])/.test(src)) return;
   try {
@@ -68,7 +93,7 @@ function localImagePath(value) {
   }
 }
 
-function imageMimeType(bytes) {
+function imageMimeType(bytes: Buffer) {
   if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
   if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
   if (/^GIF8[79]a/.test(bytes.subarray(0, 6).toString("latin1"))) return "image/gif";
@@ -76,9 +101,9 @@ function imageMimeType(bytes) {
   throw new Error("Local widget images must be PNG, JPEG, WebP or GIF.");
 }
 
-export function widgetHTML({ cwd, toolPermission, code, path }) {
-  let root;
-  function readLocal(filename, maxBytes, sizeError) {
+export function widgetHTML({ cwd, toolPermission, code, path }: WidgetHtmlOptions) {
+  let root: string | undefined;
+  function readLocal(filename: string, maxBytes: number, sizeError: string) {
     if (toolPermission !== "fullAccess" || !cwd) throw new Error(fullAccessError);
     root ??= realpathSync(cwd);
     if (filename.includes("\0")) throw new Error("Give the local widget file a valid path.");
@@ -102,16 +127,16 @@ export function widgetHTML({ cwd, toolPermission, code, path }) {
   if (!code.isWellFormed() || /[\x00-\x08\x0B\x0E-\x1F\x7F]/.test(code)) throw new Error("Give the widget valid HTML text.");
   if (code.length > maxWidgetCharacters && [...code].length > maxWidgetCharacters) throw new Error(htmlSizeError);
 
-  const images = [];
+  const images: WidgetImage[] = [];
   let size = Buffer.byteLength(code);
-  const nodes = [parse(code, { sourceCodeLocationInfo: true })];
+  const nodes: HtmlNode[] = [parse(code, { sourceCodeLocationInfo: true })];
   while (nodes.length) {
-    const node = nodes.pop();
+    const node = nodes.pop()!;
     for (const child of node.childNodes ?? []) nodes.push(child);
     if (node.content) nodes.push(node.content);
     if (node.tagName !== "img" || node.namespaceURI !== html.NS.HTML) continue;
     const location = node.sourceCodeLocation?.attrs?.src;
-    const src = localImagePath(node.attrs.find(({ name }) => name === "src")?.value);
+    const src = localImagePath(node.attrs!.find(({ name }) => name === "src")?.value);
     if (!location || !src) continue;
     const { startOffset: start, endOffset: end } = location;
     size -= Buffer.byteLength(code.slice(start, end));
@@ -119,8 +144,8 @@ export function widgetHTML({ cwd, toolPermission, code, path }) {
   }
   if (!images.length) return code;
 
-  const dataURLs = new Map();
-  const parts = [];
+  const dataURLs = new Map<string, string>();
+  const parts: string[] = [];
   let offset = 0;
   for (const { src, start, end } of images.sort((a, b) => a.start - b.start)) {
     if (toolPermission !== "fullAccess" || !base) throw new Error(fullAccessError);

@@ -45,6 +45,7 @@ export interface Question {
 }
 
 export interface QuestionAnswer {
+  questionID?: string;
   text?: string;
   selected?: string[];
 }

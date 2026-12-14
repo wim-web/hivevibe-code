@@ -1,4 +1,46 @@
 import { randomUUID } from "node:crypto";
+import type { ExtensionUIContext, ExtensionUIDialogOptions } from "@earendil-works/pi-coding-agent";
+import type { AnswerReply, QuestionScope, Redact } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
+
+type DialogMethod = "select" | "confirm" | "input" | "editor";
+
+interface DialogRequest {
+  title?: unknown;
+  message?: unknown;
+  placeholder?: unknown;
+  options?: unknown[];
+  prefill?: unknown;
+}
+
+interface ExtensionChoice {
+  label: string;
+  description: string;
+  value: string;
+}
+
+export interface ExtensionQuestion {
+  header: string;
+  prompt: string;
+  options: ExtensionChoice[];
+}
+
+interface DialogResponse {
+  status?: string;
+  confirmed?: boolean;
+  value?: string;
+}
+
+interface PendingDialog {
+  method: DialogMethod;
+  scope: QuestionScope;
+  resolve(value: unknown): void;
+  signal?: AbortSignal;
+  parse(response?: DialogResponse): unknown;
+  abort(): void;
+  question?: ExtensionQuestion;
+  timer?: ReturnType<typeof setTimeout>;
+}
 
 // The strings the app translates when it shows an extension's question (T3 Code's piQuestion).
 export const extensionText = {
@@ -9,13 +51,17 @@ export const extensionText = {
 };
 
 const maxField = 4000;
-const field = (redact, value) => typeof value === "string" ? redact(value).slice(0, maxField) : undefined;
-const filled = (value) => value !== undefined && value.trim().length > 0;
+const field = (redact: Redact, value: unknown) => typeof value === "string" ? redact(value).slice(0, maxField) : undefined;
+const filled = (value: string | undefined) => value !== undefined && value.trim().length > 0;
 
 /** T3 Code's piQuestion: Pi's select and editor dialogs carry only a title, so it becomes the question. */
-export function extensionQuestion(method, { title, message, placeholder, options }, redact) {
+export function extensionQuestion(
+  method: string,
+  { title, message, placeholder, options }: DialogRequest,
+  redact: Redact
+): ExtensionQuestion {
   const detail = [field(redact, message), field(redact, placeholder)].find(filled);
-  const heading = filled(field(redact, title)) ? field(redact, title) : extensionText.question;
+  const heading = filled(field(redact, title)) ? field(redact, title)! : extensionText.question;
   const choices = method === "select"
     ? (Array.isArray(options) ? options : []).filter((option) => typeof option === "string").slice(0, 50)
       .map((option) => {
@@ -36,10 +82,17 @@ export function extensionQuestion(method, { title, message, placeholder, options
  * The ui context Pi hands extensions. Like Pi's RPC mode, dialogs go to the host: a confirm is an approval card
  * and select, input and editor are question cards. Notices and status text are fire and forget.
  */
-export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
-  const pending = new Map();
+export function createExtensionUI(
+  { threadID, currentTurn, emit, redact }: {
+    threadID: string;
+    currentTurn: () => string | undefined;
+    emit: (event: WorkerEvent) => void;
+    redact: Redact;
+  }
+) {
+  const pending = new Map<string, PendingDialog>();
 
-  function settle(requestID, response) {
+  function settle(requestID: string, response?: DialogResponse) {
     const request = pending.get(requestID);
     if (!request) return;
     pending.delete(requestID);
@@ -53,16 +106,22 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     request.resolve(request.parse(response));
   }
 
-  function dialog(method, request, fallback, parse, opts) {
+  function dialog<T>(
+    method: DialogMethod,
+    request: DialogRequest,
+    fallback: T,
+    parse: (response: DialogResponse) => T,
+    opts?: ExtensionUIDialogOptions
+  ): Promise<T> {
     const turnID = currentTurn();
     // The app shows dialogs only in a running turn, where it can also stop the turn.
     if (!turnID || opts?.signal?.aborted) return Promise.resolve(fallback);
     const requestID = randomUUID().toUpperCase();
     const scope = { threadID, turnID, requestID };
-    return new Promise((resolve) => {
-      const entry = {
+    return new Promise<T>((resolve) => {
+      const entry: PendingDialog = {
         method, scope, resolve, signal: opts?.signal,
-        parse: (response) => response === undefined ? fallback : parse(response),
+        parse: (response?: DialogResponse) => response === undefined ? fallback : parse(response),
         abort: () => settle(requestID),
       };
       if (method !== "confirm") entry.question = extensionQuestion(method, request, redact);
@@ -78,7 +137,7 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
           title: field(redact, request.title) ?? "", details: field(redact, request.message) ?? "",
         });
       } else {
-        const { header, prompt, options } = entry.question;
+        const { header, prompt, options } = entry.question!;
         emit({
           type: "agentQuestion", scope, source: "extension",
           questions: [{
@@ -90,11 +149,11 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     });
   }
 
-  const value = (response) => response.value;
+  const value = (response: DialogResponse) => response.value;
 
   const uiContext = {
     select: (title, options, opts) => dialog("select", { title, options }, undefined, value, opts),
-    confirm: (title, message, opts) => dialog("confirm", { title, message }, false, (r) => r.confirmed === true, opts),
+    confirm: (title, message, opts) => dialog("confirm", { title, message }, false, (r: DialogResponse) => r.confirmed === true, opts),
     input: (title, placeholder, opts) => dialog("input", { title, placeholder }, undefined, value, opts),
     editor: (title, prefill) => dialog("editor", { title, prefill }, undefined, value),
     notify(message, type) {
@@ -115,7 +174,7 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     setFooter() {},
     setHeader() {},
     setTitle() {},
-    custom: async () => undefined,
+    custom: async <T>() => undefined as T,
     pasteToEditor() {},
     setEditorText() {},
     getEditorText: () => "",
@@ -127,13 +186,16 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     setTheme: () => ({ success: false, error: "Themes are not available in HiveVibe Code." }),
     getToolsExpanded: () => false,
     setToolsExpanded() {},
-  };
+  } satisfies Omit<ExtensionUIContext, "theme">;
 
   return {
     uiContext,
 
     /** Answers an extension's confirm. Returns false for a request that is not an extension's. */
-    respondApproval({ threadID: thread, turnID, requestID, decision }) {
+    respondApproval(
+      { threadID: thread, turnID, requestID, decision }:
+        { threadID?: string; turnID?: string; requestID: string; decision?: string }
+    ) {
       const request = pending.get(requestID);
       if (request?.method !== "confirm") return false;
       if (thread === threadID && turnID === request.scope.turnID && currentTurn() === turnID &&
@@ -144,7 +206,7 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     },
 
     /** Answers an extension's question. Returns false for a request that is not an extension's. */
-    respondQuestion({ scope, decision, answers }) {
+    respondQuestion({ scope, decision, answers }: { scope: QuestionScope; decision?: string; answers?: AnswerReply[] }) {
       const request = pending.get(scope?.requestID);
       if (!request || request.method === "confirm") return false;
       if (scope.threadID !== threadID || scope.turnID !== request.scope.turnID || currentTurn() !== scope.turnID) return true;
@@ -153,13 +215,13 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
         return true;
       }
       const answer = decision === "answer" && Array.isArray(answers) && answers.length === 1 ? answers[0] : undefined;
-      let chosen;
+      let chosen: string | undefined;
       if (answer?.questionID === "1" && answer.kind === "text" && typeof answer.text === "string" &&
           answer.text.trim() && answer.text.length <= maxField) {
         chosen = answer.text.trim();
       } else if (answer?.questionID === "1" && answer.kind === "options" && Array.isArray(answer.selected) &&
                  answer.selected.length === 1 && Number.isInteger(answer.selected[0])) {
-        chosen = request.question.options[answer.selected[0]]?.value;
+        chosen = request.question!.options[answer.selected[0]]?.value;
       }
       if (chosen === undefined) {
         emit({ type: "agentQuestionRejected", scope: request.scope });

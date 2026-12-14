@@ -3,6 +3,68 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { claudeSignInUnsetEnv } from "./agent-exec.ts";
 import { agentProviderKind, isNamedClaude, requireAccountHome } from "./agent-provider.ts";
+import type { AgentRuntime } from "./agent-adapter.ts";
+
+export interface StatusOptionInput {
+  id?: unknown;
+  label?: unknown;
+  description?: unknown;
+  type?: unknown;
+  currentValue?: unknown;
+  options?: StatusOptionInput[];
+}
+
+export interface StatusModelInput {
+  id?: unknown;
+  name?: unknown;
+  efforts?: unknown[];
+  defaultEffort?: unknown;
+  options?: StatusOptionInput[];
+  isDefault?: unknown;
+}
+
+export type StatusInput = {
+  models?: StatusModelInput[];
+  installed?: unknown;
+  version?: unknown;
+  executablePath?: unknown;
+  auth?: string;
+  authLabel?: unknown;
+  supportsLimits?: unknown;
+  error?: unknown;
+  [key: string]: unknown;
+};
+
+export interface AgentStatusOptions {
+  runtime: AgentRuntime;
+  cwd: string;
+  provider: string;
+}
+
+export interface AgentStatusModule {
+  status(options: AgentStatusOptions): Promise<StatusInput>;
+  readLimits(options: AgentStatusOptions): Promise<StatusInput>;
+}
+
+interface AgentConfig {
+  provider: string;
+  binaryPath?: unknown;
+  launchArgs?: unknown;
+  home?: unknown;
+  serverUrl?: unknown;
+  serverPassword?: unknown;
+}
+
+interface ErrorLike {
+  code?: string;
+  message?: string;
+}
+
+interface StatusCommand {
+  type?: unknown;
+  cancelOnDisconnect?: unknown;
+  agents?: AgentConfig[];
+}
 
 // Checks the agents' own programs for Settings › Providers and the model pickers, as T3 Code's provider status
 // checks do: whether each is installed, its version, whether it is signed in, and its models. Never sends a prompt.
@@ -18,18 +80,18 @@ const timeoutMs = 45_000;
 
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
-const emit = (event) => write(JSON.stringify(event) + "\n");
+const emit = (event: Record<string, unknown>) => write(JSON.stringify(event) + "\n");
 
-const text = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 // A password is taken as typed.
-const secret = (value) => typeof value === "string" && value ? value : undefined;
+const secret = (value: unknown) => typeof value === "string" && value ? value : undefined;
 
-function optionLabel(option) {
+function optionLabel(option: StatusOptionInput | undefined) {
   if (typeof option?.id !== "string" || !option.id || typeof option.label !== "string") return;
   return { id: option.id, label: option.label, description: text(option.description) };
 }
 
-function modelOption(option) {
+function modelOption(option: StatusOptionInput) {
   const label = optionLabel(option);
   if (!label) return;
   if (option.type === "boolean") {
@@ -43,7 +105,7 @@ function modelOption(option) {
   return { ...label, type: "select", options: choices, currentValue };
 }
 
-function cleaned(result) {
+function cleaned(result: StatusInput | undefined) {
   const models = Array.isArray(result?.models) ? result.models.flatMap((model) => {
     const id = text(model?.id);
     if (!id) return [];
@@ -62,7 +124,7 @@ function cleaned(result) {
     installed: result?.installed === true,
     version: text(result?.version),
     executablePath: typeof result?.executablePath === "string" ? result.executablePath : undefined,
-    auth: ["authenticated", "unauthenticated"].includes(result?.auth) ? result.auth : "unknown",
+    auth: ["authenticated", "unauthenticated"].includes(result?.auth!) ? result!.auth : "unknown",
     authLabel: text(result?.authLabel),
     ...(result?.supportsLimits === true && { supportsLimits: true }),
     models,
@@ -70,20 +132,23 @@ function cleaned(result) {
   };
 }
 
-async function check({ provider, binaryPath, launchArgs, home, serverUrl, serverPassword }, limits) {
+async function check(
+  { provider, binaryPath, launchArgs, home, serverUrl, serverPassword }: AgentConfig,
+  limits: boolean
+): Promise<StatusInput> {
   const kind = agentProviderKind(provider);
   // OpenCode's settings are a binary path, and a server URL and its password for a server it does not start.
-  const runtime = kind === "opencode"
+  const runtime: AgentRuntime = kind === "opencode"
     ? { binaryPath: text(binaryPath), serverUrl: text(serverUrl), serverPassword: secret(serverPassword), env: process.env }
     : { namedClaude: isNamedClaude(provider), binaryPath: text(binaryPath), launchArgs: text(launchArgs),
       home: text(home), env: process.env };
   requireAccountHome(provider, runtime.home);
   const override = process.env.HVC_TEST_AGENT_STATUS;
-  const module = await import(override ? pathToFileURL(override).href : modules[kind]);
+  const module: AgentStatusModule = await import(override ? pathToFileURL(override).href : modules[kind!]);
   const options = { runtime, cwd: process.env.HOME || homedir(), provider };
   if (limits) return module.readLimits(options);
-  let timer;
-  const timedOut = new Promise((resolve) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<StatusInput>((resolve) => {
     timer = setTimeout(() => resolve({ installed: true, auth: "unknown", models: [],
       error: "The provider did not answer in time." }), timeoutMs);
   });
@@ -99,21 +164,21 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const stop = () => process.exit(0);
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);
-input.once("line", async (line) => {
-  let command;
+input.once("line", async (line: string) => {
+  let command: StatusCommand | undefined;
   try { command = JSON.parse(line); } catch { /* handled below */ }
   if (command?.cancelOnDisconnect) input.once("close", stop);
   const limits = command?.type === "limits";
-  const agents = (limits || command?.type === "status") && Array.isArray(command.agents)
-    ? command.agents.filter((agent) => agentProviderKind(agent?.provider)) : [];
+  const agents = (limits || command?.type === "status") && Array.isArray(command!.agents)
+    ? command!.agents.filter((agent) => agentProviderKind(agent?.provider)) : [];
   await Promise.all(agents.map(async (agent) => {
-    let result;
+    let result: Record<string, unknown>;
     try {
       const reading = await check(agent, limits);
       result = limits ? reading : cleaned(reading);
     } catch (error) {
       result = limits ? { error: "unavailable" }
-        : cleaned({ installed: error?.code !== "invalid_home", error: error?.message || "Could not check the provider." });
+        : cleaned({ installed: (error as ErrorLike | undefined)?.code !== "invalid_home", error: (error as ErrorLike | undefined)?.message || "Could not check the provider." });
     }
     const signIn = !limits && result?.executablePath && isNamedClaude(agent.provider) ? { signInUnsetEnv: claudeSignInUnsetEnv } : {};
     emit({ ...result, ...signIn, type: limits ? "limits" : "agentStatus", provider: agent.provider });

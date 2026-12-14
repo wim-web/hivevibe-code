@@ -3,9 +3,30 @@
 // its own, and the count a finished compaction left. Both workers (agent-worker.ts for Codex, Claude and Copilot,
 // worker.ts for Pi) send them as `contextUsage` and `contextCompaction` lines; the app keeps the latest of each per
 // thread and shows whichever is newer, as T3 Code's thread context window does.
+import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextUsage } from "./agent-adapter.ts";
+import type { WorkerEvent } from "./worker-output.ts";
+
+export interface ContextUsageReading {
+  usedTokens?: unknown;
+  maxTokens?: unknown;
+  autoCompactThreshold?: unknown;
+  promptCacheTtlMs?: unknown;
+  promptCacheExpiresAt?: unknown;
+}
+
+export type ContextUsageEvent = {
+  type: "contextUsage";
+  usage: ContextUsage | null;
+};
+
+export type ContextCompactionEvent = {
+  type: "contextCompaction";
+  afterTokens?: number;
+};
 
 /** A token count: a finite number of zero or more, rounded. */
-export function tokenCount(value) {
+export function tokenCount(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
 }
 
@@ -16,21 +37,21 @@ export function tokenCount(value) {
  * the prompt cached (`promptCacheTtlMs`) and when the cache of the model call ends (`promptCacheExpiresAt`, epoch
  * milliseconds), which T3 Code's idle compaction reads.
  */
-export function contextUsageEvent(usage) {
+export function contextUsageEvent(usage?: ContextUsageReading | null): ContextUsageEvent {
   const usedTokens = tokenCount(usage?.usedTokens);
   if (usedTokens === undefined) return { type: "contextUsage", usage: null };
-  const maxTokens = tokenCount(usage.maxTokens);
-  const threshold = tokenCount(usage.autoCompactThreshold);
-  const cacheTtl = tokenCount(usage.promptCacheTtlMs);
-  const cacheExpiry = tokenCount(usage.promptCacheExpiresAt);
+  const maxTokens = tokenCount(usage!.maxTokens);
+  const threshold = tokenCount(usage!.autoCompactThreshold);
+  const cacheTtl = tokenCount(usage!.promptCacheTtlMs);
+  const cacheExpiry = tokenCount(usage!.promptCacheExpiresAt);
   return {
     type: "contextUsage",
     usage: {
       usedTokens,
-      ...(maxTokens > 0 && { maxTokens }),
-      ...(threshold > 0 && { autoCompactThreshold: threshold }),
-      ...(cacheTtl > 0 && { promptCacheTtlMs: cacheTtl }),
-      ...(cacheTtl > 0 && cacheExpiry > 0 && { promptCacheExpiresAt: cacheExpiry }),
+      ...(maxTokens! > 0 && { maxTokens }),
+      ...(threshold! > 0 && { autoCompactThreshold: threshold }),
+      ...(cacheTtl! > 0 && { promptCacheTtlMs: cacheTtl }),
+      ...(cacheTtl! > 0 && cacheExpiry! > 0 && { promptCacheExpiresAt: cacheExpiry }),
     },
   };
 }
@@ -39,7 +60,7 @@ export function contextUsageEvent(usage) {
  * The line for a finished compaction: T3 Code's completed compaction item, with the tokens it left when the agent
  * counted them. One without a count leaves the context unknown until the agent reads it again.
  */
-export function contextCompactionEvent(afterTokens) {
+export function contextCompactionEvent(afterTokens: unknown): ContextCompactionEvent {
   const count = tokenCount(afterTokens);
   return { type: "contextCompaction", ...(count !== undefined && { afterTokens: count }) };
 }
@@ -48,17 +69,17 @@ export function contextCompactionEvent(afterTokens) {
  * Sends each reading once: the same reading again, as agents repeat it while a reply streams, sends nothing. A
  * compaction always goes out, and the reading after it does too, since a reading newer than the compaction wins.
  */
-export function createContextUsageReporter(emit) {
-  let last;
+export function createContextUsageReporter(emit: (event: WorkerEvent) => void) {
+  let last: string | undefined;
   return {
-    usage(usage) {
+    usage(usage?: ContextUsageReading | null) {
       const event = contextUsageEvent(usage);
       const key = JSON.stringify(event.usage);
       if (key === last) return;
       last = key;
       emit(event);
     },
-    compaction(afterTokens) {
+    compaction(afterTokens: unknown) {
       last = undefined;
       emit(contextCompactionEvent(afterTokens));
     },
@@ -71,8 +92,11 @@ export function createContextUsageReporter(emit) {
  * (right after a compaction, until the model answers again), against the model's window. Pi reports no threshold to
  * T3 Code, so none goes out. `minimum` leaves out a count below it.
  */
-export function piContextUsage(session, { fallbackUsedTokens, minimum = 0 } = {}) {
-  let usage;
+export function piContextUsage(
+  session: Pick<AgentSession, "getContextUsage"> | undefined,
+  { fallbackUsedTokens, minimum = 0 }: { fallbackUsedTokens?: unknown; minimum?: number } = {}
+) {
+  let usage: ReturnType<AgentSession["getContextUsage"]>;
   try {
     usage = session?.getContextUsage?.();
   } catch {
@@ -88,7 +112,7 @@ export function piContextUsage(session, { fallbackUsedTokens, minimum = 0 } = {}
  * The reading Pi's streamed reply carries (T3 Code's reportLiveUsage): the message's cumulative usage so far against
  * the model's window, once the reply has counted any tokens.
  */
-export function piLiveContextUsage(event, session) {
+export function piLiveContextUsage(event: AgentSessionEvent | undefined, session?: Pick<AgentSession, "model">) {
   if (event?.type !== "message_update" || event.message?.role !== "assistant") return undefined;
   const usedTokens = tokenCount(event.message.usage?.totalTokens);
   const maxTokens = tokenCount(session?.model?.contextWindow);
@@ -100,7 +124,7 @@ export function piLiveContextUsage(event, session) {
  * A Pi compaction that finished (compaction_end with a result, T3 Code's completed compaction item) and the count it
  * estimated it left; undefined for one that failed or was cancelled.
  */
-export function piCompaction(event) {
+export function piCompaction(event: AgentSessionEvent | undefined) {
   if (event?.type !== "compaction_end" || event.result === null || typeof event.result !== "object") return undefined;
   return { afterTokens: tokenCount(event.result.estimatedTokensAfter) };
 }

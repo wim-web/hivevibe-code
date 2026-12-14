@@ -1,7 +1,40 @@
 import { randomUUID } from "node:crypto";
+import type { WorkerEvent } from "./worker-output.ts";
+import type { Question, QuestionAnswer, QuestionResult } from "./agent-adapter.ts";
+
+export interface QuestionScope {
+  threadID: string;
+  turnID: string;
+  requestID: string;
+}
+
+export interface PostedQuestion {
+  id: string;
+  header: string;
+  prompt: string;
+  options: { label: string; description: string | undefined }[];
+  multiSelect: boolean;
+}
+
+export interface AnswerReply {
+  questionID?: string;
+  kind?: string;
+  text?: string;
+  selected?: number[];
+}
+
+export type Redact = <T extends string | undefined>(text: T) => T;
+
+interface PendingQuestion {
+  scope: QuestionScope;
+  questions: PostedQuestion[];
+  resolve: (result: QuestionResult) => void;
+  deadline: number;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 const maxAnswerLength = 4000;
-const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
+const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
 const optionSchema = {
   type: "object",
   properties: { label: text(160), description: text(500) },
@@ -20,9 +53,9 @@ const questionSchema = {
   additionalProperties: false,
 };
 
-function answerQuestions(questions, reply, redact) {
+function answerQuestions(questions: PostedQuestion[], reply: AnswerReply[] | undefined, redact: Redact) {
   if (!Array.isArray(reply) || reply.length !== questions.length) return;
-  const answers = [];
+  const answers: QuestionAnswer[] = [];
   for (const [index, question] of questions.entries()) {
     const answer = reply[index];
     if (answer?.questionID !== question.id) return;
@@ -46,10 +79,19 @@ function answerQuestions(questions, reply, redact) {
   return answers;
 }
 
-export function createAgentQuestions({ threadID, currentTurn, emit, redact, stopTurn, timeout = 300_000 }) {
-  let pending;
+export function createAgentQuestions(
+  { threadID, currentTurn, emit, redact, stopTurn, timeout = 300_000 }: {
+    threadID: string;
+    currentTurn: () => string | undefined;
+    emit: (event: WorkerEvent) => void;
+    redact: Redact;
+    stopTurn: () => void;
+    timeout?: number;
+  }
+) {
+  let pending: PendingQuestion | undefined;
 
-  function settle(status, answers) {
+  function settle(status: string, answers?: QuestionAnswer[]) {
     const request = pending;
     if (!request) return;
     pending = undefined;
@@ -58,7 +100,7 @@ export function createAgentQuestions({ threadID, currentTurn, emit, redact, stop
     emit({ type: "agentQuestionEnded", scope: request.scope, status });
   }
 
-  function expire(scope) {
+  function expire(scope: QuestionScope) {
     if (pending?.scope !== scope) return;
     settle("expired");
     if (currentTurn() === scope.turnID) stopTurn();
@@ -68,11 +110,11 @@ export function createAgentQuestions({ threadID, currentTurn, emit, redact, stop
    * Shows the question card in the current turn and waits for the answer: { status, answers? }, where status is
    * answered, declined, expired or cancelled. Agents other than Pi ask through this too.
    */
-  async function ask(rawQuestions, signal) {
+  async function ask(rawQuestions: Question[], signal?: AbortSignal) {
     const turnID = currentTurn();
-    let result = { status: "cancelled" };
+    let result: QuestionResult = { status: "cancelled" };
     if (turnID && !signal?.aborted && !pending) {
-      const questions = rawQuestions.map((question, index) => ({
+      const questions: PostedQuestion[] = rawQuestions.map((question, index) => ({
         id: String(index + 1),
         header: redact(question.header),
         prompt: redact(question.prompt),
@@ -85,7 +127,7 @@ export function createAgentQuestions({ threadID, currentTurn, emit, redact, stop
       const abort = () => {
         if (pending?.scope === scope) settle("cancelled");
       };
-      result = await new Promise((resolve) => {
+      result = await new Promise<QuestionResult>((resolve) => {
         const deadline = performance.now() + timeout;
         const timer = setTimeout(() => expire(scope), timeout);
         pending = { scope, questions, resolve, deadline, timer };
@@ -110,16 +152,16 @@ export function createAgentQuestions({ threadID, currentTurn, emit, redact, stop
         required: ["questions"],
         additionalProperties: false,
       },
-      executionMode: "sequential",
-      async execute(_toolCallID, args, signal) {
+      executionMode: "sequential" as const,
+      async execute(_toolCallID: string, args: { questions: Question[] }, signal?: AbortSignal) {
         const result = await ask(args.questions, signal);
-        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
       },
     },
 
     ask,
 
-    respond({ scope, decision, answers }) {
+    respond({ scope, decision, answers }: { scope?: Partial<QuestionScope>; decision?: string; answers?: AnswerReply[] }) {
       const request = pending;
       if (!request || scope?.requestID !== request.scope.requestID || scope.threadID !== threadID ||
           scope.turnID !== request.scope.turnID || currentTurn() !== scope.turnID) return;

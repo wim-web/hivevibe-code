@@ -1,6 +1,44 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { validateToolArguments } from "@earendil-works/pi-ai";
+import type { JsonObject } from "@earendil-works/pi-ai";
+import type { ToolAnnotations } from "@earendil-works/pi-mcp";
+import type { McpServerEntry } from "./agent-adapter.ts";
+
+export interface McpToolResult {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+}
+
+export interface McpTool {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: ToolAnnotations;
+  call(args: Record<string, unknown>, options: { signal: AbortSignal }): Promise<McpToolResult> | McpToolResult;
+}
+
+export interface RunningMcpServer {
+  config: McpServerEntry;
+  close(): void;
+}
+
+interface RpcParams {
+  requestId?: string | number;
+  protocolVersion?: string;
+  name?: unknown;
+  arguments?: JsonObject;
+}
+
+interface RpcMessage {
+  jsonrpc?: unknown;
+  id?: unknown;
+  method?: unknown;
+  params?: RpcParams;
+}
 
 // HiveVibe Code's own tools, served like T3 Code's t3-code MCP server: over streamable HTTP on loopback with a bearer token,
 // so every agent reaches them the same way. Pi connects through mcp-bridge.ts; an agent with its own MCP client
@@ -21,13 +59,16 @@ const errorCodes = { parse: -32700, invalidRequest: -32600, methodNotFound: -326
  * `{ name, title, description, inputSchema, annotations?, call(args, { signal }) }`, where `call` returns an MCP
  * CallToolResult. Returns the entry agents connect with and `close()`.
  */
-export async function startMcpServer({ tools, name = mcpServerName, version = "1.0.0", instructions }) {
+export async function startMcpServer(
+  { tools, name = mcpServerName, version = "1.0.0", instructions }:
+    { tools: McpTool[]; name?: string; version?: string; instructions?: string }
+): Promise<RunningMcpServer> {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const token = randomBytes(32).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
-  const running = new Map();
+  const running = new Map<unknown, AbortController>();
 
-  const authorized = (header) => {
+  const authorized = (header: unknown) => {
     const given = Buffer.from(typeof header === "string" ? header : "");
     return given.length === expected.length && timingSafeEqual(given, expected);
   };
@@ -42,12 +83,12 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
     // No server-initiated stream and no sessions to end.
     if (request.method !== "POST") return reply(response, 405, undefined, { allow: "POST" });
     const version = request.headers["mcp-protocol-version"];
-    if (version !== undefined && !protocolVersions.includes(version)) {
+    if (version !== undefined && !protocolVersions.includes(version as string)) {
       return reply(response, 400, rpcError(null, errorCodes.invalidRequest, `Unsupported MCP-Protocol-Version: ${version}`));
     }
     readBody(request).then((body) => {
       if (body === undefined) return reply(response, 413);
-      let message;
+      let message: RpcMessage;
       try {
         message = JSON.parse(body);
       } catch {
@@ -57,7 +98,7 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
     }, () => reply(response, 400));
   });
 
-  function handle(message, request, response) {
+  function handle(message: RpcMessage, request: IncomingMessage, response: ServerResponse) {
     if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
       return reply(response, 400, rpcError(null, errorCodes.invalidRequest, "Invalid request"));
     }
@@ -74,7 +115,7 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
       case "initialize": {
         const requested = params?.protocolVersion;
         return reply(response, 200, rpcResult(id, {
-          protocolVersion: protocolVersions.includes(requested) ? requested : protocolVersions[0],
+          protocolVersion: protocolVersions.includes(requested!) ? requested : protocolVersions[0],
           capabilities: { tools: {} },
           serverInfo: { name, version, ...(instructions && { description: instructions }) },
           ...(instructions && { instructions }),
@@ -95,7 +136,7 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
     }
   }
 
-  function callTool(id, params, request, response) {
+  function callTool(id: string | number, params: RpcParams | undefined, request: IncomingMessage, response: ServerResponse) {
     const tool = typeof params?.name === "string" ? byName.get(params.name) : undefined;
     if (!tool) return reply(response, 200, rpcError(id, errorCodes.invalidParams, `Unknown tool: ${params?.name}`));
     if (running.has(id)) return reply(response, 200, rpcError(id, errorCodes.invalidRequest, `Request ${id} is already running`));
@@ -107,7 +148,7 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
     // The client gave up: it closed the stream before the result.
     const closed = () => controller.abort();
     response.once("close", closed);
-    run(tool, params.arguments ?? {}, controller.signal).then((result) => {
+    run(tool, params!.arguments ?? {}, controller.signal).then((result) => {
       running.delete(id);
       clearInterval(keepAlive);
       response.off("close", closed);
@@ -116,29 +157,29 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
     });
   }
 
-  async function run(tool, args, signal) {
-    let input;
+  async function run(tool: McpTool, args: JsonObject, signal: AbortSignal) {
+    let input: Record<string, unknown>;
     try {
       input = validateToolArguments({ name: tool.name, description: tool.description, parameters: tool.inputSchema },
         { type: "toolCall", id: "", name: tool.name, arguments: args });
     } catch (error) {
-      return toolError(error.message);
+      return toolError((error as Error).message);
     }
     try {
       return await tool.call(input, { signal });
     } catch (error) {
-      return toolError(error?.message || `${tool.name} failed.`);
+      return toolError((error as Error | undefined)?.message || `${tool.name} failed.`);
     }
   }
 
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       server.off("error", reject);
       resolve();
     });
   });
-  const url = `http://127.0.0.1:${server.address().port}${path}`;
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`;
 
   return {
     /** The entry an agent's MCP settings take, under the server's name. */
@@ -151,11 +192,11 @@ export async function startMcpServer({ tools, name = mcpServerName, version = "1
   };
 }
 
-function readBody(request) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
+function readBody(request: IncomingMessage) {
+  return new Promise<string | undefined>((resolve, reject) => {
+    const chunks: Buffer[] = [];
     let size = 0;
-    request.on("data", (chunk) => {
+    request.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size <= maxBodyBytes) chunks.push(chunk);
     });
@@ -164,7 +205,7 @@ function readBody(request) {
   });
 }
 
-function reply(response, status, body, headers = {}) {
+function reply(response: ServerResponse, status: number, body?: unknown, headers: Record<string, string> = {}) {
   if (response.headersSent) return;
   if (body === undefined) {
     response.writeHead(status, headers).end();
@@ -173,15 +214,15 @@ function reply(response, status, body, headers = {}) {
   }
 }
 
-const rpcResult = (id, result) => ({ jsonrpc: "2.0", id, result });
-const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+const rpcResult = (id: string | number, result: unknown) => ({ jsonrpc: "2.0", id, result });
+const rpcError = (id: string | number | null, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
 /** A failed call, as the agent reads it. */
-export function toolError(message) {
+export function toolError(message: string): McpToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
 /** A call's JSON answer, as the agent reads it. */
-export function toolJSON(value) {
+export function toolJSON(value: unknown): McpToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }

@@ -1,17 +1,18 @@
 // Lists the providers the bundled Pi can use, so Settings › Providers offers every one of them without a list kept in
 // the app. A single-use helper: it takes one `catalog` request on stdin, writes one `catalog` line, then exits.
 import { createInterface } from "node:readline";
+import type { ApiKeyAuth } from "@earendil-works/pi-ai";
 import { offeredThinkingLevels } from "./pi-models.ts";
 
 // Pi's API-key entries mostly ask for one secret. Those keep the app's key field; the others (Amazon Bedrock,
 // Google Vertex, Cloudflare and so on) run Pi's own questions in login.ts.
-async function asksOnlyForKey(apiKey) {
+async function asksOnlyForKey(apiKey: ApiKeyAuth) {
   const controller = new AbortController();
   let prompts = 0;
   let notified = false;
   try {
     const credential = await Promise.race([
-      apiKey.login({
+      apiKey.login!({
         signal: controller.signal,
         async prompt(prompt) {
           prompts += 1;
@@ -20,7 +21,7 @@ async function asksOnlyForKey(apiKey) {
         },
         notify() { notified = true; },
       }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2_000).unref()),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 2_000).unref()),
     ]);
     return prompts === 1 && !notified && credential?.type === "api_key" &&
       credential.key === "hvc-catalog-probe" && credential.env === undefined;
@@ -35,7 +36,8 @@ async function piCatalog() {
   const { builtinProviders } = await import("@earendil-works/pi-ai/providers/all");
   // Pi 1.6.1 keeps the model it starts each provider on inside the coding-agent package.
   const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { defaultModelPerProvider } = await import(new URL("./core/model-resolver.js", sdk));
+  const { defaultModelPerProvider }: { defaultModelPerProvider: Record<string, string | undefined> } =
+    await import(new URL("./core/model-resolver.js", sdk) as URL & string);
   return Promise.all(builtinProviders().map(async (provider) => {
     const { oauth, apiKey } = provider.auth ?? {};
     const models = (provider.getModels?.() ?? []).map((model) => {
@@ -60,9 +62,9 @@ async function piCatalog() {
 }
 
 async function main() {
-  const emit = (event) => process.stdout.write(JSON.stringify(event) + "\n");
+  const emit = (event: Record<string, unknown>) => process.stdout.write(JSON.stringify(event) + "\n");
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  let request;
+  let request: { type?: unknown } | undefined;
   for await (const line of input) {
     try { request = JSON.parse(line); } catch {}
     break;

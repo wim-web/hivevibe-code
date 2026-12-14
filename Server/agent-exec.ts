@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { accessSync, closeSync, constants, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -7,31 +9,32 @@ import { outputTail } from "./agent-failure.ts";
 // Finding and starting an agent's own program (codex, claude, copilot), as T3 Code runs each provider's CLI.
 
 export class AgentError extends Error {
-  constructor(code, message) {
+  declare code: string;
+  constructor(code: string, message: string) {
     super(message);
     this.code = code;
   }
 }
 
-function canonical(path) {
+function canonical(path: string | undefined) {
   if (!path || !isAbsolute(path)) return undefined;
   try { return realpathSync(path); } catch { return undefined; }
 }
 
-function inside(path, directory) {
+function inside(path: string, directory: string) {
   const suffix = relative(directory, path);
   return suffix === "" || (!isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(".." + sep));
 }
 
 // A program the project could have planted, or one any user can replace, never runs.
-function trusted(path, project, { explicit = false } = {}) {
+function trusted(path: string, project: string | undefined, { explicit = false }: { explicit?: boolean } = {}) {
   if (project && inside(path, project)) return false;
   if (!explicit && [canonical(tmpdir()), canonical("/tmp")].some((temp) => temp && inside(path, temp))) return false;
   try {
     let entry = path;
     while (true) {
       const { uid, mode } = statSync(entry);
-      if (uid !== 0 && uid !== process.getuid()) return false;
+      if (uid !== 0 && uid !== process.getuid!()) return false;
       // An explicit override may live below a sticky system temp directory.
       if (mode & 0o022 && !(explicit && entry !== path && (mode & 0o1000))) return false;
       if (existsSync(join(entry, ".git"))) return false;
@@ -45,7 +48,7 @@ function trusted(path, project, { explicit = false } = {}) {
 }
 
 /** `~` and paths starting with `~/` in a setting, from the home folder; other paths as they are. */
-export function expandHome(path, env = process.env) {
+export function expandHome(path: string, env: NodeJS.ProcessEnv = process.env) {
   return path === "~" || path.startsWith("~/") ? join(env.HOME || homedir(), path.slice(1)) : path;
 }
 
@@ -54,7 +57,7 @@ export function expandHome(path, env = process.env) {
  * the name it was found under, as a shell starts it, so a launcher that picks the program by that name (an aqua or
  * mise shim, for one) runs it and can install it on first use.
  */
-function executable(candidate, project, explicit = false) {
+function executable(candidate: string, project: string | undefined, explicit = false) {
   const real = canonical(candidate);
   if (!real || !trusted(resolve(candidate), project, { explicit }) || !trusted(real, project, { explicit })) return;
   try {
@@ -65,7 +68,7 @@ function executable(candidate, project, explicit = false) {
   }
 }
 
-function installedVersions(root) {
+function installedVersions(root: string) {
   try {
     return readdirSync(root).filter((name) => /^(?:rust-v|v)?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(name))
       .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
@@ -75,7 +78,7 @@ function installedVersions(root) {
 }
 
 /** The folders searched for agent programs: the login shell's PATH, then the usual install places. */
-export function searchFolders(env = process.env, cwd) {
+export function searchFolders(env: NodeJS.ProcessEnv = process.env, cwd?: string) {
   const home = canonical(env.HOME) ?? canonical(homedir());
   const directory = canonical(cwd);
   const project = directory && directory !== home && directory !== "/" ? directory : undefined;
@@ -103,7 +106,7 @@ const nativeHeaders = new Set([
 
 // A launcher script from PATH can set its own CLAUDE_CONFIG_DIR. A native executable or the npm CLI takes ours, as do
 // native launchers that only pick the program (aqua, mise). `path` is the file the program resolves to.
-function isDirectClaude(path) {
+function isDirectClaude(path: string) {
   const npm = path.endsWith("/node_modules/@anthropic-ai/claude-code/cli.js");
   try {
     const file = openSync(path, "r");
@@ -120,11 +123,22 @@ function isDirectClaude(path) {
   }
 }
 
+export interface FindAgentOptions {
+  binaryPath?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  label?: string;
+  namedClaude?: boolean;
+}
+
 /**
  * The agent program to run: the Binary path setting when there is one (`~/` is the home folder), else `name` on the
  * search folders. Throws an AgentError with code `not_installed` or `invalid_executable`.
  */
-export function findAgent(name, { binaryPath, cwd, env = process.env, label = name, namedClaude = false } = {}) {
+export function findAgent(
+  name: string,
+  { binaryPath, cwd, env = process.env, label = name, namedClaude = false }: FindAgentOptions = {}
+) {
   const search = searchFolders(env, cwd);
   if (binaryPath) {
     const requested = expandHome(binaryPath, env);
@@ -143,7 +157,7 @@ export function findAgent(name, { binaryPath, cwd, env = process.env, label = na
   }
   if (namedClaude) {
     // The native installer keeps versioned binaries here even when the user replaces its PATH symlink.
-    const dataHome = isAbsolute(env.XDG_DATA_HOME ?? "") ? env.XDG_DATA_HOME : join(search.home ?? homedir(), ".local", "share");
+    const dataHome = isAbsolute(env.XDG_DATA_HOME ?? "") ? env.XDG_DATA_HOME! : join(search.home ?? homedir(), ".local", "share");
     const versions = join(dataHome, "claude", "versions");
     for (const version of installedVersions(versions)) {
       const found = executable(join(versions, version), search.project);
@@ -155,22 +169,22 @@ export function findAgent(name, { binaryPath, cwd, env = process.env, label = na
 }
 
 /** Splits launch arguments like a shell would, honoring quotes and backslashes. */
-export function launchArguments(text) {
-  const args = [];
+export function launchArguments(text: string | undefined) {
+  const args: string[] = [];
   let current = "";
-  let quote = null;
+  let quote: string | null = null;
   let started = false;
   for (let index = 0; index < (text ?? "").length; index += 1) {
-    const char = text[index];
+    const char = text![index]!;
     if (quote) {
       if (char === quote) quote = null;
-      else if (char === "\\" && quote === '"' && index + 1 < text.length) current += text[++index];
+      else if (char === "\\" && quote === '"' && index + 1 < text!.length) current += text![++index];
       else current += char;
     } else if (char === '"' || char === "'") {
       quote = char;
       started = true;
-    } else if (char === "\\" && index + 1 < text.length) {
-      current += text[++index];
+    } else if (char === "\\" && index + 1 < text!.length) {
+      current += text![++index];
       started = true;
     } else if (/\s/.test(char)) {
       if (started) args.push(current);
@@ -197,7 +211,9 @@ const privateVariables = [
 ];
 
 /** The environment an agent runs with: the app's (the user's login shell), its folders on PATH, and the instance's own variables. */
-export function agentEnvironment({ env = process.env, folders, extra = {} } = {}) {
+export function agentEnvironment(
+  { env = process.env, folders, extra = {} }: { env?: NodeJS.ProcessEnv; folders?: string[]; extra?: Record<string, unknown> } = {}
+) {
   const next = Object.fromEntries(Object.entries(env).filter(([key]) =>
     !privateVariables.includes(key) && !key.startsWith("HVC_") && !key.startsWith("TNCODE_")));
   if (folders?.length) next.PATH = [...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...folders])].join(delimiter);
@@ -224,7 +240,13 @@ export const claudeSignInUnsetEnv = Object.freeze([
   "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID",
 ]);
 
-export function claudeEnvironment(runtime, folders) {
+export interface ClaudeRuntime {
+  env?: NodeJS.ProcessEnv;
+  namedClaude?: boolean;
+  home?: string;
+}
+
+export function claudeEnvironment(runtime: ClaudeRuntime, folders?: string[]) {
   const env = agentEnvironment({ env: runtime.env, folders });
   if (runtime.namedClaude) {
     for (const name of claudeSignInUnsetEnv) delete env[name];
@@ -238,10 +260,31 @@ export function claudeEnvironment(runtime, folders) {
 }
 
 /** The first line `program --version` prints, or undefined. */
-export function programVersion(path, { env, args = ["--version"] } = {}) {
+export function programVersion(
+  path: string,
+  { env, args = ["--version"] }: { env?: NodeJS.ProcessEnv; args?: string[] } = {}
+) {
   const result = spawnSync(path, args, { encoding: "utf8", env, timeout: 15_000, stdio: ["ignore", "pipe", "ignore"] });
   if (result.status !== 0) return;
   return result.stdout.match(/\d+\.\d+\.\d+(?:[-+][\w.-]+)?/)?.[0];
+}
+
+export interface SpawnAgentOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface AgentExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+export interface AgentProcess {
+  child: ChildProcessByStdio<Writable, Readable, Readable>;
+  exited: Promise<void>;
+  stderr: () => string;
+  exit: () => AgentExit | undefined;
+  kill(): Promise<void>;
 }
 
 /**
@@ -249,8 +292,8 @@ export function programVersion(path, { env, args = ["--version"] } = {}) {
  * `kill()` signals the group; the group is also killed when this process exits. `stderr()` is the end of what the
  * program wrote there, and `exit()` how it ended ({ code, signal }) once it has.
  */
-export function spawnAgent(path, args, { cwd, env }) {
-  let child;
+export function spawnAgent(path: string, args: string[], { cwd, env }: SpawnAgentOptions): AgentProcess {
+  let child: ChildProcessByStdio<Writable, Readable, Readable>;
   try {
     child = spawn(path, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   } catch {
@@ -259,19 +302,19 @@ export function spawnAgent(path, args, { cwd, env }) {
   // Always drained, so a chatty program never blocks on a full pipe.
   const tail = outputTail();
   child.stderr.setEncoding("utf8").on("data", tail.add).on("error", () => {});
-  let exit;
+  let exit: AgentExit | undefined;
   child.once("exit", (code, signal) => {
     exit = { code, signal };
     // Something the program left running may hold stderr open; the program's own words have arrived by now.
     setTimeout(() => child.stderr.destroy(), 200).unref();
   });
-  const signal = (name) => {
+  const signal = (name: NodeJS.Signals) => {
     if (!child.pid) return;
     try { process.kill(-child.pid, name); } catch { /* the group has exited */ }
   };
   const killOnExit = () => signal("SIGKILL");
   process.once("exit", killOnExit);
-  const exited = new Promise((resolve) => child.once("close", () => {
+  const exited = new Promise<void>((resolve) => child.once("close", () => {
     process.removeListener("exit", killOnExit);
     resolve();
   }));

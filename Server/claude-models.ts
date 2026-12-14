@@ -1,5 +1,35 @@
 // Claude's models as T3 Code lists them, and what Claude Code is sent for a model and the options chosen for it. Both
 // threads (claude-agent.ts) and commit messages (agent-text.ts) use them.
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+
+export interface ClaudeProfile {
+  efforts?: string[];
+  defaultEffort?: string;
+  ultracode?: boolean;
+  fastMode?: boolean;
+  thinking?: boolean;
+  window?: number;
+  windows?: Record<string, number>;
+  contextWindow?: string;
+  effortMap?: Record<string, string>;
+}
+
+type CatalogRow = [id: string, name: string, minVersion: string | undefined, profile: string, aliases: string[],
+  legacy?: boolean];
+
+type ProfileOption =
+  | { id: string; label: string; type: "boolean"; currentValue?: boolean }
+  | { id: string; label: string; type: "select"; options: { id: string; label: string }[]; currentValue?: string };
+
+export interface ClaudeModelEntry {
+  id: string;
+  name: string;
+  efforts?: string[];
+  defaultEffort?: string;
+  options?: ProfileOption[];
+  isLegacy?: boolean;
+  isDefault?: boolean;
+}
 
 const claudeEfforts = ["low", "medium", "high", "xhigh", "max"];
 
@@ -12,7 +42,7 @@ const claudeEfforts = ["low", "medium", "high", "xhigh", "max"];
 const fullEfforts = claudeEfforts;
 const noXhigh = ["low", "medium", "high", "max"];
 const choiceWindows = { "200k": 200_000, "1m": 1_000_000 };
-const profiles = {
+const profiles: Record<string, ClaudeProfile> = {
   "fable-5-2": { efforts: fullEfforts, defaultEffort: "medium", ultracode: true, fastMode: true, window: 1_000_000 },
   "fable-5": { efforts: fullEfforts, defaultEffort: "medium", ultracode: true, window: 1_000_000 },
   "opus-5-5": { efforts: fullEfforts, defaultEffort: "medium", ultracode: true, fastMode: true, window: 1_000_000 },
@@ -32,7 +62,7 @@ const profiles = {
 
 // T3 Code's Claude models (model-manifest.json, providers.claudeAgent.models) in its order, with the Claude Code
 // version each needs and its profile.
-const catalog = [
+const catalog = ([
   ["claude-opus-5-5", "Claude Opus 5.5", "2.1.280", "opus-5-5", ["opus", "opus-5.5", "claude-opus-5.5"]],
   ["claude-sonnet-5-5", "Claude Sonnet 5.5", "2.1.284", "sonnet-5-5", ["sonnet", "sonnet-5.5", "claude-sonnet-5.5"]],
   ["claude-fable-5-2", "Claude Fable 5.2", "2.1.321", "fable-5-2", ["fable", "fable-5.2", "claude-fable-5.2"]],
@@ -51,38 +81,40 @@ const catalog = [
   ["claude-haiku-5-5", "Claude Haiku 5.5", "2.1.293", "haiku-5-5", ["haiku", "haiku-5.5", "claude-haiku-5.5"]],
   ["claude-haiku-4-5", "Claude Haiku 4.5", undefined, "haiku-4-5",
     ["haiku-4.5", "claude-haiku-4.5", "claude-haiku-4-5-20251001"], true],
-].map(([id, name, minVersion, profile, aliases, legacy]) =>
+] as CatalogRow[]).map(([id, name, minVersion, profile, aliases, legacy]) =>
   ({ id, name, minVersion, profile: profiles[profile], aliases, legacy: legacy === true }));
 
 /** The options a Claude profile offers besides its effort, in T3 Code's order and words. */
-function profileOptions(profile) {
+function profileOptions(profile: ClaudeProfile): ProfileOption[] {
   return [
-    ...(profile.ultracode ? [{ id: "ultracode", label: "Ultracode", type: "boolean" }] : []),
-    ...(profile.fastMode ? [{ id: "fastMode", label: "Fast Mode", type: "boolean" }] : []),
+    ...(profile.ultracode ? [{ id: "ultracode", label: "Ultracode", type: "boolean" as const }] : []),
+    ...(profile.fastMode ? [{ id: "fastMode", label: "Fast Mode", type: "boolean" as const }] : []),
     ...(profile.contextWindow ? [{
-      id: "contextWindow", label: "Context Window", type: "select",
+      id: "contextWindow", label: "Context Window", type: "select" as const,
       options: [{ id: "200k", label: "200k" }, { id: "1m", label: "1M" }], currentValue: profile.contextWindow,
     }] : []),
-    ...(profile.thinking !== undefined ? [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: profile.thinking }]
+    ...(profile.thinking !== undefined ? [{ id: "thinking", label: "Thinking", type: "boolean" as const, currentValue: profile.thinking }]
       : []),
   ];
 }
 
-function catalogEntry(model) {
+function catalogEntry(model: unknown) {
   const key = typeof model === "string" ? model.trim().toLowerCase() : "";
   return catalog.find(({ id }) => id === key) ?? catalog.find(({ aliases }) => aliases.includes(key));
 }
 
 /** The value chosen for one of a profile's options, when it is one the option offers. */
-function chosenOption(profile, modelOptions, id) {
+function chosenOption(profile: ClaudeProfile, modelOptions: Record<string, unknown> | undefined, id: "contextWindow"): string | undefined;
+function chosenOption(profile: ClaudeProfile, modelOptions: Record<string, unknown> | undefined, id: string): string | boolean | undefined;
+function chosenOption(profile: ClaudeProfile, modelOptions: Record<string, unknown> | undefined, id: string) {
   const option = profileOptions(profile).find((candidate) => candidate.id === id);
   const value = modelOptions?.[id];
   if (option?.type === "boolean") return typeof value === "boolean" ? value : undefined;
-  return option?.options.some((candidate) => candidate.id === value) ? value : undefined;
+  return option?.options.some((candidate) => candidate.id === value) ? value as string : undefined;
 }
 
 /** The 200k/1M choice a selection runs with: the one chosen, else the profile's default. */
-function chosenContextWindow(profile, modelOptions) {
+function chosenContextWindow(profile: ClaudeProfile, modelOptions: Record<string, unknown> | undefined) {
   return profile.contextWindow && (chosenOption(profile, modelOptions, "contextWindow") ?? profile.contextWindow);
 }
 
@@ -90,7 +122,9 @@ function chosenContextWindow(profile, modelOptions) {
  * The model's context window in tokens from T3 Code's catalog (resolveClaudeCatalogContextWindowTokens): its fixed
  * window, or the window of the 200k/1M choice the selection runs with. Undefined for a model outside the catalog.
  */
-export function claudeCatalogContextWindow({ model, modelOptions = {} }) {
+export function claudeCatalogContextWindow(
+  { model, modelOptions = {} }: { model: unknown; modelOptions?: Record<string, unknown> }
+) {
   const entry = catalogEntry(model);
   if (!entry) return undefined;
   const { profile } = entry;
@@ -100,7 +134,7 @@ export function claudeCatalogContextWindow({ model, modelOptions = {} }) {
 }
 
 /** A model's catalog id for an alias such as "sonnet" (T3 Code's resolveClaudeModelSlug), or the model as given. */
-export function claudeModelID(model) {
+export function claudeModelID<T>(model: T) {
   return catalogEntry(typeof model === "string" ? model.replace(/\[[^\]]*\]$/, "") : undefined)?.id ?? model;
 }
 
@@ -110,12 +144,14 @@ export function claudeModelID(model) {
  * Code takes for it (a catalog model runs at its default effort without a choice), and the settings for Fast Mode,
  * Ultracode and Thinking. Fast Mode stays off unless chosen.
  */
-export function compileClaudeSelection({ model, effort, modelOptions = {} }) {
+export function compileClaudeSelection(
+  { model, effort, modelOptions = {} }: { model: string; effort?: string; modelOptions?: Record<string, unknown> }
+) {
   const entry = catalogEntry(model);
-  if (!entry) return { model, ...(claudeEfforts.includes(effort) && { effort }), settings: {} };
+  if (!entry) return { model, ...(claudeEfforts.includes(effort!) && { effort }), settings: {} };
   const { profile } = entry;
-  const chosen = (id) => chosenOption(profile, modelOptions, id);
-  const picked = profile.efforts?.includes(effort) ? effort : profile.defaultEffort;
+  const chosen = (id: string) => chosenOption(profile, modelOptions, id);
+  const picked = profile.efforts?.includes(effort!) ? effort : profile.defaultEffort;
   const sent = picked && profile.effortMap && Object.hasOwn(profile.effortMap, picked) ? profile.effortMap[picked] : picked;
   const thinking = chosen("thinking");
   const ultracode = chosen("ultracode");
@@ -133,7 +169,7 @@ export function compileClaudeSelection({ model, effort, modelOptions = {} }) {
 
 const defaultModel = "claude-opus-5-5";
 
-function compareVersions(left, right) {
+function compareVersions(left: string, right: string) {
   const a = left.split(/[.-]/).map(Number);
   const b = right.split(/[.-]/).map(Number);
   for (let index = 0; index < 3; index += 1) {
@@ -142,13 +178,13 @@ function compareVersions(left, right) {
   return 0;
 }
 
-const modelKey = (id) => id.replace(/\[[^\]]*\]$/, "").trim().toLowerCase();
+const modelKey = (id: string) => id.replace(/\[[^\]]*\]$/, "").trim().toLowerCase();
 
 /** T3 Code's Claude models this Claude Code can run, then any other model it reports. */
-export function modelList(version, reported = []) {
+export function modelList(version?: string, reported: Partial<ModelInfo>[] = []) {
   const listed = catalog.filter(({ minVersion }) => !minVersion || !version || compareVersions(version, minVersion) >= 0);
   const known = new Set(catalog.flatMap(({ id, aliases }) => [id, ...aliases]).map(modelKey));
-  const models = listed.map(({ id, name, profile, legacy }) => {
+  const models: ClaudeModelEntry[] = listed.map(({ id, name, profile, legacy }) => {
     const options = profileOptions(profile);
     return {
       id, name, ...(profile.efforts && { efforts: [...profile.efforts], defaultEffort: profile.defaultEffort }),
