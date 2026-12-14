@@ -20,6 +20,8 @@ function setup(shell = sh) {
   writeFileSync(join(home, '.zshrc'), "PS1=$'terminal fixture\\n%% '\n");
   writeFileSync(join(home, 'config', 'fish', 'config.fish'), "function fish_prompt; printf 'terminal fixture\\n> '; end\n");
   const events: TerminalEvent[] = [];
+  const activityEvents: { threadID: string; running: number; jobs: Record<string, number> }[] = [];
+  const serviceRef: { service?: TerminalService } = {};
   const reports: { threadID: string; text: string }[] = [];
   const paths = new Map([['first', workspace], ['second', secondWorkspace]]);
   const service = new TerminalService({
@@ -36,9 +38,16 @@ function setup(shell = sh) {
         },
       };
     },
-    emit: (event) => { events.push(event); },
+    emit: (event) => {
+      events.push(event);
+      if (event.kind === 'activity') {
+        activityEvents.push({ threadID: event.threadID, running: event.running,
+          jobs: serviceRef.service?.runningJobsByThread() ?? {} });
+      }
+    },
     report: (threadID, text) => { reports.push({ threadID, text }); },
   });
+  serviceRef.service = service;
   const invoke = (request: TerminalRequest) => service.handle(terminalRequest.parse(request));
   const history = (pane: number, threadID = 'first', surface?: string) => {
     const response = invoke({ kind: 'history', threadID, surface, pane });
@@ -51,7 +60,7 @@ function setup(shell = sh) {
     return response.state;
   };
   return {
-    events, reports, service, paths, home, workspace, secondWorkspace, invoke, history, state,
+    events, activityEvents, reports, service, paths, home, workspace, secondWorkspace, invoke, history, state,
     close() {
       service.dispose();
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -207,14 +216,16 @@ describe('terminal PTY service', () => {
   it.runIf(existsSync(sh))('reports interruption, tracks shell children and cancels reports when a pane is closed', async () => {
     const fixture = setup();
     try {
-      const { invoke, history, state, reports, service, events } = fixture;
+      const { invoke, history, state, reports, service, events, activityEvents } = fixture;
       const threadID = 'first';
       invoke({ kind: 'run', threadID, command: 'echo starting; sleep 20' });
       await vi.waitFor(() => expect(history(1)).toContain('\x07starting\r\n'));
       await vi.waitFor(() => expect(service.runningJobsByThread()).toEqual({ first: 1 }), { timeout: 3_000 });
       expect(events).toContainEqual({ kind: 'activity', threadID, running: 1 });
+      expect(activityEvents).toContainEqual({ threadID, running: 1, jobs: { first: 1 } });
       invoke({ kind: 'input', threadID, pane: 1, data: '\x03' });
       await vi.waitFor(() => expect(reports[0]?.text).toContain('It exited with code 130.'));
+      await vi.waitFor(() => expect(activityEvents).toContainEqual({ threadID, running: 0, jobs: {} }), { timeout: 3_000 });
       invoke({ kind: 'run', threadID, command: 'echo closing; sleep 20' });
       await vi.waitFor(() => expect(history(1)).toContain('\x07closing\r\n'));
       invoke({ kind: 'close', threadID, pane: 1 });
