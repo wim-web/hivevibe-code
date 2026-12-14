@@ -16,7 +16,6 @@
 }
 .tn-project-row-text strong {
   font-size: inherit;
-  font-weight: 550;
 }
 .tn-project-body small {
   color: var(--muted);

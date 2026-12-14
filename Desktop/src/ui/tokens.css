@@ -356,6 +356,14 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Chromium can draw the macOS system font at 501-599 heavier than 700, so use 500 or 600. */
+  b,
+  strong {
+    font-weight: 500;
+  }
+  :is(.tn-chat-markdown, .gh-markdown, .tn-files-markdown) :is(b, strong) {
+    font-weight: 700;
+  }
   *,
   ::before,
   ::after {

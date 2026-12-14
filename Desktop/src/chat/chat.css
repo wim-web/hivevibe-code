@@ -179,7 +179,7 @@ html[data-theme-id]:not([data-theme-id="t3-code"]) .tn-chat-code-block { border-
 .tn-chat-request { min-width: 0; padding: 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--card, var(--surface)); color: var(--card-foreground, var(--fg)); font-size: 12px; }
 .tn-chat-request-heading { display: flex; align-items: center; gap: 7px; font-size: 13px; }
 .tn-chat-request-heading svg { flex: none; color: var(--muted); }
-.tn-chat-request-heading strong { color: var(--foreground, var(--fg)); font-size: 14px; font-weight: 550; }
+.tn-chat-request-heading strong { color: var(--foreground, var(--fg)); font-size: 14px; }
 .tn-chat-request p { margin: 7px 0; overflow-wrap: anywhere; }
 .tn-chat-request p[role="alert"] { color: var(--danger); }
 .tn-chat-request pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.5 var(--mono); padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background, var(--canvas)); margin: 8px 0; max-height: 10rem; overflow: auto; }

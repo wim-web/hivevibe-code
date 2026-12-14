@@ -400,4 +400,4 @@
 .gh-media-embed { display: inline-flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .gh-media-embed video { display: block; max-width: 100%; max-height: 24rem; border-radius: 5px; }
 .gh-markdown details { border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.55rem; }
-.gh-markdown details > summary { cursor: pointer; font-weight: 590; }
+.gh-markdown details > summary { cursor: pointer; font-weight: 600; }
