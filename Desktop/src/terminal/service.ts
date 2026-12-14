@@ -236,12 +236,13 @@ export class TerminalService {
     for (const { threadID, pid } of shells) {
       if (shellHasChildren(pid)) next.set(threadID, (next.get(threadID) ?? 0) + 1);
     }
-    const threads = new Set([...this.activity.keys(), ...next.keys()]);
+    const previous = this.activity;
+    const threads = new Set([...previous.keys(), ...next.keys()]);
+    this.activity = next;
     for (const threadID of threads) {
       const running = next.get(threadID) ?? 0;
-      if ((this.activity.get(threadID) ?? 0) !== running) this.emit({ kind: 'activity', threadID, running });
+      if ((previous.get(threadID) ?? 0) !== running) this.emit({ kind: 'activity', threadID, running });
     }
-    this.activity = next;
     if (shells.length === 0) {
       clearInterval(this.activityTimer);
       this.activityTimer = undefined;
