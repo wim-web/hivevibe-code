@@ -8,6 +8,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { THREAD_DETAILS_CONTROL_BASE_CLASS, THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, THREAD_DETAILS_PANEL_SELECT_ICON_CLASS,
   THREAD_DETAILS_PANEL_SELECT_LABEL_CLASS, THREAD_DETAILS_PANEL_SELECT_ROW_CLASS } from "../details/threadDetailsPanelStyles";
 import { Button } from "../ui/button";
+import { writeClipboard } from "../ui/clipboard";
 import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "../ui/combobox";
 import { FieldSelect } from "../ui/FieldSelect";
 import { Input } from "../ui/input";
@@ -186,7 +187,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
 
   async function copyBranch(name: string) {
     try {
-      await navigator.clipboard.writeText(name);
+      await writeClipboard(name);
       close();
     } catch {
       setError(t("Could not copy the branch name.", "ブランチ名をコピーできませんでした。"));

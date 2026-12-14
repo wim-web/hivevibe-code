@@ -11,6 +11,7 @@ import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
 import { Button } from "../ui/button";
+import { writeClipboard } from "../ui/clipboard";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -406,7 +407,7 @@ function ProviderEditor({entry, workspace, invoke, apply, busy, changed, openAdd
         entry.signInCommand && <Row title={t("Sign-in command", "サインインコマンド")}
           detail={copyError ?? t("Run the copied command in Terminal to sign in to this account.", "コピーしたコマンドをターミナルで実行してサインインします。")}>
           <Button type="button" variant="outline" size="sm" onClick={() => {
-            if (entry.signInCommand) void navigator.clipboard.writeText(entry.signInCommand).then(() => setCopiedSignIn(true))
+            if (entry.signInCommand) void writeClipboard(entry.signInCommand).then(() => setCopiedSignIn(true))
               .catch((error) => setCopyError(errorMessage(error)));
           }}>{t("Copy sign-in command", "サインインコマンドをコピー")}</Button>
         </Row>}
@@ -534,7 +535,7 @@ function LoginRow({entry, invoke, changed}: {entry: ProviderEntry; invoke: Provi
     {pending && id && <div className="provider-login-extra">
       {login.url && <Button type="button" variant="outline" size="sm" onClick={() => void apply({type: "loginOpen", id})}>{t("Open sign-in page", "サインインページを開く")}</Button>}
       {login.deviceCode && <Button type="button" variant="outline" size="sm" className="provider-code" title={t("Copy code", "コードをコピー")}
-        onClick={() => void navigator.clipboard.writeText(login.deviceCode!).catch((error) => setError(errorMessage(error)))}>{login.deviceCode}</Button>}
+        onClick={() => void writeClipboard(login.deviceCode!).catch((error) => setError(errorMessage(error)))}>{login.deviceCode}</Button>}
       {login.notes.map((note, index) => <div key={index}>{note.message} {note.links?.map(({url, label}) =>
         <a key={url} href={url} target="_blank" rel="noreferrer">{label ?? url}</a>)}</div>)}
       {prompt ? <form className="provider-answer" onSubmit={(event) => {

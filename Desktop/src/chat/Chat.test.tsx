@@ -454,6 +454,11 @@ describe("transcript and requests", () => {
     await click(button("Copy prompt link"));
     const copied = copy.mock.calls.at(0)?.[0];
     expect(copied && new URL(copied).searchParams.get("prompt")).toBe("Hello world");
+    const workspace = vi.fn(async () => ({}));
+    vi.stubGlobal("hvc", { workspace });
+    try { await click(button("Copy code")); } finally { vi.unstubAllGlobals(); }
+    expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "copy", text: "const count = 4;" });
+    expect(button("Copied")).toBeTruthy();
     const keyword = container.querySelector(".tn-chat-code-block code span");
     expect(keyword?.textContent?.trim()).toBe("const");
     expect(keyword?.matches(".tn-chat-token-keyword, [style*='color']")).toBe(true);
