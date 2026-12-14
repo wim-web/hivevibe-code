@@ -107,6 +107,16 @@ test("the release sidebar follows update events through download and restart", a
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
   const version = "2026.12.14-aaaaaaa";
   const action = () => container.querySelector<HTMLButtonElement>(".tn-sidebar-footer button:last-child")!;
+  expect(action().getAttribute("aria-label")).toBe("Check for updates");
+  await act(async () => action().click());
+  expect(desktop.update).toHaveBeenCalledWith("check");
+  await act(async () => update({status: "checking"}));
+  expect(action().disabled).toBe(true);
+  await act(async () => update({status: "current"}));
+  expect(action().getAttribute("aria-label")).toBe("Check for updates");
+  expect(action().disabled).toBe(false);
+  await act(async () => update({status: "error", error: "GitHub HTTP 403"}));
+  expect(action().getAttribute("aria-label")).toBe("Retry");
   await act(async () => update({status: "available", version, changes: ["Fix"]}));
   expect(action().textContent).toBe("Download update");
   await act(async () => action().click());

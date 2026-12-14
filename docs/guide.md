@@ -6,7 +6,7 @@ HiveVibe Code is an Electron desktop app for local projects and conversations on
 
 Download `HiveVibe-Code.zip` from [Releases](https://github.com/wim-web/tncode/releases) and move `HiveVibe Code.app` to a writable Applications folder. The app uses `~/.hvc` and starts with a new workspace. The old tncode app and its data stay in place.
 
-Open **Settings → About → Version** to check for updates. When a new release is available, the sidebar also offers a download. Confirm the restart to install the verified bundle. For local builds and signing, see the [build guide](electron.md).
+Use the update button at the bottom of the sidebar or open **Settings → About → Version** to check for updates. When a new release is available, the sidebar button offers the download. Confirm the restart to install the verified bundle. For local builds and signing, see the [build guide](electron.md).
 
 ## Start a conversation
 
