@@ -445,6 +445,26 @@ describe("transcript and requests", () => {
     expect(frame.srcdoc).toContain("<h1>Chart</h1>");
   });
 
+  it("sizes a preview to the height its own document reports", async () => {
+    const widget = vi.fn(async () => "<h1>Chart</h1>");
+    const messages = [{ id: "chart-row", role: "assistant" as const, text: "Chart", widget: { id: "sized", title: "Chart" } }];
+    await render({ onLoadWidget: widget, state: { ...idle, messages } });
+    const frame = () => container.querySelector<HTMLIFrameElement>('iframe[title="Chart"]')!;
+    expect(frame().srcdoc).toContain("hvc-preview-height");
+    expect(frame().style.height).toBe("");
+    const report = async (source: MessageEventSource | null, origin: string, data: unknown) =>
+      act(async () => { window.dispatchEvent(new MessageEvent("message", { source, origin, data })); });
+    await report(window, "null", { type: "hvc-preview-height", height: 900 });
+    await report(frame().contentWindow, "https://example.test", { type: "hvc-preview-height", height: 900 });
+    await report(frame().contentWindow, "null", { type: "hvc-preview-height", height: "900" });
+    expect(frame().style.height).toBe("");
+    await report(frame().contentWindow, "null", { type: "hvc-preview-height", height: 611.2 });
+    expect(frame().style.height).toBe("612px");
+    await render({ state: idle });
+    await render({ onLoadWidget: widget, state: { ...idle, messages } });
+    expect(frame().style.height).toBe("612px");
+  });
+
   it("copies a shareable prompt and toggles code wrapping", async () => {
     const copy = vi.fn(async (_text: string) => {});
     await render({ onCopy: copy, state: { ...idle, messages: [
