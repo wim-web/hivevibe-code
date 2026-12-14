@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CopyButton } from "./Markdown";
+import { ExpandedImage, MediaAction } from "./ExpandedImage";
 
 type Payload = ComposerAttachment["payload"];
 
@@ -51,18 +52,18 @@ export function AttachmentPreview({ item, close, copy, embedded }: {
     catch (failure) { setError(failure instanceof Error ? failure.message : t("Could not save the attachment.", "添付を保存できませんでした。")); }
     finally { setBusy(false); }
   };
-  const action = (label: string, Icon: typeof X, onClick: () => void, disabled = false) =>
-    <Tooltip><TooltipTrigger render={<Button type="button" aria-label={label}
-      variant={image ? "media-close" : "ghost-muted"} size={image ? "icon" : "icon-sm"}
-      disabled={disabled} onClick={onClick} />}>
-      <Icon className={image ? "size-4" : "size-3.5"} />
+  const action = (label: string, Icon: typeof X, onClick: () => void, disabled = false) => image
+    ? <MediaAction label={label} icon={Icon} disabled={disabled} onClick={onClick} />
+    : <Tooltip><TooltipTrigger render={<Button type="button" aria-label={label}
+      variant="ghost-muted" size="icon-sm" disabled={disabled} onClick={onClick} />}>
+      <Icon className="size-3.5" />
     </TooltipTrigger><TooltipPopup>{label}</TooltipPopup></Tooltip>;
-  const actions = <>
+  const tools = <>
     {text !== undefined && <CopyButton text={text} label={t("Copy contents", "内容をコピー")} write={copy} size="icon-sm" />}
     {item.save && value && action(t("Save File", "ファイルを保存"), Download, save, busy)}
     {item.remove && action(t("Remove from Draft", "下書きから削除"), Trash2, () => { item.remove?.(); close(); })}
-    {!embedded && action(image ? t("Close image preview", "画像のプレビューを閉じる") : t("Close", "閉じる"), X, close)}
   </>;
+  const actions = <>{tools}{!embedded && action(t("Close", "閉じる"), X, close)}</>;
   const content = <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background" data-slot="attachment-preview">
     <div className="flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3">
       <div className="flex min-w-0 flex-1 items-center text-xs">
@@ -83,18 +84,13 @@ export function AttachmentPreview({ item, close, copy, embedded }: {
     {error && <p role="alert" className="p-3 text-sm text-destructive-foreground">{error}</p>}
   </div>;
   if (embedded) return content;
+  if (image) return <ExpandedImage src={image} name={item.name} close={close} actions={tools}>
+    {error && <p role="alert" className="text-white">{error}</p>}
+  </ExpandedImage>;
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    {image ? <DialogPopup ref={popup} initialFocus={popup} variant="media" showCloseButton={false} bottomStickOnMobile={false}
-      className="row-start-1 h-full max-h-[92vh] w-[92vw] max-w-[92vw] items-center justify-center overflow-visible"
-      onClick={event => { if (event.target === event.currentTarget) close(); }}>
-      <DialogTitle className="sr-only">{t("Enlarged image preview", "拡大した画像のプレビュー")}</DialogTitle>
-      <div className="absolute end-0 top-0 z-20 flex items-center gap-2">{actions}</div>
-      <img src={image} alt={item.name} className="block max-h-[min(86vh,calc(100dvh-212px))] max-w-full rounded-lg ring-1 ring-white/20" />
-      <span className="mt-2 max-w-full truncate text-xs leading-5 text-white/80">{item.name}</span>
-      {error && <p role="alert" className="text-white">{error}</p>}
-    </DialogPopup> : <DialogPopup ref={popup} initialFocus={popup} className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden" showCloseButton={false}>
+    <DialogPopup ref={popup} initialFocus={popup} className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden" showCloseButton={false}>
       <DialogTitle className="sr-only">{item.name}</DialogTitle>
       {content}
-    </DialogPopup>}
+    </DialogPopup>
   </Dialog>;
 }

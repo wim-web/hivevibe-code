@@ -1,4 +1,4 @@
-import { Children, createElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { Children, createContext, createElement, isValidElement, memo, use, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import type { Link, Nodes, Parent, Root, Text } from "mdast";
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -16,6 +16,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWordWrap } from "../settings/wordWrap";
 import { parseLink } from "../links/parse";
 import { runnableCommand } from "../terminal/contract";
+import { ExpandedImage } from "./ExpandedImage";
 import { displayAssistant, findPattern, githubPullRequestURL } from "./logic";
 import { highlightCode } from "./syntax";
 
@@ -147,6 +148,9 @@ function remarkProseFiles() {
   };
 }
 
+// A linked image follows its link, so only an image outside a working link opens the enlarged preview.
+const LinkedImage = createContext(false);
+
 function ChatLink({ href, children, actions, inlineFile, prosePath }: {
   href: string; children: ReactNode; actions: MarkdownActions; inlineFile?: FileLocation; prosePath?: boolean;
 }) {
@@ -167,7 +171,7 @@ function ChatLink({ href, children, actions, inlineFile, prosePath }: {
     {file && !prosePath ? <>
       <PierreEntryIcon pathValue={file.path} kind="file" />
       <ContextChipLabel>{children}</ContextChipLabel>
-    </> : children}
+    </> : <LinkedImage value>{children}</LinkedImage>}
   </a>;
   return file && !prosePath ? <ContextChip kind="mention" className="tn-chat-file-link" render={anchor} dir="ltr" /> : anchor;
 }
@@ -226,6 +230,8 @@ function imageLabel(src: string, alt: string) {
 function Bitmap({ src, alt, load }: { src: string; alt: string; load?: MarkdownActions["onLoadMarkdownImage"] }) {
   const [result, setResult] = useState<{ src: string; image?: string }>();
   const [failed, setFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const linked = use(LinkedImage);
   const label = imageLabel(src, alt);
   useEffect(() => {
     let cancelled = false;
@@ -236,8 +242,16 @@ function Bitmap({ src, alt, load }: { src: string; alt: string; load?: MarkdownA
     return () => { cancelled = true; };
   }, [src, load]);
   const image = result?.src === src ? result.image : undefined;
-  if (image && !failed) return <img className="tn-chat-markdown-image" src={image} alt={label} loading="lazy"
-    referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  if (image && !failed) {
+    const picture = <img className="tn-chat-markdown-image" src={image} alt={label} loading="lazy"
+      referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+    if (linked) return picture;
+    return <>
+      <button type="button" className="tn-chat-image-button" aria-haspopup="dialog"
+        title={t("Enlarge image", "画像を拡大")} onClick={() => setExpanded(true)}>{picture}</button>
+      {expanded && <ExpandedImage src={image} name={label} close={() => setExpanded(false)} />}
+    </>;
+  }
   return <span className="tn-chat-image-note"><ImageOff size={14} />{label}
     {load && src && result?.src !== src ? t(" · Loading…", " · 読み込み中…") : t(" · Image unavailable", " · 画像を表示できません")}</span>;
 }

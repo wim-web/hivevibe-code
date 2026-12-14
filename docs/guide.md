@@ -36,7 +36,7 @@ By default, Return sends a message. When Pi accepts steering during a turn, Retu
 
 Queued messages wait at the end of the conversation and go out in order as each turn ends, also after a compaction and while you work in another thread. Use a queued message's **Send now**, edit or remove buttons. While a turn runs, the round send button steers or queues the typed message; hold ⌘ to take the other action. You can update a paused queue before signing in to the provider. **Stop** and relaunch leave outstanding messages paused until you send one or select **Resume thread**.
 
-**Attach Files** accepts UTF-8 text files and PNG and JPEG images. You can paste an image or drop files onto the composer or a thread in the sidebar. Select an image thumbnail to preview it. For a local Pi model that accepts images, turn on **Image input** under **Settings → Providers → Local OpenAI-compatible → Runtime**.
+**Attach Files** accepts UTF-8 text files and PNG and JPEG images. You can paste an image or drop files onto the composer or a thread in the sidebar. Select an image thumbnail to enlarge it. In the enlarged preview, select the image or **Zoom in** to magnify it and scroll around it; **Fit to screen** shows the whole image again. For a local Pi model that accepts images, turn on **Image input** under **Settings → Providers → Local OpenAI-compatible → Runtime**.
 
 Select a text attachment to read its contents. **Remove from Draft** removes the selected attachment from the draft or queued edit. For sent files, **Save File** opens the macOS save dialog. Older Pi histories that recorded only the name show **Attachment unavailable**.
 
@@ -217,7 +217,7 @@ An unfinished custom search URL stays editable after you save it. Until the URL 
 
 A file a reply names opens from the chat, as in T3 Code: a Markdown link to it, a path in inline code such as `Sources/Foo.swift:42`, or an absolute path in the text is a link when the file exists. Click it to open the file in **Files** at that line; ⌘-click, a file outside the thread's checkout, or an app opens in its default app. Code blocks in replies are syntax-highlighted for common languages, and `diff` blocks colour added and removed lines.
 
-Ask the agent to show a screenshot in its reply or compare two designs side by side. For a single screenshot, HiveVibe Code asks the agent to use a Markdown image in the thread’s working folder. Keep that image in place so the reply can still display it later.
+Ask the agent to show a screenshot in its reply or compare two designs side by side. For a single screenshot, HiveVibe Code asks the agent to use a Markdown image in the thread’s working folder. Keep that image in place so the reply can still display it later. Select an image in a reply to enlarge it, as with an attachment thumbnail. An image that is a link opens its link instead.
 
 For an HTML comparison, the agent can call `show_widget` with HTML or SVG. With **Full access**, it can also pass an HTML file from the working folder. HiveVibe Code saves a copy in the thread history and embeds local PNG, JPEG, WebP and GIF images referenced by `<img src>`. Those files must also be in the working folder. The saved preview can still display them after the original files move.
 

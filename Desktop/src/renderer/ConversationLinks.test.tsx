@@ -163,6 +163,30 @@ test("Markdown images render only returned bitmaps and linked images retain thei
   ]);
   await act(async () => images[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
   expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "external", url: href });
+  expect(document.querySelector('[data-slot="expanded-image"]')).toBeNull();
+  expect(images[0]!.closest("button")).toBeNull();
+});
+
+test("an unlinked Markdown image opens an enlarged preview that zooms and closes", async () => {
+  const { workspace } = await render("![Diagram](diagram.png)", "", { files: async () => ({
+    kind: "markdownImage", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]),
+  }) });
+  const thumbnail = container.querySelector<HTMLImageElement>("img.tn-chat-markdown-image")!;
+  await act(async () => thumbnail.closest("button")!.click());
+  const viewport = document.querySelector<HTMLElement>('[data-slot="expanded-image"]')!;
+  const enlarged = viewport.querySelector("img")!;
+  expect(enlarged.getAttribute("src")).toBe("data:image/png;base64,AQID");
+  expect(enlarged.getAttribute("alt")).toBe("Diagram");
+  expect(viewport.hasAttribute("data-zoomed")).toBe(false);
+  await act(async () => enlarged.click());
+  expect(viewport.hasAttribute("data-zoomed")).toBe(true);
+  const fit = document.querySelector<HTMLButtonElement>('button[aria-label="Fit to screen"]')!;
+  await act(async () => fit.click());
+  expect(viewport.hasAttribute("data-zoomed")).toBe(false);
+  expect(document.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close image preview"]')!.click());
+  expect(document.querySelector('[data-slot="expanded-image"]')).toBeNull();
+  expect(workspace).not.toHaveBeenCalled();
 });
 
 test("a compact thread becomes the selected thread before running code", async () => {
