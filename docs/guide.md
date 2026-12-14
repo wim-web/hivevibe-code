@@ -225,7 +225,7 @@ A reply's one-line shell command (a `sh`, `bash`, `zsh` or `fish` code block) ha
 
 Click a PR link in chat to open its thread panel. A link to a comment opens **Timeline**. A link to a changed line opens **Code**. Command-click opens GitHub. **Settings → Diffs & pull requests** controls where ordinary clicks open.
 
-In **Summary**, read the formatted description, edit it or the title, manage reviewers and labels, and inspect checks. **Discussion** below the description lists every comment, review, review thread, commit and state change in full. **Pull request actions** shows the operations available to your GitHub account for the current head and base branch. Choose a merge method and confirm the PR and commit to merge. For a native GitHub stack, use the stack menu to select the layer to act through.
+In **Summary**, read the formatted description, edit it or the title, manage reviewers and labels, and inspect checks. **Discussion** below the description lists every comment, review, review thread, commit and state change in full. **Pull request actions** shows the operations available to your GitHub account for the current head and base branch. Choose a merge method from **More pull request actions**. To merge a single PR, click the merge button, then click it again within three seconds while it shows a checkmark. Press Escape or click elsewhere to cancel. For a native GitHub stack, use the stack menu to select the layer to act through.
 
 The comment editor also offers **Close with comment** or **Reopen with comment** when your GitHub account can change the PR state. If GitHub accepts the comment and the state change fails, use **Pull request actions** to retry the state change.
 
