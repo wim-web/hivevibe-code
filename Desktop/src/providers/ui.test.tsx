@@ -12,6 +12,7 @@ import { ComposerProviderLimits, SidebarProviderLimits } from "./LimitIndicators
 import { type ProvidersSettingsProps, ProvidersSettings } from "./ProvidersSettings";
 import { UsageSettings } from "./UsageSettings";
 import type { ProviderEntry, ProviderInvoke, ProviderList } from "./contract";
+import { setLanguage } from "../i18n";
 import { modelSettings } from "./model";
 
 const projectID = "5FBB3313-1627-421C-AC23-149C370EB54F";
@@ -462,4 +463,33 @@ it("shows the persisted sidebar selection and changes it in Appearance", async (
   await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="-"/>);
   expect(container.querySelector(".provider-sidebar-limits")).toBeNull();
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it("groups the provider list under Agents and Pi headings, as in Swift", async () => {
+  setLanguage("en");
+  const claude: ProviderEntry = {...entry, id: "claude", family: "claude", name: "Claude",
+    profiles: [modelSettings("claude", "fixture-claude")]};
+  const pi: ProviderEntry = {...entry, id: "pi:anthropic", family: undefined, name: "Anthropic Pi", kind: "piSignIn",
+    profiles: [modelSettings("pi:anthropic", "fixture-pi")]};
+  const local: ProviderEntry = {...entry, id: "local", family: undefined, name: "Local", kind: "customEndpoint",
+    profiles: [modelSettings("local", "fixture-local")]};
+  // Interleaved on purpose: the list itself puts each group under its heading.
+  const invoke = vi.fn<ProviderInvoke>(async request => request.type === "providers"
+    ? {type: "providers", list: {...providers, entries: [pi, entry, local, claude]}} : {type: "ok"});
+  await render(<ProvidersSettings workspace={fixtureWorkspace} invoke={invoke}/>);
+  const groups = () => [...container.querySelectorAll("[data-provider-group]")];
+  const headings = () => groups().map(group => group.querySelector("h3")?.textContent);
+  const selects = (group: Element) => [...group.querySelectorAll('[data-slot="provider-row-trigger"]')]
+    .map(row => row.getAttribute("aria-label"));
+  expect(groups().map(group => group.getAttribute("data-provider-group"))).toEqual(["agents", "pi"]);
+  expect(headings()).toEqual(["Agents", "Pi"]);
+  expect(selects(groups()[0]!)).toEqual(["Select Codex", "Select Claude"]);
+  expect(selects(groups()[1]!)).toEqual(["Select Anthropic Pi", "Select Local"]);
+  const addProvider = [...container.querySelectorAll("button")].find(item => item.textContent?.trim() === "Add provider")!;
+  expect(groups()[1]!.compareDocumentPosition(addProvider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  setLanguage("ja");
+  await render(<ProvidersSettings workspace={fixtureWorkspace} invoke={invoke}/>);
+  expect(headings()).toEqual(["エージェント", "Pi"]);
+  setLanguage("en");
 });

@@ -138,6 +138,12 @@ export function ProvidersSettings({workspace, invoke, providerID, projectID, onO
   const entry = list?.entries.find(({id}) => id === (selected ?? workspace.model.provider))
     ?? list?.entries.find(({kind}) => kind !== "agentCLI") ?? list?.entries[0];
   const selectedEntryID = entry?.id;
+  // As in Swift's ProviderSettingsView instance list: the agent programs first, then Pi's providers,
+  // each group under its own heading.
+  const providerGroups = [
+    {id: "agents", title: t("Agents", "エージェント"), entries: list?.entries.filter(item => item.kind === "agentCLI") ?? []},
+    {id: "pi", title: "Pi", entries: list?.entries.filter(item => item.kind !== "agentCLI") ?? []},
+  ];
   const row = (entry: ProviderEntry) => {
     const selected = entry.id === selectedEntryID;
     return <div key={entry.id} className={cn("group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
@@ -195,13 +201,19 @@ export function ProvidersSettings({workspace, invoke, providerID, projectID, onO
       <SettingsGroup divided={false} className="overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem]">
         <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
           <ScrollArea scrollFade chainVerticalScroll className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">
-            <div className="divide-y divide-border/50">
-              {list?.entries.filter(entry => entry.kind === "agentCLI").map(row)}
-              {list?.entries.filter(entry => entry.kind !== "agentCLI").map(row)}
-              <button type="button" onClick={add}
-                className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4">
-                <Plus className="size-4 shrink-0" />{addLabel}
-              </button>
+            <div>
+              {providerGroups.map(group => <section key={group.id} data-provider-group={group.id}>
+                <h3 className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground sm:px-4">{group.title}</h3>
+                <div className="divide-y divide-border/50">
+                  {group.entries.map(row)}
+                </div>
+              </section>)}
+              <div className="border-t border-border/50">
+                <button type="button" onClick={add}
+                  className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4">
+                  <Plus className="size-4 shrink-0" />{addLabel}
+                </button>
+              </div>
             </div>
           </ScrollArea>
         </div>
