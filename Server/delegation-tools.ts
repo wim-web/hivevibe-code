@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { toolError, toolJSON } from "./mcp-server.ts";
+import type { McpTool, McpToolResult, PendingToolRequest, ToolResponse } from "./mcp-server.ts";
+import type { Redact } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
 const string = { type: "string", minLength: 1 };
-const choice = (...values) => ({ type: "string", enum: values });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+const choice = (...values: string[]) => ({ type: "string", enum: values });
+const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const optionValue = { anyOf: [string, { type: "boolean" }] };
 const target = object({
   providerInstanceId: string,
@@ -17,7 +20,7 @@ const target = object({
   projectId: string,
 });
 
-const tools = [
+const tools: [string, string, Record<string, unknown>, boolean][] = [
   ["orchestrator_capabilities", "List providers, models, task modes and configured machines. Use a linkedEnvironments entry’s environmentId to read that machine’s capabilities.",
     object({ environmentId: string, search: { ...string, maxLength: 200 } }), true],
   ["delegate_task", "Start a child agent with only task. Use shared for this checkout or worktree for a separate checkout from the parent commit. Discover providers and options with orchestrator_capabilities. Completion wakes this thread. Use wait only when this turn needs the result.",
@@ -39,10 +42,18 @@ const tools = [
     object({ taskId: string, reason: { ...string, maxLength: 2_000 }, clientRequestId: string }, ["taskId"]), false],
 ];
 
-export function createDelegationTools({ enabled, threadID, currentTurn, emit, redact }) {
-  const pending = new Map();
+export interface DelegationToolsOptions {
+  enabled: boolean;
+  threadID: string;
+  currentTurn: () => string | undefined;
+  emit: (event: WorkerEvent) => void;
+  redact: Redact;
+}
 
-  function cancel(requestID) {
+export function createDelegationTools({ enabled, threadID, currentTurn, emit, redact }: DelegationToolsOptions) {
+  const pending = new Map<string, PendingToolRequest>();
+
+  function cancel(requestID: string) {
     const request = pending.get(requestID);
     if (!request) return;
     emit({ type: "delegationToolCancelled", requestID, threadID, turnID: request.turnID });
@@ -50,7 +61,7 @@ export function createDelegationTools({ enabled, threadID, currentTurn, emit, re
   }
 
   return {
-    tools: enabled ? tools.map(([name, description, inputSchema, readOnly]) => ({
+    tools: enabled ? tools.map(([name, description, inputSchema, readOnly]): McpTool => ({
       name,
       description,
       inputSchema,
@@ -59,9 +70,9 @@ export function createDelegationTools({ enabled, threadID, currentTurn, emit, re
         const turnID = currentTurn();
         if (!turnID || signal.aborted) return toolError("The delegation tool requires an active turn.");
         const requestID = randomUUID();
-        return new Promise((resolve) => {
+        return new Promise<McpToolResult>((resolve) => {
           const abort = () => cancel(requestID);
-          const finish = (result) => {
+          const finish = (result: McpToolResult) => {
             pending.delete(requestID);
             signal.removeEventListener("abort", abort);
             resolve(result);
@@ -72,13 +83,13 @@ export function createDelegationTools({ enabled, threadID, currentTurn, emit, re
         });
       },
     })) : [],
-    respond({ requestID, threadID: requestedThread, turnID, resultJSON, error }) {
-      const request = pending.get(requestID?.toLowerCase());
+    respond({ requestID, threadID: requestedThread, turnID, resultJSON, error }: ToolResponse) {
+      const request = pending.get(requestID?.toLowerCase()!);
       if (!request || requestedThread?.toLowerCase() !== threadID.toLowerCase() ||
           turnID?.toLowerCase() !== request.turnID.toLowerCase() || request.turnID !== currentTurn()) return;
       if (error) return request.finish(toolError(redact(error)));
       try {
-        request.finish(toolJSON(JSON.parse(resultJSON, (_key, value) => typeof value === "string" ? redact(value) : value)));
+        request.finish(toolJSON(JSON.parse(resultJSON!, (_key, value) => typeof value === "string" ? redact(value) : value)));
       } catch {
         request.finish(toolError("The app returned an unreadable delegation result."));
       }

@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { toolError, toolJSON } from "./mcp-server.ts";
+import type { McpTool, McpToolResult, PendingToolRequest, ToolResponse } from "./mcp-server.ts";
+import type { Redact } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
 const string = { type: "string", minLength: 1, maxLength: 100_000 };
 const body = { ...string, minLength: 0 };
 const boolean = { type: "boolean" };
 const positive = { type: "integer", minimum: 1, maximum: 2_147_483_647 };
-const choice = (...values) => ({ type: "string", enum: values });
+const choice = (...values: string[]) => ({ type: "string", enum: values });
 const names = { type: "array", items: string, minItems: 1, maxItems: 25 };
 const target = { url: string, number: positive, repository: string, host: string };
 const states = { type: "array", items: choice("open", "closed", "merged"), minItems: 1, maxItems: 3 };
@@ -20,7 +23,11 @@ const comment = {
 const issueTarget = { url: string, key: { ...string, maxLength: 16 }, projectId: { ...string, maxLength: 36 } };
 const issueThread = { threadId: { ...string, maxLength: 36 } };
 const issueBody = { ...body, maxLength: 65_536 };
-const issueDefinitions = [
+type ToolDefinition = [
+  name: string, description: string, readOnly: boolean, properties: Record<string, unknown>, required?: string[]
+];
+
+const issueDefinitions: ToolDefinition[] = [
   ["list_issues", "List GitHub issues in a project's repository, newest updated first. Pass nextCursors as cursors to continue.",
     true, { projectId: issueTarget.projectId, state: choice("open", "closed", "all"),
       query: { ...string, maxLength: 200 }, limit: { ...positive, maximum: 100 },
@@ -42,14 +49,14 @@ const issueDefinitions = [
     true, issueThread],
 ];
 
-const ciDefinitions = [
+const ciDefinitions: ToolDefinition[] = [
   ["ci_logs", "Read the tail of failing GitHub Actions job logs, or the log for a named check.",
     true, { ...target, check: string, tailLines: { ...positive, maximum: 2000 } }],
   ["ci_rerun", "Rerun failed GitHub Actions jobs on this PR's head, or rerun a named job.",
     false, { ...target, check: string }],
 ];
 
-const pullRequestDefinitions = [
+const pullRequestDefinitions: ToolDefinition[] = [
   ["pull_request_list", "List pull requests in this checkout's GitHub repository. Pass nextCursor as cursor to continue.",
     true, { state: choice("open", "closed", "merged", "all"), involvement: choice("all", "authored", "reviewing"),
       query: { ...string, maxLength: 200 }, cursor: string, page: positive, limit: { ...positive, maximum: 100 } }],
@@ -83,18 +90,26 @@ const pullRequestDefinitions = [
   ["unwatch_pull_request", "Stop watching this pull request in this thread and keep its link.", false, target],
 ];
 
-export function createPullRequestTools({ enabled, threadID, currentTurn, emit, redact }) {
-  const pending = new Map();
+export interface PullRequestToolsOptions {
+  enabled: boolean;
+  threadID: string;
+  currentTurn: () => string | undefined;
+  emit: (event: WorkerEvent) => void;
+  redact: Redact;
+}
 
-  function cancel(requestID) {
+export function createPullRequestTools({ enabled, threadID, currentTurn, emit, redact }: PullRequestToolsOptions) {
+  const pending = new Map<string, PendingToolRequest>();
+
+  function cancel(requestID: string) {
     const request = pending.get(requestID);
     if (!request) return;
     emit({ type: "pullRequestToolCancelled", requestID, threadID, turnID: request.turnID });
     request.finish(toolError("The GitHub tool call was cancelled."));
   }
 
-  function toolsFor(definitions) {
-    return enabled ? definitions.map(([name, description, readOnly, properties, required = []]) => ({
+  function toolsFor(definitions: ToolDefinition[]) {
+    return enabled ? definitions.map(([name, description, readOnly, properties, required = []]): McpTool => ({
       name,
       description,
       inputSchema: { type: "object", properties, required, additionalProperties: false },
@@ -110,9 +125,9 @@ export function createPullRequestTools({ enabled, threadID, currentTurn, emit, r
         const turnID = currentTurn();
         if (!turnID || signal.aborted) return toolError("The GitHub tool requires an active turn.");
         const requestID = randomUUID();
-        return new Promise((resolve) => {
+        return new Promise<McpToolResult>((resolve) => {
           const abort = () => cancel(requestID);
-          const finish = (result) => {
+          const finish = (result: McpToolResult) => {
             pending.delete(requestID);
             signal.removeEventListener("abort", abort);
             resolve(result);
@@ -129,13 +144,13 @@ export function createPullRequestTools({ enabled, threadID, currentTurn, emit, r
     pullRequestTools: toolsFor(pullRequestDefinitions),
     issueTools: toolsFor(issueDefinitions),
     ciTools: toolsFor(ciDefinitions),
-    respond({ requestID, threadID: requestedThread, turnID, resultJSON, error }) {
-      const request = pending.get(requestID?.toLowerCase());
+    respond({ requestID, threadID: requestedThread, turnID, resultJSON, error }: ToolResponse) {
+      const request = pending.get(requestID?.toLowerCase()!);
       if (!request || requestedThread?.toLowerCase() !== threadID.toLowerCase() ||
           turnID?.toLowerCase() !== request.turnID.toLowerCase() || request.turnID !== currentTurn()) return;
       if (error) return request.finish(toolError(redact(error)));
       try {
-        request.finish(toolJSON(JSON.parse(resultJSON, (_key, value) => typeof value === "string" ? redact(value) : value)));
+        request.finish(toolJSON(JSON.parse(resultJSON!, (_key, value) => typeof value === "string" ? redact(value) : value)));
       } catch {
         request.finish(toolError("The app returned an unreadable GitHub tool result."));
       }

@@ -1,7 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import type { AgentRuntime } from "./agent-adapter.ts";
 import { agentEnvironment, AgentError, claudeEnvironment, findAgent } from "./agent-exec.ts";
 import { agentProviderKind, isNamedClaude, requireAccountHome } from "./agent-provider.ts";
 import { compileClaudeSelection } from "./claude-models.ts";
@@ -14,22 +17,66 @@ import { compileClaudeSelection } from "./claude-models.ts";
 const timeoutMs = 180_000;
 const outputLimit = 4 * 1024 * 1024;
 
-const expandHome = (path) => path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+export interface AgentTextOptions {
+  model: string;
+  effort?: string;
+  modelOptions?: Record<string, unknown>;
+  interactionMode?: string;
+  runtime: AgentRuntime;
+  cwd: string;
+  systemPrompt: string;
+  prompt: string;
+  schema: unknown;
+  signal?: AbortSignal;
+  promptOnly?: boolean;
+}
 
-function run(path, args, { cwd, env, input, signal, label }) {
-  return new Promise((resolve, reject) => {
-    let child;
+export interface GenerateTextOptions extends AgentTextOptions {
+  provider: string;
+}
+
+interface RunOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input?: string;
+  signal?: AbortSignal;
+  label: string;
+}
+
+interface RunResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+interface CodexServer {
+  name?: string;
+  enabled?: boolean;
+}
+
+interface ClaudeEnvelope {
+  is_error?: boolean;
+  result?: unknown;
+  errors?: unknown[];
+  structured_output?: unknown;
+}
+
+const expandHome = (path: string) => path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+
+function run(path: string, args: string[], { cwd, env, input, signal, label }: RunOptions) {
+  return new Promise<RunResult>((resolve, reject) => {
+    let child: ChildProcessByStdio<Writable, Readable, Readable>;
     try {
       child = spawn(path, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch {
       reject(new AgentError("unavailable", `Could not start ${label}.`));
       return;
     }
-    const kill = () => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* it has exited */ } };
-    const stdout = [];
-    const stderr = [];
+    const kill = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* it has exited */ } };
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let size = 0;
-    const collect = (chunks) => (chunk) => {
+    const collect = (chunks: Buffer[]) => (chunk: Buffer) => {
       size += chunk.length;
       if (size <= outputLimit) chunks.push(chunk);
     };
@@ -58,21 +105,21 @@ function run(path, args, { cwd, env, input, signal, label }) {
 }
 
 // The last line of a CLI's error output, which names the problem.
-const failure = (label, stderr) =>
+const failure = (label: string, stderr: string) =>
   `${label} failed: ${stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300) || "it exited with an error."}`;
 
 // A user's MCP server could act on the prompt, so the run turns off each one the user's config.toml files define, as
 // T3 Code does (Codex merges a mcp_servers table instead of replacing it, so each is named). Servers that plugins and
 // apps add are off with those features; naming them here would make Codex reject the incomplete entry.
-function configuredServers(paths) {
+function configuredServers(paths: string[]) {
   return new Set(paths.flatMap((path) => {
-    let text;
+    let text: string;
     try { text = readFileSync(path, "utf8"); } catch { return []; }
     return [...text.matchAll(/^\s*\[\s*mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*\]/gm)].map((match) => match[1] ?? match[2]);
   }));
 }
 
-function codexMcpServers(path, { cwd, env }) {
+function codexMcpServers(path: string, { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) {
   const home = env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
   const configured = configuredServers([join(home, "config.toml"), join(cwd, ".codex", "config.toml")]);
   if (!configured.size) return [];
@@ -80,15 +127,17 @@ function codexMcpServers(path, { cwd, env }) {
     cwd, env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"],
   });
   try {
-    const servers = JSON.parse(result.stdout);
-    return Array.isArray(servers) ? servers.filter((server) => server?.enabled !== false && configured.has(server?.name))
-      .map(({ name }) => name) : [...configured];
+    const servers: CodexServer[] | null = JSON.parse(result.stdout);
+    return Array.isArray(servers) ? servers.filter((server) => server?.enabled !== false && configured.has(server?.name!))
+      .map(({ name }) => name!) : [...configured];
   } catch {
     return [...configured];
   }
 }
 
-async function codexText({ model, effort, modelOptions = {}, runtime, cwd, systemPrompt, prompt, schema, signal, promptOnly }) {
+async function codexText(
+  { model, effort, modelOptions = {}, runtime, cwd, systemPrompt, prompt, schema, signal, promptOnly }: AgentTextOptions
+) {
   const { path, folders } = findAgent("codex", { binaryPath: runtime.binaryPath, cwd, env: runtime.env, label: "Codex CLI" });
   const env = agentEnvironment({ env: runtime.env, folders,
     extra: runtime.home ? { CODEX_HOME: expandHome(runtime.home) } : {} });
@@ -121,7 +170,9 @@ async function codexText({ model, effort, modelOptions = {}, runtime, cwd, syste
   }
 }
 
-async function claudeText({ model, effort, modelOptions, runtime, cwd, systemPrompt, prompt, schema, signal, promptOnly }) {
+async function claudeText(
+  { model, effort, modelOptions, runtime, cwd, systemPrompt, prompt, schema, signal, promptOnly }: AgentTextOptions
+) {
   const { path, folders } = findAgent("claude", {
     binaryPath: runtime.binaryPath, cwd, env: runtime.env, label: "Claude Code", namedClaude: runtime.namedClaude,
   });
@@ -129,7 +180,7 @@ async function claudeText({ model, effort, modelOptions, runtime, cwd, systemPro
   // The model with its context window, the effort Claude Code takes for it, and the chosen options as settings, as
   // T3 Code's ClaudeTextGeneration sends them; Fast Mode only when it is on.
   const selection = compileClaudeSelection({ model, effort, modelOptions });
-  const { fastMode, ...settings } = selection.settings;
+  const { fastMode, ...settings }: { fastMode?: unknown; [key: string]: unknown } = selection.settings;
   if (fastMode) settings.fastMode = true;
   if (promptOnly) settings.disableAllHooks = true;
   const args = [
@@ -141,13 +192,13 @@ async function claudeText({ model, effort, modelOptions, runtime, cwd, systemPro
     ...(promptOnly ? ["--setting-sources", ""] : []),
   ];
   const result = await run(path, args, { cwd, env, input: prompt, signal, label: "Claude Code" });
-  let envelope;
+  let envelope: ClaudeEnvelope | undefined;
   try { envelope = JSON.parse(result.stdout); } catch { /* reported below */ }
   if (!envelope || typeof envelope !== "object") throw new AgentError("failed", failure("Claude Code", result.stderr));
   if (envelope.is_error) {
     const reason = [envelope.result, ...(Array.isArray(envelope.errors) ? envelope.errors : [])]
       .find((value) => typeof value === "string" && value.trim());
-    throw new AgentError("failed", reason ? `Claude Code failed: ${reason.slice(0, 300)}` : failure("Claude Code", result.stderr));
+    throw new AgentError("failed", reason ? `Claude Code failed: ${(reason as string).slice(0, 300)}` : failure("Claude Code", result.stderr));
   }
   if (envelope.structured_output !== undefined) return JSON.stringify(envelope.structured_output);
   if (typeof envelope.result === "string") return envelope.result;
@@ -155,7 +206,7 @@ async function claudeText({ model, effort, modelOptions, runtime, cwd, systemPro
 }
 
 /** The agent's answer to `prompt` under `systemPrompt`, held to `schema`. */
-export async function generateText({ provider, ...options }) {
+export async function generateText({ provider, ...options }: GenerateTextOptions): Promise<string> {
   const kind = agentProviderKind(provider);
   requireAccountHome(provider, options.runtime?.home);
   if (kind === "codex") return codexText(options);

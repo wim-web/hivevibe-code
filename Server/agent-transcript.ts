@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import type { ForkBoundary } from "./agent-adapter.ts";
 import { agentProviderKind } from "./agent-provider.ts";
 import { rewindBoundary, rewoundRecord } from "./conversation-rewind.ts";
 import { isProvider } from "./thread-history.ts";
@@ -41,42 +42,228 @@ import { copyWidgets } from "./visualize-tools.ts";
 // under their ids in Pi's session, each user message with the Pi account and model it went to, and the handoffs
 // and widgets of its turns. The agent's session is then owed those messages, as after a move between agents.
 
+export interface SentAttachment {
+  id?: string;
+  name?: string;
+  mimeType?: string;
+  textData?: string;
+  imageData?: string;
+}
+
+export type AgentRecord = {
+  id?: string;
+  at?: number;
+  role?: string;
+  kind?: string;
+  text?: string;
+  source?: string;
+  turn?: string;
+  provider?: string;
+  model?: string;
+  fromModel?: string;
+  fromProvider?: string;
+  queuedID?: string;
+  submissionID?: string;
+  automationTaskID?: string;
+  attachments?: SentAttachment[];
+  steered?: boolean;
+  incompleteReply?: unknown;
+  isProgress?: boolean;
+  idleCompaction?: unknown;
+  freshContext?: boolean;
+  widget?: string;
+  title?: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  idleAge?: string;
+  session?: string;
+  cursor?: string;
+  thread?: string;
+  rewound?: boolean;
+};
+
+export interface AgentMessage extends AgentRecord {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface AgentCompaction extends AgentRecord {
+  kind: "compaction";
+  turn: string;
+}
+
+export interface AgentHandoff extends AgentRecord {
+  kind: "handoff";
+  turn: string;
+  provider: string;
+  model: string;
+}
+
+export interface AgentWidget extends AgentRecord {
+  kind: "visualization";
+  id: string;
+  widget: string;
+  title: string;
+}
+
+export interface ForkSource {
+  thread: string;
+  message: string;
+  session?: string;
+}
+
+export interface AgentOther {
+  session?: string;
+  seen?: string;
+}
+
+export interface CatchUp {
+  after?: string;
+  from?: string;
+}
+
+export interface AgentThread {
+  agent: string;
+  session?: string;
+  others?: Record<string, AgentOther>;
+  fork?: ForkSource;
+  catchUp?: CatchUp;
+}
+
+interface AgentThreadFile {
+  agent?: string;
+  session?: string;
+  fork?: { thread?: string; message?: string; session?: string };
+  others?: Record<string, AgentOther | null>;
+  catchUp?: { after?: string; from?: string };
+}
+
+export interface HistoryAttachment {
+  id?: string;
+  name?: string;
+  mimeType?: string;
+  hasImage: boolean;
+  hasText?: boolean;
+  sizeBytes?: number;
+}
+
+export interface HistoryHandoff {
+  provider: string;
+  model: string;
+  fromModel?: string;
+  fromProvider?: string;
+}
+
+export interface HistoryCompaction {
+  beforeTokens?: number;
+  afterTokens?: number;
+  idleAge?: string;
+}
+
+export interface AgentHistoryMessage {
+  id: string;
+  role: string;
+  text: string;
+  queuedID?: string;
+  submissionID?: string;
+  automationTaskID?: string;
+  steered?: boolean;
+  attachments?: HistoryAttachment[];
+  canFork: boolean;
+  incompleteReply?: unknown;
+  isProgress?: boolean;
+  idleCompaction?: unknown;
+  handoffs?: HistoryHandoff[];
+  compactions?: HistoryCompaction[];
+  widget?: { id: string; title: string };
+}
+
+export interface SentFile {
+  mimeType: string;
+  data: string;
+}
+
+export interface AgentTranscript {
+  readonly session: string | undefined;
+  saveSession(id: unknown): void;
+  readonly fork: ForkSource | undefined;
+  settleFork(options?: { copied?: boolean }): void;
+  readonly moved: boolean;
+  readonly catchUp: CatchUp | undefined;
+  settleCatchUp(): void;
+  records(): AgentRecord[];
+  history(): AgentHistoryMessage[];
+  append(record: AgentRecord): AgentRecord;
+  sentAttachment(type: string, messageID: string, attachmentID: string): SentFile | undefined;
+}
+
+export interface ForkPointOptions {
+  records: AgentRecord[];
+  messageID: string;
+  thread: string;
+  session?: string;
+  holdsHistory?: boolean;
+  running?: boolean;
+  pending?: ForkSource;
+  agent?: string;
+  moved?: boolean;
+}
+
+export interface WriteForkOptions {
+  records: AgentRecord[];
+  point: ForkSource;
+  thread: string;
+  source: string;
+  destination: string;
+  agent: string;
+}
+
+export interface PrepareAgentRewindOptions {
+  transcript: Pick<AgentTranscript, "history" | "records">;
+  sessionDir: string;
+  agent: string;
+  messageID: string;
+}
+
+type Candidate = AgentRecord | null | undefined;
+
 export const agentThreadFile = "agent-thread.json";
 export const agentMessagesFile = "messages.ndjson";
 
 const maxImageBase64 = Math.ceil((4 * 1024 * 1024) / 3) * 4;
 // Why T3 Code sent a `/compact` on its own (OrchestrationV2IdleCompaction).
-const idleCompactions = ["beforeCacheExpires", "onReturn"];
+const idleCompactions: unknown[] = ["beforeCacheExpires", "onReturn"];
 
-const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
-const filled = (value) => (typeof value === "string" && value ? value : undefined);
+const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
+const filled = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
-const isMessage = (record) => (record?.role === "user" || record?.role === "assistant") && typeof record.id === "string" &&
+const isMessage = (record: Candidate): record is AgentMessage => (record?.role === "user" || record?.role === "assistant") && typeof record.id === "string" &&
   typeof record.text === "string";
 /** A reply a fork can end with: a turn's whole answer, as T3 Code forks from a run that completed. */
-const isForkPoint = (record) => record?.role === "assistant" && record.isProgress !== true && !record.incompleteReply &&
+const isForkPoint = (record: Candidate): record is AgentMessage => record?.role === "assistant" && record.isProgress !== true && !record.incompleteReply &&
   typeof record.text === "string" && record.text.trim() !== "";
-const isCompaction = (record) => record?.kind === "compaction" && typeof record.turn === "string" && record.turn !== "";
-const isHandoff = (record) => record?.kind === "handoff" && typeof record.turn === "string" && record.turn !== "" &&
+const isCompaction = (record: Candidate): record is AgentCompaction => record?.kind === "compaction" && typeof record.turn === "string" && record.turn !== "";
+const isHandoff = (record: Candidate): record is AgentHandoff => record?.kind === "handoff" && typeof record.turn === "string" && record.turn !== "" &&
   isProvider(record.provider) && typeof record.model === "string" && record.model !== "";
-const isWidget = (record) => record?.kind === "visualization" && typeof record.id === "string" && validID(record.widget) &&
+const isWidget = (record: Candidate): record is AgentWidget => record?.kind === "visualization" && typeof record.id === "string" && validID(record.widget) &&
   typeof record.title === "string";
 
 /**
  * The agent a thread folder runs on and its session, the agents it ran on before (`others`) and the handoff its
  * current agent is owed (`catchUp`), or undefined when the folder has no agent thread.
  */
-export function readAgentThread(sessionDir) {
+export function readAgentThread(sessionDir: string): AgentThread | undefined {
   const path = join(sessionDir, agentThreadFile);
   if (!existsSync(path)) return;
   try {
-    const value = JSON.parse(readFileSync(path, "utf8"));
+    const value: AgentThreadFile = JSON.parse(readFileSync(path, "utf8"));
     if (!agentProviderKind(value?.agent)) return;
-    const agent = value.agent.toLowerCase();
+    const agent = value.agent!.toLowerCase();
     const fork = validID(value.fork?.thread) && filled(value.fork.message)
-      ? { thread: value.fork.thread, message: value.fork.message, ...(filled(value.fork.session) && { session: value.fork.session }) }
+      ? { thread: value.fork.thread, message: value.fork.message!, ...(filled(value.fork.session) && { session: value.fork.session }) }
       : undefined;
-    const others = {};
+    const others: Record<string, AgentOther> = {};
     if (value.others && typeof value.others === "object" && !Array.isArray(value.others)) {
       for (const [name, entry] of Object.entries(value.others)) {
         const other = name.toLowerCase();
@@ -96,13 +283,13 @@ export function readAgentThread(sessionDir) {
 }
 
 /** The saved messages, compactions, handoffs and widgets, oldest first. Lines a crash cut short are skipped. */
-export function readAgentRecords(sessionDir) {
+export function readAgentRecords(sessionDir: string): AgentRecord[] {
   const path = join(sessionDir, agentMessagesFile);
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf8").split("\n").flatMap((line) => {
     if (!line.trim()) return [];
     try {
-      const record = JSON.parse(line);
+      const record: AgentRecord | null = JSON.parse(line);
       return isMessage(record) || isCompaction(record) || isHandoff(record) || isWidget(record) ? [record] : [];
     } catch {
       return [];
@@ -111,31 +298,31 @@ export function readAgentRecords(sessionDir) {
 }
 
 /** The saved messages, oldest first. */
-export function readAgentMessages(sessionDir) {
+export function readAgentMessages(sessionDir: string) {
   return readAgentRecords(sessionDir).filter(isMessage);
 }
 
-function sentText(attachment) {
+function sentText(attachment?: SentAttachment): SentFile | undefined {
   const { mimeType, textData } = attachment ?? {};
   return mimeType === "text/plain" && typeof textData === "string" && textData ? { mimeType, data: textData } : undefined;
 }
 
-function sentImage(attachment) {
+function sentImage(attachment?: SentAttachment): SentFile | undefined {
   const { mimeType, imageData } = attachment ?? {};
   return (mimeType === "image/png" || mimeType === "image/jpeg") && typeof imageData === "string" && imageData &&
     imageData.length <= maxImageBase64 ? { mimeType, data: imageData } : undefined;
 }
 
-const count = (value) => (Number.isInteger(value) && value >= 0 ? value : undefined);
+const count = (value?: number) => (Number.isInteger(value) && value! >= 0 ? value : undefined);
 
 /**
  * A thread's history in the form the app shows, like worker.ts's history(). A user message carries the handoff its
  * turn started with and the compactions its turn finished, and a `/compact` T3 Code sent on its own says why
  * (`idleCompaction`).
  */
-export function agentHistory(records) {
-  const compactions = new Map();
-  const handoffs = new Map();
+export function agentHistory(records: AgentRecord[]): AgentHistoryMessage[] {
+  const compactions = new Map<string, HistoryCompaction[]>();
+  const handoffs = new Map<string, HistoryHandoff[]>();
   for (const record of records) {
     if (isHandoff(record)) {
       const fromModel = typeof record.fromModel === "string" && record.fromModel ? record.fromModel : undefined;
@@ -155,14 +342,14 @@ export function agentHistory(records) {
     compactions.set(record.turn, [...(compactions.get(record.turn) ?? []), compaction]);
   }
   const message = ({ id, role, text, queuedID, submissionID, automationTaskID, attachments, model, steered,
-    incompleteReply, isProgress, idleCompaction }) => ({
+    incompleteReply, isProgress, idleCompaction }: AgentMessage): AgentHistoryMessage => ({
     id, role, text, queuedID, submissionID, automationTaskID,
     ...(role === "user" && (steered || (queuedID && !model && !submissionID)) && { steered: true }),
     attachments: attachments?.map((attachment) => ({
       id: attachment.id, name: attachment.name, mimeType: attachment.mimeType,
       hasImage: Boolean(sentImage(attachment)),
       hasText: attachment.mimeType === "text/plain" ? Boolean(sentText(attachment)) : undefined,
-      ...(sentText(attachment) && { sizeBytes: Buffer.byteLength(attachment.textData, "base64") }),
+      ...(sentText(attachment) && { sizeBytes: Buffer.byteLength(attachment.textData!, "base64") }),
     })),
     canFork: isForkPoint({ role, text, incompleteReply, isProgress }),
     incompleteReply, ...(isProgress === true && { isProgress }),
@@ -171,8 +358,8 @@ export function agentHistory(records) {
     ...(role === "user" && compactions.has(id) && { compactions: compactions.get(id) }),
   });
   // A turn's widgets show above its reply, after what it said along the way, as T3 Code shows an html_render page.
-  const history = [];
-  let widgets = [];
+  const history: AgentHistoryMessage[] = [];
+  let widgets: AgentWidget[] = [];
   const showWidgets = () => {
     history.push(...widgets.map(({ id, widget, title }) =>
       ({ id, role: "assistant", text: title, widget: { id: widget.toUpperCase(), title }, canFork: false })));
@@ -199,16 +386,18 @@ export function agentHistory(records) {
  * `foreign` is the folder's Pi session as records (thread-history.ts's piSessionRecords). The ones this history
  * lacks are what the thread did on Pi since it last ran here: they are saved, and the agent's session is owed them.
  */
-export function openAgentTranscript(sessionDir, { agent, foreign = [] }) {
+export function openAgentTranscript(
+  sessionDir: string, { agent, foreign = [] }: { agent: string; foreign?: AgentRecord[] }
+): AgentTranscript {
   // The app's model picker reads the same file for a started thread (WorkspaceStore.hasSavedHistory).
   let claimed = existsSync(join(sessionDir, agentMessagesFile));
   const saved = claimed ? readAgentThread(sessionDir) : undefined;
   let session = saved?.session;
   let fork = saved?.fork;
   let catchUp = saved?.catchUp;
-  const others = { ...saved?.others };
+  const others: Record<string, AgentOther> = { ...saved?.others };
   let records = readAgentRecords(sessionDir);
-  const isRewindFork = () => fork && records.some(({ id, rewound }) => id === fork.message && rewound);
+  const isRewindFork = () => fork && records.some(({ id, rewound }) => id === fork!.message && rewound);
   const writeThread = () => writeFileSync(join(sessionDir, agentThreadFile), JSON.stringify({
     version: 1, agent, session: session ?? null, ...(fork && { fork }),
     ...(catchUp && { catchUp: { after: catchUp.after ?? null, ...(catchUp.from && { from: catchUp.from }) } }),
@@ -258,14 +447,14 @@ export function openAgentTranscript(sessionDir, { agent, foreign = [] }) {
 
   return {
     get session() { return session; },
-    saveSession(id) {
+    saveSession(id: unknown) {
       if (typeof id !== "string" || !id || id === session) return;
       session = id;
       if (claimed) writeThread();
     },
     /** The reply this fork ends with, until its first turn made the fork's own session. */
     get fork() { return fork; },
-    settleFork({ copied = false } = {}) {
+    settleFork({ copied = false }: { copied?: boolean } = {}) {
       if (!fork) return;
       if (copied && isRewindFork()) catchUp = undefined;
       fork = undefined;
@@ -284,7 +473,7 @@ export function openAgentTranscript(sessionDir, { agent, foreign = [] }) {
     records: () => records,
     history: () => agentHistory(records),
     /** Saves a record and returns it. */
-    append(record) {
+    append(record: AgentRecord) {
       const saved = { id: randomUUID(), at: Date.now(), ...record };
       if (!claimed) writeThread();
       appendFileSync(join(sessionDir, agentMessagesFile), JSON.stringify(saved) + "\n", { mode: 0o600, flush: true });
@@ -297,14 +486,14 @@ export function openAgentTranscript(sessionDir, { agent, foreign = [] }) {
 }
 
 /** The image or text file a saved user message was sent with, as readSentImage and readSentFile answer. */
-export function sentAttachment(records, type, messageID, attachmentID) {
+export function sentAttachment(records: AgentRecord[], type: string, messageID: string, attachmentID: string) {
   const record = records.find(({ id, role }) => id === messageID && role === "user");
   const attachment = record?.attachments?.find(({ id }) => id === attachmentID);
   return type === "readSentImage" ? sentImage(attachment) : sentText(attachment);
 }
 
 /** Whether `record` starts a turn in another session of the agent: a fresh context, or a history handed over. */
-function startsSession(record, handedOver) {
+function startsSession(record: AgentMessage, handedOver: Set<string>) {
   return record.role === "user" && (record.freshContext === true || handedOver.has(record.id));
 }
 
@@ -319,12 +508,12 @@ function startsSession(record, handedOver) {
  */
 export function forkPoint({
   records, messageID, thread, session, holdsHistory = true, running = false, pending, agent, moved = false,
-}) {
+}: ForkPointOptions): ForkSource | undefined {
   const messages = records.filter(isMessage);
   const reply = messages.find(({ id }) => id === messageID);
   if (!isForkPoint(reply)) return;
   const owner = validID(reply.thread) ? reply.thread : thread;
-  const point = (held) => ({ thread: owner, message: messageID, ...(filled(held) && { session: held }) });
+  const point = (held?: string) => ({ thread: owner, message: messageID, ...(filled(held) && { session: held }) });
   const ranHere = filled(reply.provider) ? reply.provider === agent : !moved;
   if (reply.rewound) return point(ranHere && filled(reply.cursor) ? reply.session : undefined);
   if (filled(reply.session)) return point(ranHere ? reply.session : undefined);
@@ -339,7 +528,7 @@ export function forkPoint({
  * the app finds the fork's reply in both threads; they lose the ids that tie a message to the source's composer and
  * queue, and name the thread they came from.
  */
-export function writeFork({ records, point, thread, source, destination, agent }) {
+export function writeFork({ records, point, thread, source, destination, agent }: WriteForkOptions) {
   const end = records.findIndex((record) => isMessage(record) && record.id === point.message);
   if (end < 0) throw new Error("The fork's reply is missing.");
   const copied = records.slice(0, end + 1);
@@ -352,7 +541,7 @@ export function writeFork({ records, point, thread, source, destination, agent }
 }
 
 /** An in-place rewind keeps message IDs and receipts and starts its next turn in a fresh native session. */
-export function prepareAgentRewind({ transcript, sessionDir, agent, messageID }) {
+export function prepareAgentRewind({ transcript, sessionDir, agent, messageID }: PrepareAgentRewindOptions) {
   const history = transcript.history();
   const boundary = rewindBoundary(history, messageID);
   if (boundary === undefined) return;
@@ -366,12 +555,12 @@ export function prepareAgentRewind({ transcript, sessionDir, agent, messageID })
   if (boundary === 0) return () => {};
   const prefix = saved.slice(0, index);
   const reply = prefix.find(({ id }) => id === history[boundary - 1].id);
-  const exact = ["codex", "claude"].includes(agentProviderKind(agent)) && reply?.provider === agent &&
+  const exact = ["codex", "claude"].includes(agentProviderKind(agent)!) && reply?.provider === agent &&
     filled(reply.session) && filled(reply.cursor);
   const fork = exact ? { thread: basename(sessionDir), message: reply.id, session: reply.session } : undefined;
   const lines = prefix.map((record) =>
     JSON.stringify(exact && record === reply ? { ...record, rewound: true } : rewoundRecord(record)) + "\n");
-  return (destination) => {
+  return (destination: string) => {
     const options = { flag: "wx", mode: 0o600, flush: true };
     writeFileSync(join(destination, agentMessagesFile), lines.join(""), options);
     writeFileSync(join(destination, agentThreadFile),
@@ -386,7 +575,7 @@ export function prepareAgentRewind({ transcript, sessionDir, agent, messageID })
  * the fork's first turn starts, from the source as it is then, since the source may have gone on. Undefined when no
  * session of the agent holds the reply.
  */
-export function forkBoundary(sessionDir, fork, records) {
+export function forkBoundary(sessionDir: string, fork: ForkSource | undefined, records: AgentRecord[]): ForkBoundary | undefined {
   if (!fork?.session) return;
   const reply = records.find((record) => isMessage(record) && record.id === fork.message);
   const cursor = reply?.session === fork.session ? filled(reply.cursor) : undefined;
@@ -412,12 +601,12 @@ export function forkBoundary(sessionDir, fork, records) {
   };
 }
 
-const isReply = (record) => record.role === "assistant" && record.isProgress !== true;
+const isReply = (record: AgentRecord) => record.role === "assistant" && record.isProgress !== true;
 
 /** The source's messages after the fork's reply that its session `session` still took. */
-function laterTurns(records, session) {
+function laterTurns(records: AgentRecord[], session: string) {
   const handedOver = new Set(records.filter(isHandoff).map(({ turn }) => turn));
-  const later = [];
+  const later: AgentMessage[] = [];
   for (const record of records.filter(isMessage)) {
     // A turn on Pi left the agent's session where it was.
     if (startsSession(record, handedOver) || record.source === "pi") break;

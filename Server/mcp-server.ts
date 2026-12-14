@@ -21,6 +21,19 @@ export interface McpTool {
   call(args: Record<string, unknown>, options: { signal: AbortSignal }): Promise<McpToolResult> | McpToolResult;
 }
 
+export interface ToolResponse {
+  requestID?: string;
+  threadID?: string;
+  turnID?: string;
+  resultJSON?: string;
+  error?: string;
+}
+
+export interface PendingToolRequest {
+  turnID: string;
+  finish: (result: McpToolResult) => void;
+}
+
 export interface RunningMcpServer {
   config: McpServerEntry;
   close(): void;

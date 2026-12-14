@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Permission } from "./agent-adapter.ts";
 import { toolError, toolJSON } from "./mcp-server.ts";
+import type { McpTool } from "./mcp-server.ts";
 import { maxWidgetCharacters, widgetHTML } from "./widget-html.ts";
+import type { WidgetHtmlOptions } from "./widget-html.ts";
 
 // `hvc_visualize` serves Claude Desktop's `read_me` and `show_widget` tools to each agent. Widget HTML stays in
 // the thread's history folder (`visualizations/<id>.html`). The agent's transcript keeps a `visualization`
@@ -16,7 +19,7 @@ const piWidgetResultTools = new Set([piShowWidget, "mcp__visualize__show_widget"
 const maxTitle = 200;
 const modules = ["diagram", "mockup", "interactive", "chart", "data_viz", "art"];
 
-const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
+const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 
 // What the agent reads after a widget is shown, as T3 Code tells it after html_render.
 const shownNote = "Shown to the user inline in this conversation, above your reply. Don't describe or repeat it; " +
@@ -47,7 +50,7 @@ The user sees it above your reply, and it stays in the conversation.
   radius.
 - title is a short snake_case name that tells this widget apart from others in the conversation.`;
 
-const moduleRules = {
+const moduleRules: Record<string, string> = {
   diagram: `## diagram
 Draw one <svg> with a viewBox about 680 units wide and width="100%". Keep text 12 to 14px, label every box and arrow,
 draw arrows with marker-end, and fill shapes from the color variables. Lay the flow out left to right or top to bottom
@@ -72,14 +75,34 @@ prefers-reduced-motion: reduce matches.`,
 };
 
 /** A widget's title as the transcript shows it. */
-const shownTitle = (title) => title.trim().slice(0, maxTitle);
+const shownTitle = (title: string) => title.trim().slice(0, maxTitle);
+
+export interface VisualizeToolsOptions {
+  cwd: string;
+  toolPermission?: Permission;
+  sessionDir: string;
+  currentTurn: () => unknown;
+  onShown?: (widget: { id: string; title: string }) => void;
+}
+
+export interface PiWidgetMessage {
+  role?: string;
+  toolName?: string;
+  isError?: boolean;
+  content?: unknown;
+}
+
+export interface PiWidget {
+  id: string;
+  title: string;
+}
 
 /**
  * read_me and show_widget for one thread. `sessionDir` is the thread's history folder; `currentTurn()` is the turn
  * in progress, if any; `onShown({ id, title })` hears of each widget once its HTML is saved.
  */
-export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentTurn, onShown = () => {} }) {
-  const readMe = {
+export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentTurn, onShown = () => {} }: VisualizeToolsOptions) {
+  const readMe: McpTool = {
     name: "read_me",
     title: "Widget guidelines",
     description: "Loads the rules a show_widget widget follows in HiveVibe Code: its CSS variables, size, what works inside " +
@@ -94,13 +117,13 @@ export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentT
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
-    async call({ modules: chosen = [] }) {
+    async call({ modules: chosen = [] }: { modules?: string[] }) {
       const parts = [coreRules, ...[...new Set(chosen)].map((name) => moduleRules[name]).filter(Boolean)];
       return { content: [{ type: "text", text: parts.join("\n\n") }] };
     },
   };
 
-  const showWidget = {
+  const showWidget: McpTool = {
     name: "show_widget",
     title: "Show widget",
     description: "Shows an SVG or HTML widget (a diagram, chart, UI mockup, small tool or illustration) inline in " +
@@ -133,12 +156,12 @@ export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentT
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
-    async call({ title, widget_code: code, path }) {
+    async call({ title, widget_code: code, path }: { title: string; widget_code?: string; path?: string }) {
       if (!currentTurn()) return toolError("HiveVibe Code shows a widget only while a turn runs.");
       const shown = shownTitle(title);
       if (!shown) return toolError("Give the widget a title.");
       if ((code === undefined) === (path === undefined)) return toolError("Provide exactly one of widget_code or path.");
-      const html = widgetHTML({ cwd, toolPermission, code, path });
+      const html = widgetHTML({ cwd, toolPermission, code, path } as WidgetHtmlOptions);
       const id = randomUUID().toUpperCase();
       const folder = join(sessionDir, widgetFolder);
       mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -152,17 +175,18 @@ export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentT
 }
 
 /** The widget a Pi show_widget result shows, or undefined. */
-export function piWidget(message) {
-  if (message?.role !== "toolResult" || !piWidgetResultTools.has(message.toolName) || message.isError) return;
-  const text = message.content?.find?.((block) => block?.type === "text")?.text;
-  let result;
-  try { result = JSON.parse(text); } catch { return; }
+export function piWidget(message?: PiWidgetMessage): PiWidget | undefined {
+  if (message?.role !== "toolResult" || !piWidgetResultTools.has(message.toolName!) || message.isError) return;
+  const text = (message.content as { type?: string; text?: string }[] | undefined)
+    ?.find?.((block) => block?.type === "text")?.text;
+  let result: { status?: unknown; widget?: unknown; title?: unknown } | null | undefined;
+  try { result = JSON.parse(text!); } catch { return; }
   return result?.status === "shown" && validID(result.widget) && typeof result.title === "string"
     ? { id: result.widget.toUpperCase(), title: result.title } : undefined;
 }
 
 /** Copies the HTML of `widgets` (ids) from one history folder to another, as a fork copies the records naming them. */
-export function copyWidgets(from, to, widgets) {
+export function copyWidgets(from: string, to: string, widgets: unknown[]) {
   const ids = [...new Set(widgets)].filter(validID);
   if (!ids.length) return;
   mkdirSync(join(to, widgetFolder), { recursive: true, mode: 0o700 });

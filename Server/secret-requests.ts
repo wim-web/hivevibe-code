@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { toolJSON } from "./mcp-server.ts";
+import type { McpTool } from "./mcp-server.ts";
+import type { Redact } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
 // T3 Code's request_secret with `delivery: "file"`: the user types the value into a card, the app writes it to an
 // owner-only file, and the agent gets only the path. The value never reaches this process, the session file or the
 // model's context.
 
-const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
+const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
 const maxFields = 8;
 const fieldSchema = {
   type: "object",
@@ -22,7 +25,7 @@ const fieldSchema = {
 };
 
 // T3 Code's SECRET_REQUEST_UNSAVED_NOTE: what the agent reads when the card ends without a secret.
-const unsavedNotes = {
+const unsavedNotes: Record<string, string> = {
   declined: "The user declined. Don't ask for it in chat or another way; say what's blocked and go on without it.",
   cancelled: "The card closed with the run. Ask again only if the secret is still needed.",
   timed_out: "No answer in time. Don't ask in chat; ask again only if it is still needed.",
@@ -30,9 +33,9 @@ const unsavedNotes = {
 };
 
 // The transcript line a card leaves behind, as T3 Code's work log keeps the request with its outcome.
-const endNotices = { saved: "secretSaved", declined: "secretDeclined" };
+const endNotices: Record<string, string> = { saved: "secretSaved", declined: "secretDeclined" };
 
-function pageURL(value) {
+function pageURL(value: string | undefined) {
   if (value === undefined) return;
   try {
     const url = new URL(value);
@@ -40,10 +43,67 @@ function pageURL(value) {
   } catch {}
 }
 
-export function createSecretRequests({ threadID, currentTurn, emit, redact, timeout = 600_000 }) {
-  let pending;
+export interface SecretScope {
+  threadID: string;
+  turnID: string;
+  requestID: string;
+}
 
-  function settle(status, result) {
+export interface SecretCardField {
+  name: string;
+  label: string;
+  placeholder?: string;
+  secret: boolean;
+}
+
+export interface SecretCard {
+  label: string;
+  reason: string;
+  placeholder?: string;
+  url?: string;
+  fields?: SecretCardField[];
+}
+
+export interface SecretResult {
+  status: string;
+  note?: string;
+  file?: string;
+  files?: Record<string, string>;
+}
+
+export interface SecretResponse {
+  scope?: Partial<SecretScope>;
+  decision?: string;
+  files?: unknown;
+}
+
+export interface SecretRequestsOptions {
+  threadID: string;
+  currentTurn: () => string | undefined;
+  emit: (event: WorkerEvent) => void;
+  redact: Redact;
+  timeout?: number;
+}
+
+type SecretArguments = {
+  label: string;
+  reason: string;
+  placeholder?: string;
+  url?: string;
+  fields?: { name: string; label: string; placeholder?: string; secret?: boolean }[];
+};
+
+interface PendingSecret {
+  scope: SecretScope;
+  card: SecretCard;
+  resolve: (result: SecretResult) => void;
+  timer: NodeJS.Timeout;
+}
+
+export function createSecretRequests({ threadID, currentTurn, emit, redact, timeout = 600_000 }: SecretRequestsOptions) {
+  let pending: PendingSecret | undefined;
+
+  function settle(status: string, result?: SecretResult) {
     const request = pending;
     if (!request) return;
     pending = undefined;
@@ -78,11 +138,11 @@ export function createSecretRequests({ threadID, currentTurn, emit, redact, time
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      async call(args, { signal } = {}) {
+      async call(args: SecretArguments, { signal }: { signal?: AbortSignal } = {}) {
         const turnID = currentTurn();
         if (!turnID || signal?.aborted) return toolJSON({ status: "cancelled", note: unsavedNotes.cancelled });
         if (pending) return toolJSON({ status: "cancelled", note: unsavedNotes.busy });
-        const names = new Set();
+        const names = new Set<string>();
         const fields = args.fields?.map(({ name, label, placeholder, secret }) => {
           if (names.has(name)) throw new Error(`Field names must differ: ${name} appears twice.`);
           names.add(name);
@@ -99,7 +159,7 @@ export function createSecretRequests({ threadID, currentTurn, emit, redact, time
         const abort = () => {
           if (pending?.scope === scope) settle("cancelled");
         };
-        const result = await new Promise((resolve) => {
+        const result = await new Promise<SecretResult>((resolve) => {
           const timer = setTimeout(() => {
             if (pending?.scope === scope) settle("timed_out");
           }, timeout);
@@ -110,10 +170,10 @@ export function createSecretRequests({ threadID, currentTurn, emit, redact, time
         return toolJSON(currentTurn() === turnID && !signal?.aborted ? result
           : { status: "cancelled", note: unsavedNotes.cancelled });
       },
-    },
+    } satisfies McpTool,
 
     /** The app's answer: the files it wrote, in field order, or a decline. Answers for other cards are ignored. */
-    respond({ scope, decision, files }) {
+    respond({ scope, decision, files }: SecretResponse) {
       const request = pending;
       if (!request || scope?.requestID !== request.scope.requestID || scope.threadID !== threadID ||
           scope.turnID !== request.scope.turnID || currentTurn() !== scope.turnID) return;

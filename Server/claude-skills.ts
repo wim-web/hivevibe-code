@@ -7,16 +7,109 @@ import { mentionRange, skillMentionPattern } from "./skill-mentions.ts";
 // The skills Claude Code loads, read from its folders as T3 Code's ClaudeSkills.ts reads them, so the composer lists
 // them before Claude Code starts: managed, the user's, the project's, --add-dir folders, then plugins.
 
+export type SkillFrontmatter =
+  | { kind: "missing" }
+  | { kind: "malformed" }
+  | { kind: "parsed"; name?: string; description?: string; userInvocationOnly?: boolean; userInvocable?: boolean };
+
+export interface ClaudeSkill {
+  name: string;
+  path: string;
+  enabled: boolean;
+  scope: string;
+  description?: string;
+  userInvocationOnly?: boolean;
+  userInvocable?: boolean;
+}
+
+export interface ClaudeConfigDirectoryOptions {
+  home?: string;
+  cwd?: string;
+  env: NodeJS.ProcessEnv;
+  userHome: string;
+}
+
+export interface DiscoverClaudeSkillsOptions {
+  cwd?: string;
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  userHome?: string;
+  addDirectories?: string[];
+  pluginDirectories?: string[];
+  managed?: string;
+}
+
+export interface ClaudeSkillDispatch {
+  leadingText: string | undefined;
+  commandText: string;
+}
+
+interface SkillRoot {
+  directory: string;
+  scope: string;
+  prefix?: string;
+  synced?: boolean;
+}
+
+interface SkillSettings {
+  skillOverrides?: Record<string, unknown>;
+  enabledPlugins?: Record<string, unknown>;
+  syncClaudeAiPlugins?: unknown;
+  syncClaudeAiSkills?: unknown;
+}
+
+interface SkillOverride {
+  enabled: boolean;
+  userInvocationOnly: boolean;
+}
+
+interface PluginManifest {
+  name?: string;
+  skills?: string | string[];
+  defaultEnabled?: unknown;
+}
+
+type InstalledPluginRecord = {
+  scope: string;
+  installPath: string;
+  projectPath?: string;
+};
+
+interface MarketplaceEntry {
+  name?: string;
+  source?: unknown;
+  skills?: string | string[];
+}
+
+interface PluginRootsOptions {
+  configDir: string;
+  cwd?: string;
+  home: string;
+  env: NodeJS.ProcessEnv;
+  enabledPlugins: Map<string, boolean>;
+  inlineNames: Set<string>;
+  syncedBucket?: string;
+}
+
+interface InlinePluginOptions {
+  pluginDirectories: string[];
+  environmentDirectories?: string;
+  cwd?: string;
+  home: string;
+  enabledPlugins: Map<string, boolean>;
+  managedPluginNames: Set<string>;
+}
+
 const managedFolder = "/Library/Application Support/ClaudeCode";
 const frontmatterPattern = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const overrideValues = ["on", "name-only", "user-invocable-only", "off"];
+const overrideValues: unknown[] = ["on", "name-only", "user-invocable-only", "off"];
 
-const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-const nonEmpty = (value) => typeof value === "string" && value.length > 0;
-const stringList = (value) => typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"));
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const stringList = (value: unknown): value is string | string[] => typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"));
 
-function readText(path) {
+function readText(path: string) {
   try {
     return readFileSync(path, "utf8");
   } catch {
@@ -24,7 +117,7 @@ function readText(path) {
   }
 }
 
-function readJSON(path) {
+function readJSON<T = unknown>(path: string): T | undefined {
   const text = readText(path);
   if (text === undefined) return undefined;
   try {
@@ -35,13 +128,13 @@ function readJSON(path) {
 }
 
 /** Claude's settings files allow comments and trailing commas. */
-function readLenientJSON(path) {
+function readLenientJSON<T = unknown>(path: string): T | undefined {
   const text = readText(path);
   if (text === undefined) return undefined;
   const withoutComments = text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (match, string) => string ? match : " ");
+    (match: string, string: string | undefined) => string ? match : " ");
   const withoutTrailingCommas = withoutComments.replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,
-    (match, string, bracket) => string ? match : bracket ?? "");
+    (match: string, string: string | undefined, bracket: string | undefined) => string ? match : bracket ?? "");
   try {
     return JSON.parse(withoutTrailingCommas);
   } catch {
@@ -49,7 +142,7 @@ function readLenientJSON(path) {
   }
 }
 
-function realPath(path) {
+function realPath(path: string) {
   try {
     return realpathSync(path);
   } catch {
@@ -57,7 +150,7 @@ function realPath(path) {
   }
 }
 
-function listFolder(path) {
+function listFolder(path: string) {
   try {
     return readdirSync(path);
   } catch {
@@ -65,12 +158,12 @@ function listFolder(path) {
   }
 }
 
-function expandHome(path, home) {
+function expandHome(path: string, home: string) {
   return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
 }
 
 /** Claude accepts YAML 1.1 booleans that YAML 1.2 leaves as strings or numbers. */
-function frontmatterBoolean(value) {
+function frontmatterBoolean(value: unknown) {
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return value === 1 ? true : value === 0 ? false : undefined;
   if (typeof value !== "string") return undefined;
@@ -82,15 +175,15 @@ function frontmatterBoolean(value) {
 }
 
 /** A SKILL.md's frontmatter. Like Claude, an unquoted value with `: ` in it still reads. */
-export function parseSkillFrontmatter(contents) {
+export function parseSkillFrontmatter(contents: string): SkillFrontmatter {
   const match = frontmatterPattern.exec(contents);
   if (!match) return { kind: "missing" };
   const frontmatter = match[1] ?? "";
-  let parsed;
+  let parsed: Record<string, unknown> | null | undefined;
   try {
     parsed = parse(frontmatter);
   } catch {
-    const repaired = frontmatter.replace(/^([\w-]+:[ \t]*)([^\r\n]*)/gm, (line, prefix, value) => {
+    const repaired = frontmatter.replace(/^([\w-]+:[ \t]*)([^\r\n]*)/gm, (line: string, prefix: string, value: string) => {
       const scalar = value.split(/[ \t]+#/)[0] ?? "";
       if (!/:[ \t]/.test(scalar) || /^(?:["'[\]{}|>&*!#%@`]|[-?:](?:[ \t]|$))/.test(scalar)) return line;
       return `${prefix}${JSON.stringify(scalar)}${value.slice(scalar.length)}`;
@@ -113,12 +206,12 @@ export function parseSkillFrontmatter(contents) {
   };
 }
 
-function managedSettingsPaths(managed) {
+function managedSettingsPaths(managed?: string) {
   return managed ? [join(managed, "managed-settings.json")] : [];
 }
 
 /** Claude Code's settings files, lowest precedence first. */
-function settingsPaths(configDir, cwd, repositoryRoot, managed) {
+function settingsPaths(configDir: string, cwd?: string, repositoryRoot?: string, managed?: string) {
   const root = repositoryRoot !== undefined && repositoryRoot !== cwd ? repositoryRoot : undefined;
   return [
     join(configDir, "settings.json"),
@@ -128,7 +221,7 @@ function settingsPaths(configDir, cwd, repositoryRoot, managed) {
   ];
 }
 
-function findRepositoryRoot(cwd) {
+function findRepositoryRoot(cwd: string) {
   for (let current = resolve(cwd); ; current = dirname(current)) {
     if (existsSync(join(current, ".git"))) return current;
     if (dirname(current) === current) return undefined;
@@ -136,7 +229,7 @@ function findRepositoryRoot(cwd) {
 }
 
 /** The main checkout of a worktree, which Claude matches project plugins against. */
-function findPluginRepositoryRoot(cwd) {
+function findPluginRepositoryRoot(cwd: string) {
   const root = findRepositoryRoot(cwd);
   if (root === undefined) return undefined;
   const gitFile = (readText(join(root, ".git")) ?? "").trim();
@@ -155,7 +248,7 @@ function findPluginRepositoryRoot(cwd) {
 }
 
 // The CLI drops every override in a file when one value is unknown, and the file's other settings with them.
-function decodeSkillSettings(value) {
+function decodeSkillSettings(value: unknown): SkillSettings | undefined {
   if (!isObject(value)) return undefined;
   const { skillOverrides, enabledPlugins } = value;
   if (skillOverrides !== undefined &&
@@ -163,10 +256,10 @@ function decodeSkillSettings(value) {
     return undefined;
   }
   if (enabledPlugins !== undefined && !isObject(enabledPlugins)) return undefined;
-  return value;
+  return value as SkillSettings;
 }
 
-function parseSkillOverride(value) {
+function parseSkillOverride(value: unknown): SkillOverride {
   switch (value) {
     case "off": return { enabled: false, userInvocationOnly: false };
     case "user-invocable-only": return { enabled: true, userInvocationOnly: true };
@@ -175,14 +268,14 @@ function parseSkillOverride(value) {
 }
 
 /** Claude compares plugin names case-insensitively. */
-function pluginNameKey(name) {
+function pluginNameKey(name: string) {
   return name.normalize("NFC").toLowerCase();
 }
 
-function readSkillSettings(configDir, cwd, managed) {
-  const overrides = new Map();
-  const enabledPlugins = new Map();
-  const managedPluginNames = new Set();
+function readSkillSettings(configDir: string, cwd?: string, managed?: string) {
+  const overrides = new Map<string, SkillOverride>();
+  const enabledPlugins = new Map<string, boolean>();
+  const managedPluginNames = new Set<string>();
   const managedPaths = new Set(managedSettingsPaths(managed));
   const projectSettings = cwd === undefined ? undefined : join(cwd, ".claude", "settings.json");
   let syncedPluginsHidden = false;
@@ -206,23 +299,23 @@ function readSkillSettings(configDir, cwd, managed) {
   return { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden, syncedSkillsHidden };
 }
 
-function readPluginManifest(pluginPath) {
+function readPluginManifest(pluginPath: string): PluginManifest | undefined {
   const manifest = readJSON(join(pluginPath, ".claude-plugin", "plugin.json"));
   if (!isObject(manifest)) return undefined;
   if (manifest.name !== undefined && !nonEmpty(manifest.name)) return undefined;
   if (manifest.skills !== undefined && !stringList(manifest.skills)) return undefined;
-  return manifest;
+  return manifest as PluginManifest;
 }
 
-function isInside(directory, candidate) {
+function isInside(directory: string, candidate: string) {
   const path = relative(directory, candidate);
   return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
 /** Declared skill folders that exist inside the install, through links too, as Claude's loader requires. */
-function containedSkillDirectories(installPath, declared) {
+function containedSkillDirectories(installPath: string, declared: string[]) {
   const canonicalInstall = realPath(installPath);
-  const directories = [];
+  const directories: string[] = [];
   for (const path of declared) {
     const directory = resolve(installPath, path);
     if (!isInside(installPath, directory) || canonicalInstall === undefined) continue;
@@ -232,7 +325,9 @@ function containedSkillDirectories(installPath, declared) {
   return directories;
 }
 
-function pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills) {
+function pluginSkillRoots(
+  installPath: string, scope: string, prefix: string, manifest?: PluginManifest, entrySkills?: string[]
+): SkillRoot[] {
   const defaultDirectory = join(installPath, "skills");
   const entryDirectories = entrySkills === undefined ? [] : containedSkillDirectories(installPath, entrySkills);
   if (entryDirectories.length) {
@@ -240,7 +335,7 @@ function pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills) {
       directory: directory === installPath ? defaultDirectory : directory, scope, prefix,
     }));
   }
-  const roots = [];
+  const roots: SkillRoot[] = [];
   const hasDefault = existsSync(defaultDirectory);
   if (hasDefault) roots.push({ directory: defaultDirectory, scope, prefix });
   const declared = manifest?.skills;
@@ -253,8 +348,10 @@ function pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills) {
 }
 
 /** The `<org>_<account>` folder Claude syncs the signed-in account's claude.ai plugins into. */
-function syncedPluginBucket({ customConfig, configDir, env, home }) {
-  const account = readJSON(customConfig ? join(configDir, ".claude.json") : join(home, ".claude.json"))?.oauthAccount;
+function syncedPluginBucket(
+  { customConfig, configDir, env, home }: { customConfig: boolean; configDir: string; env: NodeJS.ProcessEnv; home: string }
+) {
+  const account = readJSON<{ oauthAccount?: unknown }>(customConfig ? join(configDir, ".claude.json") : join(home, ".claude.json"))?.oauthAccount;
   const oauthAccount = isObject(account) ? account : undefined;
   const organization = env.CLAUDE_CODE_ORGANIZATION_UUID ?? oauthAccount?.organizationUuid;
   const environmentAccount = env.CLAUDE_CODE_ACCOUNT_UUID;
@@ -269,7 +366,7 @@ function syncedPluginBucket({ customConfig, configDir, env, home }) {
 }
 
 /** A plugin folder itself, or else the plugins with a manifest directly inside it. */
-function expandInlinePluginDirectory(directory) {
+function expandInlinePluginDirectory(directory: string) {
   for (const part of [join(".claude-plugin", "plugin.json"), "skills", "SKILL.md"]) {
     if (existsSync(join(directory, part))) return [directory];
   }
@@ -278,10 +375,12 @@ function expandInlinePluginDirectory(directory) {
 }
 
 /** Plugin folders Claude Code loads inline, from --plugin-dir and then CLAUDE_CODE_PLUGIN_DIRS. */
-function inlinePluginSkillRoots({ pluginDirectories, environmentDirectories, cwd, home, enabledPlugins, managedPluginNames }) {
-  const roots = [];
-  const names = new Set();
-  const seen = new Set();
+function inlinePluginSkillRoots(
+  { pluginDirectories, environmentDirectories, cwd, home, enabledPlugins, managedPluginNames }: InlinePluginOptions
+) {
+  const roots: SkillRoot[] = [];
+  const names = new Set<string>();
+  const seen = new Set<string>();
   const directories = [
     ...pluginDirectories.filter((directory) => directory && (cwd || isAbsolute(directory)))
       .map((directory) => resolve(cwd ?? ".", directory)),
@@ -304,36 +403,38 @@ function inlinePluginSkillRoots({ pluginDirectories, environmentDirectories, cwd
   return { roots, names };
 }
 
-function installedPluginRecord(value) {
-  if (!isObject(value) || !["user", "project", "local", "managed"].includes(value.scope) || !nonEmpty(value.installPath)) {
+function installedPluginRecord(value: unknown): InstalledPluginRecord | undefined {
+  if (!isObject(value) || !["user", "project", "local", "managed"].includes(value.scope as string) || !nonEmpty(value.installPath)) {
     return undefined;
   }
   if (value.projectPath !== undefined && !nonEmpty(value.projectPath)) return undefined;
-  return value;
+  return value as InstalledPluginRecord;
 }
 
 /** Installed and synced plugins that are on for this folder. */
-function pluginRoots({ configDir, cwd, home, env, enabledPlugins, inlineNames, syncedBucket }) {
+function pluginRoots(
+  { configDir, cwd, home, env, enabledPlugins, inlineNames, syncedBucket }: PluginRootsOptions
+): SkillRoot[] {
   const cacheDir = env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
   const pluginsPath = cacheDir ? resolve(cwd ?? ".", expandHome(cacheDir, home)) : join(configDir, "plugins");
-  const installed = readJSON(join(pluginsPath, "installed_plugins.json"));
+  const installed = readJSON<{ plugins?: unknown }>(join(pluginsPath, "installed_plugins.json"));
   const installedPlugins = isObject(installed?.plugins) &&
-    Object.values(installed.plugins).every(Array.isArray) ? installed.plugins : {};
-  const roots = [];
+    Object.values(installed.plugins).every(Array.isArray) ? installed.plugins as Record<string, unknown[]> : {};
+  const roots: SkillRoot[] = [];
   const claimed = new Set(inlineNames);
   const workspace = cwd === undefined ? undefined : realPath(cwd) ?? resolve(cwd);
-  const projectRoots = new Map();
+  const projectRoots = new Map<string, string | undefined>();
   const repositoryRoot = workspace === undefined ? undefined : findPluginRepositoryRoot(workspace);
-  const known = readJSON(join(pluginsPath, "known_marketplaces.json"));
-  const marketplaces = isObject(known) ? known : {};
-  const marketplaceEntries = new Map();
-  const rootEntrySkills = (marketplace, plugin) => {
+  const known = readJSON<Record<string, { installLocation?: unknown }>>(join(pluginsPath, "known_marketplaces.json"));
+  const marketplaces: Record<string, { installLocation?: unknown }> = isObject(known) ? known : {};
+  const marketplaceEntries = new Map<string, MarketplaceEntry[]>();
+  const rootEntrySkills = (marketplace: string, plugin: string): string[] | undefined => {
     if (!marketplaceEntries.has(marketplace)) {
       const location = marketplaces[marketplace]?.installLocation;
-      const manifest = nonEmpty(location) ? readJSON(join(location, ".claude-plugin", "marketplace.json")) : undefined;
+      const manifest = nonEmpty(location) ? readJSON<{ plugins?: MarketplaceEntry[] }>(join(location, ".claude-plugin", "marketplace.json")) : undefined;
       marketplaceEntries.set(marketplace, Array.isArray(manifest?.plugins) ? manifest.plugins : []);
     }
-    const entry = marketplaceEntries.get(marketplace).find((candidate) => isObject(candidate) &&
+    const entry = marketplaceEntries.get(marketplace)!.find((candidate) => isObject(candidate) &&
       typeof candidate.name === "string" && "source" in candidate &&
       (candidate.skills === undefined || stringList(candidate.skills)) && candidate.name === plugin);
     if (entry?.skills === undefined || typeof entry.source !== "string" ||
@@ -344,7 +445,7 @@ function pluginRoots({ configDir, cwd, home, env, enabledPlugins, inlineNames, s
   };
   for (const [key, entries] of Object.entries(installedPlugins).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) {
     if (enabledPlugins.get(key) !== true) continue;
-    const applicable = entries.map(installedPluginRecord).filter(Boolean).filter((record) => {
+    const applicable = (entries.map(installedPluginRecord).filter(Boolean) as InstalledPluginRecord[]).filter((record) => {
       if (record.scope === "user" || record.scope === "managed") return true;
       if (record.projectPath === undefined || workspace === undefined) return false;
       const projectPath = resolve(record.projectPath);
@@ -372,7 +473,7 @@ function pluginRoots({ configDir, cwd, home, env, enabledPlugins, inlineNames, s
   const disabledSynced = new Set([...enabledPlugins].flatMap(([key, enabled]) =>
     !enabled && key.endsWith("@synced") ? [pluginNameKey(key.slice(0, -7))] : []));
   if (!existsSync(join(syncedPath, `.bucket-${syncedBucket}`))) return roots;
-  const synced = readJSON(join(bucketPath, "manifest.json"));
+  const synced = readJSON<{ plugins?: unknown[] }>(join(bucketPath, "manifest.json"));
   for (const row of Array.isArray(synced?.plugins) ? synced.plugins : []) {
     if (!isObject(row) || typeof row.pluginId !== "string" || typeof row.name !== "string" ||
         (row.generation !== undefined && typeof row.generation !== "number")) {
@@ -394,7 +495,7 @@ function pluginRoots({ configDir, cwd, home, env, enabledPlugins, inlineNames, s
 }
 
 /** Claude's folder for a synced plugin: reserved characters become `_`, trailing dots and spaces go. */
-function syncedPluginDirectoryName(name) {
+function syncedPluginDirectoryName(name: string) {
   const replaced = name.replace(/[<>:"|?*\\/]/g, "_");
   let end = replaced.length;
   while (end > 0 && (replaced[end - 1] === "." || replaced[end - 1] === " ")) end -= 1;
@@ -402,11 +503,11 @@ function syncedPluginDirectoryName(name) {
 }
 
 const syncedSkillPrefix = "anthropic-skills";
-const claimsSyncedName = (name) => typeof name === "string" &&
+const claimsSyncedName = (name: unknown) => typeof name === "string" &&
   (name.toLowerCase() === syncedSkillPrefix || name.toLowerCase().startsWith(`${syncedSkillPrefix}:`));
 
 /** The folder Claude Code keeps its settings in: the instance's Claude home, CLAUDE_CONFIG_DIR, or ~/.claude. */
-export function claudeConfigDirectory({ home: customHome, cwd, env, userHome }) {
+export function claudeConfigDirectory({ home: customHome, cwd, env, userHome }: ClaudeConfigDirectoryOptions) {
   if (customHome?.trim()) return resolve(expandHome(customHome.trim(), userHome));
   const inherited = env.CLAUDE_CONFIG_DIR?.trim() ?? "";
   if (inherited) return cwd ? resolve(cwd, inherited) : resolve(inherited);
@@ -414,8 +515,8 @@ export function claudeConfigDirectory({ home: customHome, cwd, env, userHome }) 
 }
 
 /** CLAUDE_CODE_PLUGIN_DIRS from the `env` of Claude's user and managed settings; later files win. */
-function settingsPluginDirectories(configDir, managed) {
-  let value;
+function settingsPluginDirectories(configDir: string, managed?: string) {
+  let value: string | undefined;
   for (const path of settingsPaths(configDir, undefined, undefined, managed)) {
     const settings = readLenientJSON(path);
     const env = isObject(settings) && isObject(settings.env) ? settings.env : undefined;
@@ -434,18 +535,18 @@ function settingsPluginDirectories(configDir, managed) {
 export function discoverClaudeSkills({
   cwd, home, env = process.env, userHome = env.HOME || homedir(), addDirectories = [], pluginDirectories = [],
   managed = managedFolder,
-} = {}) {
+}: DiscoverClaudeSkillsOptions = {}) {
   const configDir = claudeConfigDirectory({ home, cwd, env, userHome });
   const { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden, syncedSkillsHidden } =
     readSkillSettings(configDir, cwd, managed);
   // Most installs have no synced folder, and `.claude.json` is read only for one that has.
-  const bucketOf = (folder) => existsSync(join(configDir, folder, "synced"))
+  const bucketOf = (folder: string) => existsSync(join(configDir, folder, "synced"))
     ? syncedPluginBucket({ customConfig: Boolean(home?.trim() || env.CLAUDE_CONFIG_DIR?.trim()), configDir, env, home: userHome })
     : undefined;
   const syncedBucket = syncedPluginsHidden ? undefined : bucketOf("plugins");
   // The skills the signed-in account made on claude.ai, which Claude Code syncs into a folder of the account's.
   const skillBucket = syncedSkillsHidden ? undefined : bucketOf("skills");
-  const syncedSkills = skillBucket !== undefined && existsSync(join(configDir, "skills", "synced", `.bucket-${skillBucket}`))
+  const syncedSkills: SkillRoot[] = skillBucket !== undefined && existsSync(join(configDir, "skills", "synced", `.bucket-${skillBucket}`))
     ? [{ directory: join(configDir, "skills", "synced", skillBucket), scope: "user", prefix: syncedSkillPrefix, synced: true }]
     : [];
   const inline = inlinePluginSkillRoots({
@@ -453,7 +554,7 @@ export function discoverClaudeSkills({
     environmentDirectories: settingsPluginDirectories(configDir, managed) ?? env.CLAUDE_CODE_PLUGIN_DIRS,
     cwd, home: userHome, enabledPlugins, managedPluginNames,
   });
-  const roots = [
+  const roots: SkillRoot[] = [
     ...(managed ? [{ directory: join(managed, ".claude", "skills"), scope: "user" }] : []),
     { directory: join(configDir, "skills"), scope: "user" },
     ...(cwd ? [{ directory: join(cwd, ".claude", "skills"), scope: "project" }] : []),
@@ -464,7 +565,7 @@ export function discoverClaudeSkills({
     ...inline.roots,
     ...pluginRoots({ configDir, cwd, home: userHome, env, enabledPlugins, inlineNames: inline.names, syncedBucket }),
   ];
-  const skills = new Map();
+  const skills = new Map<string, ClaudeSkill>();
   for (const root of roots) {
     const single = root.prefix !== undefined && existsSync(join(root.directory, "SKILL.md"));
     const entries = single ? [basename(root.directory)] : listFolder(root.directory);
@@ -508,7 +609,7 @@ export function discoverClaudeSkills({
 }
 
 /** The skills a user can call: on, and not hidden from the user. */
-export function userInvocableSkills(skills) {
+export function userInvocableSkills(skills: ClaudeSkill[]) {
   return skills.filter((skill) => skill.enabled && skill.userInvocable !== false);
 }
 
@@ -518,7 +619,9 @@ export function userInvocableSkills(skills) {
  * become `/name` in the text before it. A skill Claude may not run on its own gets a pointer to its file once.
  * Returns undefined when the message names no skill.
  */
-export function planClaudeSkillDispatch(prompt, skills, range) {
+export function planClaudeSkillDispatch(
+  prompt: string, skills: Map<string, ClaudeSkill>, range?: { from?: unknown; to?: unknown } | null
+): ClaudeSkillDispatch | undefined {
   const { from, to } = mentionRange(range, prompt);
   const mentions = [...prompt.matchAll(skillMentionPattern)].flatMap((match) => {
     const name = match[2] ?? "";

@@ -1,9 +1,27 @@
 import { visualizationInstructions } from "./chat-instructions.ts";
 import { startMcpServer } from "./mcp-server.ts";
+import type { McpTool, RunningMcpServer } from "./mcp-server.ts";
+import type { createAutomationTools } from "./automation-tools.ts";
+import type { createDelegationTools } from "./delegation-tools.ts";
+import type { createPullRequestTools } from "./pull-request-tools.ts";
+import type { createSecretRequests } from "./secret-requests.ts";
+import type { createThreadReader } from "./thread-reader.ts";
+import type { createVisualizeTools } from "./visualize-tools.ts";
 import { visualizeServerName } from "./visualize-tools.ts";
 
-export async function startThreadMcpServers({ threadReader, secrets, pullRequests, delegation, automations, visualize }) {
-  const groups = [
+export interface ThreadMcpServersOptions {
+  threadReader: ReturnType<typeof createThreadReader>;
+  secrets: ReturnType<typeof createSecretRequests>;
+  pullRequests: ReturnType<typeof createPullRequestTools>;
+  delegation: ReturnType<typeof createDelegationTools>;
+  automations: ReturnType<typeof createAutomationTools>;
+  visualize: ReturnType<typeof createVisualizeTools>;
+}
+
+export async function startThreadMcpServers(
+  { threadReader, secrets, pullRequests, delegation, automations, visualize }: ThreadMcpServersOptions
+) {
+  const groups: [name: string, tools: McpTool[], instructions: string][] = [
     ["hvc_threads", [threadReader.tool],
       "Read the conversation of a HiveVibe Code thread attached by the user."],
     ["hvc_secrets", [secrets.tool],
@@ -19,7 +37,7 @@ export async function startThreadMcpServers({ threadReader, secrets, pullRequest
     ["hvc_automations", automations.tools, automations.instructions],
     [visualizeServerName, visualize.tools, visualizationInstructions],
   ];
-  const servers = [];
+  const servers: RunningMcpServer[] = [];
   try {
     for (const [name, tools, instructions] of groups) {
       if (tools.length) servers.push(await startMcpServer({ name, tools, instructions }));
