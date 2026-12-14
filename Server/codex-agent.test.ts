@@ -417,8 +417,10 @@ test("a new thread starts on its first turn with HiveVibe Code's MCP servers, li
   });
   assert.deepEqual(result, { text: "Hello\n\nWorld", cursor: "turn-1" });
   assert.deepEqual(texts, ["Hel", "Hello", "Hello\n\nWorld"]);
-  // A command shows its script without Codex's shell wrapper, unless arguments follow the script.
+  // A command shows its script without Codex's shell wrapper, unless arguments follow the script. A `js` call shows its
+  // title, and a connector's call its app and action; another tool's `title` argument is its own business.
   assert.deepEqual(activities, ["ls -la", "web search", "web search: HiveVibe Code codex", "hvc_threads/read_thread",
+    "Checking the open tabs", "Computer use", "Run JavaScript", "GitHub/Create issue",
     "bash -lc 'a' b", "edit src/a.txt and 1 more"]);
   assert.deepEqual(fake.calls.sessions, ["thread-new"]);
 

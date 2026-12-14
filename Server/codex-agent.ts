@@ -136,6 +136,8 @@ export interface ThreadItem extends CodexItem {
   changes?: unknown;
   server?: unknown;
   namespace?: unknown;
+  arguments?: { title?: unknown; code?: unknown };
+  appContext?: { appName?: unknown; actionName?: unknown } | null;
   delivery?: string;
   questions?: unknown;
 }
@@ -714,6 +716,18 @@ function webSearchQuery(item: ThreadItem) {
     text(action.pattern);
 }
 
+/**
+ * What a call to Codex's JavaScript REPL is doing, as T3 Code's dynamicToolTitle tells it: the browser and Computer Use
+ * plugins run every step through this one tool and describe each call in its `title` argument.
+ */
+function replTitle(name: string | undefined, item: ThreadItem) {
+  if (!name || !["js", "cua_repl/js", "node_repl/js"].includes(name)) return;
+  const args: NonNullable<ThreadItem["arguments"]> = object(item.arguments) ? item.arguments : {};
+  const computer = name === "cua_repl/js" ||
+    typeof args.code === "string" && /\bsky\s*\.|["']@oai\/sky["']/.test(args.code);
+  return oneLine(text(args.title) ?? (computer ? "Computer use" : "Run JavaScript"));
+}
+
 /** The short line the app shows while a tool runs. */
 function activityLabel(item: ThreadItem | undefined, cwd: string) {
   const named = (...parts: unknown[]) => parts.filter((part) => typeof part === "string" && part).join("/") || undefined;
@@ -724,10 +738,16 @@ function activityLabel(item: ThreadItem | undefined, cwd: string) {
       const paths = list<FileChange>(item.changes).map((change) => shortPath(change?.path, cwd)).filter(Boolean);
       return paths.length ? `edit ${paths[0]}` + (paths.length > 1 ? ` and ${paths.length - 1} more` : "") : "edit";
     }
-    case "mcpToolCall":
-      return named(item.server, item.tool);
-    case "dynamicToolCall":
-      return named(item.namespace, item.tool);
+    case "mcpToolCall": {
+      // A connector names itself and its action, as T3 Code's mcpToolPresentation shows them.
+      const app: NonNullable<ThreadItem["appContext"]> = object(item.appContext) ? item.appContext : {};
+      return replTitle(named(item.server, item.tool), item) ??
+        named(text(app.appName) ?? item.server, text(app.actionName) ?? item.tool);
+    }
+    case "dynamicToolCall": {
+      const name = named(item.namespace, item.tool);
+      return replTitle(name, item) ?? name;
+    }
     case "webSearch": {
       const query = webSearchQuery(item);
       return query ? `web search: ${oneLine(query)}` : "web search";
