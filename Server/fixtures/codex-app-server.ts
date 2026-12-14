@@ -235,6 +235,15 @@ async function playTurn(threadId: string, turnId: string, prompt: string, cwd: s
       notify("item/started", { ...at, item: { type: "webSearch", id: "search-1", query: "" } });
       notify("item/completed", { ...at, item: { type: "webSearch", id: "search-1", query: "HiveVibe Code codex" } });
       notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-1", server: "hvc_threads", tool: "read_thread" } });
+      // Codex's browser and Computer Use plugins describe each `js` call in its title.
+      notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-2", server: "cua_repl", tool: "js",
+        arguments: { code: "await cua.getState();", title: " Checking the\nopen tabs " } } });
+      notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-3", server: "cua_repl", tool: "js",
+        arguments: { code: "await cua.getState();" } } });
+      notify("item/started", { ...at, item: { type: "dynamicToolCall", id: "tool-1", namespace: null, tool: "js",
+        arguments: { code: "1 + 1" } } });
+      notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-4", server: "codex_apps", tool: "github_create_issue",
+        arguments: { title: "Fix the label" }, appContext: { connectorId: "github", appName: "GitHub", actionName: "Create issue" } } });
       notify("item/started", { ...at, item: { type: "commandExecution", id: "cmd-2", command: "bash -lc 'a' b" } });
       notify("item/started", { ...at, item: { type: "fileChange", id: "edit-0", changes: [
         { path: `${cwd}/src/a.txt`, kind: { type: "update" }, diff: "" },
