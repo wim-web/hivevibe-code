@@ -152,9 +152,9 @@ export function createExtensionUI(
   const value = (response: DialogResponse) => response.value;
 
   const uiContext = {
-    select: (title, options, opts) => dialog("select", { title, options }, undefined, value, opts),
-    confirm: (title, message, opts) => dialog("confirm", { title, message }, false, (r: DialogResponse) => r.confirmed === true, opts),
-    input: (title, placeholder, opts) => dialog("input", { title, placeholder }, undefined, value, opts),
+    select: (title: string, options: string[], opts?: ExtensionUIDialogOptions) => dialog("select", { title, options }, undefined, value, opts),
+    confirm: (title: string, message: string, opts?: ExtensionUIDialogOptions) => dialog("confirm", { title, message }, false, (r: DialogResponse) => r.confirmed === true, opts),
+    input: (title: string, placeholder?: string, opts?: ExtensionUIDialogOptions) => dialog("input", { title, placeholder }, undefined, value, opts),
     editor: (title, prefill) => dialog("editor", { title, prefill }, undefined, value),
     notify(message, type) {
       const text = field(redact, message);

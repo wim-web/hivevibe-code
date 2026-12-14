@@ -78,7 +78,7 @@ prefers-reduced-motion: reduce matches.`,
 const shownTitle = (title: string) => title.trim().slice(0, maxTitle);
 
 export interface VisualizeToolsOptions {
-  cwd: string;
+  cwd?: string;
   toolPermission?: Permission;
   sessionDir: string;
   currentTurn: () => unknown;

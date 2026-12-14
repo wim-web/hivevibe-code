@@ -168,6 +168,7 @@ interface ElicitationField {
 }
 
 interface ElicitationSchema {
+  type?: string;
   properties?: Record<string, ElicitationField>;
   required?: string[];
 }

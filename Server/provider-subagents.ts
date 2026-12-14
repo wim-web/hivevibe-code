@@ -82,6 +82,8 @@ export interface ClaudeSubagentMessage {
   status?: string;
   message?: { id?: unknown; content?: ClaudeContentBlock[] | string };
   tool_use_result?: unknown;
+  usage?: unknown;
+  output_file?: string;
 }
 
 export interface ClaudeSubagentsOptions {
@@ -135,6 +137,7 @@ export interface CodexSubagentsOptions {
 
 export interface CopilotToolCall {
   toolCallId?: string;
+  title?: unknown;
   status?: string;
   rawInput?: unknown;
   rawOutput?: unknown;

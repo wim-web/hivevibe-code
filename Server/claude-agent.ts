@@ -1,11 +1,17 @@
 import { execFile, spawn } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Readable, Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { query as sdkQuery, resolveSettings as sdkResolveSettings } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  AccountInfo, CanUseTool, ModelInfo, Options, PermissionResult, ResolvedSettings, ResolveSettingsOptions, SDKUserMessage,
+  SpawnedProcess, SpawnOptions, UserDialogRequest, UserDialogResult
+} from "@anthropic-ai/claude-agent-sdk";
 import { AgentError, claudeEnvironment, findAgent, launchArguments, programVersion } from "./agent-exec.ts";
 import { deniedAccessHelp, exitDetail, minutes, retryBudgetMs } from "./agent-failure.ts";
 import { withChatInstructions } from "./chat-instructions.ts";
@@ -16,6 +22,15 @@ import { tokenCount } from "./context-usage.ts";
 import { claudeWindows } from "./limit-windows.ts";
 import { getJSON, LimitsError, limitsFailure } from "./limits-request.ts";
 import { createClaudeSubagents } from "./provider-subagents.ts";
+import type { ClaudeContentBlock, ClaudeSubagentMessage, ClaudeSubagentsOptions } from "./provider-subagents.ts";
+import type { ClaudeSkill } from "./claude-skills.ts";
+import type { FindAgentOptions } from "./agent-exec.ts";
+import type { LimitsRequestOptions } from "./limits-request.ts";
+import type { ClaudeUsage as ClaudeLimitUsage } from "./limit-windows.ts";
+import type {
+  AgentHost, AgentOpenOptions, AgentRuntime, AgentSession, ApprovalRequest, BackgroundTask, ForkBoundary, Mentions, Permission,
+  Question, QuestionResult, SteerInput, TurnImage, TurnInput, TurnResult
+} from "./agent-adapter.ts";
 
 export { modelList };
 
@@ -29,7 +44,7 @@ const missingConversation = "No conversation found with session ID:";
 // T3 Code's ClaudeConversationNotFoundError.
 const conversationNotFound = "Claude Code could not find this conversation to resume. Send the message again to " +
   "continue in a new Claude session with this thread's history.";
-const permissionModes = {
+const permissionModes: Record<string, string | undefined> = {
   supervised: "default", autoAcceptEdits: "acceptEdits", auto: "auto", fullAccess: "bypassPermissions",
 };
 // The SDK leaves start-up unbounded; on a loaded machine it takes about a minute.
@@ -46,7 +61,287 @@ const autoCompactReserve = 33_000;
 // T3 Code's CLAUDE_AUTO_COMPACT_WINDOW_PATTERN: an instance's Auto-compact after, 100,000 to 1,000,000 tokens.
 const autoCompactSettingPattern = /^(?:[1-9]\d{5}|1000000)$/;
 // T3 Code's IDLE_COMPACTION_MODES: when an idle thread compacts; Never also answers Claude's resume prompt itself.
-const idleCompactionModes = ["onReturn", "beforeCacheExpires", "off"];
+const idleCompactionModes: OptionalName[] = ["onReturn", "beforeCacheExpires", "off"];
+
+type OptionalName = string | undefined;
+type ClaudeCredential = Awaited<ReturnType<typeof readClaudeCredential>>;
+
+interface CacheCreation {
+  ephemeral_1h_input_tokens?: unknown;
+  ephemeral_5m_input_tokens?: unknown;
+}
+
+interface UsageIteration {
+  type?: string;
+  input_tokens?: unknown;
+  cache_creation_input_tokens?: unknown;
+  cache_read_input_tokens?: unknown;
+  output_tokens?: unknown;
+}
+
+/** A model call's token usage as the Anthropic API and Claude Code report it. */
+export interface ClaudeTokenUsage extends UsageIteration {
+  cache_creation?: CacheCreation | null;
+  iterations?: UsageIteration[] | null;
+}
+
+type ToolInput = Record<string, unknown>;
+
+interface ClaudeBlock extends Omit<ClaudeContentBlock, "input"> {
+  input?: ToolInput;
+}
+
+interface StreamEvent {
+  type?: string;
+  index?: number;
+  message?: { id?: string; usage?: ClaudeTokenUsage };
+  content_block?: { type?: string; text?: string };
+  delta?: { type?: string; text?: string };
+  usage?: ClaudeTokenUsage;
+}
+
+interface RateLimitInfo {
+  status?: string;
+  rateLimitType: string;
+  overageStatus?: string;
+  isUsingOverage?: boolean;
+  overageInUse?: boolean;
+  resetsAt?: unknown;
+}
+
+interface MessageOrigin {
+  kind?: string;
+  runId: string;
+  senderTaskId?: string;
+}
+
+interface TaskPatch {
+  status?: string;
+  is_backgrounded?: boolean;
+  description?: string;
+}
+
+interface ListedTask {
+  task_type?: string;
+  ambient?: boolean;
+  task_id?: string;
+  description?: string;
+}
+
+/** A message of the SDK's stream: the members this adapter reads, of every kind of message. */
+export interface ClaudeMessage extends ClaudeSubagentMessage {
+  session_id?: string;
+  message?: { id?: string; role?: string; model?: string; usage?: ClaudeTokenUsage; content?: ClaudeBlock[] | string };
+  permissionMode?: string;
+  errors?: unknown[];
+  result?: unknown;
+  event?: StreamEvent;
+  compact_metadata?: { post_tokens?: unknown; pre_tokens?: unknown; trigger?: string };
+  modelUsage?: Record<string, { contextWindow?: unknown } | undefined>;
+  state?: string;
+  command_uuid?: string;
+  error?: unknown;
+  attempt?: number;
+  max_retries?: number;
+  run_id?: string;
+  parent_task_id?: string;
+  ambient?: boolean;
+  skip_transcript?: boolean;
+  is_backgrounded?: boolean;
+  spawn_depth?: number;
+  patch?: TaskPatch;
+  tasks?: ListedTask[];
+  user_message_uuids?: unknown[];
+  user_message_uuid?: unknown;
+  rate_limit_info?: RateLimitInfo;
+  readonly origin?: MessageOrigin;
+  terminal_reason?: string;
+  api_error_status?: number;
+  is_error?: boolean;
+  local_command_source?: unknown;
+}
+
+/** A message for Claude Code's input. */
+export interface ClaudeUserMessage {
+  type: "user";
+  message: { role: string; content: string | UserBlock[] };
+  parent_tool_use_id: string | null;
+  uuid?: string;
+  priority?: "now" | "next" | "later";
+}
+
+interface UserBlock {
+  type: string;
+  text?: string;
+  source?: unknown;
+}
+
+export interface ClaudeInit {
+  models?: Partial<ModelInfo>[];
+  account?: AccountInfo;
+}
+
+type McpServer = { type: "http"; url: string; headers?: Record<string, string>; timeout?: number };
+
+/** The part of the SDK's `Query` this adapter drives. */
+export interface ClaudeQuery extends AsyncIterable<ClaudeMessage> {
+  initializationResult(): Promise<ClaudeInit>;
+  setMcpServers(servers: Record<string, McpServer>): Promise<unknown>;
+  interrupt(): Promise<unknown>;
+  stopTask(taskId: string): Promise<void>;
+  close(): void;
+}
+
+export type ClaudeQueryOptions = Omit<Options, "permissionMode" | "effort" | "settings" | "settingSources"> & {
+  permissionMode?: string;
+  effort?: string;
+  settings?: string | ClaudeSettings;
+  settingSources?: string[];
+};
+
+/** Settings Claude Code reads from a settings file or its --settings argument. */
+export interface ClaudeSettings {
+  env?: Record<string, string | undefined>;
+  autoCompactEnabled?: unknown;
+  autoCompactWindow?: number;
+  modelSettings?: Record<string, { autoCompactWindow?: number | "auto" } | undefined> | null;
+  permissions?: { disableBypassPermissionsMode?: unknown; disableAutoMode?: unknown };
+  disableAutoMode?: unknown;
+  [key: string]: unknown;
+}
+
+/** The functions of the SDK that this adapter calls. */
+export interface ClaudeSdk {
+  query(params: { prompt: string | AsyncIterable<ClaudeUserMessage>; options?: ClaudeQueryOptions }): ClaudeQuery;
+  resolveSettings(options?: ResolveSettingsOptions): Promise<Pick<ResolvedSettings, "effective">>;
+  forkSession(request: ForkRequest): Promise<string>;
+}
+
+export interface ForkRequest {
+  session: string;
+  cursor?: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+/** What tests replace: the SDK, timings and programs. The app never passes these. */
+export interface ClaudeOverrides extends Partial<ClaudeSdk> {
+  now?: () => number;
+  retryBudgetMs?: number;
+  locateTaskOutput?: (sessionId: string | undefined, taskId: string) => string | undefined;
+  findAgent?: typeof findAgent;
+  programVersion?: typeof programVersion;
+  readCredential?: typeof readClaudeCredential;
+  limitsRequest?: LimitsRequestOptions;
+}
+
+export interface LaunchArguments {
+  flags: Record<string, string | null>;
+  directories: string[];
+  plugins: string[];
+}
+
+interface LaunchSetup {
+  settings?: ClaudeSettings;
+  append?: string;
+  extraArgs: Record<string, string | null>;
+  directories: string[];
+  plugins: string[];
+}
+
+interface Policy {
+  mode: string;
+  downgraded: boolean;
+}
+
+interface TaskEntry {
+  state: "foreground" | "background" | "notified" | "delivered";
+  agentId?: string;
+}
+
+interface InputQueue extends AsyncIterable<ClaudeUserMessage> {
+  push(message: ClaudeUserMessage): void;
+  close(): void;
+}
+
+/** A started Claude Code process, which settles `exited` once it is gone. */
+export type ClaudeProcess = ChildProcessByStdio<Writable, Readable, Readable> & { exited: Promise<void> };
+
+interface QueryHandle {
+  input: InputQueue;
+  resumed: boolean;
+  ended: boolean;
+  answered: boolean;
+  missing: boolean;
+  stderr: string;
+  exited: Promise<void>;
+  query: ClaudeQuery;
+  done: Promise<void>;
+  mode?: string;
+  error?: unknown;
+  closing?: boolean;
+}
+
+interface Turn {
+  uuid: string;
+  prompts: Set<string>;
+  steers: Map<string, string>;
+  segments: string[];
+  blocks: Map<number | undefined, number>;
+  streamed: Set<string | undefined>;
+  taskCalls: Set<string | undefined>;
+  tasks: Map<string, TaskEntry>;
+  unattributedTasks: Map<string, TaskEntry>;
+  waitingForTasks: boolean;
+  onActivity?: (label: string) => void;
+  done: boolean;
+  stopping: boolean;
+  retried: boolean;
+  compacts: boolean;
+  requestWatch?: ReturnType<typeof setTimeout>;
+  usageLimits?: Map<string, string>;
+  cursor?: string;
+  failureHint?: string;
+  held?: ClaudeMessage;
+  result?: ClaudeMessage;
+  live?: QueryHandle;
+  reply(): string;
+  emitText(): void;
+  finish(outcome: { error?: string }): void;
+}
+
+interface StreamUsage {
+  messageId?: string;
+  usage: ClaudeTokenUsage | null;
+  requestedAt?: number;
+}
+
+interface StartFailure {
+  code?: unknown;
+  message?: string;
+  handle?: { stderr?: string };
+}
+
+interface ErrorLike {
+  code?: string;
+  message?: string;
+}
+
+interface AskOption {
+  label?: unknown;
+  description?: unknown;
+}
+
+interface AskQuestion {
+  question?: unknown;
+  header?: unknown;
+  options?: AskOption[];
+  multiSelect?: unknown;
+}
+
+interface AskInput {
+  questions?: AskQuestion[];
+}
 
 /**
  * T3 Code's claudeCompaction.ts: the answers of Claude Code's resume prompt (its `resume_return` dialog) and the
@@ -57,19 +352,19 @@ export const resumeCompaction = {
   compact: "Compact and continue",
   keep: "Keep full history",
   never: "Don't ask again",
-  question({ ageMinutes, estimatedTokens }) {
+  question({ ageMinutes, estimatedTokens }: { ageMinutes: number; estimatedTokens: number }) {
     return `This session is ${idleAge(ageMinutes)} old and uses ${estimatedTokens.toLocaleString("en-US")} tokens. ` +
       "Compact it before continuing?";
   },
 };
 
 /** T3 Code's age in the resume question: "1h 5m", or "45m" under an hour. */
-function idleAge(minutes) {
+function idleAge(minutes: number) {
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
 }
 
 /** A message that only asks Claude Code to compact (T3 Code's isCompactionCommandMessage): its turn is the compaction. */
-export function isCompactionCommand(text) {
+export function isCompactionCommand(text: unknown) {
   return typeof text === "string" && text.trim().toLowerCase() === "/compact";
 }
 
@@ -77,7 +372,7 @@ export function isCompactionCommand(text) {
  * How long Claude keeps the prompt of a model call cached, from what the call wrote to the cache (T3 Code's
  * claudePromptCacheTtlMs): an hour on subscriptions, five minutes on API keys, unknown when it wrote nothing.
  */
-export function claudePromptCacheTtlMs(cacheCreation) {
+export function claudePromptCacheTtlMs(cacheCreation?: CacheCreation | null) {
   if (!cacheCreation || typeof cacheCreation !== "object") return undefined;
   if ((tokenCount(cacheCreation.ephemeral_1h_input_tokens) ?? 0) > 0) return 3_600_000;
   if ((tokenCount(cacheCreation.ephemeral_5m_input_tokens) ?? 0) > 0) return 300_000;
@@ -86,7 +381,7 @@ export function claudePromptCacheTtlMs(cacheCreation) {
 
 
 /** Claude Code's per-user temp root, where it writes each task's output (T3 Code's claudeTaskOutputRoot). */
-export function claudeTaskOutputRoot(env, cwd, platform = process.platform) {
+export function claudeTaskOutputRoot(env: NodeJS.ProcessEnv | undefined, cwd?: string, platform = process.platform) {
   const uid = process.getuid?.();
   if (uid === undefined) return undefined;
   const fallback = platform === "darwin" ? "/tmp" : env?.TMPDIR || env?.TMP || env?.TEMP || "/tmp";
@@ -98,10 +393,10 @@ export function claudeTaskOutputRoot(env, cwd, platform = process.platform) {
  * The file Claude Code writes a task's output to, `<root>/<project>/<session>/tasks/<task>.output`, as T3 Code's
  * ClaudeTaskOutputTail finds it. The layout is Claude Code's own and may change: then there is none.
  */
-export function locateClaudeTaskOutput(root, sessionId, taskId) {
-  const name = (value) => typeof value === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(value) && !/^\.\.?$/.test(value);
+export function locateClaudeTaskOutput(root: string | undefined, sessionId: unknown, taskId: unknown) {
+  const name = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._-]{1,200}$/.test(value) && !/^\.\.?$/.test(value);
   if (!root || !name(sessionId) || !name(taskId)) return undefined;
-  let projects;
+  let projects: string[];
   try { projects = readdirSync(root); } catch { return undefined; }
   for (const project of projects) {
     const candidate = join(root, project, sessionId, "tasks", `${taskId}.output`);
@@ -119,22 +414,31 @@ export function locateClaudeTaskOutput(root, sessionId, taskId) {
  * `locateOutput(sessionId, taskId)` finds that file; it is looked for every `retryMs` up to `attempts` times, as T3
  * Code looks for it.
  */
-export function claudeBackgroundTasks(report, {
+export interface BackgroundTaskOptions {
+  clock?: () => number;
+  locateOutput?: (sessionId: string | undefined, taskId: string) => string | undefined;
+  retryMs?: number;
+  attempts?: number;
+  schedule?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  cancel?: (timer: ReturnType<typeof setTimeout>) => void;
+}
+
+export function claudeBackgroundTasks(report: (tasks: BackgroundTask[]) => void, {
   clock = Date.now, locateOutput = () => undefined, retryMs = 250, attempts = 40,
   schedule = setTimeout, cancel = clearTimeout,
-} = {}) {
+}: BackgroundTaskOptions = {}) {
   // The Bash and Monitor calls, by tool use, and the shells they started, by task: the last 64 of each, as T3 keeps.
-  const calls = new Map();
-  const shells = new Map();
+  const calls = new Map<string | undefined, { tool?: string; command: string }>();
+  const shells = new Map<string, { toolUseId?: string; description: string; sessionId?: string }>();
   // Each shell's output file once found, and how often it was looked for.
-  const outputs = new Map();
-  const lookups = new Map();
-  let tasks = new Map();
+  const outputs = new Map<string, string>();
+  const lookups = new Map<string, number>();
+  let tasks = new Map<string, BackgroundTask>();
   let reported = "[]";
-  let session;
-  let retry;
+  let session: string | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
-  function remember(map, key, value) {
+  function remember<K, V>(map: Map<K, V>, key: K, value: V) {
     map.set(key, value);
     for (const oldest of map.keys()) {
       if (map.size <= 64) break;
@@ -142,7 +446,7 @@ export function claudeBackgroundTasks(report, {
     }
   }
 
-  function task(id, description) {
+  function task(id: string, description?: unknown): BackgroundTask {
     const previous = tasks.get(id);
     const call = calls.get(shells.get(id)?.toolUseId);
     const text = typeof description === "string" && description.trim() ? description.trim()
@@ -163,7 +467,7 @@ export function claudeBackgroundTasks(report, {
       const tries = lookups.get(id) ?? 0;
       if (tries >= attempts) continue;
       remember(lookups, id, tries + 1);
-      let path;
+      let path: string | undefined;
       try { path = locateOutput(shells.get(id)?.sessionId ?? session, id); } catch { path = undefined; }
       if (typeof path === "string" && path) {
         remember(outputs, id, path);
@@ -189,11 +493,11 @@ export function claudeBackgroundTasks(report, {
     report(list);
   }
 
-  function receive(message) {
+  function receive(message: ClaudeMessage) {
     if (typeof message?.session_id === "string" && message.session_id) session = message.session_id;
     if (message?.type === "assistant" && !message.parent_tool_use_id) {
       for (const block of Array.isArray(message.message?.content) ? message.message.content : []) {
-        if (block?.type !== "tool_use" || !["Bash", "Monitor"].includes(block.name) || typeof block.id !== "string") continue;
+        if (block?.type !== "tool_use" || !(["Bash", "Monitor"] as OptionalName[]).includes(block.name) || typeof block.id !== "string") continue;
         const command = typeof block.input?.command === "string" ? block.input.command.trim() : "";
         remember(calls, block.id, { tool: block.name, command });
       }
@@ -203,7 +507,7 @@ export function claudeBackgroundTasks(report, {
     const id = message.task_id;
     if (message.subtype === "background_tasks_changed") {
       if (!Array.isArray(message.tasks)) return;
-      const next = new Map();
+      const next = new Map<string, BackgroundTask>();
       for (const entry of message.tasks) {
         if (entry?.task_type !== "local_bash" || entry.ambient === true || typeof entry.task_id !== "string" ||
             !entry.task_id) continue;
@@ -223,7 +527,7 @@ export function claudeBackgroundTasks(report, {
       tasks.set(id, task(id, message.description));
     } else if (message.subtype === "task_updated") {
       const status = message.patch?.status;
-      if (["completed", "failed", "killed"].includes(status)) tasks.delete(id);
+      if ((["completed", "failed", "killed"] as OptionalName[]).includes(status)) tasks.delete(id);
       else if (message.patch?.is_backgrounded === true && shells.has(id)) tasks.set(id, task(id, message.patch.description));
       else return;
     } else if (message.subtype === "task_notification") {
@@ -253,9 +557,9 @@ const forkTimeout = 30_000;
  * finds session files through CLAUDE_CONFIG_DIR, so it runs in a process with the thread's environment, as T3 Code
  * runs it in a worker for an instance with a config folder of its own.
  */
-export function forkClaudeSession({ session, cursor, cwd, env }) {
+export function forkClaudeSession({ session, cursor, cwd, env }: ForkRequest) {
   const script = fileURLToPath(new URL("./claude-session-fork.ts", import.meta.url));
-  return new Promise((resolveFork, reject) => {
+  return new Promise<string>((resolveFork, reject) => {
     execFile(process.execPath, [script, session, cwd, ...(cursor ? [cursor] : [])],
       { env, timeout: forkTimeout, maxBuffer: 1024 * 1024 }, (error, stdout) => {
         if (error) return reject(new AgentError("fork_failed", "Claude Code could not copy the conversation."));
@@ -274,11 +578,11 @@ export function forkClaudeSession({ session, cursor, cwd, env }) {
  * Opens a thread on Claude Code (see agent-worker.ts for the AgentSession contract). `overrides` replaces the SDK's
  * `query` and `resolveSettings`, `forkSession`, `findAgent` and `programVersion` in tests; the app never passes it.
  */
-export async function open(options, overrides = {}) {
+export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides = {}): Promise<AgentSession> {
   const { cwd, model, effort, modelOptions, permission, mcp, host } = options;
   const selection = compileClaudeSelection({ model, effort, modelOptions });
   const runtime = options.runtime ?? {};
-  const sdk = { query: sdkQuery, resolveSettings: sdkResolveSettings, forkSession: forkClaudeSession, ...overrides };
+  const sdk: ClaudeSdk = { query: sdkQuery as ClaudeSdk["query"], resolveSettings: sdkResolveSettings, forkSession: forkClaudeSession, ...overrides };
   const clock = overrides.now ?? Date.now;
   // The instance's Compact idle threads, resolved against Settings › Providers › Advanced, for the resume prompt.
   const idleCompaction = idleCompactionModes.includes(runtime.idleCompaction) ? runtime.idleCompaction : "onReturn";
@@ -298,18 +602,18 @@ export async function open(options, overrides = {}) {
   // query starts a new one, which the worker gives the thread's history. It lasts until that one took a message.
   let lost = false;
   // What stopped prepare() from starting Claude Code, for the turn it ran ahead of to report.
-  let startFailure;
-  let setup;
-  let policy;
+  let startFailure: unknown;
+  let setup: LaunchSetup | undefined;
+  let policy!: Policy;
   let announcedDowngrade = false;
-  let live;
-  let closing = Promise.resolve();
-  let current;
+  let live: QueryHandle | undefined;
+  let closing: Promise<unknown> = Promise.resolve();
+  let current: Turn | undefined;
   let closed = false;
   const oneCard = oneAtATime();
   // How many cards wait for the user, whose reading is not Claude's silence.
   let asking = 0;
-  const askHost = (show) => {
+  const askHost = <T>(show: () => T | PromiseLike<T>) => {
     asking += 1;
     return oneCard(show).finally(() => { asking -= 1; });
   };
@@ -318,13 +622,14 @@ export async function open(options, overrides = {}) {
   // count Claude reports after compacting, and the model's window: the catalog's (claudeContextWindow), else the one a
   // result's modelUsage reported for the model this thread sends, here or in an earlier thread (`contextWindows`).
   const catalogWindow = claudeCatalogContextWindow({ model, modelOptions });
-  const context = { stream: undefined, compacted: undefined, windows: new Map(Object.entries(options.contextWindows ?? {})) };
-  let autoCompactWindow;
+  const context: { stream: StreamUsage | undefined; compacted: number | undefined; windows: Map<string, number> } =
+    { stream: undefined, compacted: undefined, windows: new Map(Object.entries(options.contextWindows ?? {})) };
+  let autoCompactWindow: number | undefined;
   // How long the thread sat idle when the user chose Compact and continue at Claude's resume prompt: the compaction
   // that follows reads as T3 Code's "Context compacted after {age} idle".
-  let resumedIdleAge;
+  let resumedIdleAge: string | undefined;
   // Claude's own subagents (its Agent tool), each a child thread in hvc, as T3 Code's ClaudeAdapterV2 tracks them.
-  const subagents = createClaudeSubagents(host, { parentModel: model, resolveModel: claudeModelID, activityLabel });
+  const subagents = createClaudeSubagents(host, { parentModel: model, resolveModel: claudeModelID, activityLabel: activityLabel as ClaudeSubagentsOptions["activityLabel"] });
   // Its background shells and monitors, which the app shows while they run.
   const outputRoot = claudeTaskOutputRoot(env, cwd);
   const backgroundTasks = claudeBackgroundTasks((tasks) => host.backgroundTasks?.(tasks), {
@@ -353,7 +658,7 @@ export async function open(options, overrides = {}) {
     return new Map(userInvocableSkills(skills()).map((skill) => [skill.name, skill]));
   }
 
-  async function permissionPolicy() {
+  async function permissionPolicy(): Promise<Policy> {
     if (policy) return policy;
     const flags = launch.flags;
     const skip = "dangerously-skip-permissions" in flags &&
@@ -374,9 +679,12 @@ export async function open(options, overrides = {}) {
     return policy;
   }
 
-  async function canUseTool(toolName, input, { signal, toolUseID, agentID, decisionReason, matchedAskRule, title, description }) {
+  async function canUseTool(
+    toolName: string, input: Record<string, unknown>,
+    { signal, toolUseID, agentID, decisionReason, matchedAskRule, title, description }: Parameters<CanUseTool>[2]
+  ): Promise<PermissionResult> {
     const turn = current;
-    const cancelled = { behavior: "deny", message: "User cancelled tool execution.", interrupt: true, toolUseID };
+    const cancelled: PermissionResult & { behavior: "deny" } = { behavior: "deny", message: "User cancelled tool execution.", interrupt: true, toolUseID };
     if (!turn || turn.done || !turn.live || (turn.waitingForTasks && !canRequestApproval(turn, agentID))) {
       return { behavior: "deny", message: "HiveVibe Code has no active turn for this tool request.", toolUseID };
     }
@@ -385,10 +693,10 @@ export async function open(options, overrides = {}) {
       if (!questions.length) {
         return { behavior: "deny", message: "AskUserQuestion needs at least one question.", toolUseID };
       }
-      const result = await askHost(() => (signal.aborted || turn.stopping
+      const result = await askHost<QuestionResult>(() => (signal.aborted || turn.stopping
         ? { status: "cancelled" } : host.ask(questions.map(({ question }) => question), signal)));
       if (result?.status === "answered" && !signal.aborted && !turn.stopping) {
-        const answers = {};
+        const answers: Record<string, string> = {};
         for (const [index, { key }] of questions.entries()) {
           const answer = result.answers?.find(({ questionID }) => questionID === String(index + 1));
           answers[key] = Array.isArray(answer?.selected) ? answer.selected.join(", ") : answer?.text ?? "";
@@ -416,7 +724,7 @@ export async function open(options, overrides = {}) {
         toolUseID,
       };
     }
-    const request = { tool: toolName, details: approvalDetails(toolName, input, description) };
+    const request: ApprovalRequest = { tool: toolName, details: approvalDetails(toolName, input, description) };
     if (typeof title === "string" && title.trim()) request.title = title.trim();
     const approved = await askHost(() => (signal.aborted || turn.stopping ? false : host.approve(request)));
     if (signal.aborted || turn.stopping) return { ...cancelled, decisionClassification: "user_reject" };
@@ -431,15 +739,15 @@ export async function open(options, overrides = {}) {
    * so does a turn that compacts anyway; otherwise the user picks in HiveVibe Code's question card. Don't ask again tells
    * Claude Code to stop asking and the app to stop offering Compact before sending for this instance.
    */
-  async function onUserDialog(request, { signal } = {}) {
+  async function onUserDialog(request: UserDialogRequest, { signal }: { signal?: AbortSignal } = {}): Promise<UserDialogResult> {
     if (request?.dialogKind !== "resume_return") return { behavior: "cancelled" };
     const turn = current;
     if (idleCompaction === "off" || turn?.compacts) return { behavior: "completed", result: "continue" };
     if (!turn || turn.done || turn.stopping) return { behavior: "cancelled" };
-    const whole = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0);
+    const whole = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0);
     const ageMinutes = whole(request.payload?.sessionAgeMinutes);
     const prompt = resumeCompaction.question({ ageMinutes, estimatedTokens: whole(request.payload?.estimatedTokens) });
-    const result = await askHost(() => (signal?.aborted || turn.stopping ? { status: "cancelled" } : host.ask([{
+    const result = await askHost<QuestionResult>(() => (signal?.aborted || turn.stopping ? { status: "cancelled" } : host.ask([{
       header: resumeCompaction.header,
       prompt,
       options: [
@@ -470,7 +778,7 @@ export async function open(options, overrides = {}) {
     });
   }
 
-  function startQuery({ resume }) {
+  function startQuery({ resume }: { resume: boolean }) {
     const { settings: launchSettings, append, extraArgs, directories, plugins } = launchSetup();
     readAutoCompactWindow();
     // The chosen Fast Mode, Ultracode and Thinking go over the --settings launch argument, as in T3 Code, and so does
@@ -479,8 +787,8 @@ export async function open(options, overrides = {}) {
     const input = inputQueue();
     const handle = {
       input, resumed: resume, ended: false, answered: false, missing: false, stderr: "", exited: Promise.resolve(),
-    };
-    const queryOptions = {
+    } as QueryHandle;
+    const queryOptions: ClaudeQueryOptions = {
       cwd,
       model: selection.model,
       ...(selection.effort && { effort: selection.effort }),
@@ -518,7 +826,7 @@ export async function open(options, overrides = {}) {
     return handle;
   }
 
-  async function consume(handle) {
+  async function consume(handle: QueryHandle) {
     try {
       for await (const message of handle.query) {
         handle.answered = true;
@@ -548,13 +856,13 @@ export async function open(options, overrides = {}) {
   }
 
   /** Claude Code reported that it has no conversation for the session; one it was asked to resume is lost. */
-  function markMissing(handle) {
+  function markMissing(handle: QueryHandle) {
     handle.missing = true;
     if (handle.resumed) lost = true;
   }
 
   // Sends the bearer token over the CLI's stdin once it is up, as T3 Code does, so it stays out of argv and env.
-  async function ready(handle, signal) {
+  async function ready(handle: QueryHandle, signal?: AbortSignal) {
     // A Claude Code that exits while starting fails at once instead of at the start-up deadline.
     const exited = handle.done.then(() => Promise.reject(handle.error ?? new Error("Claude Code exited.")));
     await within(Promise.race([handle.query.initializationResult(), exited]), bootTimeout, signal,
@@ -571,7 +879,7 @@ export async function open(options, overrides = {}) {
   }
 
   /** `lossKnown` says the worker read `lostSession` as true for the turn this query is for. */
-  async function ensureQuery(signal, { lossKnown = false } = {}) {
+  async function ensureQuery(signal?: AbortSignal, { lossKnown = false }: { lossKnown?: boolean } = {}): Promise<QueryHandle> {
     await closing;
     // A query that found its conversation gone ends; the turn goes on in a new one.
     if (live && !live.ended && live.missing && live.resumed) await closeQuery(live);
@@ -595,7 +903,7 @@ export async function open(options, overrides = {}) {
       if (handle.missing && handle.resumed && !signal?.aborted) {
         throw Object.assign(new AgentError("conversation_not_found", conversationNotFound), { handle });
       }
-      throw Object.assign(error, { handle });
+      throw Object.assign(error as Error, { handle });
     }
     if (closed) {
       await closeQuery(handle);
@@ -619,7 +927,7 @@ export async function open(options, overrides = {}) {
   }
 
   /** The turn's message is on its way to the query `handle`: Claude Code keeps the conversation from here on. */
-  function claimSession(handle) {
+  function claimSession(handle: QueryHandle) {
     resumable = true;
     if (!handle.resumed) lost = false;
     if (!unsaved) return;
@@ -627,7 +935,7 @@ export async function open(options, overrides = {}) {
     host.saveSession(sessionID);
   }
 
-  function closeQuery(handle) {
+  function closeQuery(handle: QueryHandle) {
     handle.closing = true;
     if (live === handle) live = undefined;
     handle.input.close();
@@ -638,7 +946,7 @@ export async function open(options, overrides = {}) {
   }
 
   // Every root message counts, also those of a prompt Claude started on its own, such as a finished background task.
-  function trackContext(message) {
+  function trackContext(message: ClaudeMessage) {
     if (!message || typeof message !== "object") return;
     if (message.type === "stream_event" && !message.parent_tool_use_id) {
       const event = message.event;
@@ -668,10 +976,10 @@ export async function open(options, overrides = {}) {
       if (context.stream) context.stream.usage = null;
       const after = tokenCount(message.compact_metadata?.post_tokens);
       const before = tokenCount(message.compact_metadata?.pre_tokens);
-      context.compacted = after > 0 ? after : undefined;
+      context.compacted = after! > 0 ? after : undefined;
       // T3 Code's completed compaction item, then the count as the turn's usage, which is the newer of the two.
       host.contextCompaction?.(context.compacted, {
-        ...(before > 0 && { beforeTokens: before }), ...(resumedIdleAge && { idleAge: resumedIdleAge }),
+        ...(before! > 0 && { beforeTokens: before }), ...(resumedIdleAge && { idleAge: resumedIdleAge }),
       });
       resumedIdleAge = undefined;
       if (context.compacted !== undefined) reportContext(context.compacted);
@@ -701,15 +1009,15 @@ export async function open(options, overrides = {}) {
   // A count stands for itself (after compacting); a usage counts the whole input and the output of the model call,
   // and says how long Claude keeps its prompt cached: from `requestedAt`, when the call went out, the cache lasts
   // until `promptCacheExpiresAt` (T3 Code's claudeProviderTurnTokenUsage).
-  function reportContext(usage, requestedAt) {
-    let usedTokens = usage;
-    let cacheTtl;
+  function reportContext(usage: ClaudeTokenUsage | number | null, requestedAt?: number) {
+    let usedTokens = usage as number;
+    let cacheTtl: number | undefined;
     if (typeof usage !== "number") {
       const tokens = claudeContextTokens(usage);
       if (tokens.input <= 0) return;
       context.compacted = undefined;
       usedTokens = tokens.used;
-      cacheTtl = claudePromptCacheTtlMs(usage.cache_creation);
+      cacheTtl = claudePromptCacheTtlMs(usage!.cache_creation);
     }
     const maxTokens = contextWindow();
     host.contextUsage?.({
@@ -722,7 +1030,7 @@ export async function open(options, overrides = {}) {
   // Partial messages are on, so a request Claude Code sent streams within seconds, and a gateway can hold one open
   // without ever letting Claude Code time out and retry. As in T3 Code, a turn whose request gets nothing back for
   // ten minutes stops and fails, and so does one whose latest retry does.
-  function watchRequest(turn, error) {
+  function watchRequest(turn: Turn, error: string): void {
     clearTimeout(turn.requestWatch);
     turn.requestWatch = setTimeout(() => {
       if (asking) return watchRequest(turn, error);
@@ -731,7 +1039,7 @@ export async function open(options, overrides = {}) {
     turn.requestWatch.unref?.();
   }
 
-  function watchSilence(turn, message) {
+  function watchSilence(turn: Turn, message: ClaudeMessage) {
     const system = message.type === "system" ? String(message.subtype ?? "") : undefined;
     const started = message.type === "command_lifecycle" && message.state === "started" &&
       message.command_uuid === turn.uuid;
@@ -749,7 +1057,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function receive(turn, message) {
+  function receive(turn: Turn, message: ClaudeMessage) {
     if (!message || typeof message !== "object" || turn.done || turn.stopping) return;
     watchSilence(turn, message);
     const echoed = echoedPrompts(message);
@@ -774,7 +1082,7 @@ export async function open(options, overrides = {}) {
       if (typeof message.uuid === "string" && message.uuid) turn.cursor = message.uuid;
       const content = Array.isArray(message.message?.content) ? message.message.content : [];
       for (const block of content) {
-        if (block?.type === "tool_use" && typeof block.id === "string" && ["Bash", "Agent", "Task"].includes(block.name)) {
+        if (block?.type === "tool_use" && typeof block.id === "string" && (["Bash", "Agent", "Task"] as OptionalName[]).includes(block.name)) {
           turn.taskCalls.add(block.id);
         }
       }
@@ -784,7 +1092,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function receiveSystem(turn, message) {
+  function receiveSystem(turn: Turn, message: ClaudeMessage) {
     if (message.subtype === "status") return receiveStatus(turn, message);
     if (message.subtype !== "api_retry") return receiveTask(turn, message);
     if (turn.retried) return;
@@ -793,11 +1101,11 @@ export async function open(options, overrides = {}) {
     host.notice("warning", `Claude API ${name}. Retrying (attempt ${message.attempt} of ${message.max_retries}).`);
   }
 
-  function receiveTask(turn, message) {
+  function receiveTask(turn: Turn, message: ClaudeMessage) {
     const id = message.run_id;
     if (typeof id !== "string" || !id) return;
     if (message.subtype === "task_started") {
-      if (!["local_bash", "local_agent"].includes(message.task_type) || message.parent_task_id ||
+      if (!(["local_bash", "local_agent"] as OptionalName[]).includes(message.task_type) || message.parent_task_id ||
           message.ambient || message.skip_transcript || !turn.taskCalls.delete(message.tool_use_id)) return;
       const tasks = turn.waitingForTasks ? turn.unattributedTasks : turn.tasks;
       tasks.set(id, {
@@ -813,7 +1121,7 @@ export async function open(options, overrides = {}) {
       task.state = "background";
     } else if (message.subtype === "task_notification") {
       if (task.state !== "foreground" && !message.ambient && !message.skip_transcript &&
-          ["completed", "failed"].includes(message.status)) {
+          (["completed", "failed"] as OptionalName[]).includes(message.status)) {
         task.state = "notified";
       } else {
         tasks.delete(id);
@@ -825,29 +1133,29 @@ export async function open(options, overrides = {}) {
   // Claude Code hands every queued notification to the model with the main thread's next request ("requesting";
   // subagents' requests send none): folded into the running turn between tool rounds, or as the prompt of the turn it
   // starts. A folded notification gets no result of its own, so waiting for one would keep the turn open for good.
-  function receiveStatus(turn, message) {
+  function receiveStatus(turn: Turn, message: ClaudeMessage) {
     if (message.status !== "requesting") return;
     for (const tasks of [turn.tasks, turn.unattributedTasks]) {
       for (const task of tasks.values()) if (task.state === "notified") task.state = "delivered";
     }
   }
 
-  function hasBackgroundTasks(turn) {
+  function hasBackgroundTasks(turn: Turn) {
     return Array.from(turn.tasks.values()).some((task) => task.state !== "foreground");
   }
 
-  function canRequestApproval(turn, agentID) {
+  function canRequestApproval(turn: Turn, agentID?: string) {
     const tasks = Array.from(turn.tasks.values());
     if (agentID != null && tasks.some((task) => task.agentId === agentID && task.state === "background")) return true;
     if (!tasks.some(isFinishedTask)) return false;
     return agentID == null || Array.from(turn.unattributedTasks.values()).some((task) => task.agentId === agentID);
   }
 
-  function isFinishedTask(task) {
+  function isFinishedTask(task?: TaskEntry) {
     return task?.state === "notified" || task?.state === "delivered";
   }
 
-  function receiveResult(turn, message, echoed) {
+  function receiveResult(turn: Turn, message: ClaudeMessage, echoed: string[]) {
     const notification = message.origin?.kind === "task-notification";
     const completed = notification && isFinishedTask(turn.tasks.get(message.origin.runId));
     const peer = message.origin?.kind === "peer";
@@ -888,7 +1196,7 @@ export async function open(options, overrides = {}) {
     if (error || !pendingTasks) turn.finish(error ? { error } : {});
   }
 
-  function acceptSteers(turn, message, echoed) {
+  function acceptSteers(turn: Turn, message: ClaudeMessage, echoed: string[]) {
     if (!turn.steers.size) return;
     const lifecycle = message.type === "command_lifecycle" && typeof message.command_uuid === "string"
       ? { uuid: message.command_uuid, state: message.state } : undefined;
@@ -898,7 +1206,7 @@ export async function open(options, overrides = {}) {
       turn.held = undefined;
       turn.waitingForTasks = false;
     }
-    if (lifecycle && ["cancelled", "discarded", "refused"].includes(lifecycle.state) && turn.steers.has(lifecycle.uuid)) {
+    if (lifecycle && (["cancelled", "discarded", "refused"] as OptionalName[]).includes(lifecycle.state) && turn.steers.has(lifecycle.uuid)) {
       const text = turn.steers.get(lifecycle.uuid);
       turn.steers.delete(lifecycle.uuid);
       host.notice("warning", `Claude did not read your steer. Resend it if needed: "${text}"`);
@@ -906,7 +1214,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function streamEvent(turn, event) {
+  function streamEvent(turn: Turn, event?: StreamEvent) {
     if (event?.type === "message_start") {
       turn.blocks.clear();
       if (event.message?.id) turn.streamed.add(event.message.id);
@@ -921,14 +1229,14 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function assistantMessage(turn, message) {
+  function assistantMessage(turn: Turn, message: ClaudeMessage) {
     // T3 Code drops the output of the `/compact` command itself.
     if (turn.compacts && "local_command_source" in message) return;
     const content = Array.isArray(message.message?.content) ? message.message.content : [];
     for (const block of content) {
       if (block?.type === "tool_use") turn.onActivity?.(activityLabel(block.name, block.input));
     }
-    const texts = content.filter((block) => block?.type === "text" && typeof block.text === "string")
+    const texts = content.filter((block): block is ClaudeBlock & { text: string } => block?.type === "text" && typeof block.text === "string")
       .map(({ text }) => text);
     // An API failure arrives as an assistant message whose text is the error; the result reports it.
     if (message.error) {
@@ -942,7 +1250,7 @@ export async function open(options, overrides = {}) {
   }
 
   /** Stops the turn; `outcome` carries the error of one HiveVibe Code stopped on its own. */
-  async function stopTurn(turn, outcome = {}) {
+  async function stopTurn(turn: Turn, outcome: { error?: string } = {}) {
     if (turn.stopping || turn.done) return;
     turn.stopping = true;
     clearTimeout(turn.requestWatch);
@@ -962,17 +1270,18 @@ export async function open(options, overrides = {}) {
     turn.finish?.(outcome);
   }
 
-  async function turn({ text, images = [], mentions, onText, onActivity, signal }) {
+  async function turn({ text, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
     if (closed) return { text: "", error: "This conversation is closed." };
     // What the worker read before it put this turn's prompt together.
     const lossKnown = lost;
     const run = {
-      uuid: randomUUID(), prompts: new Set(), steers: new Map(), segments: [], blocks: new Map(), streamed: new Set(),
-      taskCalls: new Set(), tasks: new Map(), unattributedTasks: new Map(), waitingForTasks: false,
+      uuid: randomUUID(), prompts: new Set<string>(), steers: new Map<string, string>(), segments: [] as string[],
+      blocks: new Map<number | undefined, number>(), streamed: new Set<string | undefined>(), taskCalls: new Set<string | undefined>(),
+      tasks: new Map<string, TaskEntry>(), unattributedTasks: new Map<string, TaskEntry>(), waitingForTasks: false,
       onActivity, done: false, stopping: false, retried: false,
       // `/compact` alone: the turn is the compaction, and Claude Code's echo of its local command is no reply.
       compacts: isCompactionCommand(text) && !images.length,
-    };
+    } as Turn;
     run.prompts.add(run.uuid);
     // T3 Code reads each turn's stream and compaction afresh; the window and the reading it last sent stay.
     context.stream = undefined;
@@ -991,7 +1300,7 @@ export async function open(options, overrides = {}) {
     };
     current = run;
     try {
-      let handle;
+      let handle: QueryHandle;
       try {
         await permissionPolicy();
         if (policy.downgraded && !announcedDowngrade) {
@@ -1008,10 +1317,10 @@ export async function open(options, overrides = {}) {
         readAutoCompactWindow();
       } catch (error) {
         if (signal?.aborted) return { text: "" };
-        return { text: "", error: startError(error) };
+        return { text: "", error: startError(error as StartFailure) };
       }
       if (signal?.aborted) return { text: "" };
-      return await new Promise((resolveTurn) => {
+      return await new Promise<TurnResult>((resolveTurn) => {
         const abort = () => void stopTurn(run);
         run.finish = (outcome) => {
           if (run.done) return;
@@ -1042,7 +1351,7 @@ export async function open(options, overrides = {}) {
     // Claude Code takes `/compact` as its command: the worker shows the turn as compacting, which also stops a steer.
     compacts: isCompactionCommand,
     turn,
-    async steer({ text, images = [], mentions }) {
+    async steer({ text, images = [], mentions }: SteerInput) {
       const run = current;
       const handle = run?.live;
       if (!run || run.done || run.stopping || !handle || handle.ended || live !== handle) return false;
@@ -1054,7 +1363,7 @@ export async function open(options, overrides = {}) {
       return true;
     },
     // T3 Code's stopSubagent: Claude Code stops the one task and reports it as stopped.
-    async stopSubagent(nativeId) {
+    async stopSubagent(nativeId: string) {
       const handle = live;
       if (!handle || handle.ended || !subagents.stoppable(nativeId)) return false;
       try {
@@ -1088,7 +1397,7 @@ export async function open(options, overrides = {}) {
     // T3 Code's ClaudeAdapterV2.forkThread: the thread's session becomes a copy of `session` that ends with the turn
     // whose last message is `cursor`, or with all of it while that turn is still its latest. The next query resumes
     // the copy.
-    async fork({ session, cursor, latest }) {
+    async fork({ session, cursor, latest }: ForkBoundary) {
       if (current || closed || (!cursor && !latest)) return false;
       if (live) await closeQuery(live);
       await closing;
@@ -1126,18 +1435,33 @@ export async function open(options, overrides = {}) {
   };
 }
 
+/** What `status` reports of the Claude Code it found. */
+export interface ClaudeStatus {
+  installed: boolean;
+  version?: string;
+  executablePath?: string;
+  auth: string;
+  supportsLimits?: boolean;
+  authLabel?: string;
+  email?: string;
+  models: ReturnType<typeof modelList>;
+  error?: string;
+}
+
 /**
  * Claude Code's install, account and models for Settings › Providers. Starts Claude Code without a prompt, so it
  * never uses model quota.
  */
-export async function status({ runtime = {}, cwd } = {}, overrides = {}) {
+export async function status(
+  { runtime = {}, cwd }: { runtime?: AgentRuntime; cwd?: string } = {}, overrides: ClaudeOverrides = {},
+): Promise<ClaudeStatus> {
   const deadline = Date.now() + statusBudget;
-  const sdk = { query: sdkQuery, ...overrides };
-  let program;
+  const sdk = { query: sdkQuery as ClaudeSdk["query"], ...overrides };
+  let program: ReturnType<typeof findAgent>;
   try {
     program = locate(runtime, cwd, overrides);
   } catch (error) {
-    return { installed: false, auth: "unknown", models: modelList(), error: error.message };
+    return { installed: false, auth: "unknown", models: modelList(), error: (error as Error).message };
   }
   const env = claudeEnvironment(runtime, program.folders);
   const executablePath = program.path;
@@ -1148,14 +1472,14 @@ export async function status({ runtime = {}, cwd } = {}, overrides = {}) {
       error: "Claude Agent CLI is installed but failed to run.",
     };
   }
-  let info;
+  let info: Awaited<ReturnType<typeof probe>>;
   try {
     const timeout = Math.max(5_000, Math.min(probeTimeout, deadline - Date.now()));
     info = await probe(sdk, { path: program.path, runtime, env, cwd }, timeout);
   } catch (error) {
     return {
       installed: true, version, executablePath, auth: "unknown", models: modelList(version),
-      error: error?.code === "timeout"
+      error: (error as ErrorLike | undefined)?.code === "timeout"
         ? `Timed out after ${probeTimeout / 1000}s while checking Claude account status.`
         : "Claude Agent CLI failed while checking account status.",
     };
@@ -1192,7 +1516,7 @@ export async function status({ runtime = {}, cwd } = {}, overrides = {}) {
  * supports limits, so API key and cloud provider accounts never get here. Claude Code starts only when the sign-in is
  * missing or the endpoint rejects it, to renew it.
  */
-export async function readLimits({ runtime = {}, cwd } = {}, overrides = {}) {
+export async function readLimits({ runtime = {}, cwd }: { runtime?: AgentRuntime; cwd?: string } = {}, overrides: ClaudeOverrides = {}) {
   const readCredential = overrides.readCredential ?? readClaudeCredential;
   try {
     const program = locate(runtime, cwd, overrides);
@@ -1201,10 +1525,10 @@ export async function readLimits({ runtime = {}, cwd } = {}, overrides = {}) {
     // Claude Code takes a token from its environment over the saved sign-in.
     const token = settingEnv("CLAUDE_CODE_OAUTH_TOKEN");
     if (!token && settingEnv("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")) return { error: "unavailable" };
-    const signIn = async () => (token ? { access: token } : readCredential(env));
+    const signIn = async (): Promise<ClaudeCredential> => (token ? { access: token } : readCredential(env));
     // Claude Code renews its saved sign-in as it starts.
     const renew = async () => {
-      const { init } = await probe({ query: overrides.query ?? sdkQuery }, { path: program.path, runtime, env, cwd },
+      const { init } = await probe({ query: overrides.query ?? sdkQuery as ClaudeSdk["query"] }, { path: program.path, runtime, env, cwd },
         probeTimeout);
       if (authStatus(init.account ?? {}) === "unauthenticated") throw new LimitsError("signed_out");
       return signIn();
@@ -1214,15 +1538,15 @@ export async function readLimits({ runtime = {}, cwd } = {}, overrides = {}) {
     if (renewed) credential = await renew();
     // Claude Code reads plan limits only with the profile scope; `claude setup-token` leaves it out.
     if (!credential || (credential.scopes && !credential.scopes.includes("user:profile"))) return { error: "unavailable" };
-    const read = () => getJSON(claudeUsageEndpoint, {
-      authorization: `Bearer ${credential.access}`, "anthropic-beta": "oauth-2025-04-20",
+    const read = () => getJSON<ClaudeLimitUsage>(claudeUsageEndpoint, {
+      authorization: `Bearer ${credential!.access}`, "anthropic-beta": "oauth-2025-04-20",
     }, undefined, overrides.limitsRequest);
-    let data;
+    let data: ClaudeLimitUsage;
     try {
       data = await read();
     } catch (error) {
       // An expired sign-in, or one another Claude Code has since renewed. A token Claude Code was handed stays as it is.
-      if (error?.code !== "sign_in_again" || renewed || token) throw error;
+      if ((error as ErrorLike | undefined)?.code !== "sign_in_again" || renewed || token) throw error;
       const rejected = credential.access;
       credential = await renew();
       if (!credential || credential.access === rejected) throw error;
@@ -1242,7 +1566,7 @@ export async function readLimits({ runtime = {}, cwd } = {}, overrides = {}) {
  * as --resume or --mcp-config would change the lifecycle of that query. `settingEnv` is a variable as Claude Code
  * sees it, from the --settings env, the shell, then the local, project and user settings.
  */
-function launchSettings(runtime, env, cwd) {
+function launchSettings(runtime: AgentRuntime, env: NodeJS.ProcessEnv, cwd?: string) {
   const userHome = env.HOME || homedir();
   const directory = cwd && isDirectory(cwd) ? cwd : userHome;
   const { flags } = parseLaunchArguments(runtime.launchArgs);
@@ -1250,7 +1574,7 @@ function launchSettings(runtime, env, cwd) {
   const settingSources = typeof flags["setting-sources"] === "string"
     ? flags["setting-sources"].split(",").map((source) => source.trim()).filter(Boolean) : ["user", "project", "local"];
   const configHome = claudeHome(env, userHome);
-  const settingEnv = (name) => settings?.env?.[name] ?? env[name] ??
+  const settingEnv = (name: string) => settings?.env?.[name] ?? env[name] ??
     (settingSources.includes("local") ? settingsEnv(join(directory, ".claude/settings.local.json"))[name] : undefined) ??
     (settingSources.includes("project") ? settingsEnv(join(directory, ".claude/settings.json"))[name] : undefined) ??
     (settingSources.includes("user") ? settingsEnv(join(configHome, "settings.json"))[name] : undefined);
@@ -1258,7 +1582,10 @@ function launchSettings(runtime, env, cwd) {
 }
 
 // Starts Claude Code with a prompt that never comes, reads its account and closes it again.
-async function probe(sdk, { path, runtime, env, cwd }, timeout) {
+async function probe(
+  sdk: Pick<ClaudeSdk, "query">, { path, runtime, env, cwd }: { path: string; runtime: AgentRuntime; env: NodeJS.ProcessEnv; cwd?: string },
+  timeout: number
+) {
   const { directory, flags, settings, settingSources, settingEnv } = launchSettings(runtime, env, cwd);
   const customEndpoint = customEndpointHost(settingEnv("ANTHROPIC_BASE_URL")) !== undefined;
   const abort = new AbortController();
@@ -1303,13 +1630,13 @@ async function probe(sdk, { path, runtime, env, cwd }, timeout) {
   }
 }
 
-function locate(runtime, cwd, overrides) {
+function locate(runtime: AgentRuntime, cwd: string | undefined, overrides: Pick<ClaudeOverrides, "findAgent">) {
   try {
     return (overrides.findAgent ?? findAgent)("claude", {
       binaryPath: runtime.binaryPath, cwd, env: runtime.env, label: "Claude Agent CLI", namedClaude: runtime.namedClaude,
     });
   } catch (error) {
-    if (!runtime.namedClaude && error?.code === "not_installed") throw new AgentError("not_installed", notFound);
+    if (!runtime.namedClaude && (error as ErrorLike | undefined)?.code === "not_installed") throw new AgentError("not_installed", notFound);
     throw error;
   }
 }
@@ -1318,17 +1645,17 @@ function locate(runtime, cwd, overrides) {
  * The tokens in Claude's context after a model call, from its last model iteration when the usage lists them (T3 Code's
  * claudeProviderTurnTokenUsage): `input` is the whole prompt, cached or not, and `used` adds the reply.
  */
-export function claudeContextTokens(usage) {
+export function claudeContextTokens(usage?: ClaudeTokenUsage | null) {
   const iterations = Array.isArray(usage?.iterations) ? usage.iterations : [];
-  const sample = iterations.findLast((iteration) => iteration?.type === "message") ?? usage ?? {};
+  const sample: UsageIteration = iterations.findLast((iteration) => iteration?.type === "message") ?? usage ?? {};
   const input = (tokenCount(sample.input_tokens) ?? 0) + (tokenCount(sample.cache_creation_input_tokens) ?? 0) +
     (tokenCount(sample.cache_read_input_tokens) ?? 0);
   return { input, used: input + (tokenCount(sample.output_tokens) ?? 0) };
 }
 
 /** T3 Code's mergeClaudeStreamUsage: message_delta's counts replace the ones message_start gave. */
-function mergeStreamUsage(current, delta) {
-  const pick = (key, fallback) => tokenCount(delta[key]) ?? tokenCount(current[key]) ?? fallback;
+function mergeStreamUsage(current: ClaudeTokenUsage, delta: ClaudeTokenUsage) {
+  const pick = <F>(key: "input_tokens" | "cache_creation_input_tokens" | "cache_read_input_tokens" | "output_tokens", fallback: F) => tokenCount(delta[key]) ?? tokenCount(current[key]) ?? fallback;
   return {
     ...current,
     iterations: delta.iterations ?? current.iterations,
@@ -1344,7 +1671,9 @@ function mergeStreamUsage(current, delta) {
  * Thinking, and the instance's Auto-compact after as `autoCompactWindow` and CLAUDE_CODE_AUTO_COMPACT_WINDOW, as T3
  * Code's makeClaudeQueryOptions sends them. Undefined when there is nothing to send.
  */
-export function claudeQuerySettings(launchSettings, selectionSettings = {}, autoCompactWindow) {
+export function claudeQuerySettings(
+  launchSettings: ClaudeSettings | undefined, selectionSettings: Record<string, unknown> = {}, autoCompactWindow?: string
+) {
   const settings = Object.keys(selectionSettings).length ? { ...launchSettings, ...selectionSettings } : launchSettings;
   if (!autoCompactSettingPattern.test(autoCompactWindow ?? "")) return settings;
   return {
@@ -1358,7 +1687,7 @@ export function claudeQuerySettings(launchSettings, selectionSettings = {}, auto
  * T3 Code's claudeLocalSettingsDirectory: where Claude Code reads settings.local.json, the main checkout of the
  * repository holding `cwd` (a worktree's main checkout), unless that is the home folder; `cwd` outside a repository.
  */
-export function claudeLocalSettingsDirectory(cwd, userHome) {
+export function claudeLocalSettingsDirectory(cwd: string, userHome: string) {
   for (let directory = resolve(cwd); ; directory = dirname(directory)) {
     if (existsSync(join(directory, ".git"))) {
       const root = mainCheckoutRoot(directory);
@@ -1368,8 +1697,8 @@ export function claudeLocalSettingsDirectory(cwd, userHome) {
   }
 }
 
-function mainCheckoutRoot(checkout) {
-  let pointer;
+function mainCheckoutRoot(checkout: string) {
+  let pointer: string;
   try {
     pointer = readFileSync(join(checkout, ".git"), "utf8");
   } catch {
@@ -1395,8 +1724,20 @@ function mainCheckoutRoot(checkout) {
  * user's. Only windows from 100,000 to 1,000,000 count. Without one, Claude Code decides alone and the threshold is
  * unknown.
  */
-export function claudeAutoCompactWindow({ cwd, home, userHome = homedir(), launchSettings, env = {}, model, setting }) {
-  const read = (path) => {
+export interface AutoCompactWindowOptions {
+  cwd?: string;
+  home?: string;
+  userHome?: string;
+  launchSettings?: ClaudeSettings;
+  env?: NodeJS.ProcessEnv;
+  model?: string;
+  setting?: string;
+}
+
+export function claudeAutoCompactWindow(
+  { cwd, home, userHome = homedir(), launchSettings, env = {}, model, setting }: AutoCompactWindowOptions
+) {
+  const read = (path: string): ClaudeSettings => {
     try {
       const value = JSON.parse(readFileSync(path, "utf8"));
       return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1407,24 +1748,24 @@ export function claudeAutoCompactWindow({ cwd, home, userHome = homedir(), launc
   const local = cwd ? claudeLocalSettingsDirectory(cwd, userHome) : undefined;
   const files = [
     ...(cwd ? [
-      join(local, ".claude", "settings.local.json"),
+      join(local!, ".claude", "settings.local.json"),
       ...(local === cwd ? [] : [join(cwd, ".claude", "settings.local.json")]),
       join(cwd, ".claude", "settings.json"),
     ] : []),
     ...(home ? [join(home, "settings.json")] : []),
   ];
   const sources = [launchSettings ?? {}, ...files.map(read)];
-  const variable = (name) => {
+  const variable = (name: string) => {
     for (const source of sources) {
       if (typeof source.env?.[name] === "string") return source.env[name];
     }
     return env[name];
   };
-  const truthy = (value) => typeof value === "string" && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+  const truthy = (value: unknown) => typeof value === "string" && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
   if (truthy(variable("DISABLE_COMPACT")) || truthy(variable("DISABLE_AUTO_COMPACT"))) return undefined;
   if (sources.map((source) => source.autoCompactEnabled).find((value) => typeof value === "boolean") === false) return undefined;
   if (autoCompactSettingPattern.test(setting ?? "")) return Number(setting);
-  const valid = (value) => (Number.isInteger(value) && value >= 100_000 && value <= 1_000_000 ? value : undefined);
+  const valid = (value: number | undefined) => (Number.isInteger(value) && value! >= 100_000 && value! <= 1_000_000 ? value : undefined);
   const fromEnvironment = variable("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
   const environmentWindow = fromEnvironment === undefined ? undefined : valid(Number(fromEnvironment));
   if (environmentWindow) return environmentWindow;
@@ -1440,16 +1781,16 @@ export function claudeAutoCompactWindow({ cwd, home, userHome = homedir(), launc
 }
 
 /** Where Claude Code compacts on its own: its window less the reserve, when that window is below the model's. */
-export function claudeAutoCompactThreshold(window, maxTokens) {
-  return window > 0 && (maxTokens === undefined || window < maxTokens) ? window - autoCompactReserve : undefined;
+export function claudeAutoCompactThreshold(window: number | undefined, maxTokens?: number) {
+  return window! > 0 && (maxTokens === undefined || window! < maxTokens) ? window! - autoCompactReserve : undefined;
 }
 
-function claudeHome(env, userHome) {
+function claudeHome(env: NodeJS.ProcessEnv, userHome: string) {
   const configDir = env.CLAUDE_CONFIG_DIR?.trim();
   return configDir ? resolve(configDir) : join(userHome, ".claude");
 }
 
-function expandHome(path, userHome) {
+function expandHome(path: string, userHome: string) {
   const value = path.trim();
   return resolve(value === "~" ? userHome : value.startsWith("~/") ? join(userHome, value.slice(2)) : value);
 }
@@ -1458,17 +1799,17 @@ function expandHome(path, userHome) {
  * Launch arguments as T3 Code reads them: `--flag value`, `--flag=value` or a bare `--flag`. --add-dir and --plugin-dir
  * repeat; the rest go to Claude Code as they are.
  */
-export function parseLaunchArguments(text) {
+export function parseLaunchArguments(text: string | undefined): LaunchArguments {
   const tokens = launchArguments(text);
-  const flags = {};
-  const directories = [];
-  const plugins = [];
+  const flags: Record<string, string | null> = {};
+  const directories: string[] = [];
+  const plugins: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === "--") break;
     if (!token.startsWith("--")) continue;
     let name = token.slice(2);
-    let value = null;
+    let value: string | null = null;
     const equals = name.indexOf("=");
     if (equals !== -1) {
       value = name.slice(equals + 1);
@@ -1497,18 +1838,18 @@ export function parseLaunchArguments(text) {
 }
 
 /** A folder or file named in the Launch arguments: `~` is the home folder, and a relative path is the thread's folder's. */
-function launchPath(path, { cwd, userHome }) {
+function launchPath(path: string, { cwd, userHome }: { cwd?: string; userHome: string }) {
   const value = path.trim();
   return value === "~" || value.startsWith("~/") ? expandHome(value, userHome) : resolve(cwd ?? userHome, value);
 }
 
-function readLaunchSettings(settingsArg, { cwd, userHome }) {
-  let settings;
+function readLaunchSettings(settingsArg: string | null | undefined, { cwd, userHome }: { cwd?: string; userHome: string }) {
+  let settings: ClaudeSettings | undefined;
   if (typeof settingsArg === "string") {
     const inline = settingsArg.trim().startsWith("{");
     const path = inline ? undefined : launchPath(settingsArg, { cwd, userHome });
     try {
-      settings = JSON.parse(inline ? settingsArg : readFileSync(path, "utf8"));
+      settings = JSON.parse(inline ? settingsArg : readFileSync(path!, "utf8"));
     } catch {
       settings = undefined;
     }
@@ -1522,14 +1863,14 @@ function readLaunchSettings(settingsArg, { cwd, userHome }) {
 }
 
 // The launch arguments that become SDK options: Claude Code would otherwise lose them to the SDK's own.
-function readLaunchSetup(launch, { cwd, userHome }) {
+function readLaunchSetup(launch: LaunchArguments, { cwd, userHome }: { cwd?: string; userHome: string }): LaunchSetup {
   const {
     "permission-mode": _mode, "dangerously-skip-permissions": _skip, "append-system-prompt": appendText,
     "append-system-prompt-file": appendFile, settings: settingsArg, ...extraArgs
   } = launch.flags;
-  const filePath = (path) => launchPath(path, { cwd, userHome });
+  const filePath = (path: string) => launchPath(path, { cwd, userHome });
   const settings = readLaunchSettings(settingsArg, { cwd, userHome });
-  const append = [];
+  const append: string[] = [];
   if (typeof appendFile === "string") {
     const path = filePath(appendFile);
     try {
@@ -1550,8 +1891,12 @@ function readLaunchSetup(launch, { cwd, userHome }) {
 }
 
 // Whether Claude's settings forbid bypass permissions (and auto mode), from every place Claude Code reads them.
-async function bypassAvailability({ cwd, home, customHome, launchSettings, sdk }) {
-  const read = (path) => {
+async function bypassAvailability(
+  { cwd, home, customHome, launchSettings, sdk }: {
+    cwd?: string; home: string; customHome: boolean; launchSettings?: ClaudeSettings; sdk: Pick<ClaudeSdk, "resolveSettings">;
+  }
+) {
+  const read = (path: string): ClaudeSettings => {
     try {
       const value = JSON.parse(readFileSync(path, "utf8"));
       return value && typeof value === "object" ? value : {};
@@ -1576,9 +1921,14 @@ async function bypassAvailability({ cwd, home, customHome, launchSettings, sdk }
  * A user message for Claude Code: images first, then the text, as T3 Code sends them. With `skills` (by name), a `$name`
  * the user typed in `mentions` runs that skill as `/name` (planClaudeSkillDispatch).
  */
-export function userMessage(text, images = [], { uuid, priority, skills, mentions } = {}) {
+export function userMessage(
+  text: string, images: TurnImage[] = [],
+  { uuid, priority, skills, mentions }: {
+    uuid?: string; priority?: "now" | "next" | "later"; skills?: Map<string, ClaudeSkill>; mentions?: Mentions;
+  } = {}
+): ClaudeUserMessage {
   const dispatch = skills ? planClaudeSkillDispatch(text, skills, mentions) : undefined;
-  const texts = dispatch ? [dispatch.leadingText, dispatch.commandText].filter(Boolean) : text ? [text] : [];
+  const texts = dispatch ? [dispatch.leadingText, dispatch.commandText].filter(Boolean) as string[] : text ? [text] : [];
   const content = images.length || dispatch
     ? [
       ...images.map(({ mimeType, data }) => ({ type: "image", source: { type: "base64", media_type: mimeType, data } })),
@@ -1592,7 +1942,7 @@ export function userMessage(text, images = [], { uuid, priority, skills, mention
 }
 
 // Claude's AskUserQuestion input as HiveVibe Code's question card, keyed by the question text for the answer.
-function claudeQuestions(input) {
+function claudeQuestions(input?: AskInput) {
   const list = Array.isArray(input?.questions) ? input.questions : [];
   return list.flatMap((value, index) => {
     const prompt = typeof value?.question === "string" ? value.question.trim() : "";
@@ -1609,8 +1959,8 @@ function claudeQuestions(input) {
   });
 }
 
-function approvalDetails(toolName, input, description) {
-  const value = (key) => (typeof input?.[key] === "string" && input[key].trim() ? input[key] : undefined);
+function approvalDetails(toolName: string, input?: ToolInput, description?: string) {
+  const value = (key: string) => (typeof input?.[key] === "string" && input[key].trim() ? input[key] : undefined);
   const known = value("command") ?? value("file_path") ?? value("notebook_path") ?? value("path") ?? value("url") ??
     value("query") ?? value("pattern");
   if (known) return known;
@@ -1620,11 +1970,11 @@ function approvalDetails(toolName, input, description) {
 }
 
 /** A short line for the turn's activity: the command, file, query or MCP tool Claude is using. */
-export function activityLabel(name, input = {}) {
+export function activityLabel(name: unknown, input: ToolInput | null = {}) {
   const tool = typeof name === "string" && name ? name : "tool";
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   if (mcp) return `${mcp[1]}/${mcp[2]}`;
-  const value = (key) => (typeof input?.[key] === "string" && input[key].trim() ? input[key].trim() : undefined);
+  const value = (key: string) => (typeof input?.[key] === "string" && input[key].trim() ? input[key].trim() : undefined);
   const detail = tool === "Bash" ? value("command")
     : ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool) ? value("file_path") ?? value("notebook_path")
       : tool === "WebSearch" ? value("query")
@@ -1636,7 +1986,7 @@ export function activityLabel(name, input = {}) {
   return line.length > 200 ? line.slice(0, 199) + "…" : line;
 }
 
-function echoedPrompts(message) {
+function echoedPrompts(message: ClaudeMessage): string[] {
   if (Array.isArray(message.user_message_uuids)) {
     return message.user_message_uuids.filter((uuid) => typeof uuid === "string");
   }
@@ -1646,7 +1996,7 @@ function echoedPrompts(message) {
 const contextWindowFull =
   "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.";
 
-function terminalError(reason, hint) {
+function terminalError(reason?: string, hint?: string) {
   switch (reason) {
     case "api_error": return hint ?? "Claude gave up after repeated API errors.";
     case "malformed_tool_use_exhausted": return "Claude gave up after repeated malformed tool calls.";
@@ -1665,7 +2015,7 @@ function terminalError(reason, hint) {
 }
 
 const rateLimited = "Claude API rate limit reached. Try again later.";
-const usageLimitWindows = {
+const usageLimitWindows: Record<string, string | undefined> = {
   five_hour: "5-hour", seven_day: "7-day", seven_day_opus: "7-day Opus", seven_day_sonnet: "7-day Sonnet",
   seven_day_overage_included: "7-day model", overage: "overage",
 };
@@ -1674,8 +2024,8 @@ const usageLimitWindows = {
  * What a refused request says when Claude Code reported the account's usage limit: which limit, and how long until it
  * resets. Undefined when the limit allows the request, or extra usage pays for it.
  */
-export function usageLimitError(info, now) {
-  const paid = ["allowed", "allowed_warning"].includes(info.overageStatus) || info.isUsingOverage === true ||
+export function usageLimitError(info: RateLimitInfo, now: number) {
+  const paid = (["allowed", "allowed_warning"] as OptionalName[]).includes(info.overageStatus) || info.isUsingOverage === true ||
     info.overageInUse === true;
   if (info.status !== "rejected" || paid) return undefined;
   const label = usageLimitWindows[info.rateLimitType];
@@ -1689,9 +2039,9 @@ export function usageLimitError(info, now) {
 }
 
 /** The error a turn's result reports, in T3 Code's words, or undefined when it succeeded. */
-export function resultError(message, hint) {
+export function resultError(message: ClaudeMessage, hint?: string) {
   const listed = (Array.isArray(message.errors) ? message.errors : [])
-    .find((error) => typeof error === "string" && !error.startsWith("[ede_diagnostic]"));
+    .find((error): error is string => typeof error === "string" && !error.startsWith("[ede_diagnostic]"));
   const result = typeof message.result === "string" ? message.result : "";
   const apiError = message.subtype === "success" && message.terminal_reason === "api_error" &&
     result.trim().startsWith("API Error:") ? result.slice(0, 500) : undefined;
@@ -1707,7 +2057,7 @@ export function resultError(message, hint) {
   return listed ?? structured ?? hint ?? (result || "Claude could not complete the request.");
 }
 
-function startError(error) {
+function startError(error?: StartFailure) {
   if (error instanceof AgentError && error.code !== "timeout" && error.code !== "aborted") return error.message;
   if (error?.code === "timeout") return error.message || "Claude Code did not start in time.";
   const reported = /^Claude Code returned an error result: ([\s\S]+)$/.exec(error?.message ?? "")?.[1];
@@ -1719,7 +2069,7 @@ function startError(error) {
     : "Claude Code could not start.") + (help && " " + help);
 }
 
-function endedError(handle) {
+function endedError(handle: QueryHandle) {
   if (handle.missing && handle.resumed) return conversationNotFound;
   if (!handle.answered) return startError(Object.assign(handle.error ?? {}, { handle }));
   const detail = exitDetail(handle.stderr);
@@ -1727,18 +2077,18 @@ function endedError(handle) {
 }
 
 // T3 Code's reading of Claude's account: only tokenSource "none" with no key, email or plan means signed out.
-function authStatus(account) {
+function authStatus(account: AccountInfo) {
   if (account.apiProvider !== undefined && account.apiProvider !== "firstParty") return "authenticated";
   if (account.tokenSource !== "none") return "authenticated";
   return hasApiKey(account.apiKeySource) || account.email || account.subscriptionType
     ? "authenticated" : "unauthenticated";
 }
 
-function hasApiKey(source) {
+function hasApiKey(source?: string) {
   return Boolean(source) && source !== "none";
 }
 
-function supportsLimits(account, customEndpoint) {
+function supportsLimits(account: AccountInfo, customEndpoint: boolean) {
   if (customEndpoint || hasApiKey(account.apiKeySource) ||
       (account.apiProvider !== undefined && account.apiProvider !== "firstParty")) return false;
   if (account.tokenSource === "claude.ai") return true;
@@ -1746,13 +2096,13 @@ function supportsLimits(account, customEndpoint) {
     [undefined, "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"].includes(account.tokenSource);
 }
 
-function titleCase(value) {
+function titleCase(value: string) {
   return value.split(/[\s_-]+/g).filter(Boolean)
     .map((part) => part[0].toUpperCase() + part.slice(1).toLowerCase()).join(" ");
 }
 
-function subscriptionLabel(type) {
-  const plans = {
+function subscriptionLabel(type: string) {
+  const plans: Record<string, string> = {
     claudemaxsubscription: "Max", claudemax5xsubscription: "Max", claudemax20xsubscription: "Ultra",
     claudeenterprisesubscription: "Enterprise", claudeteamsubscription: "Team", claudeprosubscription: "Pro",
     claudefreesubscription: "Free", max: "Max", maxplan: "Max", max5: "Max", max20: "Ultra", enterprise: "Enterprise",
@@ -1761,9 +2111,9 @@ function subscriptionLabel(type) {
   return plans[type.toLowerCase().replace(/[\s_-]+/g, "")] ?? titleCase(type);
 }
 
-function accountLabel(account) {
+function accountLabel(account: AccountInfo) {
   const method = account.tokenSource?.toLowerCase().replace(/[\s_-]+/g, "");
-  if (["apikey", "anthropicapikey", "anthropicauthtoken"].includes(method) || hasApiKey(account.apiKeySource)) {
+  if ((["apikey", "anthropicapikey", "anthropicauthtoken"] as OptionalName[]).includes(method) || hasApiKey(account.apiKeySource)) {
     return "Claude API Key";
   }
   if (typeof account.subscriptionType !== "string" || !account.subscriptionType) return undefined;
@@ -1775,13 +2125,13 @@ function accountLabel(account) {
   return `Claude ${label} Subscription`;
 }
 
-function customEndpointHost(baseURL) {
+function customEndpointHost(baseURL?: string) {
   const endpoint = URL.parse(baseURL?.trim() ?? "");
   return endpoint && ["http:", "https:"].includes(endpoint.protocol) && endpoint.hostname &&
     endpoint.hostname !== "api.anthropic.com" ? endpoint.hostname : undefined;
 }
 
-function settingsEnv(path) {
+function settingsEnv(path: string): Record<string, string | undefined> {
   try {
     const env = JSON.parse(readFileSync(path, "utf8"))?.env;
     return env && typeof env === "object" ? env : {};
@@ -1791,7 +2141,7 @@ function settingsEnv(path) {
 }
 
 
-function isDirectory(path) {
+function isDirectory(path: string) {
   try { return statSync(path).isDirectory(); } catch { return false; }
 }
 
@@ -1799,8 +2149,10 @@ function isDirectory(path) {
  * Starts Claude Code in its own process group, as T3 Code does, so whatever it leaves running ends with it, also when
  * HiveVibe Code quits. `exited` settles once it is gone.
  */
-export function spawnClaudeCode({ command, args, cwd, env, signal }, onStderr = () => {}) {
-  const child = spawn(command, args, { cwd, env, signal, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+export function spawnClaudeCode(
+  { command, args, cwd, env, signal }: Omit<SpawnOptions, "signal"> & { signal?: AbortSignal }, onStderr: (text: string) => void = () => {}
+): ClaudeProcess {
+  const child = spawn(command, args, { cwd, env, signal, detached: true, stdio: ["pipe", "pipe", "pipe"] }) as ClaudeProcess;
   // Always drained, so a chatty CLI never blocks on a full pipe.
   child.stderr.setEncoding("utf8").on("data", onStderr);
   const killGroup = () => {
@@ -1808,7 +2160,7 @@ export function spawnClaudeCode({ command, args, cwd, env, signal }, onStderr = 
     try { process.kill(-child.pid, "SIGKILL"); } catch { /* the group has exited */ }
   };
   process.once("exit", killGroup);
-  child.exited = new Promise((resolveExit) => {
+  child.exited = new Promise<void>((resolveExit) => {
     const done = () => {
       killGroup();
       process.removeListener("exit", killGroup);
@@ -1821,9 +2173,9 @@ export function spawnClaudeCode({ command, args, cwd, env, signal }, onStderr = 
 }
 
 // query() warns when canUseTool meets bypass permissions or allowedTools; HiveVibe Code passes both on purpose, as T3 Code does.
-function withoutShadowedWarning(run) {
+function withoutShadowedWarning<T>(run: () => T): T {
   const emitWarning = process.emitWarning;
-  process.emitWarning = function (warning, ...rest) {
+  process.emitWarning = function (this: unknown, warning: string | Error, ...rest: [(string | { code?: string } | Function)?, ...unknown[]]) {
     if (typeof rest[0] === "object" && rest[0]?.code === "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED") return;
     return Reflect.apply(emitWarning, this, [warning, ...rest]);
   };
@@ -1835,12 +2187,12 @@ function withoutShadowedWarning(run) {
 }
 
 // The user messages a query reads, as an async iterable that waits for the next one until it is closed.
-function inputQueue() {
-  const items = [];
-  let wake;
+function inputQueue(): InputQueue {
+  const items: ClaudeUserMessage[] = [];
+  let wake: (() => void) | undefined;
   let closed = false;
   return {
-    push(message) {
+    push(message: ClaudeUserMessage) {
       if (closed) return;
       items.push(message);
       wake?.();
@@ -1852,11 +2204,11 @@ function inputQueue() {
     async *[Symbol.asyncIterator]() {
       while (true) {
         if (items.length) {
-          yield items.shift();
+          yield items.shift()!;
           continue;
         }
         if (closed) return;
-        await new Promise((resolveWake) => { wake = resolveWake; });
+        await new Promise<void>((resolveWake) => { wake = resolveWake; });
         wake = undefined;
       }
     },
@@ -1865,16 +2217,16 @@ function inputQueue() {
 
 // HiveVibe Code shows one card at a time, and Claude can ask about parallel tool calls together.
 function oneAtATime() {
-  let last = Promise.resolve();
-  return (show) => {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(show: () => T | PromiseLike<T>) => {
     const next = last.then(show, show);
     last = next.catch(() => {});
     return next;
   };
 }
 
-function within(promise, ms, signal, message = "Claude Code did not answer in time.") {
-  return new Promise((resolveValue, reject) => {
+function within<T>(promise: PromiseLike<T>, ms: number, signal?: AbortSignal, message = "Claude Code did not answer in time.") {
+  return new Promise<T>((resolveValue, reject) => {
     if (signal?.aborted) return reject(new AgentError("aborted", "Stopped."));
     const timer = setTimeout(() => reject(new AgentError("timeout", message)), ms);
     const abort = () => reject(new AgentError("aborted", "Stopped."));

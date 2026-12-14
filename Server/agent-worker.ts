@@ -3,28 +3,44 @@ import { mkdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import type {
+  AgentCommand, AgentHost, AgentRuntime, AgentSession, AgentSkill, ApprovalRequest, BackgroundTask, CompactionDetails,
+  OpenAgent, Permission, TurnImage
+} from "./agent-adapter.ts";
 import { createAgentQuestions } from "./agent-questions.ts";
+import type { AnswerReply, QuestionScope, Redact } from "./agent-questions.ts";
 import { isSlashCommand, recoveryContext } from "./context-handoff.ts";
 import { createContextUsageReporter } from "./context-usage.ts";
 import { turnFailure } from "./agent-failure.ts";
 import { generateText } from "./agent-text.ts";
 import { agentProviderKind, isNamedClaude, requireAccountHome } from "./agent-provider.ts";
+import type { AgentKind } from "./agent-provider.ts";
 import { forkBoundary, forkPoint, openAgentTranscript, prepareAgentRewind, writeFork } from "./agent-transcript.ts";
+import type { AgentRecord, AgentTranscript, SentAttachment } from "./agent-transcript.ts";
 import { prepareRewind } from "./conversation-rewind.ts";
+import type { RewindRequest } from "./conversation-rewind.ts";
 import { commitMessageSchema, commitPrompt, formatCommitMessage } from "./commit-message.ts";
+import type { CommitPromptInput } from "./commit-message.ts";
 import { reviewGuidePrompt, reviewGuideReply, reviewGuideSchema } from "./review-guide.ts";
 import { formatPullRequestContent, pullRequestContentPrompt, pullRequestContentSchema } from "./pull-request-content.ts";
+import type { PullRequestContentInput } from "./pull-request-content.ts";
 import { threadTitlePrompt, threadTitleReply, threadTitleSchema } from "./thread-title.ts";
 import { startThreadMcpServers } from "./thread-mcp-servers.ts";
 import { createVisualizeTools } from "./visualize-tools.ts";
 import { createAutomationTools } from "./automation-tools.ts";
 import { createPullRequestTools } from "./pull-request-tools.ts";
 import { createDelegationTools } from "./delegation-tools.ts";
+import type { AutomationContext } from "./automation-tools.ts";
 import { createSecretRequests } from "./secret-requests.ts";
+import type { SecretResponse } from "./secret-requests.ts";
+import type { RunningMcpServer, ToolResponse } from "./mcp-server.ts";
 import { piSessionRecords } from "./thread-history.ts";
+import type { PiSdk } from "./thread-history.ts";
 import { createThreadReader, promptHandoff, threadContextNote, withInlineContext } from "./thread-reader.ts";
+import type { PromptHandoffInput, ReadableThread } from "./thread-reader.ts";
 import { toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
 // One thread on an agent's own program (Codex app-server, Claude Code, GitHub Copilot over ACP, OpenCode's server), as
 // T3 Code runs each provider. It speaks the same lines with the app as worker.ts does for Pi, keeps HiveVibe Code's own
@@ -106,7 +122,7 @@ import { createWorkerOutput } from "./worker-output.ts";
 //                       waits for turn() to report it
 //   contextWindow?      the model's context window in tokens, when the agent knows it
 //   close() → Promise<void>
-const adapters = {
+const adapters: Record<AgentKind, string> = {
   codex: "./codex-agent.ts",
   claude: "./claude-agent.ts",
   copilot: "./copilot-agent.ts",
@@ -117,42 +133,218 @@ const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 // Pi's SDK takes about a third of a second to load. Only read_thread and a thread that ran on Pi need it, so it loads
 // on the first read or when the thread's folder holds a Pi session.
-const loadPi = () => import("@earendil-works/pi-coding-agent");
+const loadPi = (): Promise<PiSdk> => import("@earendil-works/pi-coding-agent");
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const { emit, close: closeOutput, setResponseStreaming, resetReply } = createWorkerOutput(write, { keepsReplyAcrossHistory: true });
 const contextReporter = createContextUsageReporter(emit);
 // Agents sign in on their own; nothing of the app's needs removing from what they say.
-const redact = (text) => text;
-const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
+const redact: Redact = (text) => text;
+const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 const maxAttachments = 100;
 // The app shrinks images under Pi's default resize budget, strictly below 4.5 MiB of base64. Text has its own limit.
 const maxAttachmentBase64 = 4.5 * 1024 * 1024;
 const maxTotalAttachmentBytes = 20 * 1024 * 1024;
 const maxTextAttachmentBytes = 64 * 1024;
 
+/** What the app sends on stdin, one JSON object per line. */
+interface ProviderConfig {
+  provider: string;
+  model: string;
+  thinkingLevel?: string;
+  options?: Record<string, unknown>;
+}
+
+type RuntimeSettings = Omit<AgentRuntime, "namedClaude" | "env">;
+
+interface OpenCommand {
+  type: "open";
+  cwd: string;
+  config: ProviderConfig;
+  toolPermission: Permission;
+  runtime?: RuntimeSettings;
+  sideChatSource?: { cutoff?: string };
+  threadID: string;
+  sessionDir: string;
+  requireHistory?: boolean;
+  forkMessageID?: string;
+  readableThreads?: ReadableThread[];
+  pullRequestTools?: boolean;
+  delegationTools?: boolean;
+  automationTools?: boolean;
+  automationContext?: AutomationContext;
+  interactionMode?: string;
+  contextWindows?: unknown;
+}
+
+interface GenerateTextCommand extends CommitPromptInput, PullRequestContentInput {
+  type: "generateCommitMessage" | "generateReviewGuide" | "generatePullRequestContent" | "generateThreadTitle";
+  config: ProviderConfig;
+  runtime?: RuntimeSettings;
+  interactionMode?: string;
+  context?: unknown;
+  messages?: unknown;
+}
+
+interface InputAttachment {
+  id?: string;
+  name?: string;
+  payload?: { mimeType?: string; data?: string };
+}
+
+interface ThreadContext {
+  threadID: string;
+  title: string;
+  sessionDir: string;
+}
+
+interface PromptCommand {
+  type: "prompt";
+  turnID: string;
+  text: string;
+  queuedID?: string;
+  submissionID?: string;
+  attachments?: InputAttachment[];
+  sideChatContext?: string;
+  automationTaskID?: string;
+  responseStreaming?: unknown;
+  questionResponse?: boolean;
+  freshContext?: boolean;
+  contextHandoff?: PromptHandoffInput;
+  threadContexts?: ThreadContext[];
+  idleCompaction?: string;
+}
+
+interface SteerCommand {
+  type: "steer";
+  turnID: string;
+  queuedID: string;
+  text: string;
+  attachments?: InputAttachment[];
+}
+
+interface SkipCompactionCommand {
+  type: "skipCompaction";
+  turnID: string;
+  queuedID: string;
+}
+
+interface ForkCommand {
+  type: "fork";
+  threadID: string;
+  messageID: string;
+}
+
+interface PrepareRewindCommand extends RewindRequest {
+  type: "prepareRewind";
+}
+
+interface ReadSentAttachmentCommand {
+  type: "readSentImage" | "readSentFile";
+  requestID: string;
+  messageID: string;
+  attachmentID: string;
+}
+
+interface ToolResultCommand extends ToolResponse {
+  type: "delegationToolResult" | "automationToolResult" | "pullRequestToolResult";
+}
+
+interface ToolApprovalResultCommand {
+  type: "toolApprovalResult";
+  requestID: string;
+  threadID: string;
+  turnID: string;
+  decision?: unknown;
+}
+
+interface AgentQuestionResultCommand {
+  type: "agentQuestionResult";
+  scope?: Partial<QuestionScope>;
+  decision?: string;
+  answers?: AnswerReply[];
+  files?: SecretResponse["files"];
+}
+
+interface StopSubagentCommand {
+  type: "stopSubagent";
+  nativeId?: unknown;
+}
+
+interface CancelCommand {
+  type: "cancel";
+  turnID?: string;
+}
+
+interface StopBackgroundWorkCommand {
+  type: "stopBackgroundWork";
+}
+
+type WorkerCommand =
+  | OpenCommand
+  | GenerateTextCommand
+  | PromptCommand
+  | SteerCommand
+  | SkipCompactionCommand
+  | ForkCommand
+  | PrepareRewindCommand
+  | ReadSentAttachmentCommand
+  | ToolResultCommand
+  | ToolApprovalResultCommand
+  | AgentQuestionResultCommand
+  | StopSubagentCommand
+  | StopBackgroundWorkCommand
+  | CancelCommand;
+
+/** The turn in progress. */
+interface ActiveTurn {
+  id: string;
+  mode: "waiting" | "steer" | "compacting";
+  cancelled: boolean;
+  controller: AbortController;
+  reply: string;
+  userRecord?: string;
+  saved?: boolean;
+  carriesFork?: boolean;
+  asyncQuestions?: unknown[];
+  cursor?: string;
+}
+
+interface PendingApproval {
+  request: {
+    requestID: string;
+    threadID: string;
+    turnID: string;
+    tool: string;
+    details: string;
+    title?: string;
+    reason?: string;
+  };
+  resolve: (approved: boolean) => void;
+}
+
 let connected = true;
 let initializing = false;
-let threadID;
-let sessionDir;
-let agentConfig;
-let transcript;
-let agent;
+let threadID!: string;
+let sessionDir!: string;
+let agentConfig!: { provider: string; model: string };
+let transcript!: AgentTranscript;
+let agent: AgentSession | undefined;
 // T3 Code's pending recovery handoff: the agent lost the thread's conversation, and the thread's history has not
 // reached its fresh session yet. A message that opens with a native command leaves it for the next one.
 let recoveryOwed = false;
 // A fork's first turn asks the agent once to copy the session that holds the fork's reply.
 let forkTried = false;
-let active;
-let approval;
-let questions;
-let secrets;
-let threadReader;
-let mcpServers = [];
-let pullRequests;
-let delegation;
-let automations;
-let textRequest;
+let active: ActiveTurn | undefined;
+let approval: PendingApproval | undefined;
+let questions: ReturnType<typeof createAgentQuestions> | undefined;
+let secrets: ReturnType<typeof createSecretRequests> | undefined;
+let threadReader!: ReturnType<typeof createThreadReader>;
+let mcpServers: RunningMcpServer[] = [];
+let pullRequests: ReturnType<typeof createPullRequestTools> | undefined;
+let delegation: ReturnType<typeof createDelegationTools> | undefined;
+let automations: ReturnType<typeof createAutomationTools> | undefined;
+let textRequest: AbortController | undefined;
 
 function closeMcpServers() {
   const servers = mcpServers;
@@ -165,7 +357,7 @@ function currentTurn() {
 }
 
 /** A widget show_widget saved during the turn: the transcript keeps it with the turn and shows it now. */
-function showWidget({ id, title }) {
+function showWidget({ id, title }: { id: string; title: string }) {
   const run = active;
   if (!run?.userRecord || !connected) return;
   transcript.append({ kind: "visualization", turn: run.userRecord, widget: id, title });
@@ -173,33 +365,35 @@ function showWidget({ id, title }) {
 }
 
 /** HiveVibe Code's approval card, for an agent that asks before a command or change. */
-function approve({ tool, details, title, reason }) {
+function approve({ tool, details, title, reason }: ApprovalRequest): Promise<boolean> {
   const turnID = currentTurn();
   if (!turnID || approval) return Promise.resolve(false);
-  const request = { requestID: randomUUID(), threadID, turnID, tool: String(tool || "tool"), details: String(details ?? "") };
+  const request: PendingApproval["request"] = {
+    requestID: randomUUID(), threadID, turnID, tool: String(tool || "tool"), details: String(details ?? "")
+  };
   if (typeof title === "string" && title.trim()) request.title = title;
   if (typeof reason === "string" && reason.trim()) request.reason = reason;
-  return new Promise((resolve) => {
+  return new Promise<boolean>((resolve) => {
     approval = { request, resolve };
     emit({ type: "toolApproval", ...request });
   });
 }
 
-function settleApproval(decision) {
+function settleApproval(decision?: unknown) {
   const pending = approval;
   approval = undefined;
   pending?.resolve(decision === "approve" && currentTurn() === pending.request.turnID);
 }
 
-function prepareInput(text, attachments = []) {
+function prepareInput(text: string, attachments: InputAttachment[] = []) {
   if (typeof text !== "string" || !Array.isArray(attachments) || attachments.length > maxAttachments ||
       (!text.trim() && !attachments.length)) {
     throw new Error(`Enter a message or attach up to ${maxAttachments} files.`);
   }
   const parts = [text];
-  const images = [];
-  const saved = [];
-  const ids = new Set();
+  const images: TurnImage[] = [];
+  const saved: SentAttachment[] = [];
+  const ids = new Set<string>();
   let bytes = 0;
   for (const attachment of attachments) {
     const { id, name, payload } = attachment ?? {};
@@ -218,7 +412,7 @@ function prepareInput(text, attachments = []) {
       if (decoded.length > maxTextAttachmentBytes || decoded.includes(0)) {
         throw new Error("Choose a UTF-8 text file of 64 KB or smaller.");
       }
-      let content;
+      let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decoded); }
       catch { throw new Error("Choose a UTF-8 text file."); }
       parts.push(`Attached text file ${JSON.stringify(name)}:\n${content}`);
@@ -227,7 +421,7 @@ function prepareInput(text, attachments = []) {
       (mimeType === "image/png" && decoded.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") ||
       (mimeType === "image/jpeg" && decoded.subarray(0, 3).toString("hex") === "ffd8ff")
     ) {
-      if (!agent.supportsImages) throw new Error("This model does not support image input.");
+      if (!agent!.supportsImages) throw new Error("This model does not support image input.");
       images.push({ mimeType, data });
       saved.push({ id, name, mimeType, imageData: data });
     } else {
@@ -238,14 +432,14 @@ function prepareInput(text, attachments = []) {
   return { prompt: parts.filter(Boolean).join("\n\n"), images, attachments: saved.length ? saved : undefined };
 }
 
-async function loadAdapter(provider) {
+async function loadAdapter(provider: AgentKind): Promise<OpenAgent> {
   // Tests run the worker against a fake agent.
   const override = process.env.HVC_TEST_AGENT_ADAPTER;
   const module = await import(override ? pathToFileURL(override).href : adapters[provider]);
   return module.open;
 }
 
-async function open(command) {
+async function open(command: OpenCommand) {
   const { cwd, config, toolPermission, runtime, sideChatSource } = command;
   threadID = command.threadID;
   sessionDir = command.sessionDir;
@@ -312,7 +506,7 @@ async function open(command) {
       home: typeof runtime?.home === "string" && runtime.home.trim() ? runtime.home.trim() : undefined,
       autoCompactWindow: typeof runtime?.autoCompactWindow === "string" && runtime.autoCompactWindow.trim()
         ? runtime.autoCompactWindow.trim() : undefined,
-      idleCompaction: idleCompactionModes.includes(runtime?.idleCompaction) ? runtime.idleCompaction : undefined,
+      idleCompaction: idleCompactionModes.includes(runtime?.idleCompaction) ? runtime!.idleCompaction : undefined,
       ...serverSettings(runtime),
       env: process.env,
     },
@@ -320,7 +514,7 @@ async function open(command) {
     host: {
       saveSession: (id) => transcript.saveSession(id),
       approve,
-      ask: (list, signal) => questions.ask(list, signal),
+      ask: (list, signal) => questions!.ask(list, signal),
       notice: (level, text) => {
         if (["info", "warning", "error"].includes(level) && typeof text === "string" && text) {
           emit({ type: "notice", level, text });
@@ -345,13 +539,13 @@ async function open(command) {
         const update = subagentUpdate(state);
         if (connected && update) emit({ type: "subagent", ...update });
       },
-      subagentMessage: ({ nativeId, id, role, text } = {}) => {
+      subagentMessage: ({ nativeId, id, role, text }: Partial<SubagentMessage> = {}) => {
         if (connected && validNativeID(nativeId) && typeof id === "string" && id && id.length <= 512 &&
-            ["user", "assistant"].includes(role) && typeof text === "string" && text.trim()) {
+            (["user", "assistant"] as (string | undefined)[]).includes(role) && typeof text === "string" && text.trim()) {
           emit({ type: "subagentMessage", nativeId, id, role, text: text.slice(0, subagentTextLimit) });
         }
       },
-      subagentActivity: ({ nativeId, text } = {}) => {
+      subagentActivity: ({ nativeId, text }: Partial<SubagentActivity> = {}) => {
         if (connected && validNativeID(nativeId) && typeof text === "string" && text.trim()) {
           emit({ type: "subagentActivity", nativeId, text: text.slice(0, 280) });
         }
@@ -376,10 +570,10 @@ async function open(command) {
  * Keeps a compaction the agent finished during the running turn on the turn's message, as T3 Code keeps its
  * compaction turn item, and shows it at once.
  */
-function recordCompaction(afterTokens, details) {
+function recordCompaction(afterTokens?: number, details?: CompactionDetails) {
   const run = active;
   if (!run?.userRecord || run.cancelled) return;
-  const count = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined);
+  const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined);
   const after = count(afterTokens);
   const before = count(details?.beforeTokens);
   const idleAge = typeof details?.idleAge === "string" && details.idleAge.trim() ? details.idleAge.trim().slice(0, 40) : undefined;
@@ -392,7 +586,7 @@ function recordCompaction(afterTokens, details) {
 }
 
 /** The model windows the app remembers for this agent, each a model id of up to 256 characters and a positive count. */
-function reportedContextWindows(value) {
+function reportedContextWindows(value: unknown): Record<string, number> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value).filter(([model, tokens]) =>
     model.length > 0 && model.length <= 256 && Number.isInteger(tokens) && tokens > 0).slice(0, 256));
@@ -402,8 +596,8 @@ function reportedContextWindows(value) {
  * The agent's skills as the composer's commands, as T3 Code lists them: the ones that are on and that the user may
  * call, once per name, described by their short description.
  */
-function skillCommands(skills) {
-  const text = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+function skillCommands(skills: AgentSkill[] | undefined) {
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
   const seen = new Set();
   return (Array.isArray(skills) ? skills : []).flatMap((skill) => {
     const name = text(skill?.name);
@@ -423,7 +617,7 @@ function skillCommands(skills) {
  * The agent's own slash commands for the composer's `/` menu, such as OpenCode's (T3 Code's provider slash commands):
  * /compact as the built-in, the rest as provider commands sent as typed.
  */
-function agentCommands(commands) {
+function agentCommands(commands: AgentCommand[] | undefined) {
   const seen = new Set();
   return (Array.isArray(commands) ? commands : []).flatMap((command) => {
     const name = typeof command?.name === "string" ? command.name.trim() : "";
@@ -435,31 +629,48 @@ function agentCommands(commands) {
   });
 }
 
+type SubagentMessage = Parameters<AgentHost["subagentMessage"]>[0];
+type SubagentActivity = Parameters<AgentHost["subagentActivity"]>[0];
+
+interface SubagentState {
+  nativeId: string;
+  status: string;
+  stoppable: boolean;
+  title: string;
+  model: string;
+  effort: string;
+  progress: string;
+  prompt: string;
+  result: string;
+  startedAt: number;
+  completedAt: number;
+}
+
 const subagentTextLimit = 100_000;
 // T3 Code's IDLE_COMPACTION_MODES, and why it sends a `/compact` on its own (OrchestrationV2IdleCompaction).
-const idleCompactionModes = ["onReturn", "beforeCacheExpires", "off"];
-const idleCompactionReasons = ["beforeCacheExpires", "onReturn"];
-const subagentStatuses = ["pending", "running", "waiting", "idle", "completed", "failed", "cancelled", "interrupted"];
-const validNativeID = (id) => typeof id === "string" && id.length > 0 && id.length <= 512;
+const idleCompactionModes: (string | undefined)[] = ["onReturn", "beforeCacheExpires", "off"];
+const idleCompactionReasons: (string | undefined)[] = ["beforeCacheExpires", "onReturn"];
+const subagentStatuses: unknown[] = ["pending", "running", "waiting", "idle", "completed", "failed", "cancelled", "interrupted"];
+const validNativeID = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 512;
 
 /** An agent's report of one of its subagents, with only the fields the app reads. */
-function subagentUpdate(state) {
+function subagentUpdate(state: Partial<SubagentState> | undefined) {
   if (!state || !validNativeID(state.nativeId) || !subagentStatuses.includes(state.status)) return;
-  const update = { nativeId: state.nativeId, status: state.status, stoppable: state.stoppable === true };
-  for (const key of ["title", "model", "effort", "progress"]) {
+  const update: Record<string, unknown> = { nativeId: state.nativeId, status: state.status, stoppable: state.stoppable === true };
+  for (const key of ["title", "model", "effort", "progress"] as const) {
     if (typeof state[key] === "string" && state[key].trim()) update[key] = state[key].slice(0, 280);
   }
-  for (const key of ["prompt", "result"]) {
+  for (const key of ["prompt", "result"] as const) {
     if (typeof state[key] === "string" && state[key].trim()) update[key] = state[key].slice(0, subagentTextLimit);
   }
-  for (const key of ["startedAt", "completedAt"]) {
-    if (Number.isFinite(state[key]) && state[key] > 0) update[key] = state[key];
+  for (const key of ["startedAt", "completedAt"] as const) {
+    if (Number.isFinite(state[key]) && state[key]! > 0) update[key] = state[key];
   }
   return update;
 }
 
 /** An agent's background shells, with only the fields the app reads. */
-function backgroundTaskList(tasks) {
+function backgroundTaskList(tasks: BackgroundTask[]) {
   return tasks.slice(0, 50).flatMap((task) => {
     if (!validNativeID(task?.id) || !["command", "monitor"].includes(task.kind)) return [];
     const label = typeof task.label === "string" ? task.label.trim().slice(0, 500) : "";
@@ -486,7 +697,7 @@ async function stopBackgroundWork() {
 }
 
 /** OpenCode's Server URL and Server password, for a server the agent attaches to instead of starting one. */
-function serverSettings(runtime) {
+function serverSettings(runtime: RuntimeSettings | undefined) {
   const serverUrl = typeof runtime?.serverUrl === "string" && runtime.serverUrl.trim()
     ? runtime.serverUrl.trim() : undefined;
   const serverPassword = typeof runtime?.serverPassword === "string" && runtime.serverPassword
@@ -495,13 +706,21 @@ function serverSettings(runtime) {
 }
 
 /** The model options in the thread's settings: string and boolean values by option id. */
-function chosenModelOptions(config) {
+function chosenModelOptions(config: ProviderConfig | undefined): Record<string, unknown> {
   const options = config?.options;
   if (!options || typeof options !== "object" || Array.isArray(options)) return {};
   return Object.fromEntries(Object.entries(options).filter(([, value]) => ["string", "boolean"].includes(typeof value)));
 }
 
-const textGenerators = {
+interface TextGenerator {
+  prompt(command: GenerateTextCommand): { systemPrompt: string; content: string };
+  schema: unknown;
+  effort?: string;
+  promptOnly?: boolean;
+  result(text: string, command: GenerateTextCommand): WorkerEvent;
+}
+
+const textGenerators: Record<GenerateTextCommand["type"], TextGenerator> = {
   generateCommitMessage: {
     prompt: commitPrompt, schema: commitMessageSchema,
     result: (text, { style }) => ({ type: "commitMessage", text: formatCommitMessage(text, style) }),
@@ -520,7 +739,7 @@ const textGenerators = {
   },
 };
 
-async function generateTextResponse(command) {
+async function generateTextResponse(command: GenerateTextCommand) {
   const { config, runtime } = command;
   if (!agentProviderKind(config?.provider) || typeof config.model !== "string" || !config.model.trim()) {
     throw new Error("Choose a provider and a model in Settings.");
@@ -559,9 +778,9 @@ async function generateTextResponse(command) {
  * A running turn does not hold it, as T3 Code forks from a finished run while a later one runs
  * (canForkWhileSourceRunning): the fork ends at a reply that has finished.
  */
-function forkConversation({ threadID: forkID, messageID }) {
+function forkConversation({ threadID: forkID, messageID }: ForkCommand) {
   if (!validID(forkID) || typeof messageID !== "string") return;
-  const finish = (error) => emit({ type: "forked", threadID: forkID, error });
+  const finish = (error?: string) => emit({ type: "forked", threadID: forkID, error });
   if (!agent) return finish("Wait for the conversation to open before forking.");
   if (forkID.toLowerCase() === threadID.toLowerCase()) return finish("Choose a new conversation for the fork.");
   const records = transcript.records();
@@ -591,8 +810,8 @@ async function takeFork() {
     forkTried = true;
     const boundary = forkBoundary(sessionDir, transcript.fork, transcript.records());
     let copied = false;
-    if (boundary && agent.fork) {
-      try { copied = await agent.fork(boundary) === true; } catch { copied = false; }
+    if (boundary && agent!.fork) {
+      try { copied = await agent!.fork(boundary) === true; } catch { copied = false; }
     }
     if (copied) {
       transcript.settleFork({ copied: true });
@@ -602,29 +821,29 @@ async function takeFork() {
   return true;
 }
 
-function setInputMode(mode) {
+function setInputMode(mode: ActiveTurn["mode"]) {
   if (!active || active.mode === mode) return;
   active.mode = mode;
   emit({ type: "inputMode", turnID: active.id, mode });
 }
 
-async function prompt(command) {
+async function prompt(command: PromptCommand) {
   const { turnID, text, queuedID, submissionID, attachments, sideChatContext } = command;
   if (!agent || active || !validID(turnID) || (queuedID !== undefined && !validID(queuedID)) ||
       (submissionID !== undefined && !validID(submissionID))) return;
   // The scheduled task that sent the message stays on it, for the transcript's Open automation link.
   const automationTaskID = validID(command.automationTaskID) ? command.automationTaskID : undefined;
   const controller = new AbortController();
-  const run = { id: turnID, mode: "waiting", cancelled: false, controller, reply: "" };
+  const run: ActiveTurn = { id: turnID, mode: "waiting", cancelled: false, controller, reply: "" };
   active = run;
   setResponseStreaming(command.responseStreaming);
-  let error;
+  let error: string | undefined;
   try {
     let prepared;
     try {
       prepared = prepareInput(text, attachments);
     } catch (inputError) {
-      error = inputError.message;
+      error = (inputError as Error).message;
       return;
     }
     // prepareInput puts the user's text first; skills count only there.
@@ -634,7 +853,7 @@ async function prompt(command) {
       mentions.from += sideChatContext.length + 2;
       mentions.to += sideChatContext.length + 2;
     }
-    const contexts = [];
+    const contexts: string[] = [];
     // T3 Code's resume fallback: the agent no longer holds this thread's conversation, so the fresh session it starts
     // gets the thread's history ahead of the message. A fresh context asks for none, and a message that opens with a
     // native command leaves it for the next one.
@@ -650,7 +869,7 @@ async function prompt(command) {
       if (preparing) await preparing;
       if (agent.lostSession === true) recoveryOwed = true;
     }
-    let recovery;
+    let recovery: { context?: string; error?: string } | undefined;
     const earlier = transcript.records();
     // T3 Code's provider switch: a thread that moved here from another agent hands this agent's session what it has
     // not seen, which is the whole thread for a session that starts with it and the messages since for one resumed.
@@ -658,12 +877,12 @@ async function prompt(command) {
     if ((recoveryOwed || catchUp) && !isSlashCommand(text)) {
       try {
         recovery = { context: recoveryContext({
-          threadID, records: earlier, after: recoveryOwed ? undefined : catchUp.after,
+          threadID, records: earlier, after: recoveryOwed ? undefined : catchUp!.after,
           userText: text, attachments: prepared.attachments,
-          modelContextWindow: Number.isInteger(agent.contextWindow) && agent.contextWindow > 0 ? agent.contextWindow : undefined,
+          modelContextWindow: Number.isInteger(agent.contextWindow) && agent.contextWindow! > 0 ? agent.contextWindow : undefined,
         }) };
       } catch (budgetError) {
-        recovery = { error: budgetError.message };
+        recovery = { error: (budgetError as Error).message };
       }
       if (recovery.context) {
         // Its omitted messages stay readable with read_thread, as T3 Code's thread reading reads the thread itself.
@@ -754,7 +973,7 @@ async function prompt(command) {
     }
     if (!run.cancelled && typeof result?.error === "string" && result.error) error = result.error;
   } catch (turnError) {
-    if (!run.cancelled) error = turnError?.message || "The agent could not complete the request.";
+    if (!run.cancelled) error = (turnError as Error | undefined)?.message || "The agent could not complete the request.";
   } finally {
     setInputMode("waiting");
     const reply = run.reply;
@@ -787,7 +1006,7 @@ async function prompt(command) {
  * Skip compaction and send a queued message (T3 Code's promote over a compaction run): the compacting turn stops, and
  * the app sends the message as the next turn.
  */
-function skipCompaction({ turnID, queuedID }) {
+function skipCompaction({ turnID, queuedID }: SkipCompactionCommand) {
   if (!validID(turnID) || !validID(queuedID)) return;
   const run = active;
   if (!run || run.id !== turnID || run.cancelled || run.mode !== "compacting") {
@@ -797,17 +1016,17 @@ function skipCompaction({ turnID, queuedID }) {
   stopActive();
 }
 
-function steer({ turnID, queuedID, text, attachments }) {
+function steer({ turnID, queuedID, text, attachments }: SteerCommand) {
   if (!validID(turnID) || !validID(queuedID)) return;
-  const reject = (error) => emit({ type: "queueRejected", turnID, queuedID, error });
+  const reject = (error?: string) => emit({ type: "queueRejected", turnID, queuedID, error });
   const run = active;
-  if (!run || run.id !== turnID || run.cancelled || run.mode !== "steer" || !agent.steer) return reject();
+  if (!run || run.id !== turnID || run.cancelled || run.mode !== "steer" || !agent!.steer) return reject();
   let prepared;
   try { prepared = prepareInput(text, attachments); }
-  catch (error) { return reject(error.message); }
+  catch (error) { return reject((error as Error).message); }
   const mentions = { from: 0, to: text.length };
   let recorded = false;
-  const record = (precedingText) => {
+  const record = (precedingText?: string) => {
     if (active !== run || run.cancelled) return false;
     if (typeof precedingText === "string") {
       if (precedingText.trim()) transcript.append({ role: "assistant", text: precedingText, isProgress: true });
@@ -819,10 +1038,10 @@ function steer({ turnID, queuedID, text, attachments }) {
     recorded = true;
     return true;
   };
-  void agent.steer({ text: prepared.prompt, images: prepared.images, mentions, onAccepted: record }).then((accepted) => {
+  void agent!.steer({ text: prepared.prompt, images: prepared.images, mentions, onAccepted: record }).then((accepted) => {
     if (recorded) return;
     if (!accepted || !record()) reject();
-  }, (error) => reject(error?.message));
+  }, (error) => reject((error as Error | undefined)?.message));
 }
 
 function stopActive() {
@@ -837,7 +1056,7 @@ function stopActive() {
   active.controller.abort();
 }
 
-function readSentAttachment({ type, requestID, messageID, attachmentID }) {
+function readSentAttachment({ type, requestID, messageID, attachmentID }: ReadSentAttachmentCommand) {
   if (!transcript || !validID(requestID) || !validID(attachmentID) || typeof messageID !== "string") return;
   const value = transcript.sentAttachment(type, messageID, attachmentID);
   emit(type === "readSentImage" ? { type: "sentImage", requestID, image: value } : { type: "sentFile", requestID, file: value });
@@ -845,7 +1064,7 @@ function readSentAttachment({ type, requestID, messageID, attachmentID }) {
 
 input.on("line", (line) => {
   if (!connected) return;
-  let command;
+  let command: WorkerCommand;
   try { command = JSON.parse(line); } catch { return; }
   if (!command || typeof command !== "object") return;
   switch (command.type) {
@@ -856,8 +1075,8 @@ input.on("line", (line) => {
     case "generateThreadTitle":
       if (initializing) return;
       initializing = true;
-      void (command.type === "open" ? open : generateTextResponse)(command).catch((error) => {
-        emit({ type: "fatal", error: error?.message || "The agent could not start." });
+      void (command.type === "open" ? open : generateTextResponse)(command as OpenCommand & GenerateTextCommand).catch((error) => {
+        emit({ type: "fatal", error: (error as Error | undefined)?.message || "The agent could not start." });
         process.exitCode = 1;
         input.close();
       });

@@ -37,12 +37,12 @@ export interface PiMessage {
   model?: string;
   toolName?: string;
   isError?: boolean;
-  workspaceInput?: { text?: unknown; attachments?: PiAttachment[] };
+  workspaceInput?: { text?: string; attachments?: PiAttachment[] };
   workspaceModel?: { provider?: unknown; model?: unknown };
   workspaceHandoff?: { none?: boolean; fromProvider?: unknown; fromModel?: unknown };
-  workspaceAutomationTaskID?: unknown;
-  workspaceQueuedID?: unknown;
-  workspaceSubmissionID?: unknown;
+  workspaceAutomationTaskID?: string;
+  workspaceQueuedID?: string;
+  workspaceSubmissionID?: string;
 }
 
 export interface PiMessageEntry {

@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import type { Readable } from "node:stream";
 import { OpenCode } from "@opencode/client";
 import { AgentError, agentEnvironment, findAgent, programVersion } from "./agent-exec.ts";
 import { deniedAccessHelp } from "./agent-failure.ts";
@@ -10,6 +12,14 @@ import { chatInstructions } from "./chat-instructions.ts";
 import { tokenCount } from "./context-usage.ts";
 import { createSubagentRegistry } from "./provider-subagents.ts";
 import { mentionRange, skillMentionPattern } from "./skill-mentions.ts";
+import type {
+  AgentCommand, AgentOpenOptions, AgentRuntime, AgentSession, AgentSkill, ForkBoundary, Mentions, Question,
+  QuestionAnswer, QuestionResult, SteerInput, TurnImage, TurnInput, TurnResult
+} from "./agent-adapter.ts";
+import type { AgentStatusOptions, StatusInput, StatusOptionInput } from "./agent-status.ts";
+import type { AgentTextOptions } from "./agent-text.ts";
+import type { LimitWindow } from "./limit-windows.ts";
+import type { DatabaseSync } from "node:sqlite";
 
 // OpenCode 2 through its HTTP server (`opencode serve`), as T3 Code's OpenCode 2 adapter runs it: each thread's worker
 // starts its own server on 127.0.0.1 with a password of its own, or attaches to the server at Settings › Providers ›
@@ -19,6 +29,337 @@ import { mentionRange, skillMentionPattern } from "./skill-mentions.ts";
 //
 // options.runtime reads { binaryPath?, serverUrl?, serverPassword?, env }, T3 Code's OpenCode settings: the server is
 // started from the binary unless a server URL is set.
+
+type Json = Record<string, unknown>;
+type Timer = ReturnType<typeof setTimeout>;
+
+/** What the OpenCode client throws, and what an AgentError of this module carries. */
+interface OpenCodeError {
+  _tag?: string;
+  name?: string;
+  message?: string;
+  code?: string;
+  reason?: string;
+  service?: string;
+  status?: unknown;
+  cause?: { name?: string; status?: unknown };
+}
+
+interface ServerFailure extends AgentError {
+  reason?: string;
+  status?: number;
+  databaseLocked?: boolean;
+}
+
+interface ModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+interface CatalogModel {
+  providerID?: string;
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  variants?: ({ id?: string } | undefined)[];
+  capabilities?: { input?: string[] };
+  limit?: unknown;
+}
+
+interface Reasoning {
+  efforts?: string[];
+  defaultEffort?: string;
+  options?: StatusOptionInput[];
+}
+
+interface StatusModel extends Reasoning {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+interface PermissionRule {
+  action: string;
+  resource: string;
+  effect: string;
+}
+
+interface SessionRulesInput {
+  permission: string;
+  agent: string;
+  paths?: PermissionRule[];
+  mcpNames?: string[];
+}
+
+interface FormOption {
+  label?: unknown;
+  value?: unknown;
+  description?: unknown;
+}
+
+interface FormField {
+  key: string;
+  type?: string;
+  title?: unknown;
+  description?: unknown;
+  url?: unknown;
+  hidden?: boolean;
+  when?: unknown[];
+  options?: FormOption[];
+}
+
+interface Form {
+  id?: string;
+  sessionID?: string;
+  fields?: FormField[];
+}
+
+type FormQuestions = { unsupported: string; questions?: undefined } | { questions: Question[]; unsupported?: undefined };
+
+interface ToolContent {
+  type?: string;
+  text?: unknown;
+}
+
+interface Goal {
+  objective?: unknown;
+  status?: unknown;
+  rounds?: number;
+  reason?: unknown;
+  [key: string]: unknown;
+}
+
+interface Located {
+  path: string;
+  env: NodeJS.ProcessEnv;
+}
+
+interface OpenCodeEvent {
+  type: string;
+  data?: unknown;
+}
+
+/** The payload of an OpenCode event or request; each kind of event fills in some of it. */
+interface EventData {
+  id?: string;
+  sessionID?: string;
+  parentID?: string;
+  inboxID?: string;
+  assistantMessageID?: string;
+  ordinal?: number;
+  form?: Form;
+  goal?: unknown;
+  item?: unknown;
+  delta?: unknown;
+  text?: unknown;
+  name?: string;
+  input?: unknown;
+  metadata?: unknown;
+  content?: ToolContent[];
+  error?: unknown;
+  tokens?: unknown;
+  attempt?: unknown;
+  action?: unknown;
+  resources?: unknown[];
+}
+
+interface SkillInfo {
+  id?: string;
+  description?: unknown;
+  path?: string;
+}
+
+interface SessionRecord {
+  id?: string;
+  agent?: string;
+  model?: ModelRef;
+  permissions?: PermissionRule[];
+  location?: { directory?: string };
+}
+
+interface SessionInfo {
+  agent?: string;
+  model?: Partial<ModelRef>;
+  rules?: PermissionRule[];
+}
+
+interface HistoryMessage {
+  id?: string;
+  type?: string;
+  content?: ToolContent[];
+  outcome?: string;
+  error?: unknown;
+}
+
+interface Listed<T> {
+  data?: T[];
+  cursor?: { next?: unknown };
+}
+
+interface RequestOptions {
+  signal?: AbortSignal;
+  onActivity?: () => void;
+}
+
+interface Location {
+  location?: { directory: string };
+}
+
+/** The part of OpenCode 2's client this module calls. */
+interface OpenCodeClient {
+  server: { info(options?: RequestOptions): Promise<{ version?: string } | undefined> };
+  model: {
+    list(input: unknown, options?: RequestOptions): Promise<Listed<CatalogModel> | undefined>;
+    default(input: unknown, options?: RequestOptions): Promise<{ data?: unknown } | undefined>;
+  };
+  provider: { list(input: unknown, options?: RequestOptions): Promise<Listed<{ id?: string; name?: string }> | undefined> };
+  skill: { list(input: unknown, options?: RequestOptions): Promise<Listed<SkillInfo> | undefined> };
+  command: {
+    list(input: unknown, options?: RequestOptions): Promise<Listed<{ name?: unknown; description?: unknown }> | undefined>;
+  };
+  agent: { list(input: unknown, options?: RequestOptions): Promise<Listed<{ id?: string; permissions?: PermissionRule[] }> | undefined> };
+  session: {
+    get(input: unknown, options?: RequestOptions): Promise<SessionRecord>;
+    active(options?: RequestOptions): Promise<unknown>;
+    create(input: unknown, options?: RequestOptions): Promise<SessionRecord>;
+    fork(input: unknown, options?: RequestOptions): Promise<SessionRecord | undefined>;
+    switchAgent(input: unknown, options?: RequestOptions): Promise<unknown>;
+    switchModel(input: unknown, options?: RequestOptions): Promise<unknown>;
+    update(input: unknown, options?: RequestOptions): Promise<unknown>;
+    compact(input: unknown, options?: RequestOptions): Promise<unknown>;
+    command(input: unknown, options?: RequestOptions): Promise<unknown>;
+    prompt(input: unknown, options?: RequestOptions): Promise<unknown>;
+    synthetic(input: unknown, options?: RequestOptions): Promise<unknown>;
+    interrupt(input: unknown, options?: RequestOptions): Promise<unknown>;
+    move(input: unknown, options?: RequestOptions): Promise<unknown>;
+    remove(input: unknown, options?: RequestOptions): Promise<unknown>;
+    form: {
+      list(input: unknown, options?: RequestOptions): Promise<Form[]>;
+      cancel(input: unknown, options?: RequestOptions): Promise<unknown>;
+      reply(input: unknown, options?: RequestOptions): Promise<unknown>;
+    };
+    inbox: { cancel(input: unknown, options?: RequestOptions): Promise<unknown> };
+  };
+  permission: {
+    list(input: unknown, options?: RequestOptions): Promise<EventData[]>;
+    reply(input: unknown, options?: RequestOptions): Promise<unknown>;
+  };
+  message: { list(input: unknown, options?: RequestOptions): Promise<Listed<HistoryMessage> | undefined> };
+  event: { subscribe(input: undefined, options?: RequestOptions): AsyncIterable<OpenCodeEvent> };
+  rpc(definition: { id: string; methods: Record<string, unknown>; events: Record<string, unknown> }): object;
+  experimental: {
+    session: { instructions: { entry: { put(input: unknown, options?: RequestOptions): Promise<unknown> } } };
+    mcp: {
+      add(input: unknown, options?: RequestOptions): Promise<unknown>;
+      remove(input: unknown, options?: RequestOptions): Promise<unknown>;
+    };
+    usage: { limits(input: unknown, options?: RequestOptions): Promise<{ data?: unknown } | undefined> };
+  };
+}
+
+interface EventFollower {
+  ready: Promise<void>;
+  close(): void;
+}
+
+interface Server {
+  client: OpenCodeClient;
+  url: string;
+  version: string;
+  external: boolean;
+  exited: Promise<unknown>;
+  stop(): Promise<void>;
+  events?: EventFollower;
+  dead?: boolean;
+}
+
+interface StartedServer {
+  url: string;
+  exited: Promise<number | null>;
+  stop(): Promise<void>;
+}
+
+/** What a turn waits for, and how it ends. */
+interface Outcome {
+  error?: string;
+}
+
+interface Turn {
+  blocks: Map<string, string>;
+  tools: Map<string | undefined, { name?: string; input: Json }>;
+  steers: Map<string | undefined, string>;
+  background: Set<string>;
+  reports: Set<string | undefined>;
+  asked: Set<string | undefined>;
+  onText?: (reply: string) => void;
+  onActivity?(label: string | undefined): void;
+  signal: AbortSignal;
+  done: boolean;
+  held: boolean;
+  sent: boolean;
+  awaitingStart: boolean;
+  busyAtSend: boolean;
+  executions: number;
+  retried: boolean;
+  compacts: boolean;
+  resolve: (outcome: Outcome) => void;
+  promptID?: string;
+  stopTimer?: Timer;
+  lostTimer?: Timer;
+}
+
+interface UsageMeter {
+  percent?: unknown;
+  limited?: boolean;
+  resetsAt?: unknown;
+}
+
+interface UsageBudgetModel {
+  providerID?: string;
+  modelID?: string;
+  name?: string;
+  spent: number;
+}
+
+interface UsageBudget {
+  id?: string;
+  limit: number;
+  spent: number;
+  shared?: boolean;
+  scope?: string;
+  per?: string;
+  coverage?: string;
+  resetsAt?: unknown;
+  models?: UsageBudgetModel[];
+}
+
+interface UsageData {
+  go?: Record<string, UsageMeter | undefined>;
+  budgets?: UsageBudget[];
+}
+
+interface GenerationFailure {
+  type?: string;
+  status?: unknown;
+}
+
+interface LimitSlot extends Omit<LimitWindow, "kind"> {
+  kind: string;
+}
+
+type LimitsReading = { windows?: LimitSlot[]; error?: string };
+
+interface TextOutcome {
+  cancelled?: boolean;
+  late?: boolean;
+  text?: string;
+  error?: string;
+}
+
+interface GoalRpc {
+  get(input: unknown, options?: unknown): Promise<unknown>;
+}
 
 const label = "OpenCode";
 const programLabel = "OpenCode CLI";
@@ -48,21 +389,22 @@ const dismissedMessage = "The user dismissed this question. Continue without an 
 const noModelsMessage = "OpenCode 2 is running, but it did not list any models yet.";
 const catalogFailedMessage = "OpenCode could not load its model list.";
 
-const record = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-const text = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
-const clip = (value, length) => value.length > length ? value.slice(0, length - 1) + "…" : value;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const timeout = (ms) => ({ signal: AbortSignal.timeout(ms) });
-const tagOf = (error) => error?._tag ?? error?.name;
+const record = <T extends object = Json>(value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as T : undefined;
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+const clip = (value: string, length: number) => value.length > length ? value.slice(0, length - 1) + "…" : value;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const timeout = (ms: number) => ({ signal: AbortSignal.timeout(ms) });
+const tagOf = (error: OpenCodeError | undefined) => error?._tag ?? error?.name;
 
-function firstLine(value) {
+function firstLine(value: unknown) {
   const line = typeof value === "string" ? value.split("\n").map((part) => part.trim()).find(Boolean) : undefined;
   return line && clip(line, 120);
 }
 
 /** -1, 0 or 1 for two versions such as 2.4.5, ignoring a prerelease. */
-export function compareVersions(left, right) {
-  const parts = (value) => String(value ?? "").split(/[-+]/)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
+export function compareVersions(left: unknown, right: unknown) {
+  const parts = (value: unknown) => String(value ?? "").split(/[-+]/)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
   const a = parts(left);
   const b = parts(right);
   for (let index = 0; index < 3; index += 1) {
@@ -72,11 +414,11 @@ export function compareVersions(left, right) {
   return 0;
 }
 
-const oldVersionMessage = (version) =>
+const oldVersionMessage = (version: string) =>
   `HiveVibe Code needs OpenCode 2 or later, and OpenCode ${version} is installed. Update it with \`opencode upgrade\`.`;
 
 /** T3 Code's readableProviderErrorMessage: OpenCode stores `<none>` when it cannot read the provider's answer. */
-export function readableProviderErrorMessage(message, status, body) {
+export function readableProviderErrorMessage(message: unknown, status?: unknown, body?: unknown) {
   const value = typeof message === "string" ? message.trim() : "";
   if (value && value.toLowerCase() !== "<none>") return value;
   const title = typeof body === "string"
@@ -89,27 +431,27 @@ export function readableProviderErrorMessage(message, status, body) {
 // MARK: Models
 
 /** `provider/model`, as OpenCode and T3 Code name a model. */
-export function parseModel(model) {
+export function parseModel(model: unknown): ModelRef | undefined {
   const value = typeof model === "string" ? model.trim() : "";
   const slash = value.indexOf("/");
   if (slash <= 0 || slash === value.length - 1) return;
   return { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
 }
 
-const modelID = (model) => `${model.providerID}/${model.id}`;
-const effortOfVariant = (variant) => variant === "none" ? "off" : variant;
-const variantOfEffort = (effort) => effort === "off" ? "none" : effort;
-const variantsOf = (model) => [...new Set((Array.isArray(model?.variants) ? model.variants : [])
-  .map((variant) => variant?.id).filter((id) => typeof id === "string" && id))];
+const modelID = (model: { providerID?: unknown; id?: unknown }) => `${model.providerID}/${model.id}`;
+const effortOfVariant = (variant: string) => variant === "none" ? "off" : variant;
+const variantOfEffort = (effort: string) => effort === "off" ? "none" : effort;
+const variantsOf = (model: CatalogModel | undefined) => [...new Set((Array.isArray(model?.variants) ? model.variants : [])
+  .map((variant) => variant?.id).filter((id) => typeof id === "string" && id))] as string[];
 
-function titleCase(value) {
+function titleCase(value: string) {
   return value.split(/[-_/]+/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(" ");
 }
 
-const variantLabel = (value) => value === "xhigh" ? "Extra High" : titleCase(value);
+const variantLabel = (value: string) => value === "xhigh" ? "Extra High" : titleCase(value);
 
 /** T3 Code's inferDefaultVariant: the variant OpenCode's providers run without one, where it is known. */
-export function inferDefaultVariant(providerID, variants) {
+export function inferDefaultVariant(providerID: string, variants: string[]) {
   if (variants.length === 1) return variants[0];
   if (providerID === "anthropic" || providerID.startsWith("google")) return variants.includes("high") ? "high" : undefined;
   if (["openai", "opencode", "opencode-go"].includes(providerID)) {
@@ -122,7 +464,7 @@ export function inferDefaultVariant(providerID, variants) {
  * not all efforts, or whose default is unknown, gets T3 Code's Reasoning option instead, whose Default choice sends no
  * variant.
  */
-export function modelReasoning(model) {
+export function modelReasoning(model: CatalogModel): Reasoning {
   const variants = variantsOf(model);
   if (!variants.length) return {};
   const inferred = inferDefaultVariant(String(model.providerID ?? ""), variants);
@@ -141,7 +483,9 @@ export function modelReasoning(model) {
 }
 
 /** The variant a turn sends: the Reasoning option, else the effort, else the model's inferred default. */
-export function chosenVariant(parsed, entry, effort, modelOptions = {}) {
+export function chosenVariant(
+  parsed: ModelRef, entry: CatalogModel | undefined, effort?: string, modelOptions: Record<string, unknown> = {}
+) {
   if (!entry) return typeof effort === "string" && effort ? variantOfEffort(effort) : undefined;
   const variants = variantsOf(entry);
   const option = modelOptions.variant;
@@ -153,13 +497,15 @@ export function chosenVariant(parsed, entry, effort, modelOptions = {}) {
   return inferDefaultVariant(parsed.providerID, variants);
 }
 
-const sameModel = (left, right) => left?.providerID === right?.providerID && left?.id === right?.id &&
+const sameModel = (left: Partial<ModelRef> | undefined, right: Partial<ModelRef> | undefined) => left?.providerID === right?.providerID && left?.id === right?.id &&
   (left?.variant ?? defaultVariant) === (right?.variant ?? defaultVariant);
 
 /** The catalog as the status check lists it: `provider/model` ids, named with their provider unless it is OpenCode's. */
-export function statusModels(models, providerNames = new Map(), defaultModel) {
-  const seen = new Set();
-  return (Array.isArray(models) ? models : []).flatMap((model) => {
+export function statusModels(
+  models: CatalogModel[] | undefined, providerNames: Map<string | undefined, string | undefined> = new Map(), defaultModel?: string
+) {
+  const seen = new Set<string>();
+  return (Array.isArray(models) ? models : []).flatMap((model): StatusModel[] => {
     if (typeof model?.id !== "string" || typeof model.providerID !== "string" || model.enabled === false) return [];
     const id = modelID(model);
     if (seen.has(id)) return [];
@@ -171,27 +517,27 @@ export function statusModels(models, providerNames = new Map(), defaultModel) {
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const catalogFingerprint = (models) => models.map((model) =>
+const catalogFingerprint = (models: CatalogModel[]) => models.map((model) =>
   JSON.stringify([model.providerID, model.id, model.name, variantsOf(model).sort()])).sort().join("\n");
 
-const pluginsStarting = (error) => tagOf(error) === "ServiceUnavailableError" && error?.service === "plugin";
+const pluginsStarting = (error: OpenCodeError) => tagOf(error) === "ServiceUnavailableError" && error?.service === "plugin";
 
 /**
  * The location's models, as T3 Code settles OpenCode 2's catalog: a cold location lists none or a part, so two agreeing
  * non-empty reads 250 ms apart end it, and plugins still starting are waited for.
  */
-async function readCatalog(client, location, { timeoutMs = catalogTimeoutMs } = {}) {
+async function readCatalog(client: OpenCodeClient, location: unknown, { timeoutMs = catalogTimeoutMs } = {}) {
   const deadline = Date.now() + timeoutMs;
   const pluginDeadline = Date.now() + pluginWaitMs;
-  let previous;
-  let last = [];
+  let previous: string | undefined;
+  let last: CatalogModel[] = [];
   for (;;) {
-    let models;
+    let models: CatalogModel[];
     try {
       const listed = await client.model.list(location, timeout(Math.max(1000, deadline - Date.now())));
       models = Array.isArray(listed?.data) ? listed.data : [];
     } catch (error) {
-      if (pluginsStarting(error) && Date.now() < pluginDeadline) {
+      if (pluginsStarting(error as OpenCodeError) && Date.now() < pluginDeadline) {
         await sleep(500);
         continue;
       }
@@ -206,7 +552,7 @@ async function readCatalog(client, location, { timeoutMs = catalogTimeoutMs } = 
   }
 }
 
-async function providerNames(client, location) {
+async function providerNames(client: OpenCodeClient, location: unknown) {
   try {
     const listed = await client.provider.list(location, timeout(3000));
     return new Map((listed?.data ?? []).map((provider) => [provider?.id, provider?.name]));
@@ -215,9 +561,9 @@ async function providerNames(client, location) {
   }
 }
 
-async function defaultModelOf(client, location) {
+async function defaultModelOf(client: OpenCodeClient, location: unknown) {
   try {
-    const found = record((await client.model.default(location, timeout(inventoryTimeoutMs)))?.data);
+    const found = record<CatalogModel>((await client.model.default(location, timeout(inventoryTimeoutMs)))?.data);
     return found && typeof found.providerID === "string" && typeof found.id === "string" ? modelID(found) : undefined;
   } catch {
     // The picker falls back to its own default.
@@ -226,10 +572,10 @@ async function defaultModelOf(client, location) {
 
 // MARK: Permissions, questions and output
 
-const rule = (action, effect) => ({ action, resource: "*", effect });
+const rule = (action: string, effect: string): PermissionRule => ({ action, resource: "*", effect });
 
 /** An agent's own allowed paths for edits and outside folders, such as the plan agent's plan folder. */
-export const agentPaths = (rules) => (Array.isArray(rules) ? rules : []).filter((entry) => entry?.effect === "allow" &&
+export const agentPaths = (rules: PermissionRule[] | undefined) => (Array.isArray(rules) ? rules : []).filter((entry) => entry?.effect === "allow" &&
   entry.resource !== "*" && (entry.action === "edit" || entry.action === "external_directory"))
   .map(({ action, resource, effect }) => ({ action, resource, effect }));
 
@@ -238,7 +584,7 @@ export const agentPaths = (rules) => (Array.isArray(rules) ? rules : []).filter(
  * edits (allowed under Auto-accept edits) and folders outside the project. Plan denies edits, the agent's own paths
  * stay allowed, and only this thread's HiveVibe Code tools (its servers `mcpNames`) are allowed among HiveVibe Code's.
  */
-export function sessionRules({ permission, agent, paths = [], mcpNames = [] }) {
+export function sessionRules({ permission, agent, paths = [], mcpNames = [] }: SessionRulesInput) {
   const plan = agent === "plan";
   const full = permission === "fullAccess";
   const rules = full ? [rule("*", "allow")] : [
@@ -255,21 +601,21 @@ export function sessionRules({ permission, agent, paths = [], mcpNames = [] }) {
   return rules;
 }
 
-const sameRules = (left, right) => Array.isArray(left) && left.length === right.length && left.every((entry, index) =>
+const sameRules = (left: PermissionRule[] | undefined, right: PermissionRule[]) => Array.isArray(left) && left.length === right.length && left.every((entry, index) =>
   entry?.action === right[index].action && entry?.resource === right[index].resource && entry?.effect === right[index].effect);
 
-const declinedNote = (action, resources) => `The user declined the ${action} request` +
+const declinedNote = (action: string, resources: unknown[]) => `The user declined the ${action} request` +
   `${resources.length ? ` (${resources.join(", ")})` : ""}. Do not retry it; continue without it or ask the user how to proceed.`;
 
-const optionLabel = (option) => text(option?.label) ?? text(option?.value) ?? "Option";
+const optionLabel = (option: FormOption | undefined) => text(option?.label) ?? text(option?.value) ?? "Option";
 
 /**
  * T3 Code's formQuestions as HiveVibe Code's question card: string and multiselect fields, each with its title, description
  * and choices. Links, other value types, hidden fields and fields that depend on another cannot show.
  */
-export function formQuestions(form) {
+export function formQuestions(form: Form | undefined): FormQuestions {
   const fields = Array.isArray(form?.fields) ? form.fields : [];
-  const questions = [];
+  const questions: Question[] = [];
   for (const [index, field] of fields.entries()) {
     if (field?.type === "external") return { unsupported: "a link to open" };
     if (field?.type !== "string" && field?.type !== "multiselect") return { unsupported: `a ${field?.type ?? "custom"} value` };
@@ -278,7 +624,7 @@ export function formQuestions(form) {
     const header = clip(text(field.title) ?? `Question ${index + 1}`, 120);
     const options = (Array.isArray(field.options) ? field.options : []).slice(0, 9).map((option) => ({
       label: clip(optionLabel(option), 160),
-      ...(text(option?.description) && { description: clip(text(option.description), 500) }),
+      ...(text(option?.description) && { description: clip(text(option.description) as string, 500) }),
     }));
     const prompt = clip(text(field.description) ?? header, 4000);
     questions.push({ header, prompt, options, multiSelect: field.type === "multiselect" });
@@ -287,12 +633,12 @@ export function formQuestions(form) {
 }
 
 /** The card's answers as OpenCode's form answer: a multiselect takes its values, a string field the values joined. */
-export function formAnswer(form, answers = []) {
-  const answer = {};
+export function formAnswer(form: Form | undefined, answers: QuestionAnswer[] = []) {
+  const answer: Record<string, unknown> = {};
   for (const [index, field] of (form?.fields ?? []).entries()) {
     const reply = answers.find((entry) => entry?.questionID === String(index + 1));
     const options = Array.isArray(field.options) ? field.options : [];
-    const valueOf = (label) => options.find((option) => clip(optionLabel(option), 160) === label)?.value ?? label;
+    const valueOf = (label: string) => options.find((option) => clip(optionLabel(option), 160) === label)?.value ?? label;
     const values = (Array.isArray(reply?.selected) ? reply.selected.map(valueOf)
       : typeof reply?.text === "string" ? [valueOf(reply.text)] : [])
       .filter((value) => typeof value === "string" && value.trim());
@@ -302,16 +648,16 @@ export function formAnswer(form, answers = []) {
   return answer;
 }
 
-const toolText = (content) => (Array.isArray(content) ? content : [])
+const toolText = (content: ToolContent[] | undefined) => (Array.isArray(content) ? content : [])
   .flatMap((part) => part?.type === "text" && typeof part.text === "string" && part.text ? [part.text] : []).join("\n");
 
 /** A subagent's report without OpenCode's `<subagent>` wrapper. */
-export const subagentOutput = (value) => /^<subagent\b[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/.exec(value.trim())?.[1] ?? value;
+export const subagentOutput = (value: string) => /^<subagent\b[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/.exec(value.trim())?.[1] ?? value;
 
-const reportStatus = (state) => state === "error" ? "failed" : state === "cancelled" ? "cancelled" : "completed";
+const reportStatus = (state: unknown) => state === "error" ? "failed" : state === "cancelled" ? "cancelled" : "completed";
 
 /** A short line for what a tool does: its command, file, pattern or address, else its name. */
-export function activityLabel(name, input) {
+export function activityLabel(name: unknown, input: unknown) {
   const fields = record(input) ?? {};
   for (const key of ["command", "cmd", "filePath", "path", "file", "pattern", "query", "url", "description"]) {
     const line = firstLine(fields[key]);
@@ -320,20 +666,20 @@ export function activityLabel(name, input) {
   return typeof name === "string" && name ? name : undefined;
 }
 
-const commandOf = (value) => {
+const commandOf = (value: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(value.trim());
   return match ? { name: match[1], text: match[2] ?? "" } : undefined;
 };
 
 /** `/goal` alone or `/goal edit…` shows the goal; pause and clear may find none. */
-function goalCommand(command) {
+function goalCommand(command: { name: string; text: string } | undefined) {
   if (command?.name !== "goal") return;
   const word = command.text.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
   if (!word || word === "edit") return "show";
   return ["pause", "clear"].includes(word) ? "quiet" : "run";
 }
 
-function goalText(goal) {
+function goalText(goal: Goal) {
   if (!record(goal) || typeof goal.objective !== "string") return "No goal is set.";
   const status = typeof goal.status === "string" ? goal.status : "active";
   const rounds = Number.isFinite(goal.rounds) ? `, ${goal.rounds} ${goal.rounds === 1 ? "round" : "rounds"}` : "";
@@ -341,14 +687,14 @@ function goalText(goal) {
   return `Goal (${status}${rounds}): ${goal.objective}${reason}`;
 }
 
-const imageName = (image, index) => `image-${index + 1}.${image.mimeType === "image/jpeg" ? "jpg" : "png"}`;
-const promptFiles = (images) => (images ?? []).map((image, index) => ({
+const imageName = (image: TurnImage, index: number) => `image-${index + 1}.${image.mimeType === "image/jpeg" ? "jpg" : "png"}`;
+const promptFiles = (images: TurnImage[] | undefined) => (images ?? []).map((image, index) => ({
   uri: `data:${image.mimeType};base64,${image.data}`, name: imageName(image, index),
 }));
 
-function mentionedSkills(prompt, mentions, known) {
+function mentionedSkills(prompt: string, mentions: Mentions | undefined, known: Set<string>) {
   const { from, to } = mentionRange(mentions, prompt);
-  const names = [];
+  const names: string[] = [];
   for (const match of prompt.slice(from, to).matchAll(skillMentionPattern)) {
     if (!names.includes(match[2])) names.push(match[2]);
   }
@@ -360,12 +706,12 @@ function mentionedSkills(prompt, mentions, known) {
 const ledgerFolder = () => join(tmpdir(), "hvc-opencode-servers");
 const serverArgs = ["serve", "--hostname=127.0.0.1", "--port=0"];
 
-const alive = (pid) => {
+const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code === "EPERM";
+    return (error as OpenCodeError | undefined)?.code === "EPERM";
   }
 };
 
@@ -374,12 +720,12 @@ const alive = (pid) => {
  * died without stopping it (the app force-quit) is stopped the next time one starts.
  */
 function reapOrphans() {
-  let names;
+  let names: string[];
   try { names = readdirSync(ledgerFolder()); } catch { return; }
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
     const path = join(ledgerFolder(), name);
-    let entry;
+    let entry: { pid: number; owner: number };
     try { entry = JSON.parse(readFileSync(path, "utf8")); } catch { continue; }
     if (!Number.isInteger(entry?.pid) || !Number.isInteger(entry?.owner) || alive(entry.owner)) continue;
     if (alive(entry.pid)) {
@@ -396,7 +742,7 @@ function reapOrphans() {
   }
 }
 
-function track(pid) {
+function track(pid: number) {
   try {
     mkdirSync(ledgerFolder(), { recursive: true, mode: 0o700 });
     writeFileSync(join(ledgerFolder(), `${pid}.json`), JSON.stringify({ pid, owner: process.pid, startedAt: Date.now() }),
@@ -404,17 +750,17 @@ function track(pid) {
   } catch { /* the server still stops with this process */ }
 }
 
-function untrack(pid) {
+function untrack(pid: number) {
   try { unlinkSync(join(ledgerFolder(), `${pid}.json`)); } catch { /* not written */ }
 }
 
-function makeClient(url, password) {
+function makeClient(url: string, password?: string): OpenCodeClient {
   const authorization = `Basic ${Buffer.from(`opencode:${password ?? ""}`, "utf8").toString("base64")}`;
   return OpenCode.make({ baseUrl: url, headers: { Authorization: authorization } });
 }
 
 /** T3 Code's describeInfoFailure: only the server's info proves it is OpenCode 2, and failures name no credentials. */
-function infoFailure(error) {
+function infoFailure(error: OpenCodeError | undefined) {
   if (tagOf(error) === "UnauthorizedError") return "The OpenCode server rejected the server password.";
   if (error?.name === "ClientError") {
     if (error.reason === "Transport") {
@@ -428,14 +774,15 @@ function infoFailure(error) {
   return "The server is not an OpenCode 2 server.";
 }
 
-async function verifyServer(client) {
-  let info;
+async function verifyServer(client: OpenCodeClient) {
+  let info: { version?: string } | undefined;
   try {
     info = await client.server.info(timeout(infoTimeoutMs));
   } catch (error) {
-    const failure = new AgentError(tagOf(error) === "UnauthorizedError" ? "unauthenticated" : "unavailable", infoFailure(error));
-    failure.reason = error?.reason;
-    failure.status = Number(error?.cause?.status) || undefined;
+    const failure: ServerFailure = new AgentError(
+      tagOf(error as OpenCodeError) === "UnauthorizedError" ? "unauthenticated" : "unavailable", infoFailure(error as OpenCodeError));
+    failure.reason = (error as OpenCodeError)?.reason;
+    failure.status = Number((error as OpenCodeError)?.cause?.status) || undefined;
     throw failure;
   }
   if (typeof info?.version !== "string" || !info.version) {
@@ -444,26 +791,26 @@ async function verifyServer(client) {
   return info.version;
 }
 
-function locate(runtime, cwd) {
+function locate(runtime: AgentRuntime, cwd: string | undefined): Located {
   const env = runtime.env ?? process.env;
-  let found;
+  let found: ReturnType<typeof findAgent>;
   try {
     found = findAgent("opencode", { binaryPath: runtime.binaryPath, cwd, env, label: programLabel });
   } catch (error) {
-    throw error?.code === "not_installed" ? new AgentError("not_installed", notInstalledMessage) : error;
+    throw (error as OpenCodeError)?.code === "not_installed" ? new AgentError("not_installed", notInstalledMessage) : error;
   }
   return { path: found.path, env: agentEnvironment({ env, folders: found.folders }) };
 }
 
-const tail = (output) => {
+const tail = (output: string) => {
   const lines = output.trim().split("\n").filter(Boolean).slice(-3).join("\n");
   return lines ? `\n${clip(lines, 600)}` : "";
 };
 
-function startServerAttempt({ path, env }, cwd) {
+function startServerAttempt({ path, env }: Located, cwd: string | undefined) {
   reapOrphans();
-  return new Promise((resolve, reject) => {
-    let child;
+  return new Promise<StartedServer>((resolve, reject) => {
+    let child: ChildProcessByStdio<null, Readable, Readable>;
     try {
       child = spawn(path, serverArgs, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch {
@@ -473,14 +820,14 @@ function startServerAttempt({ path, env }, cwd) {
     let stdout = "";
     let stderr = "";
     let ready = false;
-    const signal = (name) => {
+    const signal = (name: NodeJS.Signals) => {
       if (!child.pid) return;
       try { process.kill(-child.pid, name); } catch { /* the group has exited */ }
     };
     const killOnExit = () => signal("SIGKILL");
     process.once("exit", killOnExit);
     if (child.pid) track(child.pid);
-    const exited = new Promise((done) => child.once("close", (code) => {
+    const exited = new Promise<number | null>((done) => child.once("close", (code) => {
       process.removeListener("exit", killOnExit);
       if (child.pid) untrack(child.pid);
       done(code);
@@ -516,7 +863,7 @@ function startServerAttempt({ path, env }, cwd) {
       if (ready) return;
       clearTimeout(timer);
       const help = deniedAccessHelp(stderr || stdout);
-      const error = new AgentError("unavailable", `OpenCode server exited before startup completed (code: ` +
+      const error: ServerFailure = new AgentError("unavailable", `OpenCode server exited before startup completed (code: ` +
         `${code ?? "unknown"}).${tail(stderr || stdout)}${help && "\n" + help}`);
       error.databaseLocked = /SQLITE_BUSY|database is locked/i.test(stderr);
       reject(error);
@@ -528,7 +875,7 @@ function startServerAttempt({ path, env }, cwd) {
  * Starts `opencode serve` on a free port of 127.0.0.1 with a password of its own, as T3 Code's OpenCode 2 server owner
  * does, retrying when OpenCode's database is busy with another process.
  */
-async function startServer(located, cwd) {
+async function startServer(located: Located, cwd: string | undefined): Promise<Server> {
   const password = randomBytes(32).toString("base64url");
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...env } = located.env;
   const launch = {
@@ -538,13 +885,13 @@ async function startServer(located, cwd) {
       OPENCODE_CONFIG_CONTENT: env.OPENCODE_CONFIG_CONTENT ?? "{}",
     },
   };
-  let started;
+  let started: StartedServer;
   for (let attempt = 1; ; attempt += 1) {
     try {
       started = await startServerAttempt(launch, cwd);
       break;
     } catch (error) {
-      if (!error?.databaseLocked || attempt >= 3) throw error;
+      if (!(error as ServerFailure)?.databaseLocked || attempt >= 3) throw error;
       await sleep(250);
     }
   }
@@ -558,16 +905,16 @@ async function startServer(located, cwd) {
   }
 }
 
-function serverAddress(serverUrl) {
-  let url;
-  try { url = new URL(serverUrl); } catch { /* reported below */ }
+function serverAddress(serverUrl: string | undefined) {
+  let url: URL | undefined;
+  try { url = new URL(serverUrl as string); } catch { /* reported below */ }
   if (!url || !["http:", "https:"].includes(url.protocol)) {
     throw new AgentError("invalid_server_url", "The OpenCode server URL must start with http:// or https://.");
   }
   return url.href;
 }
 
-async function attachServer(runtime) {
+async function attachServer(runtime: AgentRuntime): Promise<Server> {
   const url = serverAddress(runtime.serverUrl);
   const client = makeClient(url, runtime.serverPassword);
   const version = await verifyServer(client);
@@ -575,7 +922,7 @@ async function attachServer(runtime) {
 }
 
 /** The configured server, else one started from the binary; an OpenCode before 2 is refused. */
-async function connectServer(runtime, cwd) {
+async function connectServer(runtime: AgentRuntime, cwd: string | undefined) {
   if (text(runtime.serverUrl)) return attachServer(runtime);
   const located = locate(runtime, cwd);
   const version = programVersion(located.path, { env: located.env });
@@ -583,7 +930,7 @@ async function connectServer(runtime, cwd) {
   return startServer(located, cwd);
 }
 
-const loopback = (url) => {
+const loopback = (url: string) => {
   try {
     return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url).hostname);
   } catch {
@@ -595,13 +942,16 @@ const loopback = (url) => {
  * The server's event stream, reconnecting as T3 Code's adapter does. `ready` settles at the server's first
  * `server.connected`; onRestored follows a reconnection, when events may have been missed.
  */
-function followEvents(server, onEvent, { onLost, onRestored } = {}) {
+function followEvents(
+  server: Server, onEvent: (event: OpenCodeEvent) => void,
+  { onLost, onRestored }: { onLost?: () => void; onRestored?: () => void } = {}
+): EventFollower {
   let closed = false;
-  let controller;
-  let connected;
-  let failed;
+  let controller!: AbortController;
+  let connected!: () => void;
+  let failed!: (reason: unknown) => void;
   let wasConnected = false;
-  const ready = new Promise((resolve, reject) => {
+  const ready = new Promise<void>((resolve, reject) => {
     connected = resolve;
     failed = reject;
   });
@@ -609,7 +959,7 @@ function followEvents(server, onEvent, { onLost, onRestored } = {}) {
     let delay = 250;
     while (!closed && !server.dead) {
       controller = new AbortController();
-      let timer;
+      let timer: Timer | undefined;
       const arm = () => {
         clearTimeout(timer);
         timer = setTimeout(() => controller.abort(), silenceMs);
@@ -627,7 +977,7 @@ function followEvents(server, onEvent, { onLost, onRestored } = {}) {
           try { onEvent(event); } catch { /* one event does not stop the stream */ }
         }
       } catch (error) {
-        if (tagOf(error) === "UnauthorizedError") failed(new AgentError("unauthenticated", infoFailure(error)));
+        if (tagOf(error as OpenCodeError) === "UnauthorizedError") failed(new AgentError("unauthenticated", infoFailure(error as OpenCodeError)));
       }
       clearTimeout(timer);
       if (closed || server.dead) break;
@@ -636,8 +986,8 @@ function followEvents(server, onEvent, { onLost, onRestored } = {}) {
       delay = Math.min(delay * 2, 5000);
     }
   })();
-  let timer;
-  const late = new Promise((_, reject) => {
+  let timer: Timer;
+  const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new AgentError("timeout", "OpenCode did not open its event stream.")), streamTimeoutMs);
   });
   return {
@@ -652,9 +1002,9 @@ function followEvents(server, onEvent, { onLost, onRestored } = {}) {
 // MARK: Session
 
 /** Runs one thread on OpenCode. */
-export async function open(options) {
+export async function open(options: AgentOpenOptions): Promise<AgentSession> {
   const { cwd, model, effort, modelOptions = {}, permission, interactionMode, mcp, runtime = {}, host } = options;
-  const parsed = parseModel(model);
+  const parsed = parseModel(model) as ModelRef;
   if (!parsed) throw new AgentError("invalid_model", `OpenCode model '${model}' must use the provider/model format.`);
   const location = { directory: cwd };
   // A shared OpenCode server holds every thread's tools. For example, `hvc_threads` becomes `hvc-<id>-threads`.
@@ -662,21 +1012,21 @@ export async function open(options) {
   const servers = (mcp ?? []).filter((server) => typeof server?.url === "string")
     .map((server) => ({ ...server, as: `${mcpPrefix}-${server.name.replace(/^hvc_/, "")}` }));
   let sessionID = typeof options.session === "string" && options.session ? options.session : undefined;
-  let conn;
-  let connecting;
+  let conn: Server | undefined;
+  let connecting: Server | undefined;
   let closed = false;
-  let run;
+  let run: Turn | undefined;
   let stopping = false;
   // The session as OpenCode has it: its agent, model and permission rules.
-  let info;
-  let catalog = new Map();
-  let catalogRead;
+  let info: SessionInfo | undefined;
+  let catalog = new Map<string, CatalogModel>();
+  let catalogRead: Promise<void> | undefined;
   let catalogStale = false;
-  let paths = new Map();
-  let goal = null;
-  let mcpAdded;
+  let paths = new Map<string | undefined, PermissionRule[]>();
+  let goal: Goal | null = null;
+  let mcpAdded: Server | undefined;
   // The session that has HiveVibe Code's instruction entry.
-  let instructed;
+  let instructed: string | undefined;
   let rootBusy = false;
   let approvals = Promise.resolve();
   let questions = Promise.resolve();
@@ -684,20 +1034,20 @@ export async function open(options) {
   // from the worker with its first prompt.
   let sessionLost = false;
   // A start that failed while the worker prepared the turn, which the turn then reports.
-  let startFailure;
+  let startFailure: OpenCodeError | undefined;
   // Child sessions of subagents, each with the subagent's tool call id.
-  const children = new Map();
-  const childTools = new Map();
-  const subagentCalls = new Set();
+  const children = new Map<string, string | undefined>();
+  const childTools = new Map<string, Map<string | undefined, string | undefined>>();
+  const subagentCalls = new Set<string | undefined>();
   const subagents = createSubagentRegistry(host, { stoppable: true });
 
-  const session = {
+  const session: AgentSession & { skills: AgentSkill[]; commands: AgentCommand[] } = {
     supportsImages: false, skills: [], commands: [], turn, steer, compacts, stopSubagent, freshSession, close, fork,
     prepare: prepareTurn,
     get lostSession() { return sessionLost; },
   };
   const goalsSupported = () => compareVersions(conn?.version, "2.2.5") >= 0;
-  const mcpWanted = (server) => servers.length > 0 && (!server?.external || loopback(server.url));
+  const mcpWanted = (server: Server | undefined): server is Server => servers.length > 0 && (!server?.external || loopback(server.url));
 
   async function connect() {
     const previous = conn;
@@ -727,18 +1077,18 @@ export async function open(options) {
     conn = next;
     void next.exited.then(() => {
       next.dead = true;
-      next.events.close();
+      next.events!.close();
       if (conn === next && run && !run.done) finish(run, { error: serverStoppedMessage });
     });
   }
 
-  async function stopServer(server) {
+  async function stopServer(server: Server) {
     server.dead = true;
     server.events?.close();
     await server.stop().catch(() => {});
   }
 
-  function setCatalog(models) {
+  function setCatalog(models: CatalogModel[]) {
     catalog = new Map(models.filter((entry) => typeof entry?.providerID === "string" && typeof entry.id === "string")
       .map((entry) => [modelID(entry), entry]));
     const entry = catalog.get(model);
@@ -747,7 +1097,7 @@ export async function open(options) {
 
   // OpenCode changes its catalog while it runs: a sign-in adds a provider, and a cold start lists none. As in T3 Code,
   // `model.updated` reads it again, and a change that arrives during a read starts one more.
-  function refreshCatalog(server) {
+  function refreshCatalog(server: Server): Promise<void> {
     if (catalogRead) {
       catalogStale = true;
       return catalogRead;
@@ -763,7 +1113,7 @@ export async function open(options) {
     return catalogRead;
   }
 
-  async function loadInventory(server) {
+  async function loadInventory(server: Server) {
     const { client } = server;
     try {
       setCatalog(await readCatalog(client, { location }));
@@ -785,7 +1135,7 @@ export async function open(options) {
       .map((agent) => [agent.id, agentPaths(agent.permissions)]));
   }
 
-  function listSkills(skills) {
+  function listSkills(skills: SkillInfo[]): AgentSkill[] {
     return skills.flatMap((skill) => {
       const name = text(skill?.id);
       if (!name) return [];
@@ -795,13 +1145,13 @@ export async function open(options) {
   }
 
   // A saved session reopens with its context; what it asked before HiveVibe Code stopped is refused, as T3 Code does.
-  async function reopen(server) {
+  async function reopen(server: Server) {
     const { client } = server;
-    let existing;
+    let existing: SessionRecord;
     try {
       existing = await client.session.get({ sessionID }, timeout(requestTimeoutMs));
     } catch (error) {
-      if (tagOf(error) !== "SessionNotFoundError") throw error;
+      if (tagOf(error as OpenCodeError) !== "SessionNotFoundError") throw error;
       sessionLost = true;
       sessionID = undefined;
       info = undefined;
@@ -809,7 +1159,7 @@ export async function open(options) {
     }
     info = { agent: existing.agent, model: existing.model, rules: existing.permissions };
     const active = await client.session.active(timeout(inventoryTimeoutMs)).catch(() => ({}));
-    rootBusy = Object.hasOwn(record(active) ?? {}, sessionID);
+    rootBusy = Object.hasOwn(record(active) ?? {}, sessionID!);
     if (compareVersions(server.version, "2.2.5") >= 0) goal = await readGoal(server).catch(() => null);
     const [permissions, forms] = await Promise.all([
       client.permission.list({ sessionID }, timeout(inventoryTimeoutMs)).catch(() => []),
@@ -825,17 +1175,17 @@ export async function open(options) {
   }
 
   // The `/goal` plugin's RPC (opencode.goal), which T3 Code reads to hold a turn while a goal is active.
-  async function readGoal(server) {
-    const goals = server.client.rpc({ id: "opencode.goal", methods: { get: {} }, events: {} });
-    return record(await goals.get({ sessionID }, { location, ...timeout(inventoryTimeoutMs) })) ?? null;
+  async function readGoal(server: Server) {
+    const goals = server.client.rpc({ id: "opencode.goal", methods: { get: {} }, events: {} }) as GoalRpc;
+    return record<Goal>(await goals.get({ sessionID }, { location, ...timeout(inventoryTimeoutMs) })) ?? null;
   }
 
   // MARK: Events
 
-  function received(server, event) {
+  function received(server: Server, event: OpenCodeEvent) {
     if (server !== conn && server !== connecting) return;
     const type = event?.type;
-    const data = record(event?.data) ?? {};
+    const data = record<EventData>(event?.data) ?? {};
     if (type === "shell.exited" || type === "shell.deleted") return shellEnded(data.id);
     if (type === "model.updated") return void refreshCatalog(server);
     const target = type === "form.created" ? record(data.form)?.sessionID : data.sessionID;
@@ -848,16 +1198,16 @@ export async function open(options) {
     const root = target === sessionID;
     if (!root && !children.has(target)) return;
     if (type === "permission.asked") return permissionAsked(data);
-    if (type === "form.created") return formCreated(data.form);
+    if (type === "form.created") return formCreated(data.form as Form);
     if (!root) return childEvent(target, type, data);
     rootEvent(type, data);
   }
 
-  function rootEvent(type, data) {
+  function rootEvent(type: string, data: EventData) {
     if (type === "session.execution.started") rootBusy = true;
     else if (type.startsWith("session.execution.")) rootBusy = false;
     if (type === "rpc.opencode.goal.changed") {
-      goal = record(data.goal) ?? null;
+      goal = record<Goal>(data.goal) ?? null;
       if (run) settle(run);
       return;
     }
@@ -867,12 +1217,12 @@ export async function open(options) {
   }
 
   // A background shell's or subagent's report: OpenCode adds it to the inbox and starts working on it.
-  function report(data) {
+  function report(data: EventData) {
     const item = record(data.item);
     if (item?.type !== "synthetic") return;
     const payload = record(item.payload) ?? {};
     const meta = record(payload.metadata) ?? {};
-    let key;
+    let key: string | undefined;
     if (meta.source === "shell" && typeof meta.shellID === "string") key = `shell:${meta.shellID}`;
     if (meta.source === "subagent" && typeof meta.childID === "string") {
       key = `subagent:${meta.childID}`;
@@ -886,7 +1236,7 @@ export async function open(options) {
     if (key && run?.background.delete(key)) run.reports.add(data.inboxID);
   }
 
-  function turnEvent(state, type, data) {
+  function turnEvent(state: Turn, type: string, data: EventData) {
     if (state.awaitingStart) {
       // Until OpenCode takes this turn's prompt, the session's events are from work it started before.
       if (type === "session.inbox.delivered" && data.inboxID === state.promptID) state.awaitingStart = false;
@@ -985,7 +1335,7 @@ export async function open(options) {
     }
   }
 
-  function toolSucceeded(state, data) {
+  function toolSucceeded(state: Turn, data: EventData) {
     const metadata = record(data.metadata) ?? {};
     if (subagentCalls.has(data.id)) {
       const child = text(metadata.sessionID);
@@ -997,7 +1347,7 @@ export async function open(options) {
       }
       const result = subagentOutput(toolText(data.content));
       subagents.update(data.id, { status: "completed", result });
-      subagents.message(data.id, subagents.resultID(data.id), result);
+      subagents.message(data.id as string, subagents.resultID(data.id), result);
       return;
     }
     // A shell left running in the background: OpenCode reports when it ends and answers in this turn.
@@ -1008,7 +1358,7 @@ export async function open(options) {
     }
   }
 
-  function shellEnded(shellID) {
+  function shellEnded(shellID: string | undefined) {
     const state = run;
     const key = `shell:${shellID}`;
     if (!state?.background.has(key)) return;
@@ -1018,7 +1368,7 @@ export async function open(options) {
     }, shellReportGraceMs).unref?.();
   }
 
-  function subagentCalled(data) {
+  function subagentCalled(data: EventData) {
     const input = record(data.input) ?? {};
     subagents.update(data.id, {
       status: "running", prompt: text(input.prompt), title: text(input.description) ?? text(input.agent),
@@ -1026,10 +1376,10 @@ export async function open(options) {
     });
   }
 
-  function childEvent(child, type, data) {
+  function childEvent(child: string, type: string, data: EventData) {
     const nativeId = children.get(child);
     if (!nativeId) return;
-    const tools = childTools.get(child) ?? new Map();
+    const tools = childTools.get(child) ?? new Map<string | undefined, string | undefined>();
     childTools.set(child, tools);
     if (type === "session.text.ended" && typeof data.text === "string") {
       subagents.message(nativeId, `${child}:${data.assistantMessageID}:${data.ordinal}`, data.text);
@@ -1040,22 +1390,22 @@ export async function open(options) {
     }
   }
 
-  function usage(tokens) {
+  function usage(tokens: unknown) {
     const value = record(tokens);
     const cache = record(value?.cache) ?? {};
     const parts = [value?.input, cache.read, cache.write, value?.output].map(tokenCount);
     if (parts.some((part) => part === undefined)) return;
-    const usedTokens = parts.reduce((sum, part) => sum + part, 0);
+    const usedTokens = parts.reduce<number>((sum, part) => sum + (part as number), 0);
     const limit = record(catalog.get(modelID(info?.model ?? parsed))?.limit);
     const maxTokens = tokenCount(limit?.input) || tokenCount(limit?.context);
-    host.contextUsage?.({ usedTokens, ...(maxTokens > 0 && { maxTokens }) });
+    host.contextUsage?.({ usedTokens, ...((maxTokens as number) > 0 && { maxTokens }) });
   }
 
-  function permissionAsked(data) {
+  function permissionAsked(data: EventData) {
     const state = run;
     const resources = (Array.isArray(data.resources) ? data.resources : []).filter((value) => typeof value === "string");
     const client = conn?.client ?? connecting?.client;
-    const reply = (decision, message) => client?.permission.reply({
+    const reply = (decision: string, message?: string) => client?.permission.reply({
       sessionID: data.sessionID, requestID: data.id, decision, ...(message && { message }),
     }, timeout(replyTimeoutMs)).catch(() => {});
     if (!state || state.done || state.signal.aborted || state.awaitingStart) return void reply("reject");
@@ -1081,12 +1431,12 @@ export async function open(options) {
     });
   }
 
-  function formCreated(form) {
+  function formCreated(form: Form) {
     const state = run;
     if (!record(form) || typeof form.id !== "string") return;
     const client = conn?.client ?? connecting?.client;
     const child = form.sessionID !== sessionID;
-    const cancel = (message) => client?.session.form.cancel({
+    const cancel = (message?: string) => client?.session.form.cancel({
       sessionID: form.sessionID, formID: form.id, ...(message && { message }),
     }, timeout(replyTimeoutMs)).catch(() => {});
     if (!state || state.done || state.signal.aborted || state.awaitingStart) return void cancel();
@@ -1100,14 +1450,14 @@ export async function open(options) {
         error: `OpenCode asked for ${mapped.unsupported}, which HiveVibe Code can't show. The question was declined.`,
       });
     }
-    const asked = questions.then(() => state.done || state.signal.aborted || run !== state
-      ? { status: "cancelled" } : host.ask(mapped.questions, state.signal));
+    const asked: Promise<QuestionResult> = questions.then(() => state.done || state.signal.aborted || run !== state
+      ? { status: "cancelled" } : host.ask(mapped.questions as Question[], state.signal));
     questions = asked.then(() => {}, () => {});
-    void asked.catch(() => ({ status: "cancelled" })).then(async (result) => {
+    void asked.catch((): QuestionResult => ({ status: "cancelled" })).then(async (result) => {
       if (result?.status === "answered" && !state.done) {
         try {
           const answer = formAnswer(form, result.answers);
-          await client.session.form.reply({ sessionID: form.sessionID, formID: form.id, answer }, timeout(replyTimeoutMs));
+          await client!.session.form.reply({ sessionID: form.sessionID, formID: form.id, answer }, timeout(replyTimeoutMs));
           return;
         } catch { /* cancelled below */ }
       }
@@ -1115,7 +1465,7 @@ export async function open(options) {
     });
   }
 
-  function lost(server) {
+  function lost(server: Server) {
     const state = run;
     if (server !== conn || !state || state.done) return;
     clearTimeout(state.lostTimer);
@@ -1127,10 +1477,10 @@ export async function open(options) {
    * What OpenCode saved of the turn since its prompt, as T3 Code's backfill reads it after a reconnect: the text of
    * its replies, and how its last execution ended once it has. Undefined when the prompt is not in the history read.
    */
-  async function backfill(server, state) {
+  async function backfill(server: Server, state: Turn) {
     if (!state.promptID) return undefined;
-    const recent = [];
-    let cursor;
+    const recent: HistoryMessage[] = [];
+    let cursor: string | undefined;
     let found = false;
     for (let page = 0; page < 20 && !found; page += 1) {
       const listed = await server.client.message.list(
@@ -1163,9 +1513,9 @@ export async function open(options) {
   // Events missed while the stream was down are not replayed, so the turn catches up from what OpenCode saved, as
   // T3 Code's reconcile does: the reply and how an execution that ended unseen ended, and for one still running the
   // approvals and questions it asked meanwhile, which it would otherwise wait on for good.
-  async function restored(server) {
+  async function restored(server: Server) {
     const state = run;
-    const current = () => server === conn && run === state && !state.done;
+    const current = () => server === conn && run === state && !state!.done;
     if (!state || !current()) return;
     clearTimeout(state.lostTimer);
     const { client } = server;
@@ -1173,7 +1523,7 @@ export async function open(options) {
     if (!current() || state.awaitingStart) return;
     const active = record(await client.session.active(timeout(inventoryTimeoutMs)).catch(() => undefined));
     if (!current() || !active) return;
-    if (!Object.hasOwn(active, sessionID)) {
+    if (!Object.hasOwn(active, sessionID!)) {
       rootBusy = false;
       if (saved?.outcome !== "failed") return finish(state, {});
       const error = saved.error ?? {};
@@ -1200,17 +1550,17 @@ export async function open(options) {
 
   // MARK: Turns
 
-  const replyOf = (state) => [...state.blocks.values()].filter((value) => value.trim()).join("\n\n");
+  const replyOf = (state: Turn) => [...state.blocks.values()].filter((value) => value.trim()).join("\n\n");
   const goalHolds = () => goalsSupported() && goal?.status === "active";
 
   /** The turn ends once OpenCode is idle with no steer, background work or active goal left to answer. */
-  function settle(state) {
+  function settle(state: Turn) {
     if (state.done || !state.held || rootBusy) return;
     if (state.steers.size || state.background.size || state.reports.size || goalHolds()) return;
     finish(state, {});
   }
 
-  function finish(state, outcome) {
+  function finish(state: Turn, outcome: Outcome) {
     if (state.done) return;
     state.done = true;
     clearTimeout(state.stopTimer);
@@ -1224,7 +1574,7 @@ export async function open(options) {
   }
 
   // Stopping interrupts OpenCode and waits up to 10 seconds for it to end the execution, as T3 Code does.
-  async function stop(state) {
+  async function stop(state: Turn) {
     if (state.done) return;
     if (!state.sent) return finish(state, {});
     // A prompt still waiting behind earlier work leaves OpenCode's inbox.
@@ -1247,10 +1597,10 @@ export async function open(options) {
   }
 
   async function prepareSession() {
-    const { client } = conn;
+    const { client } = conn!;
     const agent = interactionMode === "plan" ? "plan" : "build";
     // A start that listed no models leaves the turn without its model's variants and context window.
-    if (!catalog.size) await refreshCatalog(conn);
+    if (!catalog.size) await refreshCatalog(conn!);
     const variant = chosenVariant(parsed, catalog.get(model), effort, modelOptions);
     const ref = { ...parsed, ...(variant && { variant }) };
     const rules = sessionRules({ permission, agent, paths: paths.get(agent) ?? [], mcpNames: servers.map(({ as }) => as) });
@@ -1287,7 +1637,7 @@ export async function open(options) {
   async function addInstructions() {
     if (instructed === sessionID) return;
     instructed = sessionID;
-    await conn.client.experimental.session.instructions.entry.put({ sessionID, key: "hvc", value: chatInstructions },
+    await conn!.client.experimental.session.instructions.entry.put({ sessionID, key: "hvc", value: chatInstructions },
       timeout(inventoryTimeoutMs)).catch(() => {});
   }
 
@@ -1311,15 +1661,15 @@ export async function open(options) {
     }
   }
 
-  async function knownCommand(name) {
+  async function knownCommand(name: string) {
     if (session.commands.some((command) => command.name === name)) return true;
-    const listed = await conn.client.command.list({ location }, timeout(inventoryTimeoutMs))
+    const listed = await conn!.client.command.list({ location }, timeout(inventoryTimeoutMs))
       .then((value) => value?.data ?? [], () => []);
     return listed.some((command) => command?.name === name);
   }
 
-  async function dispatch(state, prompt, images, mentions) {
-    const { client } = conn;
+  async function dispatch(state: Turn, prompt: string, images: TurnImage[], mentions: Mentions | undefined) {
+    const { client } = conn!;
     const trimmed = prompt.trim();
     const bare = !images.length;
     const id = `msg_hvc_${randomUUID().replaceAll("-", "")}`;
@@ -1327,8 +1677,8 @@ export async function open(options) {
     const goalAction = goalsSupported() ? goalCommand(command) : undefined;
     if (goalAction === "show") {
       state.sent = true;
-      goal = await readGoal(conn).catch(() => goal);
-      state.blocks.set("goal", goalText(goal));
+      goal = await readGoal(conn!).catch(() => goal);
+      state.blocks.set("goal", goalText(goal as Goal));
       state.onText?.(replyOf(state));
       return finish(state, {});
     }
@@ -1347,7 +1697,8 @@ export async function open(options) {
         await client.session.command({ sessionID, name: command.name, text: command.text }, timeout(requestTimeoutMs));
       } catch (error) {
         // Pausing or clearing no goal is not a failure.
-        if (goalAction === "quiet" && tagOf(error) === "CommandExecutionError" && /no goal is set/i.test(error.message ?? "")) {
+        if (goalAction === "quiet" && tagOf(error as OpenCodeError) === "CommandExecutionError" &&
+            /no goal is set/i.test((error as OpenCodeError).message ?? "")) {
           return finish(state, {});
         }
         throw error;
@@ -1356,7 +1707,7 @@ export async function open(options) {
       await sleep(300);
       if (state.done || state.executions || rootBusy) return;
       const active = await client.session.active(timeout(inventoryTimeoutMs)).catch(() => undefined);
-      if (active && !Object.hasOwn(record(active) ?? {}, sessionID) && !state.executions && !rootBusy) finish(state, {});
+      if (active && !Object.hasOwn(record(active) ?? {}, sessionID!) && !state.executions && !rootBusy) finish(state, {});
       return;
     }
     const skills = await skillsFor(prompt, mentions);
@@ -1369,17 +1720,17 @@ export async function open(options) {
     }, timeout(requestTimeoutMs));
   }
 
-  async function skillsFor(prompt, mentions) {
+  async function skillsFor(prompt: string, mentions: Mentions | undefined) {
     const found = mentionedSkills(prompt, mentions, new Set(session.skills.map(({ name }) => name)));
     if (found.known.length === found.names.length) return found.known;
     // A skill added since the thread opened.
-    const listed = await conn.client.skill.list({ location }, timeout(inventoryTimeoutMs))
+    const listed = await conn!.client.skill.list({ location }, timeout(inventoryTimeoutMs))
       .then((value) => value?.data ?? [], () => []);
     session.skills = listSkills(listed);
     return mentionedSkills(prompt, mentions, new Set(session.skills.map(({ name }) => name))).known;
   }
 
-  function turnError(error) {
+  function turnError(error: OpenCodeError | undefined) {
     const tag = tagOf(error);
     if (tag === "SessionNotFoundError") {
       sessionLost = true;
@@ -1398,7 +1749,7 @@ export async function open(options) {
     return error?.message || "OpenCode could not complete the request.";
   }
 
-  async function turn({ text: prompt, images = [], mentions, onText, onActivity, signal }) {
+  async function turn({ text: prompt, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
     if (run) return { text: "", error: "OpenCode is still answering." };
     if (closed) return { text: "", error: "This conversation is closed." };
     const state = {
@@ -1406,8 +1757,8 @@ export async function open(options) {
       onText, onActivity, signal: signal ?? new AbortController().signal, done: false, held: false, sent: false,
       awaitingStart: false, busyAtSend: false, executions: 0, retried: false,
       compacts: compacts(prompt) && !images?.length,
-    };
-    const ended = new Promise((resolve) => { state.resolve = resolve; });
+    } as Turn;
+    const ended = new Promise<Outcome>((resolve) => { state.resolve = resolve; });
     const abort = () => void stop(state);
     run = state;
     state.signal.addEventListener("abort", abort, { once: true });
@@ -1421,7 +1772,7 @@ export async function open(options) {
         try {
           await connect();
         } catch (error) {
-          return { text: "", error: error?.message || "OpenCode could not start." };
+          return { text: "", error: (error as OpenCodeError)?.message || "OpenCode could not start." };
         }
       }
       if (state.signal.aborted || !conn) return { text: "" };
@@ -1439,7 +1790,7 @@ export async function open(options) {
       const outcome = await ended;
       return { text: replyOf(state), ...cursorOf(state), ...(outcome.error && { error: outcome.error }) };
     } catch (error) {
-      return { text: replyOf(state), ...cursorOf(state), error: turnError(error) };
+      return { text: replyOf(state), ...cursorOf(state), error: turnError(error as OpenCodeError) };
     } finally {
       finish(state, {});
       state.signal.removeEventListener("abort", abort);
@@ -1447,7 +1798,7 @@ export async function open(options) {
     }
   }
 
-  async function steer({ text: prompt, images = [], mentions }) {
+  async function steer({ text: prompt, images = [], mentions }: SteerInput) {
     const state = run;
     if (!state || state.done || !state.sent || state.compacts || !conn || !sessionID) return false;
     const id = `msg_hvc_${randomUUID().replaceAll("-", "")}`;
@@ -1470,12 +1821,12 @@ export async function open(options) {
 
   // The id of the turn's prompt, a message of the session: a fork that ends with the turn before it cuts the session
   // there. A compaction and a command leave no message HiveVibe Code can name.
-  const cursorOf = (state) => (state.sent && state.promptID && !state.compacts ? { cursor: state.promptID } : {});
+  const cursorOf = (state: Turn) => (state.sent && state.promptID && !state.compacts ? { cursor: state.promptID } : {});
 
   // T3 Code's OpenCode2Adapter.forkThread: OpenCode copies the session `source` up to the prompt of the turn after
   // the fork's reply (`next`), or all of it while that reply's turn is still its latest, and the copy moves to the
   // thread's folder.
-  async function fork({ session: source, latest, next }) {
+  async function fork({ session: source, latest, next }: ForkBoundary) {
     if (run || closed || sessionID || (!latest && !next)) return false;
     if (!conn || conn.dead) await connect();
     if (!conn || closed) return false;
@@ -1494,11 +1845,11 @@ export async function open(options) {
     return true;
   }
 
-  function compacts(value) {
+  function compacts(value: unknown) {
     return typeof value === "string" && value.trim() === "/compact";
   }
 
-  async function stopSubagent(nativeId) {
+  async function stopSubagent(nativeId: string) {
     const child = [...children].find(([, id]) => id === nativeId)?.[0];
     if (!child || !conn) return false;
     try {
@@ -1548,7 +1899,7 @@ export async function open(options) {
 // MARK: Status, limits and text
 
 /** T3 Code's probe messages for the configured server. */
-function attachFailure(error, serverUrl) {
+function attachFailure(error: OpenCodeError | undefined, serverUrl: string) {
   if (error?.code === "invalid_server_url") return { auth: "unknown", error: error.message };
   if (error?.code === "unauthenticated" || error?.status === 401 || error?.status === 403) {
     return { auth: "unauthenticated", error: "OpenCode server rejected authentication. Check the server URL and password." };
@@ -1568,16 +1919,16 @@ function attachFailure(error, serverUrl) {
  * option and OpenCode's default model. Starts a server in a fresh folder, or reads the configured one, and sends no
  * prompt. OpenCode's free models need no sign-in, so a listed catalog is signed in, as T3 Code's probe reads it.
  */
-export async function status({ runtime = {}, cwd } = {}) {
+export async function status({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   const serverUrl = text(runtime.serverUrl);
-  let located;
-  let version;
+  let located!: Located;
+  let version: string | undefined;
   if (!serverUrl) {
     try {
       located = locate(runtime, cwd);
     } catch (error) {
-      const missing = error?.code === "not_installed" || error?.code === "invalid_executable";
-      return { installed: !missing, auth: "unknown", models: [], error: error?.message || notInstalledMessage };
+      const missing = (error as OpenCodeError)?.code === "not_installed" || (error as OpenCodeError)?.code === "invalid_executable";
+      return { installed: !missing, auth: "unknown", models: [], error: (error as OpenCodeError)?.message || notInstalledMessage };
     }
     version = programVersion(located.path, { env: located.env });
     if (version && compareVersions(version, "2.0.0") < 0) {
@@ -1585,16 +1936,16 @@ export async function status({ runtime = {}, cwd } = {}) {
     }
   }
   const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "hvc-opencode-"));
-  let server;
+  let server: Server | undefined;
   try {
     try {
       server = serverUrl ? await attachServer(runtime) : await startServer(located, folder);
     } catch (error) {
-      if (serverUrl) return { installed: true, models: [], ...attachFailure(error, serverUrl) };
-      return { installed: true, version, auth: "unknown", models: [], error: error?.message || `${label} could not start.` };
+      if (serverUrl) return { installed: true, models: [], ...attachFailure(error as OpenCodeError, serverUrl) };
+      return { installed: true, version, auth: "unknown", models: [], error: (error as OpenCodeError)?.message || `${label} could not start.` };
     }
     const where = folder ? { location: { directory: folder } } : {};
-    let models;
+    let models: CatalogModel[];
     try {
       models = await readCatalog(server.client, where);
     } catch {
@@ -1615,27 +1966,27 @@ export async function status({ runtime = {}, cwd } = {}) {
   }
 }
 
-const clampPercent = (value) =>
+const clampPercent = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : undefined;
-const isoTime = (value) => {
+const isoTime = (value: unknown) => {
   const date = typeof value === "number" ? new Date(value) : typeof value === "string" ? new Date(value) : undefined;
   return date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
 };
-const goMeters = [["rolling", "session", 300], ["weekly", "weekly", 10_080], ["monthly", "monthly", undefined]];
+const goMeters: [string, string, number | undefined][] = [["rolling", "session", 300], ["weekly", "weekly", 10_080], ["monthly", "monthly", undefined]];
 
 /**
  * T3 Code's OpenCode 2 usage limits: OpenCode Go's session, weekly and monthly meters, and the workspace's Console
  * budgets, as HiveVibe Code's limit windows. The model names the plan or budget.
  */
-export function usageWindows(data) {
-  const go = record(data?.go);
-  const windows = [];
+export function usageWindows(data: UsageData | undefined) {
+  const go = record<Record<string, UsageMeter | undefined>>(data?.go);
+  const windows: LimitSlot[] = [];
   if (go) {
     for (const [key, kind, windowMinutes] of goMeters) {
-      const meter = record(go[key]);
+      const meter = record<UsageMeter>(go[key]);
       const used = meter?.limited === true ? 100 : clampPercent(meter?.percent);
       if (used === undefined) continue;
-      const resetsAt = isoTime(meter.resetsAt);
+      const resetsAt = isoTime(meter!.resetsAt);
       windows.push({
         id: `go_${key}`, kind, usedPercent: used, ...(resetsAt && { resetsAt }), ...(windowMinutes && { windowMinutes }),
         model: "Go",
@@ -1644,7 +1995,7 @@ export function usageWindows(data) {
   }
   for (const budget of Array.isArray(data?.budgets) ? data.budgets : []) {
     if (!record(budget) || typeof budget.id !== "string") continue;
-    const percent = (spent) => budget.limit <= 0 ? 100 : clampPercent(spent / budget.limit * 100);
+    const percent = (spent: number) => budget.limit <= 0 ? 100 : clampPercent(spent / budget.limit * 100);
     const scope = budget.shared || budget.scope === "combined" ? "Shared" : "Individual";
     const models = Array.isArray(budget.models) ? budget.models : [];
     const resetsAt = isoTime(budget.resetsAt);
@@ -1673,33 +2024,34 @@ export function usageWindows(data) {
 }
 
 /** The server's reading: windows, an error, or undefined when the server has no limits endpoint. */
-async function serverLimits(client, where) {
-  let result;
+async function serverLimits(client: OpenCodeClient, where: unknown): Promise<LimitsReading | undefined> {
+  let result: { data?: unknown } | undefined;
   try {
     result = await client.experimental.usage.limits(where, timeout(inventoryTimeoutMs));
   } catch (error) {
-    const status = Number(error?.cause?.status);
-    if (error?.name === "ClientError" && ([404, 405].includes(status) || error.reason === "MalformedResponse" ||
-        error.reason === "UnsupportedContentType")) return;
+    const status = Number((error as OpenCodeError)?.cause?.status);
+    if ((error as OpenCodeError)?.name === "ClientError" && ([404, 405].includes(status) ||
+        (error as OpenCodeError).reason === "MalformedResponse" ||
+        (error as OpenCodeError).reason === "UnsupportedContentType")) return;
     return { error: "unavailable" };
   }
-  const data = record(result?.data);
+  const data = record<UsageData>(result?.data);
   if (!data) return { error: "unavailable" };
   const windows = usageWindows(data);
   return windows.length ? { windows } : { error: "unavailable" };
 }
 
 /** The OpenCode Go keys on this Mac: auth.json's, OPENCODE_API_KEY, then OpenCode's stored credentials. */
-function goKeys(env, { stored = false } = {}) {
+function goKeys(env: NodeJS.ProcessEnv, { stored = false } = {}) {
   const dataHome = env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME
     : join(env.HOME || homedir(), ".local", "share");
-  let auth = {};
+  let auth: Json = {};
   try {
     auth = JSON.parse(env.OPENCODE_AUTH_CONTENT || readFileSync(join(dataHome, "opencode", "auth.json"), "utf8")) ?? {};
   } catch { /* no saved keys */ }
   const apiAuth = record(auth["opencode-go"]);
   const goKey = (apiAuth?.type === "api" && typeof apiAuth.key === "string" ? apiAuth.key : env.OPENCODE_API_KEY)?.trim();
-  const keys = [];
+  const keys: string[] = [];
   const databaseFile = env.OPENCODE_DB ?? "opencode.db";
   if (stored && !env.OPENCODE_AUTH_CONTENT && databaseFile !== ":memory:") {
     keys.push(...storedKeys(resolvePath(dataHome, "opencode", databaseFile)));
@@ -1708,12 +2060,12 @@ function goKeys(env, { stored = false } = {}) {
   return [...new Set(keys.filter(Boolean))];
 }
 
-let sqlite;
-function storedKeys(databasePath) {
+let sqlite: typeof import("node:sqlite") | undefined;
+function storedKeys(databasePath: string) {
   if (!sqlite) return [];
-  const keys = [];
+  const keys: string[] = [];
   for (const integration of ["opencode", "opencode-go"]) {
-    let database;
+    let database: DatabaseSync | undefined;
     try {
       database = new sqlite.DatabaseSync(databasePath, { readOnly: true });
       database.exec("PRAGMA busy_timeout = 100");
@@ -1736,12 +2088,12 @@ function storedKeys(databasePath) {
 }
 
 /** T3 Code's legacy reader: OpenCode Go's usage from opencode.ai with this Mac's Go key, never for a configured server. */
-async function goLimits(env) {
+async function goLimits(env: NodeJS.ProcessEnv) {
   try { sqlite ??= await import("node:sqlite"); } catch { /* stored keys stay unread */ }
   const keys = goKeys(env, { stored: true });
   if (!keys.length) return { error: "unavailable" };
   try {
-    let response;
+    let response!: Response;
     for (const key of keys) {
       const headers = { Authorization: `Bearer ${key}` };
       response = await fetch("https://opencode.ai/zen/go/v1/usage", { headers, ...timeout(5000) });
@@ -1749,7 +2101,7 @@ async function goLimits(env) {
     }
     if (response.status === 401) return { error: "sign_in_again" };
     if (!response.ok) return { error: "unavailable" };
-    const usage = record((await response.json())?.usage);
+    const usage = record(((await response.json()) as { usage?: unknown } | undefined)?.usage);
     const windows = usageWindows({ go: Object.fromEntries(goMeters.map(([key]) => {
       const meter = record(usage?.[key]);
       return [key, meter && { percent: meter.percent, limited: false, resetsAt: meter.resetsAt }];
@@ -1764,19 +2116,19 @@ async function goLimits(env) {
  * OpenCode's usage limits: OpenCode Go's key on this Mac first, which needs no server, else the server's workspace
  * usage. A configured server owns its credentials, so only its own reading counts.
  */
-export async function readLimits({ runtime = {}, cwd } = {}) {
+export async function readLimits({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   const env = runtime.env ?? process.env;
   const serverUrl = text(runtime.serverUrl);
   if (!serverUrl && goKeys(env).length) return goLimits(env);
   const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "hvc-opencode-"));
-  let server;
+  let server: Server | undefined;
   try {
     server = serverUrl ? await attachServer(runtime) : await startServer(locate(runtime, cwd), folder);
     const reading = await serverLimits(server.client, folder ? { location: { directory: folder } } : {});
     if (reading) return reading;
     return serverUrl ? { error: "unavailable" } : goLimits(env);
   } catch (error) {
-    return { error: error?.code === "unauthenticated" ? "sign_in_again" : "unavailable" };
+    return { error: (error as OpenCodeError)?.code === "unauthenticated" ? "sign_in_again" : "unavailable" };
   } finally {
     await server?.stop().catch(() => {});
     if (folder) rmSync(folder, { recursive: true, force: true });
@@ -1787,7 +2139,7 @@ export async function readLimits({ runtime = {}, cwd } = {}) {
  * T3 Code's openCodePromptResponseErrorDetail for a generation OpenCode failed: credentials, limits, a prompt too long,
  * else the provider's status.
  */
-export function generationFailure(error) {
+export function generationFailure(error: GenerationFailure | undefined) {
   const type = typeof error?.type === "string" ? error.type.toLowerCase() : "";
   const status = typeof error?.status === "number" ? error.status : undefined;
   if (status === 401 || status === 403 || /auth/.test(type)) {
@@ -1805,24 +2157,24 @@ export function generationFailure(error) {
  * One-off text such as a commit message, as T3 Code's OpenCode 2 text generation runs it: a session of its own in the
  * folder whose every tool request is refused, its text read from the event stream, removed afterwards.
  */
-export async function generateOpenCodeText(options) {
+export async function generateOpenCodeText(options: Omit<AgentTextOptions, "schema"> & { schema?: unknown }): Promise<string> {
   const { model, effort, modelOptions = {}, runtime = {}, cwd, systemPrompt, prompt, signal, promptOnly } = options;
   const parsed = parseModel(model);
   if (!parsed) throw new AgentError("invalid_model", "OpenCode model selection must use the 'provider/model' format.");
   const cancelled = () => new AgentError("cancelled", "Commit message generation was interrupted or timed out.");
   if (signal?.aborted) throw cancelled();
   const server = await connectServer(runtime, cwd);
-  let sessionID;
-  let events;
-  let timer;
-  const texts = new Map();
-  let settle;
-  const outcome = new Promise((resolve) => { settle = resolve; });
+  let sessionID: string | undefined;
+  let events: EventFollower | undefined;
+  let timer: Timer | undefined;
+  const texts = new Map<string, string>();
+  let settle!: (value: TextOutcome) => void;
+  const outcome = new Promise<TextOutcome>((resolve) => { settle = resolve; });
   const abort = () => settle({ cancelled: true });
   signal?.addEventListener("abort", abort, { once: true });
   try {
     events = followEvents(server, (event) => {
-      const data = record(event?.data) ?? {};
+      const data = record<EventData>(event?.data) ?? {};
       const target = event?.type === "form.created" ? record(data.form)?.sessionID : data.sessionID;
       if (!sessionID || target !== sessionID) return;
       switch (event.type) {
@@ -1835,19 +2187,19 @@ export async function generateOpenCodeText(options) {
           }, timeout(replyTimeoutMs)).catch(() => {});
           return;
         case "form.created":
-          void server.client.session.form.cancel({ sessionID, formID: data.form.id }, timeout(replyTimeoutMs)).catch(() => {});
+          void server.client.session.form.cancel({ sessionID, formID: data.form!.id }, timeout(replyTimeoutMs)).catch(() => {});
           return;
         case "session.execution.succeeded":
           return settle({ text: [...texts.values()].join("\n").trim() });
         case "session.execution.failed":
-          return settle({ error: generationFailure(record(data.error)) });
+          return settle({ error: generationFailure(record<GenerationFailure>(data.error)) });
         case "session.execution.interrupted":
           return settle({ error: "OpenCode stopped the generation." });
       }
     }, { onLost: () => settle({ error: "The OpenCode event stream was lost." }) });
     const started = (async () => {
       await events.ready;
-      let variant;
+      let variant: string | undefined;
       try {
         const models = await readCatalog(server.client, { location: { directory: cwd } }, { timeoutMs: 5000 });
         const entry = models.find((listed) => listed?.providerID === parsed.providerID && listed.id === parsed.id);
@@ -1863,9 +2215,9 @@ export async function generateOpenCodeText(options) {
       }, timeout(requestTimeoutMs));
     })();
     const result = await Promise.race([
-      started.then(() => outcome, (error) => ({ error: error?.message || "OpenCode could not generate the text." })),
-      outcome.then((value) => value.cancelled ? value : new Promise(() => {})),
-      new Promise((resolve) => {
+      started.then(() => outcome, (error): TextOutcome => ({ error: error?.message || "OpenCode could not generate the text." })),
+      outcome.then((value) => value.cancelled ? value : new Promise<never>(() => {})),
+      new Promise<TextOutcome>((resolve) => {
         timer = setTimeout(() => resolve({ error: "OpenCode did not finish generating in time.", late: true }), textTimeoutMs);
       }),
     ]);

@@ -1,8 +1,17 @@
 import { createHash } from "node:crypto";
+import type {
+  ApiKeyCredential, AssistantMessage, AuthOperationOptions, Credential, CredentialInfo, CredentialStore, ImageContent,
+  OAuthCredential, ThinkingLevel, UserMessage
+} from "@earendil-works/pi-ai";
+import type {
+  AgentSession, ExtensionAPI, ExtensionUIContext, ModelRuntime as ModelRuntimeType, ResourceLoader,
+  SessionManager as SessionManagerType, SettingsManager as SettingsManagerType, ToolDefinition
+} from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { createAgentQuestions } from "./agent-questions.ts";
+import type { AnswerReply, QuestionScope } from "./agent-questions.ts";
 import { agentHistory, readAgentRecords, sentAttachment } from "./agent-transcript.ts";
 import { chatInstructions } from "./chat-instructions.ts";
 import { hasOtherAgentProjectSkills, withOtherAgentSkills } from "./agent-skills.ts";
@@ -32,6 +41,173 @@ import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-
 import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
 import { offeredThinkingLevels } from "./pi-models.ts";
+import type { PiAttachment, PiEntry, PiMessage } from "./thread-history.ts";
+import type { AgentHistoryMessage, AgentRecord } from "./agent-transcript.ts";
+import type { PromptHandoffInput, ReadableThread } from "./thread-reader.ts";
+import type { Permission } from "./agent-adapter.ts";
+import type { RunningMcpServer } from "./mcp-server.ts";
+import type { AutomationContext } from "./automation-tools.ts";
+import type { PullRequestContentInput } from "./pull-request-content.ts";
+import type { CommitMessageStyle } from "./commit-message.ts";
+import type { WorkerEvent } from "./worker-output.ts";
+import type { PiLaunchOptions } from "./launch-args.ts";
+
+// A session entry as the worker reads it: Pi's saved entries carry the fields the app adds to its messages.
+type SessionNode = PiEntry & { parentId?: string | null; message?: PiMessage; data?: unknown };
+interface HistoryMessage extends Omit<AgentHistoryMessage, "id"> {
+  id?: string;
+}
+
+type Manager = {
+  getBranch(fromId?: string): SessionNode[];
+  getEntry(id: string): SessionNode | undefined;
+  getEntries(): SessionNode[];
+} & SessionManagerType;
+type ModelRuntimeInstance = ModelRuntimeType;
+
+interface PiConfig {
+  provider: string;
+  model: string;
+  contextWindow: number;
+  thinkingLevel?: ThinkingLevel;
+  piLoginProfile?: string;
+  endpoint?: string;
+  localImages?: boolean;
+  localTools?: boolean;
+}
+
+interface Route {
+  provider: string;
+  model: string;
+}
+
+interface InputAttachment {
+  id?: unknown;
+  name?: unknown;
+  payload?: { mimeType?: string; data?: unknown };
+}
+
+interface SentInput {
+  text: string;
+  attachments?: PiAttachment[];
+}
+
+interface HandoffNote {
+  none?: boolean;
+  fromModel?: string;
+  fromProvider?: string;
+}
+
+interface ReceivedHistory {
+  context?: string;
+  note: HandoffNote;
+}
+
+interface Receipt {
+  queuedID?: string;
+  submissionID?: string;
+  automationTaskID?: string;
+  input?: SentInput;
+  model?: Route;
+  handoff?: HandoffNote;
+}
+
+interface ActiveRun {
+  id: string;
+  mode: string;
+  cancelled: boolean;
+  started: boolean;
+  receipt?: Receipt;
+  steering?: Promise<void>;
+}
+
+interface PreparedImage {
+  name: string;
+  decoded: Buffer;
+  mimeType: string;
+}
+
+interface PreparedInput {
+  prompt: string;
+  images: PreparedImage[];
+  input: SentInput | undefined;
+}
+
+interface PreparedImages {
+  prompt: string;
+  images: { type: "image"; mimeType: string; data: string }[];
+  input: SentInput | undefined;
+}
+
+/** What the desktop app sends on stdin, one JSON line each. Only the fields a command type uses are present. */
+interface WorkerCommand extends PullRequestContentInput {
+  type: string;
+  requestID?: string;
+  key?: string;
+  exists?: boolean;
+  error?: unknown;
+  cwd?: string;
+  sessionDir?: string;
+  threadID?: string;
+  messageID?: string;
+  attachmentID?: string;
+  config?: PiConfig;
+  toolPermission?: Permission;
+  forkMessageID?: string;
+  sideChatSource?: { cutoff?: string; sessionDir: string; threadID: string };
+  launchArgs?: unknown;
+  requireHistory?: boolean;
+  readableThreads?: ReadableThread[];
+  pullRequestTools?: boolean;
+  delegationTools?: boolean;
+  automationTools?: boolean;
+  automationContext?: AutomationContext;
+  turnID?: string;
+  queuedID?: string;
+  submissionID?: string;
+  automationTaskID?: unknown;
+  text?: string;
+  attachments?: InputAttachment[];
+  skipCompaction?: boolean;
+  sideChatContext?: unknown;
+  responseStreaming?: unknown;
+  freshContext?: boolean;
+  contextHandoff?: PromptHandoffInput | null;
+  threadContexts?: { threadID: string; title: string; sessionDir?: unknown }[];
+  patch?: string;
+  style?: CommitMessageStyle;
+  instructions?: string;
+  relatedSubjects?: string;
+  context?: string;
+  messages?: unknown;
+}
+
+type OpenCommand = WorkerCommand & { cwd: string; sessionDir: string; threadID: string; toolPermission: Permission };
+type PromptCommand = WorkerCommand & { text: string };
+type TextCommand = WorkerCommand & { config: PiConfig; patch: string };
+
+interface PromptParts {
+  systemPrompt: string;
+  content: string;
+  guidance?: string;
+  examples?: string;
+}
+
+interface AuthBackend {
+  withLockAsync<T>(
+    fn: (current: string | undefined) => Promise<{ result: T; next?: string }>,
+    options?: AuthOperationOptions
+  ): Promise<T>;
+}
+
+interface StoredLogin {
+  type?: string;
+  access?: unknown;
+  refresh?: unknown;
+  expires?: unknown;
+  accountId?: unknown;
+}
+
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 
@@ -65,51 +241,55 @@ const { emit, close: closeOutput, setResponseStreaming } = createWorkerOutput(wr
 const contextReporter = createContextUsageReporter(emit);
 // The count of the current turn's last compaction, which stands for Pi's own reading when it has none (T3 Code's
 // latestCompactionAfterTokens).
-let turnCompactionTokens;
-const pendingCredentials = new Map();
+let turnCompactionTokens: number | undefined;
+const pendingCredentials = new Map<string, {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timeout: NodeJS.Timeout;
+}>();
 const redacted = "[API key removed]";
 // HiveVibe Code's routes for Pi: "pi:<id>" is a Pi provider's saved sign-in, "pi-key:<id>" its API key in the Keychain
 // ("openai" and "anthropic" from before every Pi provider could be added), and "local" a loopback endpoint.
 const piProviderID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-function loginProviderFor(route) {
+function loginProviderFor(route: unknown) {
   const id = typeof route === "string" && route.startsWith("pi:") ? route.slice(3) : undefined;
   return id && piProviderID.test(id) ? id : undefined;
 }
-function apiKeyProviderFor(route) {
+function apiKeyProviderFor(route: unknown) {
   if (route === "openai" || route === "anthropic") return route;
   const id = typeof route === "string" && route.startsWith("pi-key:") ? route.slice(7) : undefined;
   return id && piProviderID.test(id) ? id : undefined;
 }
-function piProviderFor(route) {
+function piProviderFor(route: string) {
   return loginProviderFor(route) ?? apiKeyProviderFor(route) ?? route;
 }
 const savedLoginError = "Your saved sign-in is unavailable. Sign in again in Settings › Providers.";
-const oauthSecrets = new Set();
+const oauthSecrets = new Set<string>();
 let nextRequest = 0;
-let turnCredential;
-let savedLogin;
-let session;
-let manager;
+let turnCredential: Omit<ApiKeyCredential, "type"> | undefined;
+let savedLogin: Awaited<ReturnType<typeof savedLoginStore>> | undefined;
+let session!: AgentSession;
+let manager!: Manager;
 // The Pi account and model the thread is open on, which each message it sends keeps.
-let route;
-let inheritedCutoff;
+let route: Route | undefined;
+let inheritedCutoff: string | undefined;
 let ready = false;
 let initializing = false;
 let connected = true;
-let active;
-let approvals;
-let questions;
-let secrets;
-let extensionUI;
-let threadReader;
-let pullRequests;
-let delegation;
-let automations;
-let mcpServers = [];
-let mcpClients = [];
-let textRequest;
-const steeredMessages = new WeakMap();
-const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
+let active: ActiveRun | undefined;
+let approvals: ReturnType<typeof installToolApproval> | undefined;
+let questions: ReturnType<typeof createAgentQuestions> | undefined;
+let secrets: ReturnType<typeof createSecretRequests> | undefined;
+let extensionUI: ReturnType<typeof createExtensionUI> | undefined;
+let threadReader: ReturnType<typeof createThreadReader> | undefined;
+let pullRequests: ReturnType<typeof createPullRequestTools> | undefined;
+let delegation: ReturnType<typeof createDelegationTools> | undefined;
+let automations: ReturnType<typeof createAutomationTools> | undefined;
+let mcpServers: RunningMcpServer[] = [];
+let mcpClients: Awaited<ReturnType<typeof connectMcpTools>>[] = [];
+let textRequest: AbortController | undefined;
+const steeredMessages = new WeakMap<object, Receipt>();
+const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 const directMcpTools = new Set(["mcp__hvc_threads__read_thread", "mcp__hvc_secrets__request_secret"]);
 const maxAttachments = 100;
 // The app shrinks images under Pi's default resize budget, strictly below 4.5 MiB of base64. Text has its own limit.
@@ -117,10 +297,10 @@ const maxAttachmentBase64 = 4.5 * 1024 * 1024;
 const maxTotalAttachmentBytes = 20 * 1024 * 1024;
 const maxTextAttachmentBytes = 64 * 1024;
 
-function requestCredential(operation) {
+function requestCredential(operation: string) {
   if (!connected) return Promise.reject(new Error("Host disconnected"));
   const requestID = String(++nextRequest);
-  return new Promise((resolve, reject) => {
+  return new Promise<unknown>((resolve, reject) => {
     const timeout = setTimeout(() => {
       pendingCredentials.delete(requestID);
       reject(new Error("Keychain request timed out"));
@@ -130,24 +310,26 @@ function requestCredential(operation) {
   });
 }
 
-function redact(text) {
+function redact<T extends string | undefined>(text: T): T;
+function redact(text: string | undefined) {
   if (typeof text !== "string") return text;
   if (turnCredential?.key) text = text.replaceAll(turnCredential.key, redacted);
   for (const secret of oauthSecrets) text = text.replaceAll(secret, "[Pi login token removed]");
   return text;
 }
 
-function redactValue(value) {
+function redactValue<T>(value: T): T;
+function redactValue(value: unknown): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map(redactValue);
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-      value.type === "image" && key === "data" ? [key, item] : [redact(key), redactValue(item)]));
+      (value as { type?: unknown }).type === "image" && key === "data" ? [key, item] : [redact(key), redactValue(item)]));
   }
   return value;
 }
 
-function guardModelStream(runtime) {
+function guardModelStream(runtime: ModelRuntimeInstance) {
   const stream = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (...args) => {
     const incoming = stream(...args);
@@ -160,11 +342,11 @@ function guardModelStream(runtime) {
       async result() {
         return redactValue(await incoming.result());
       },
-    };
+    } as unknown as ReturnType<typeof stream>;
   };
 }
 
-function sentTextFile(attachment) {
+function sentTextFile(attachment?: Pick<PiAttachment, "mimeType" | "textData">) {
   const { mimeType, textData: data } = attachment ?? {};
   if (mimeType !== "text/plain" || typeof data !== "string" ||
       data.length > 4 * Math.ceil(maxTextAttachmentBytes / 3)) return;
@@ -177,7 +359,7 @@ function sentTextFile(attachment) {
 }
 
 // After /clear the conversation continues on a new root; the app still shows what came before it.
-function visibleBranch() {
+function visibleBranch(): SessionNode[] {
   const visible = visibleSessionEntries(manager);
   return inheritedCutoff ? visible.slice(visible.findIndex(({ id }) => id === inheritedCutoff) + 1) : visible;
 }
@@ -187,7 +369,7 @@ function visibleBranch() {
  * `records` is the agent's history in the thread's folder, and the ones the session lacks go into an entry Pi keeps
  * out of the model's context. The next message hands them to the model (receivedHistory).
  */
-function takeAgentHistory(records) {
+function takeAgentHistory(records: AgentRecord[]) {
   if (!records.length) return;
   const known = new Set(piRecords(manager.getEntries()).map(({ id }) => id));
   // What the agent's history took from this session names the entry it came from.
@@ -220,7 +402,9 @@ function owedHistory() {
  * Undefined when nothing is owed. A fresh context asks for none, and a message that opens with a command leaves it
  * for the next one, since Pi expands a command only at the start of the text. Throws when the request leaves no room.
  */
-function receivedHistory(text, prepared, command) {
+function receivedHistory(
+  text: string, prepared: Pick<PreparedInput, "input">, command: WorkerCommand
+): ReceivedHistory | undefined {
   if (command.freshContext === true || isSlashCommand(text)) return;
   const history = owedHistory();
   if (!history) return;
@@ -228,7 +412,7 @@ function receivedHistory(text, prepared, command) {
   const context = recoveryContext({
     threadID: manager.getSessionId(), records: history.records, after: history.after, userText: text,
     attachments: prepared.input?.attachments,
-    modelContextWindow: Number.isInteger(window) && window > 0 ? window : undefined,
+    modelContextWindow: Number.isInteger(window) && window! > 0 ? window : undefined,
   });
   if (!context) return { note: { none: true } };
   const previous = history.owed.findLast((record) => record.role === "user" && typeof record.model === "string");
@@ -242,7 +426,7 @@ function receivedHistory(text, prepared, command) {
 }
 
 /** The handoff a user message of Pi's started with, as the transcript shows it (TranscriptHandoffRow). */
-function sentHandoff({ workspaceModel: to, workspaceHandoff: from }) {
+function sentHandoff({ workspaceModel: to, workspaceHandoff: from }: PiMessage) {
   if (!from || typeof from !== "object" || from.none === true || !isPiRoute(to?.provider) ||
       typeof to.model !== "string" || !to.model) return;
   return {
@@ -261,7 +445,7 @@ function startFreshContext() {
   contextReporter.usage(undefined);
 }
 
-function readSentAttachment({ type, requestID, messageID, attachmentID }) {
+function readSentAttachment({ type, requestID, messageID, attachmentID }: WorkerCommand) {
   if (!session || !validID(requestID) || !validID(attachmentID) || typeof messageID !== "string") return;
   const visible = visibleBranch();
   const entry = visible.find(({ id }) => id === messageID);
@@ -282,7 +466,7 @@ function readSentAttachment({ type, requestID, messageID, attachmentID }) {
 
 function history() {
   const current = new Set(manager.getBranch().map(({ id }) => id));
-  return visibleBranch().flatMap((entry) => {
+  return visibleBranch().flatMap((entry): HistoryMessage[] => {
     // The part of the thread an agent ran shows as the agent's history shows it. Pi forks from its own replies.
     const held = agentHistoryRecords(entry);
     if (held) return agentHistory(held).map((message) => ({ ...message, text: redact(message.text), canFork: false }));
@@ -309,22 +493,22 @@ function history() {
         const file = sentTextFile({ mimeType, textData });
         return { id, name, mimeType, hasImage: images.has(id),
           hasText: mimeType === "text/plain" ? Boolean(file) : undefined,
-          ...(file && { sizeBytes: Buffer.byteLength(textData, "base64") }) };
+          ...(file && { sizeBytes: Buffer.byteLength(textData!, "base64") }) };
       }),
       canFork: forkStatus === "replayable" && current.has(entry.id),
-      incompleteReply: ["interrupted", "truncated"].includes(forkStatus) ? forkStatus : undefined,
+      incompleteReply: (["interrupted", "truncated"] as (string | undefined)[]).includes(forkStatus) ? forkStatus : undefined,
       ...(handoff && { handoffs: [handoff] }),
     }] : [];
   });
 }
 
-function savedBranchPrefix(sourceFile, sourceID, cutoff) {
-  const [header, ...saved] = parseSessionEntries(readFileSync(sourceFile, "utf8"));
+function savedBranchPrefix(sourceFile: string, sourceID: string, cutoff: string) {
+  const [header, ...saved]: SessionNode[] = parseSessionEntries(readFileSync(sourceFile, "utf8"));
   if (header?.type !== "session" || header.id !== sourceID) throw new Error();
   const byID = new Map(saved.map((entry) => [entry.id, entry]));
-  const prefix = [];
-  const visited = new Set();
-  for (let id = cutoff; id !== null;) {
+  const prefix: SessionNode[] = [];
+  const visited = new Set<string | undefined>();
+  for (let id: string | null | undefined = cutoff; id !== null;) {
     const entry = byID.get(id);
     if (!entry || visited.has(id)) throw new Error();
     visited.add(id);
@@ -340,7 +524,10 @@ function savedBranchPrefix(sourceFile, sourceID, cutoff) {
   return prefix.reverse();
 }
 
-function writeBranchedSession({ cwd, sourceFile, threadID, destination, prefix }) {
+function writeBranchedSession(
+  { cwd, sourceFile, threadID, destination, prefix }:
+    { cwd: string; sourceFile: string; threadID: string; destination: string; prefix: SessionNode[] }
+) {
   // Pi's createBranchedSession switches the active manager and chooses its own session ID.
   const header = SessionManager.inMemory(cwd, { id: threadID, parentSession: sourceFile }).getHeader();
   const contents = [header, ...prefix].map((entry) => JSON.stringify(entry) + "\n").join("");
@@ -353,16 +540,16 @@ function writeBranchedSession({ cwd, sourceFile, threadID, destination, prefix }
 // A running turn does not hold the fork, as T3 Code forks from a finished run while a later one runs: the fork ends at a
 // reply that has finished, and Pi writes each entry to the session file as it ends, so the saved branch through that
 // reply is whole while the turn adds to it.
-function forkConversation({ threadID, messageID }) {
+function forkConversation({ threadID, messageID }: WorkerCommand) {
   if (!validID(threadID) || typeof messageID !== "string") return;
-  const finish = (error) => emit({ type: "forked", threadID, error });
+  const finish = (error?: string) => emit({ type: "forked", threadID, error });
   if (!session) return finish("Wait for the conversation to open before forking.");
   if (threadID === manager.getSessionId()) return finish("Choose a new conversation for the fork.");
   const branch = manager.getBranch();
   const cutoff = branch.findIndex((entry) => entry.id === messageID);
   if (forkReplyStatus(branch[cutoff]) !== "replayable") return finish("Choose a completed text response on the active conversation branch.");
 
-  const sourceFile = manager.getSessionFile();
+  const sourceFile = manager.getSessionFile()!;
   let prefix;
   try {
     prefix = savedBranchPrefix(sourceFile, manager.getSessionId(), messageID);
@@ -381,7 +568,7 @@ function forkConversation({ threadID, messageID }) {
 }
 
 /** Save the retained entries exactly as Pi saw them, including the earlier roots linked by /clear. */
-function preparePiRewind(messageID) {
+function preparePiRewind(messageID: string) {
   // The visible history of a side chat omits its inherited context.
   if (inheritedCutoff) return;
   const boundary = rewindBoundary(history(), messageID);
@@ -393,7 +580,7 @@ function preparePiRewind(messageID) {
   if (boundary === 0 && index < 0) return () => {};
   if (message?.role !== "user") return;
 
-  const [header, ...saved] = parseSessionEntries(readFileSync(manager.getSessionFile(), "utf8"));
+  const [header, ...saved]: SessionNode[] = parseSessionEntries(readFileSync(manager.getSessionFile()!, "utf8"));
   if (header?.type !== "session" || header.id !== manager.getSessionId()) throw new Error("Invalid session header.");
   const byID = new Map(saved.map((entry) => [entry.id, entry]));
   if (byID.size !== saved.length) throw new Error("Duplicate session entry IDs.");
@@ -410,10 +597,10 @@ function preparePiRewind(messageID) {
   if (boundary === 0) return () => {};
   const prefix = visible.slice(0, index).map((entry) => {
     const records = agentHistoryRecords(entry);
-    return records ? { ...entry, data: { ...entry.data, records: records.map(rewoundRecord) } } : entry;
+    return records ? { ...entry, data: { ...(entry.data as object), records: records.map(rewoundRecord) } } : entry;
   });
   const lines = [header, ...prefix].map((entry) => JSON.stringify(entry) + "\n").join("");
-  return (destination) => writeFileSync(join(destination, header.id + ".jsonl"), lines,
+  return (destination: string) => writeFileSync(join(destination, header.id + ".jsonl"), lines,
     { flag: "wx", mode: 0o600, flush: true });
 }
 
@@ -421,7 +608,7 @@ function supportsImages() {
   return session.model?.input.includes("image") === true;
 }
 
-function prepareInput(text, attachments = []) {
+function prepareInput(text: unknown, attachments: InputAttachment[] = []): PreparedInput {
   if (typeof text !== "string" || !Array.isArray(attachments) || attachments.length > maxAttachments ||
       (!text.trim() && !attachments.length)) {
     throw new Error(`Enter a message or attach up to ${maxAttachments} files.`);
@@ -479,9 +666,9 @@ function prepareInput(text, attachments = []) {
   };
 }
 
-async function prepareImages(prepared) {
-  const images = [];
-  const parts = [prepared.prompt];
+async function prepareImages(prepared: PreparedInput): Promise<PreparedImages> {
+  const images: PreparedImages["images"] = [];
+  const parts: (string | undefined)[] = [prepared.prompt];
   for (const { name, decoded, mimeType } of prepared.images) {
     const resized = await resizeImage(decoded, mimeType, session.model?.inputLimits?.images?.resize);
     if (!resized) throw new Error(`Could not prepare image ${JSON.stringify(name)}.`);
@@ -491,8 +678,8 @@ async function prepareImages(prepared) {
   return { ...prepared, images, prompt: parts.filter(Boolean).join("\n\n") };
 }
 
-function localModel(runtime, config) {
-  const url = new URL(config.endpoint);
+function localModel(runtime: ModelRuntimeInstance, config: PiConfig) {
+  const url = new URL(config.endpoint!);
   if (!["http:", "https:"].includes(url.protocol) ||
       !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
       url.username || url.password || url.search || url.hash) {
@@ -514,12 +701,12 @@ function localModel(runtime, config) {
   });
 }
 
-function hasForkHistory(manager, cutoffID) {
+function hasForkHistory(manager: Manager, cutoffID: string) {
   const visited = new Set();
-  let id = manager.getLeafId();
+  let id: string | null | undefined = manager.getLeafId();
   let found = false;
   while (id) {
-    const entry = manager.getEntry(id);
+    const entry: SessionNode | undefined = manager.getEntry(id);
     if (!entry || visited.has(id)) return false;
     visited.add(id);
     // Older forks can end at an interrupted or whitespace-only reply.
@@ -530,21 +717,22 @@ function hasForkHistory(manager, cutoffID) {
   return false;
 }
 
-async function savedLoginStore(provider, profile) {
+async function savedLoginStore(provider: string, profile: string | undefined) {
   const loginDir = process.env.HVC_LOGIN_DIR;
   const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
   // The pinned SDK does not export its file backend through the package entry point.
   const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { FileAuthStorageBackend } = await import(new URL("./core/auth-storage.js", sdk));
-  const backend = authPath && new FileAuthStorageBackend(authPath);
-  function parse(contents) {
+  const { FileAuthStorageBackend }: { FileAuthStorageBackend: new (path: string) => AuthBackend } =
+    await import(new URL("./core/auth-storage.js", sdk).href);
+  const backend = (authPath && new FileAuthStorageBackend(authPath)) as AuthBackend;
+  function parse(contents: string | undefined): Record<string, StoredLogin | undefined> {
     try {
       const data = JSON.parse(contents?.replace(/^\uFEFF/, "") || "{}");
       if (data && typeof data === "object" && !Array.isArray(data)) return data;
     } catch {}
     throw new Error(savedLoginError);
   }
-  function matchingLogin(current) {
+  function matchingLogin(current?: StoredLogin): OAuthCredential | undefined {
     if (current?.type !== "oauth" ||
         typeof current.access !== "string" || !current.access ||
         typeof current.refresh !== "string" || !current.refresh ||
@@ -554,18 +742,22 @@ async function savedLoginStore(provider, profile) {
     if (profile !== fingerprint) return;
     oauthSecrets.add(current.access);
     oauthSecrets.add(current.refresh);
-    return current;
+    return current as OAuthCredential;
   }
   return {
     provider,
-    async read(id, options) {
+    async read(id: string, options?: AuthOperationOptions): Promise<OAuthCredential | undefined> {
       if (id !== provider || !authPath || !existsSync(authPath)) return;
       return backend.withLockAsync(async (contents) => ({ result: matchingLogin(parse(contents)[id]) }), options);
     },
-    async list(options) {
+    async list(options?: AuthOperationOptions): Promise<CredentialInfo[]> {
       return await this.read(provider, options) ? [{ providerId: provider, type: "oauth" }] : [];
     },
-    async modify(id, refresh, options) {
+    async modify(
+      id: string,
+      refresh: (current: Credential | undefined) => Promise<Credential | undefined>,
+      options?: AuthOperationOptions
+    ): Promise<Credential | undefined> {
       if (id !== provider || !authPath || !existsSync(authPath)) return;
       return backend.withLockAsync(async (contents) => {
         const data = parse(contents);
@@ -585,7 +777,7 @@ async function savedLoginStore(provider, profile) {
 
 // The Keychain holds a plain key, or for providers whose Pi entry asks more (Amazon Bedrock, Cloudflare and others)
 // the JSON of Pi's API-key credential: an optional key and the provider's settings.
-function storedCredential(value) {
+function storedCredential(value: unknown): Omit<ApiKeyCredential, "type"> | undefined {
   if (typeof value !== "string" || !value) return;
   if (!value.startsWith("{")) return { key: value };
   try {
@@ -603,14 +795,14 @@ async function prepareCredential() {
   return Boolean(turnCredential);
 }
 
-async function modelRuntime(config) {
+async function modelRuntime(config: PiConfig) {
   const loginProvider = loginProviderFor(config.provider);
   if ((!loginProvider && !apiKeyProviderFor(config.provider) && config.provider !== "local") ||
       typeof config.model !== "string" || !config.model.trim() ||
       !Number.isInteger(config.contextWindow) || config.contextWindow < 8192) {
     throw new Error("Choose a provider and enter a model ID in Settings.");
   }
-  const credentials = {
+  const credentials: CredentialStore = {
     async read(provider) {
       // Pi also calls read while registering providers. Only an explicit request
       // should load the key, and it must be the same one we use for redaction.
@@ -642,13 +834,13 @@ async function modelRuntime(config) {
   return runtime;
 }
 
-function configuredModel(runtime, config) {
+function configuredModel(runtime: ModelRuntimeInstance, config: PiConfig) {
   const model = runtime.getModel(piProviderFor(config.provider), config.model);
   if (!model) throw new Error("This model is unavailable for the selected provider in the bundled Pi catalog.");
   return model;
 }
 
-async function generateTextResponse(command) {
+async function generateTextResponse(command: TextCommand) {
   const { config, patch, style } = command;
   const guide = command.type === "generateReviewGuide";
   const pullRequest = command.type === "generatePullRequestContent";
@@ -657,7 +849,7 @@ async function generateTextResponse(command) {
   const runtime = await modelRuntime(config);
   const model = configuredModel(runtime, config);
   if (!await prepareCredential()) throw new Error(savedLogin ? savedLoginError : "Save an API key for this model in Settings.");
-  const prompt = title ? threadTitlePrompt(command, redact)
+  const prompt: PromptParts = title ? threadTitlePrompt(command, redact)
     : guide ? reviewGuidePrompt(command) : pullRequest ? pullRequestContentPrompt(command) : commitPrompt(command);
   if (pullRequest) {
     if (redact(prompt.content) !== prompt.content) throw new Error(savedLogin
@@ -709,7 +901,7 @@ async function generateTextResponse(command) {
   emit({ type: "commitMessage", text: formatCommitMessage(messageText(reply), style) });
 }
 
-async function open(command) {
+async function open(command: OpenCommand) {
   const { cwd, sessionDir, threadID, config, toolPermission, forkMessageID, sideChatSource } = command;
   if (!validID(threadID)) throw new Error("This conversation has an invalid ID.");
   if (!toolPermissions.includes(toolPermission)) throw new Error("This thread has unknown permissions.");
@@ -736,12 +928,12 @@ async function open(command) {
     if (entries[0]?.type !== "session" || entries[0].id !== threadID) {
       throw new Error("The imported Pi transcript is invalid.");
     }
-    const reader = SessionManager.inMemory(cwd, undefined, entries);
+    const reader: Manager = SessionManager.inMemory(cwd, undefined, entries);
     const messages = reader.getBranch().flatMap(entry => {
       if (entry.type !== "message") return [];
       const { role, content } = entry.message;
       if (role !== "user" && role !== "assistant") return [];
-      const text = typeof content === "string" ? content : content.map(block => {
+      const text = typeof content === "string" ? content : content!.map(block => {
         if (block.type === "image") return "[Image]";
         return block.type === "text" ? block.text : "";
       }).join("");
@@ -769,10 +961,10 @@ async function open(command) {
   inheritedCutoff = sideChatSource?.cutoff;
   if (inheritedCutoff && !historyFile) {
     try {
-      const sources = readdirSync(sideChatSource.sessionDir).filter((name) => name.endsWith(".jsonl"));
+      const sources = readdirSync(sideChatSource!.sessionDir).filter((name) => name.endsWith(".jsonl"));
       if (sources.length !== 1) throw new Error();
-      const sourceFile = join(sideChatSource.sessionDir, sources[0]);
-      const prefix = savedBranchPrefix(sourceFile, sideChatSource.threadID, inheritedCutoff);
+      const sourceFile = join(sideChatSource!.sessionDir, sources[0]);
+      const prefix = savedBranchPrefix(sourceFile, sideChatSource!.threadID, inheritedCutoff);
       historyFile = join(sessionDir, threadID + ".jsonl");
       writeBranchedSession({ cwd, sourceFile, threadID, destination: historyFile, prefix });
     } catch {
@@ -802,7 +994,7 @@ async function open(command) {
   if (saved.length) emit({ type: "history", messages: saved });
   const appendMessage = manager.appendMessage.bind(manager);
   manager.appendMessage = (message) => {
-    const safeMessage = redactValue(message);
+    const safeMessage = redactValue<typeof message & PiMessage>(message);
     if (message.role === "user") {
       const receipt = steeredMessages.get(message) ?? active?.receipt;
       if (receipt) {
@@ -841,7 +1033,7 @@ async function open(command) {
       mcpClients = connections.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       if (!connected) return closeMcp();
       const failed = connections.find(({ status }) => status === "rejected");
-      if (failed) throw failed.reason;
+      if (failed) throw (failed as PromiseRejectedResult).reason;
     } catch {
       closeMcp();
       if (connected) throw new Error("HiveVibe Code's tools could not start.");
@@ -859,7 +1051,7 @@ async function open(command) {
     ...(questions ? [questions.tool] : []),
     ...mcpTools.map((tool) =>
       !canDefer || directMcpTools.has(tool.name) ? tool : { ...tool, exposure: "deferred" }),
-  ];
+  ] as ToolDefinition[];
   const deferred = new Set(customTools.filter(({ exposure }) => exposure === "deferred").map(({ name }) => name));
   if (deferred.size > 0) addHvcToolSearch(customTools, deferred);
   const result = await createAgentSession({
@@ -880,7 +1072,7 @@ async function open(command) {
   }
   session = result.session;
   await session.bindExtensions({
-    uiContext: extensionUI.uiContext,
+    uiContext: extensionUI.uiContext as unknown as ExtensionUIContext,
     mode: "rpc",
     onError: () => {},
   });
@@ -944,12 +1136,12 @@ function piHome() {
   return process.env.HVC_PI_HOME || undefined;
 }
 
-function addHvcToolSearch(customTools, deferred) {
+function addHvcToolSearch(customTools: ToolDefinition[], deferred: Set<string>) {
   createToolSearchExtension()({
     getActiveTools: () => session.getActiveToolNames(),
     getAllTools: () => session.getAllTools(),
     setActiveTools: (names) => session.setActiveToolsByName(names),
-    registerTool(definition) {
+    registerTool(definition: ToolDefinition) {
       customTools.push({
         ...definition,
         defaultActive: true,
@@ -968,13 +1160,13 @@ function addHvcToolSearch(customTools, deferred) {
         },
       });
     },
-  });
+  } as ExtensionAPI);
 }
 
 // Like the pi command: --approve or --no-approve decides first, a folder without project resources is trusted, and
 // one with them needs a decision saved by Pi's /trust. Without a terminal to ask, an undecided folder stays
 // untrusted, as in T3 Code. Claude Code's and Codex's project skill folders count as project resources too.
-function projectTrusted(cwd, home, override) {
+function projectTrusted(cwd: string, home: string, override: boolean | undefined) {
   if (override !== undefined) return override;
   const saved = new ProjectTrustStore(home).get(cwd);
   if (saved !== null) return saved;
@@ -982,9 +1174,11 @@ function projectTrusted(cwd, home, override) {
   return SettingsManager.create(cwd, home, { projectTrusted: false }).getDefaultProjectTrust() === "always";
 }
 
-async function piResources(cwd, launch) {
+async function piResources(
+  cwd: string, launch: PiLaunchOptions
+): Promise<{ settingsManager: SettingsManagerType; resourceLoader: ResourceLoader }> {
   // The app retries failed turns itself and sends images at the size the user chose.
-  const overrides = {
+  const overrides: Parameters<typeof SettingsManager.inMemory>[0] = {
     retry: { enabled: false, provider: { maxRetries: 0 } },
     cacheWarming: "off",
     images: { autoResize: false },
@@ -1012,7 +1206,7 @@ async function piResources(cwd, launch) {
     projectTrusted: projectTrusted(cwd, home, launch.projectTrustOverride),
   });
   settingsManager.applyOverrides(overrides);
-  const resourceLoader = new DefaultResourceLoader({
+  const resourceLoader: ResourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir: home,
     settingsManager,
@@ -1033,17 +1227,17 @@ async function piResources(cwd, launch) {
   return { settingsManager, resourceLoader };
 }
 
-async function prompt(command) {
+async function prompt(command: PromptCommand) {
   const { turnID, text, queuedID, skipCompaction, submissionID, attachments, sideChatContext } = command;
   if (!session || active || !validID(turnID) || (queuedID !== undefined && !validID(queuedID)) ||
       (submissionID !== undefined && !validID(submissionID))) return;
   // The scheduled task that sent the message stays on it, for the transcript's Open automation link.
   const automationTaskID = validID(command.automationTaskID) ? command.automationTaskID : undefined;
-  const run = { id: turnID, mode: "waiting", cancelled: false, started: false };
+  const run: ActiveRun = { id: turnID, mode: "waiting", cancelled: false, started: false };
   active = run;
   setResponseStreaming(command.responseStreaming);
   turnCompactionTokens = undefined;
-  let error;
+  let error: string | undefined;
   let handled = false;
   const restoreCompaction = skipCompaction === true && session.autoCompactionEnabled;
   const compact = attachments?.length ? null : parseCompactCommand(text);
@@ -1060,7 +1254,7 @@ async function prompt(command) {
       handled = true;
       emit({ type: "notice", level: "info", code: "compacted" });
     } catch (compactError) {
-      if (!run.cancelled) error = redact(compactError?.message ?? "") || "Pi could not compact the conversation.";
+      if (!run.cancelled) error = redact((compactError as Error | undefined)?.message ?? "") || "Pi could not compact the conversation.";
     } finally {
       active = undefined;
       reportTurnContextUsage();
@@ -1076,21 +1270,21 @@ async function prompt(command) {
     } else if (!authorized) {
       error = savedLogin ? savedLoginError : "Save an API key for this provider in Settings.";
     }
-    let prepared;
+    let prepared: PreparedInput | PreparedImages | undefined;
     if (!error) {
       try {
         const input = prepareInput(text, attachments);
         prepared = input.images.length ? await prepareImages(input) : input;
       } catch (inputError) {
-        error = inputError.message;
+        error = (inputError as Error).message;
       }
     }
-    let received;
+    let received: ReceivedHistory | undefined;
     if (prepared && !run.cancelled) {
       try {
         received = receivedHistory(text, prepared, command);
       } catch (budgetError) {
-        error = budgetError.message;
+        error = (budgetError as Error).message;
         prepared = undefined;
       }
     }
@@ -1136,13 +1330,13 @@ async function prompt(command) {
       };
       if (restoreCompaction) session.setAutoCompactionEnabled(false);
       await session.prompt(prepared.prompt, {
-        images: prepared.images,
+        images: prepared.images as ImageContent[],
         preflightResult: (disposition) => {
           if (disposition === "handled") handled = true;
           if (restoreCompaction) session.setAutoCompactionEnabled(true);
         },
       });
-      const assistant = session.messages.findLast((message) => message.role === "assistant");
+      const assistant = session.messages.findLast((message): message is AssistantMessage => message.role === "assistant");
       if (assistant?.stopReason === "error") {
         error = redact(assistant.errorMessage) || "The model request failed.";
       }
@@ -1166,15 +1360,15 @@ async function prompt(command) {
   }
 }
 
-function setInputMode(mode) {
-  if (active.mode === mode) return;
-  active.mode = mode;
-  emit({ type: "inputMode", turnID: active.id, mode });
+function setInputMode(mode: string) {
+  if (active!.mode === mode) return;
+  active!.mode = mode;
+  emit({ type: "inputMode", turnID: active!.id, mode });
 }
 
-function handleQueuedInput({ type, turnID, queuedID, text, attachments }) {
+function handleQueuedInput({ type, turnID, queuedID, text, attachments }: WorkerCommand) {
   if (!validID(turnID) || !validID(queuedID)) return;
-  const reject = (error) => emit({ type: "queueRejected", turnID, queuedID, error });
+  const reject = (error?: string) => emit({ type: "queueRejected", turnID, queuedID, error });
   if (active?.id !== turnID || active.cancelled) return reject();
   if (type === "skipCompaction") {
     if (active.mode !== "compacting" || !session.isCompacting) return reject();
@@ -1185,13 +1379,14 @@ function handleQueuedInput({ type, turnID, queuedID, text, attachments }) {
   }
   if (active.mode !== "steer" || !session.agent.state.isStreaming) return reject();
   const run = active;
-  let prepared;
+  let prepared: PreparedInput;
   try { prepared = prepareInput(text, attachments); }
-  catch (error) { return reject(error.message); }
-  const deliver = ({ prompt, images, input }) => {
+  catch (error) { return reject((error as Error).message); }
+  const deliver = ({ prompt, images, input }: PreparedInput | PreparedImages) => {
     if (active !== run || run.cancelled || run.mode !== "steer" || !session.agent.state.isStreaming) return reject();
-    const content = prompt ? [{ type: "text", text: prompt }, ...images] : images;
-    const message = { role: "user", content, timestamp: Date.now() };
+    const content: UserMessage["content"] = prompt
+      ? [{ type: "text", text: prompt }, ...(images as ImageContent[])] : (images as ImageContent[]);
+    const message: UserMessage = { role: "user", content, timestamp: Date.now() };
     steeredMessages.set(message, { queuedID, input });
     session.agent.steer(message);
   };
@@ -1200,7 +1395,8 @@ function handleQueuedInput({ type, turnID, queuedID, text, attachments }) {
     return;
   }
   const pending = (run.steering ?? Promise.resolve())
-    .then(() => run === active && !run.cancelled && run.mode === "steer"
+    .then((): PreparedInput | PreparedImages | Promise<PreparedImages> | undefined =>
+      run === active && !run.cancelled && run.mode === "steer"
       ? (prepared.images.length ? prepareImages(prepared) : prepared) : undefined)
     .then((input) => input ? deliver(input) : reject())
     .catch((error) => reject(error.message))
