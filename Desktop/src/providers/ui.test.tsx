@@ -369,9 +369,10 @@ it("shows current limits in the sidebar and composer and keeps their disclosure 
     type: "providerLimits", limits: [{provider: "codex", name: "Codex", checkedAt: Date.now(),
       windows: [{id: "weekly", kind: "weekly", usedPercent: 92}]}],
   }));
-  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="" onSidebarLimitsChange={vi.fn()}/>);
+  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits=""/>);
   await click(button("Provider limits"));
-  expect(container.textContent).toContain("8% left");
+  expect(container.textContent).toContain("Week8%");
+  expect(container.textContent).not.toContain("8% left");
   invoke.mockClear();
   await render(<ComposerProviderLimits provider="codex" invoke={invoke}/>);
   // The closed tab reads the limits too and shows what is left of each window.
@@ -396,8 +397,7 @@ it("separates the provider mark and the two remaining-limit arcs, including miss
     ]},
     {provider: "codex", name: "Codex", checkedAt: 0, windows: [{id: "other", kind: "other", usedPercent: 100}]},
   ]}));
-  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="" onSidebarLimitsChange={vi.fn()}
-    preferences={{claude: {accentColor: "#9966dd"}}}/>);
+  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="" preferences={{claude: {accentColor: "#9966dd"}}}/>);
   const [claude, codex] = container.querySelectorAll(".provider-limit-ring");
   expect([...claude!.querySelectorAll("svg")].map(svg => svg.getAttribute("width"))).toEqual(["22", "6"]);
   const arcs = [...claude!.querySelectorAll("circle[pathLength]")];
@@ -408,19 +408,47 @@ it("separates the provider mark and the two remaining-limit arcs, including miss
   expect(codex!.querySelector('circle[r="5.5"]')?.hasAttribute("stroke-dasharray")).toBe(false);
 });
 
-it("shows the persisted sidebar selection and changes it from either account menu", async () => {
+it("lists each window with its share left and time to reset, and keeps the other actions in the context menu", async () => {
+  const resetsAt = new Date(Date.now() + (2 * 60 + 5) * 60_000 + 30_000).toISOString();
+  const invoke = vi.fn<ProviderInvoke>(async () => ({type: "providerLimits", limits: [
+    {provider: "claude", name: "Claude", plan: "max", checkedAt: Date.now(), windows: [
+      {id: "5h", kind: "session", usedPercent: 28, windowMinutes: 300, resetsAt},
+      {id: "week", kind: "weekly", usedPercent: 59},
+      {id: "opus", kind: "weekly", model: "Opus", usedPercent: 95, resetsAt: new Date(Date.now() - 60_000).toISOString()},
+    ]},
+    {provider: "codex", name: "Codex", checkedAt: Date.now(), error: "sign_in_again", windows: []},
+  ]}));
+  const onChooseLimits = vi.fn();
+  const onOpenUsage = vi.fn();
+  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="" onChooseLimits={onChooseLimits} onOpenUsage={onOpenUsage}/>);
+  const row = container.querySelector<HTMLButtonElement>(".provider-sidebar-limits")!;
+  await click(row);
+  const popup = container.querySelector<HTMLElement>('[data-slot="popover-popup"]')!;
+  expect([...popup.querySelectorAll("h3")].map(title => title.textContent)).toEqual(["Claude · Max", "Codex"]);
+  expect([...popup.querySelectorAll("section:first-child > div")].map(line => [...line.querySelectorAll("span")].map(part => part.textContent)))
+    .toEqual([["5h", "72%", "2h 5m to reset"], ["Week", "41%"], ["Week · Opus", "5%", "Resets momentarily"]]);
+  expect(popup.querySelector('circle[stroke="var(--destructive)"]')?.getAttribute("stroke-dasharray")).toBe("5 100");
+  expect(popup.textContent).toContain("Sign in again to see limits.");
+  // The bars, pace marks and buttons stay on the Usage page.
+  expect(popup.querySelector("button, [role=img]")).toBeNull();
+
+  await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true, clientX: 8, clientY: 8})); });
+  expect(container.querySelector('[data-slot="popover-popup"]')).toBeNull();
+  const entries = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(entries().map(entry => entry.textContent)).toEqual(["Choose limits…", "Open Usage"]);
+  await click(entries()[0]!);
+  expect(onChooseLimits).toHaveBeenCalledOnce();
+  expect(entries()).toEqual([]);
+  expect(onOpenUsage).not.toHaveBeenCalled();
+});
+
+it("shows the persisted sidebar selection and changes it in Appearance", async () => {
   const invoke = vi.fn<ProviderInvoke>(async () => ({type: "providerLimits", limits: [
     {provider: "codex", name: "Codex", checkedAt: Date.now(), windows: []},
     {provider: "claude", name: "Claude", checkedAt: Date.now(), windows: []},
   ]}));
-  const onSidebarLimitsChange = vi.fn();
-  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="claude/weekly,pi:anthropic" onSidebarLimitsChange={onSidebarLimitsChange}/>);
+  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="claude/weekly,pi:anthropic"/>);
   expect([...container.querySelectorAll(".provider-limit-ring")].map(ring => ring.getAttribute("title"))).toEqual(["Claude"]);
-  await click(button("Provider limits"));
-  await click(button("Accounts"));
-  const checkboxes = container.querySelectorAll<HTMLElement>('[role="checkbox"]');
-  await act(async () => { checkboxes[0]?.click(); });
-  expect(onSidebarLimitsChange).toHaveBeenCalledWith("claude,codex,pi:anthropic");
 
   const save = vi.fn(async () => true);
   await render(<Appearance device={{...defaultDeviceSettings, sidebarLimits: "claude/weekly,pi:anthropic"}} save={save} providerInvoke={invoke}/>);
@@ -431,7 +459,7 @@ it("shows the persisted sidebar selection and changes it from either account men
   expect(save).toHaveBeenCalledWith({sidebarLimits: "claude,codex,pi:anthropic"});
 
   invoke.mockClear();
-  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="-" onSidebarLimitsChange={onSidebarLimitsChange}/>);
+  await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="-"/>);
   expect(container.querySelector(".provider-sidebar-limits")).toBeNull();
   expect(invoke).not.toHaveBeenCalled();
 });

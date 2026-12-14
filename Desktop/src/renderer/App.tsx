@@ -446,7 +446,7 @@ export function App({ bridge: raw, startup, device }: Props) {
               </IconButton>)}
             hostLabel={machine} stage={stageAppearance(device, startup.version)}
             accountRings={<SidebarProviderLimits invoke={bridge.provider} preferences={snapshot.workspace.providers} sidebarLimits={device.sidebarLimits}
-              onSidebarLimitsChange={sidebarLimits => { void bridge.settings({ action: "device", patch: { sidebarLimits } }).catch(report); }}
+              onChooseLimits={() => actions.settings("appearance", undefined, "sidebar-limits")}
               lastActivity={thread?.lastActiveAt && date(thread.lastActiveAt).valueOf()}
               onOpenUsage={() => actions.settings("usage", undefined, "limits")} />}
             openTerminal={id => { void actions.revealTerminal(id).catch(report); }}

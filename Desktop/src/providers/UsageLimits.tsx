@@ -9,16 +9,21 @@ import type { ProviderLimit } from "./contract";
 
 type LimitWindow = ProviderLimit["windows"][number];
 
-function resetLabel(at: number, now: number): string {
+/** "2h 5m" until a window resets, or nothing once the time has passed. A zero second unit is left out. */
+export function untilReset(at: number, now: number): string | undefined {
   const minutes = Math.floor((at - now) / 60_000);
-  if (minutes < 0) return t("Resets momentarily", "まもなくリセット");
+  if (minutes < 0) return undefined;
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor(minutes / 60) % 24;
   const rest = minutes % 60;
-  const duration = days ? t(`${days}d${hours ? ` ${hours}h` : ""}`, `${days}日${hours ? `${hours}時間` : ""}`)
+  return days ? t(`${days}d${hours ? ` ${hours}h` : ""}`, `${days}日${hours ? `${hours}時間` : ""}`)
     : hours ? t(`${hours}h${rest ? ` ${rest}m` : ""}`, `${hours}時間${rest ? `${rest}分` : ""}`)
       : t(`${rest}m`, `${rest}分`);
-  return t(`Resets in ${duration}`, `あと ${duration} でリセット`);
+}
+
+function resetLabel(at: number, now: number): string {
+  const duration = untilReset(at, now);
+  return duration ? t(`Resets in ${duration}`, `あと ${duration} でリセット`) : t("Resets momentarily", "まもなくリセット");
 }
 
 function paceMarkStyles(timeLeft: number | null) {
@@ -50,6 +55,14 @@ function windowName(window: LimitWindow) {
   const names = {session: t("Session", "セッション"), weekly: t("Weekly", "週次"), monthly: t("Monthly", "月次"), other: t("Other", "その他")};
   const label = window.id === "premium" ? t("Premium requests", "プレミアムリクエスト")
     : window.id === "chat" ? t("Chat", "チャット") : names[window.kind];
+  return label + (window.model ? " · " + window.model : "");
+}
+
+/** The short name the sidebar uses: "5h", "Week", "Week · Opus". */
+export function shortWindowName(window: LimitWindow) {
+  if (window.id === "premium" || window.id === "chat") return windowName(window);
+  const label = window.kind === "session" ? (window.windowMinutes ?? 300) / 60 + "h"
+    : {weekly: t("Week", "週"), monthly: t("Month", "月"), other: t("Other", "その他")}[window.kind];
   return label + (window.model ? " · " + window.model : "");
 }
 
@@ -109,19 +122,28 @@ export function limitColor(provider: string, accentColor?: string) {
   return normalizeProviderAccentColor(accentColor) ?? usageColor(provider);
 }
 
+/** "ChatGPT · Pro". Plans come from the provider in lower case. */
+export function limitTitle(limit: ProviderLimit) {
+  return limit.name + (limit.plan ? " · " + limit.plan.charAt(0).toUpperCase() + limit.plan.slice(1) : "");
+}
+
+export function limitErrorMessage(error: NonNullable<ProviderLimit["error"]>) {
+  return error === "rate_limited"
+    ? t("The provider is limiting how often limits are read.", "プロバイダーが制限情報の取得頻度を制限しています。")
+    : error === "signed_out" || error === "sign_in_again"
+      ? t("Sign in again to see limits.", "制限を確認するには再サインインしてください。")
+      : t("Could not read limits. Refresh to try again.", "制限を取得できませんでした。更新して再試行してください。");
+}
+
 export function ProviderLimitsCard({limit, accentColor, compact = false}: {
   limit: ProviderLimit; accentColor?: string; compact?: boolean;
 }) {
   const color = limitColor(limit.provider, accentColor);
   return <section className={compact ? "@container/limits flex min-w-0 flex-col gap-1" : "space-y-3 rounded-xl border p-4"}>
     <h3 className={compact ? "truncate text-xs text-muted-foreground" : "truncate text-sm font-medium text-foreground"}>
-      {limit.name}{limit.plan ? " · " + limit.plan.charAt(0).toUpperCase() + limit.plan.slice(1) : ""}
+      {limitTitle(limit)}
     </h3>
-    {limit.error && <p className="text-xs text-muted-foreground">{limit.error === "rate_limited"
-      ? t("The provider is limiting how often limits are read.", "プロバイダーが制限情報の取得頻度を制限しています。")
-      : limit.error === "signed_out" || limit.error === "sign_in_again"
-        ? t("Sign in again to see limits.", "制限を確認するには再サインインしてください。")
-        : t("Could not read limits. Refresh to try again.", "制限を取得できませんでした。更新して再試行してください。")}</p>}
+    {limit.error && <p className="text-xs text-muted-foreground">{limitErrorMessage(limit.error)}</p>}
     {!!limit.windows.length && <LimitWindows windows={limit.windows} compact={compact} color={color} />}
   </section>;
 }
