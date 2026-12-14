@@ -1,0 +1,48 @@
+/*
+ * The Mac composer's parts on this page (Prompt.tsx). Their classes are the Mac app's Tailwind utilities; around
+ * the parts (.tn-parts) the values those utilities read are this page's palette: the Mac's default theme, dark
+ * unless the device is light.
+ */
+@import "../../../Desktop/src/chat/parts.css";
+
+@custom-variant dark {
+  @media not (prefers-color-scheme: light) {
+    @slot;
+  }
+}
+
+.tn-parts {
+  --radius: 0.5rem;
+  --control-radius: 0.5rem;
+  --appearance-contrast-border-boost: 0%;
+  --app-scrollbar-thumb: rgb(255 255 255 / 36%);
+  --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
+  --glass-blur: 16px;
+  --glass-opacity: 80%;
+  --glass-saturation: 1.08;
+  --background: var(--canvas);
+  --surface-raised: var(--card);
+  --popover: var(--card);
+  --secondary: rgb(255 255 255 / 3%);
+  --t3-accent: var(--quiet-fill);
+  --accent-foreground: var(--foreground);
+  --contrast-foreground: var(--foreground);
+  --contrast-popover-foreground: var(--foreground);
+  --contrast-secondary-foreground: var(--foreground);
+  --contrast-muted-foreground: var(--muted);
+  --contrast-secondary-label: var(--muted);
+  --contrast-placeholder: var(--muted);
+  --contrast-icon-muted: var(--muted);
+  --contrast-border: var(--border);
+  --contrast-ring: var(--primary);
+}
+@media (prefers-color-scheme: light) {
+  .tn-parts {
+    --app-scrollbar-thumb: rgb(217 217 217);
+    --app-scrollbar-thumb-hover: rgb(191 191 191);
+    --glass-blur: 12px;
+    --glass-saturation: 1.14;
+    --surface-raised: color-mix(in srgb, var(--card) 20%, transparent);
+    --secondary: #fafafa;
+  }
+}

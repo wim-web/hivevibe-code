@@ -1,14 +1,17 @@
+import { ClientOnly } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { discardUpload } from "../api";
-import type { Outcome, Upload } from "../shared/protocol";
+import type { Outcome, SuggestionTrigger, Upload } from "../shared/protocol";
 import { attachments, sizeLabel, type Attachment } from "./attachments";
 import { Icon } from "./icons";
 import type { Text } from "./text";
 
 /** What was typed in each thread, kept while the page is open, so going back to the list does not lose it. */
 const drafts = new Map<string, string>();
-const maxComposerLines = 7;
+
+/** The Mac composer's prompt editor and menu. It works in a browser alone, and is the larger part of the page's script. */
+const Prompt = lazy(() => import("./Prompt"));
 
 /** Says why something the page asked for did not happen. Anything the Mac app said is shown as it said it. */
 export function problem(error: string, t: Text) {
@@ -58,16 +61,18 @@ export interface ComposerProps {
    */
   send: (text: string, files: Upload[], key: string) => Promise<Outcome>;
   stop?: () => Promise<Outcome>;
+  /** Asks the Mac what its composer's menu lists for what is typed after @, #, / or $. */
+  suggest?: (trigger: SuggestionTrigger) => Promise<Outcome>;
+  /** Opens the model sheet, which the menu's /model leads to. */
+  chooseModel?: () => void;
   fail: (message: string) => void;
   t: Text;
 }
 
-export function Composer({ draft, target = "", running = false, stopping = false, send, stop, fail, t }: ComposerProps) {
+export function Composer({ draft, target = "", running = false, stopping = false, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
   const discard = useServerFn(discardUpload);
   const [text, setText] = useState(() => drafts.get(draft) ?? "");
   const [busy, setBusy] = useState(false);
-  const [fieldWidth, setFieldWidth] = useState(0);
-  const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const asked = useRef<{ key: string; message: string } | null>(null);
   const files = useSyncExternalStore(attachments.subscribe, () => attachments.list(draft), () => attachments.list(draft));
@@ -75,21 +80,6 @@ export function Composer({ draft, target = "", running = false, stopping = false
   useEffect(() => {
     attachments.discard = (id) => void discard({ data: { id } }).catch(() => {});
   }, [discard]);
-  useEffect(() => {
-    const element = field.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => setFieldWidth(element.clientWidth));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  useLayoutEffect(() => {
-    const element = field.current;
-    if (!element) return;
-    // Grows with what is typed, up to seven lines, as the Mac's composer does.
-    element.style.height = "auto";
-    const line = parseFloat(getComputedStyle(element).lineHeight) || 22.75;
-    element.style.height = `${Math.min(element.scrollHeight, line * maxComposerLines)}px`;
-  }, [text, fieldWidth]);
 
   const typed = text.trim() !== "" || files.length > 0;
   const ready = attachments.ready(draft);
@@ -130,8 +120,15 @@ export function Composer({ draft, target = "", running = false, stopping = false
     if (picker.current) picker.current.value = "";
   };
 
+  const label = t("Message", "メッセージ");
+  const placeholder = suggest ? t("Ask anything, @ for files, $ for skills, / for commands", "何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド")
+    : t("Ask anything...", "何でも聞いてください...");
+  // What stands where the prompt will be until the browser has it: the draft, or the prompt's own placeholder.
+  const waiting = <div className="prompt"><div className="tn-chat-prompt" role="textbox" aria-label={label} aria-readonly="true"
+    data-placeholder={text ? undefined : placeholder}>{text}</div></div>;
+
   return (
-    <form className="composer" onSubmit={(event) => {
+    <form className="composer" data-slot="composer-shell" onSubmit={(event) => {
       event.preventDefault();
       void submit();
     }}>
@@ -142,8 +139,12 @@ export function Composer({ draft, target = "", running = false, stopping = false
         onClick={() => picker.current?.click()}>
         <Icon name="paperclip" size={19} />
       </button>
-      <textarea ref={field} rows={1} value={text} placeholder={t("Ask anything...", "何でも聞いてください...")}
-        aria-label={t("Message", "メッセージ")} onChange={(event) => change(event.target.value)} />
+      <ClientOnly fallback={waiting}>
+        <Suspense fallback={waiting}>
+          <Prompt key={draft} value={text} change={change} suggest={suggest} chooseModel={chooseModel} readOnly={busy}
+            label={label} placeholder={placeholder} t={t} />
+        </Suspense>
+      </ClientOnly>
       {running && !typed && stop ? (
         <button type="button" className="primary-round stop" aria-label={t("Stop", "停止")}
           disabled={busy || stopping} onClick={() => void halt()}>

@@ -2,6 +2,8 @@ import type { Outcome } from "../../../Remote/src/shared/protocol";
 import { chatRequest } from "../chat/contract";
 import { locate } from "../domain";
 import { defaultWorktreeBranch } from "../git/worktree";
+import type { GithubInvoke } from "../github/contract";
+import type { LinkScheme } from "../links/contract";
 import type { ProviderHost } from "../providers/host";
 import { sidebarLimitProviders } from "../providers/sidebarLimits";
 import { RemoteActions } from "../remote/RemoteActions";
@@ -16,9 +18,9 @@ type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop">;
 type RemoteProvider = Pick<ProviderHost, "cachedList" | "cachedLimits" | "invoke" | "list" | "resolveModel" | "validateDraft">;
 
 export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provider: RemoteProvider, env: NodeJS.ProcessEnv,
-  stopChild?: (id: string) => Promise<boolean>) {
+  { stopChild, linkScheme, github }: { stopChild?: (id: string) => Promise<boolean>; linkScheme?: LinkScheme; github?: GithubInvoke } = {}) {
   const actions = new RemoteActions({
-    snapshot: state.snapshot, updateWorkspace: state.edit, provider, env, isBusy: state.busy,
+    snapshot: state.snapshot, updateWorkspace: state.edit, provider, env, isBusy: state.busy, linkScheme, github,
     limitProviders: () => sidebarLimitProviders(state.snapshot().deviceSettings?.sidebarLimits),
   });
 

@@ -25,11 +25,13 @@ import { attachmentSize } from "./attachments";
 import { SkillChipIcon, middleTruncateAttachmentName } from "./composerInlineChip";
 import { maxDraftLength } from "./contract";
 import { editorPosition, promptContent, promptSkills, promptText, referenceIDs, type PromptToken } from "./promptDocument";
+import "./prompt.css";
 
 export type PromptElement = TiptapEditorHTMLElement;
 
 interface TokenActions {
-  project: Project;
+  /** Whose icon a side chat's chip shows. */
+  project?: Project;
   references: ComposerAttachment[];
   open?(token: PromptToken, external: boolean): void;
 }
@@ -70,7 +72,7 @@ function TokenView({ node }: NodeViewProps) {
     aria-label={title} data-composer-mention-chip={kind === "mention" || undefined}
     onClick={event => context?.open?.(node.attrs as PromptToken, event.metaKey || event.ctrlKey)}>
     {kind === "mention" ? <PierreEntryIcon pathValue={target} kind="file" />
-      : side && context ? <ProjectIcon project={context.project} size={14} />
+      : side && context?.project ? <ProjectIcon project={context.project} size={14} />
       : kind === "thread" ? <MessagesSquare /> : kind === "skill" ? <SkillChipIcon />
       : kind === "file" ? <Paperclip />
       : <GitPullRequest />}

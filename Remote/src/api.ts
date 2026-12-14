@@ -2,8 +2,8 @@ import { createIsomorphicFn, createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
-import { maxFilesPerMessage, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
-  type PermissionChange, type PermissionMode, type RowAction, type Upload, type WorkspaceChoice } from "./shared/protocol";
+import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
+  type PermissionChange, type PermissionMode, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
 // What the page asks the server. Each runs behind the gate, which named the Tailscale account and the paired
 // device of the request; anything that reads or changes a thread refuses a request without a paired device.
@@ -245,6 +245,38 @@ export const snoozeThread = createServerFn({ method: "POST" })
     const { hub, device } = requestScope();
     if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
     return hub.request(device, { type: "snooze", threadID: data.threadID, preset: data.preset });
+  });
+
+/** What the composer is completing, as the Mac's composer names it. */
+const suggestionTrigger = (value: unknown): SuggestionTrigger => {
+  const { kind, query, atStart } = (value ?? {}) as Record<string, unknown>;
+  if (kind !== "path" && kind !== "pull-request" && kind !== "slash-command" && kind !== "skill") throw new Error("trigger");
+  if (typeof query !== "string" || query.length > maxSuggestionQuery) throw new Error("trigger");
+  return { kind, query, atStart: atStart === true };
+};
+
+/** What the composer's menu lists in a thread for what is being typed. */
+export const threadSuggestions = createServerFn({ method: "POST" })
+  .validator((data: { threadID: string; trigger: SuggestionTrigger }) => ({
+    threadID: thread(data?.threadID), trigger: suggestionTrigger(data?.trigger),
+  }))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "suggestions", threadID: data.threadID, trigger: data.trigger });
+  });
+
+/** The same for a thread about to start, in the checkout and with the model the page chose for it. */
+export const draftSuggestions = createServerFn({ method: "POST" })
+  .validator((data: { projectID: string | null; workspace?: WorkspaceChoice; model?: ModelChoice; trigger: SuggestionTrigger }) => ({
+    projectID: project(data?.projectID), workspace: workspaceChoice(data?.workspace), model: modelChoice(data?.model),
+    trigger: suggestionTrigger(data?.trigger),
+  }))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "draftSuggestions", projectID: data.projectID, trigger: data.trigger,
+      ...(data.workspace ? { workspace: data.workspace } : {}), ...(data.model ? { model: data.model } : {}) });
   });
 
 /** The device took a file back before sending it. */

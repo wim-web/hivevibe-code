@@ -1,10 +1,17 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, PermissionChange, PermissionPicker,
-  PickerOption, PickerProvider, PickerSpeed, WorkspacePicker } from "../../../Remote/src/shared/protocol";
-import { account, effectiveModel, now, type Conversation, type ModelSettings, type Project, type Snapshot, type Workspace } from "../domain";
+  PickerOption, PickerProvider, PickerSpeed, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
+import { foundItems, pullRequestItems, slashItems, threadItems } from "../chat/suggestionItems";
+import { account, effectiveModel, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
+  type ThreadState, type Workspace } from "../domain";
+import { WorkspaceDisk } from "../files/disk";
+import { searchPaths } from "../files/search";
+import type { GithubInvoke, GithubScope } from "../github/contract";
+import { findGithubPullRequests } from "../github/find";
 import { GitRepository } from "../git/repository";
 import { t } from "../i18n";
+import type { LinkScheme } from "../links/contract";
 import { thinkingLevel, type ModelOption, type ProviderEntry, type ProviderLimit, type ProviderList, type ProviderRequest } from "../providers/contract";
 import type { createProviderHost } from "../providers/host";
 import { accountName, basePermission, offeredPermissions, orderedModels, permissionLabel, permissions, permissionSummary,
@@ -26,6 +33,10 @@ export interface RemoteActionsOptions {
   env?: NodeJS.ProcessEnv;
   isBusy?: (threadID: string) => boolean;
   limitProviders?: () => string[] | undefined;
+  /** The scheme of the links this build writes for a thread. */
+  linkScheme?: LinkScheme;
+  /** Asks the GitHub service, as the window does. */
+  github?: GithubInvoke;
   clock?: () => number;
 }
 
@@ -34,12 +45,39 @@ const unavailableModel = () => new Error(t("This model does not offer that choic
 const waitForOperation = () => t("Wait for the active operation to finish.", "実行中の操作が終わるまでお待ちください。");
 const cannotSnooze = () => new Error(t("This thread can no longer be snoozed at that time.", "このスレッドは指定の時刻までスヌーズできなくなりました。"));
 
+/** The thread whose worktree "Previous worktree" starts a new thread in: the project's latest one outside its own checkout. */
+function previousWorktreeThread(project: Project): Conversation | undefined {
+  return project.conversations.filter((thread) => !thread.archived && !thread.isDraft && thread.location
+    && "worktree" in thread.location && thread.location.worktree.path !== project.path)
+    .sort((a, b) => (b.lastActiveAt ?? -Infinity) - (a.lastActiveAt ?? -Infinity))[0];
+}
+
 function draftProject(workspace: Workspace, projectID: string | null): Project | undefined {
   if (projectID === null) return;
   const project = workspace.projects.find((project) =>
     project.id === projectID && project.kind !== "scratch" && !project.detached);
   if (!project) throw new Error(t("This project is no longer available.", "このプロジェクトは利用できなくなりました。"));
   return project;
+}
+
+/** Where a thread about to start in the project would look for files: its checkout, or the worktree of its latest thread in one. */
+function draftDirectory(project: Project, choice?: WorkspaceChoice): string {
+  const previous = choice === "previous" ? previousWorktreeThread(project)?.location : undefined;
+  return previous && "worktree" in previous ? previous.worktree.path : project.path;
+}
+
+/** The files and folders matching what was typed, as the composer's own search finds them. None where the folder cannot be read. */
+async function findFiles(directory: string, query: string) {
+  let disk: WorkspaceDisk | undefined;
+  try {
+    disk = new WorkspaceDisk(directory);
+    const { entries } = await searchPaths(disk, { query });
+    return entries.flatMap(({ path, name, kind }) => kind === "link" ? [] : [{ path, name, kind }]);
+  } catch {
+    return [];
+  } finally {
+    disk?.close();
+  }
 }
 
 function accountProvider(list: ProviderList, id: string, current: ModelSettings): string {
@@ -229,9 +267,7 @@ export class RemoteActions {
     const root = await repo.root();
     if (!root) return { choices: [local], selected: "local" };
     const choices: WorkspacePicker["choices"] = [local, { id: "worktree", label: t("New worktree", "新しい worktree") }];
-    const previous = project.conversations.filter((thread) => !thread.archived && !thread.isDraft && thread.location
-      && "worktree" in thread.location && thread.location.worktree.path !== path)
-      .sort((a, b) => (b.lastActiveAt ?? -Infinity) - (a.lastActiveAt ?? -Infinity))[0];
+    const previous = previousWorktreeThread(project);
     if (previous?.location && "worktree" in previous.location) {
       const previousPath = await realpath(previous.location.worktree.path).catch(() => undefined);
       const checkout = previousPath && (await repo.checkouts(root)).find((item) =>
@@ -278,6 +314,22 @@ export class RemoteActions {
           });
           return { ok: true };
         }
+        case "suggestions": {
+          const { workspace, threads } = this.options.snapshot();
+          const scope = remoteThread(workspace, request.threadID);
+          if (!scope) throw gone();
+          return { ok: true, suggestions: await this.suggestions(request.trigger, {
+            thread: scope.thread, directory: workingDirectory(scope.project, scope.thread), github: { threadId: scope.thread.id },
+            commands: () => threads[scope.thread.id]?.commands,
+          }) };
+        }
+        case "draftSuggestions": {
+          const project = draftProject(this.options.snapshot().workspace, request.projectID);
+          return { ok: true, suggestions: await this.suggestions(request.trigger, {
+            directory: project && draftDirectory(project, request.workspace), github: project && { projectId: project.id },
+            commands: async () => project && this.draftCommands(project, await this.resolveModel(request.projectID, request.model)),
+          }) };
+        }
       }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -285,6 +337,50 @@ export class RemoteActions {
   }
 
   private clock(): number { return this.options.clock?.() ?? now(); }
+
+  /**
+   * What the Mac composer's menu lists for what is being typed. `@` looks in the checkout in `directory` and then at
+   * other threads, `#` at the pull requests linked to the thread and then at GitHub, `/` and `$` at the commands the
+   * thread's session listed. A device has no side chat and cannot start a fresh session, so it is offered neither.
+   */
+  private async suggestions(trigger: SuggestionTrigger, scope: {
+    thread?: Conversation; directory?: string; github?: GithubScope;
+    commands: () => ThreadState["commands"] | Promise<ThreadState["commands"]>;
+  }): Promise<Suggestion[]> {
+    const { query } = trigger;
+    if (trigger.kind === "path") {
+      const { workspace, threadLinkScope } = this.options.snapshot();
+      return [
+        ...foundItems(scope.directory ? await findFiles(scope.directory, query) : []),
+        ...threadItems(workspace, scope.thread?.id, query, threadLinkScope, this.options.linkScheme),
+      ];
+    }
+    if (trigger.kind === "pull-request") {
+      const { github } = this.options;
+      const linked = pullRequestItems(scope.thread, query, []);
+      if (!github || !scope.github) return linked;
+      try {
+        return pullRequestItems(scope.thread, query, foundItems(await findGithubPullRequests(github, scope.github, query)));
+      } catch (error) {
+        // As in the window: a search that failed still leaves the linked pull requests to choose from.
+        if (linked.length) return linked;
+        throw error;
+      }
+    }
+    return slashItems(trigger, await scope.commands(), trigger.atStart, true, false, false);
+  }
+
+  /**
+   * A thread about to start has no session yet to list its commands. The same provider lists the same ones for
+   * the same project, so it is offered those of the project's latest thread on that provider whose session is open.
+   */
+  private draftCommands(project: Project, model: ModelSettings): ThreadState["commands"] {
+    const { workspace, threads } = this.options.snapshot();
+    return project.conversations
+      .filter((thread) => threads[thread.id]?.commands && effectiveModel(workspace, project, thread).provider === model.provider)
+      .sort((a, b) => (b.lastActiveAt ?? -Infinity) - (a.lastActiveAt ?? -Infinity))
+      .map((thread) => threads[thread.id]?.commands)[0];
+  }
 
   private async invokeProvider(request: ProviderRequest) {
     const result = await this.options.provider.invoke(request);

@@ -8,7 +8,7 @@ import { date, effectiveModel, selected, type Conversation as Thread, type Proje
 import type { FileLocation } from "../files/contract";
 import { GitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
-import { findGithubPullRequests } from "../github/ui";
+import { findGithubPullRequests } from "../github/find";
 import { t } from "../i18n";
 import { ComposerModelPicker, ComposerPermissions, ModelPicker } from "../providers/ComposerControls";
 import { ComposerProviderLimits } from "../providers/LimitIndicators";

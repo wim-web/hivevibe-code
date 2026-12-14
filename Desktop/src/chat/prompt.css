@@ -1,0 +1,41 @@
+/* What the prompt editor needs wherever it is shown. Its size, padding and font are the composer's: composer.css here. */
+.tn-chat-prompt {
+  position: relative;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-variant-ligatures: normal;
+  font-feature-settings: normal;
+  word-spacing: .01px;
+  cursor: text;
+  tab-size: 4;
+}
+.tn-chat-prompt p { margin: 0; padding: 0; }
+.tn-chat-prompt[data-placeholder]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset: 4px;
+  color: var(--contrast-placeholder, var(--muted));
+  pointer-events: none;
+}
+.tn-chat-prompt .react-renderer { display: inline; }
+.tn-chat-prompt .ProseMirror-selectednode { outline: 2px solid var(--contrast-ring); outline-offset: -2px; border-radius: 6px; }
+.composer-tiptap .composer-chip-range-selected {
+  position: relative;
+}
+
+.composer-tiptap.ProseMirror-focused .composer-chip-range-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: Highlight;
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.tn-chat-prompt .ProseMirror-trailingBreak { user-select: none; }
+.tn-chat-prompt .ProseMirror-separator { display: inline; height: 0; width: 0; margin: 0; border: 0; }
+.tn-chat-prompt [data-node-view-wrapper] { vertical-align: baseline; }
+.tn-chat-prompt :is([data-slot=context-chip], [data-slot=tooltip-trigger]) { font-weight: 500; line-height: normal; }
+.tn-chat-prompt[aria-readonly=true] { cursor: default; }
