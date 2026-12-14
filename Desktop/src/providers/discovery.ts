@@ -8,7 +8,7 @@ import { agentStatus, catalogProvider, nativeProviders, providerID, providerLimi
 import { readJSON, savedLogins, serverPasswordAccount, type CredentialVault } from "./credentials";
 import { accountName, agentFamily, authKind, defaultModelID, enabled, legacyPiProviders, localModel, modelSettings,
   normalizeLocalEndpoint, namedAccount, piCatalogID, providerName } from "./model";
-import type { ProviderTransport } from "./sidecar";
+import type { ProviderTransport } from "./server";
 
 function isProvider(value: string): boolean {
   return providerID.safeParse(value).success && value !== "pi:openai";

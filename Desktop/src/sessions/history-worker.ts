@@ -111,16 +111,16 @@ function validAttachment(data: unknown): AttachmentPayload | undefined {
 }
 
 async function read(request: HistoryRequest): Promise<HistoryResult> {
-  const { sidecarPath, sessionDir, options } = request;
+  const { serverPath, sessionDir, options } = request;
   if (request.kind === "attachment" && options.imported) return;
-  const agent: HistoryModule = await import(moduleAt(sidecarPath, "agent-transcript.mjs"));
+  const agent: HistoryModule = await import(moduleAt(serverPath, "agent-transcript.mjs"));
   const files = readFiles(sessionDir, agent.agentMessagesFile);
   if (!files) return request.kind === "history" ? [] : undefined;
   const native = readRecords(files.agent);
   let records = native;
   let imported: unknown[] | undefined;
   if (files.pi) {
-    const sdk: PiSDK = await import(moduleAt(sidecarPath, "node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js"));
+    const sdk: PiSDK = await import(moduleAt(serverPath, "node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js"));
     const entries = sdk.parseSessionEntries(files.pi).filter(object);
     if (entries[0]?.type === "session") {
       if (typeof entries[0].id !== "string" || entries[0].id.toLowerCase() !== basename(sessionDir).toLowerCase()) {
@@ -131,7 +131,7 @@ async function read(request: HistoryRequest): Promise<HistoryResult> {
         if (request.kind === "attachment") return;
         imported = importedMessages(manager.getBranch());
       } else {
-        const pi: PiHistoryModule = await import(moduleAt(sidecarPath, "thread-history.mjs"));
+        const pi: PiHistoryModule = await import(moduleAt(serverPath, "thread-history.mjs"));
         const visible = pi.visibleSessionEntries(manager);
         const start = options.piCutoff ? visible.findIndex(({ id }) => id === options.piCutoff) : undefined;
         if (start === -1) throw new Error("The side chat’s starting history is incomplete.");

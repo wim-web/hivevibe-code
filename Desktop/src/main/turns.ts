@@ -180,7 +180,7 @@ export class Turns {
     if (thread.providerSubagent) return this.events.children.history(threadID);
     const store = this.state.store;
     const folder = side ? store.sideChatHistory({ projectID: project.id, parentID: thread.id, id: side.id }) : store.history(project.id, thread.id);
-    return readHistory(this.runtime.sidecarPath, folder, { piCutoff: side?.cutoff, imported: !!thread.importedPiSessionID });
+    return readHistory(this.runtime.serverPath, folder, { piCutoff: side?.cutoff, imported: !!thread.importedPiSessionID });
   }
 
   async hydrate(id: string) {
@@ -203,7 +203,7 @@ export class Turns {
     if (live) return live;
     const folder = side ? this.state.store.sideChatHistory({ projectID: project.id, parentID: thread.id, id: side.id })
       : this.state.store.history(project.id, thread.id);
-    return readAttachment(this.runtime.sidecarPath, folder, messageID, attachmentID);
+    return readAttachment(this.runtime.serverPath, folder, messageID, attachmentID);
   }
 
   async chat(raw: unknown) {

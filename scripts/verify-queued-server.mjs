@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-const sidecar = resolve(import.meta.dirname, "../Sidecar");
+const serverDir = resolve(import.meta.dirname, "../Server");
 const sdk = "node_modules/@earendil-works/pi-coding-agent";
-const installed = JSON.parse(readFileSync(join(sidecar, sdk, "package.json"), "utf8")).version;
+const installed = JSON.parse(readFileSync(join(serverDir, sdk, "package.json"), "utf8")).version;
 assert.equal(installed, "1.6.1");
 const root = mkdtempSync(join(tmpdir(), "pi-queue-"));
 const cwd = join(root, "work");
@@ -63,7 +63,7 @@ let events;
 let closed;
 let stderr;
 async function open(toolPermission) {
-  child = spawn(process.execPath, [join(sidecar, "worker.mjs")], {
+  child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

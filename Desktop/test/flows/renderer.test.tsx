@@ -231,7 +231,7 @@ test("New thread → Back → Add project and the group editor persist the added
   expect(app.savedTranscript()).toBe(app.oldTranscript);
 }, 20_000);
 
-test("a saved draft reaches the Sidecar through the mounted renderer and comes back as a saved response", async () => {
+test("a saved draft reaches the Server through the mounted renderer and comes back as a saved response", async () => {
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
   expect(draftText(composer())).toBe(app.draft);
   expect(desktop.ready).toHaveBeenCalledOnce();

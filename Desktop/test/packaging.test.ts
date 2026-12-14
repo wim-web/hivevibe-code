@@ -49,14 +49,14 @@ beforeEach(() => {
     [nativePath]: { version: "1.0.0", os: [process.platform], cpu: [process.arch] },
     [foreignPath]: { version: "1.0.0", os: [`!${process.platform}`] },
   };
-  const sidecarPackages = { "node_modules/pi": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } } };
+  const serverPackages = { "node_modules/pi": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } } };
   write("Desktop/package.json", { version: "3.2.1", scripts: { test: "excluded" }, devDependencies: { vitest: "excluded" } });
   write("Desktop/package-lock.json", { packages: desktopPackages });
-  write("Sidecar/package.json", { dependencies: { pi: "1.0.0" } });
-  write("Sidecar/package-lock.json", { packages: sidecarPackages });
+  write("Server/package.json", { dependencies: { pi: "1.0.0" } });
+  write("Server/package-lock.json", { packages: serverPackages });
   for (const [path, pinned] of Object.entries(desktopPackages)) dependency("Desktop", path, pinned);
-  for (const [path, pinned] of Object.entries(sidecarPackages)) dependency("Sidecar", path, pinned);
-  dependency("Sidecar", "node_modules/unused-agent");
+  for (const [path, pinned] of Object.entries(serverPackages)) dependency("Server", path, pinned);
+  dependency("Server", "node_modules/unused-agent");
   dependency("Desktop", "node_modules/electron");
   dependency("Desktop", "node_modules/bundled-ui");
   dependency("Desktop", "node_modules/pdfjs-dist");
@@ -69,7 +69,7 @@ beforeEach(() => {
     "Desktop/node_modules/koffi/tests/unused.js", "Desktop/node_modules/koffi/module.test.js",
     `Desktop/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
     "Desktop/node_modules/node-pty/prebuilds/different-platform/pty.node",
-    "Sidecar/worker.mjs", "Sidecar/provider.mjs", "Sidecar/provider.test.mjs",
+    "Server/worker.mjs", "Server/provider.mjs", "Server/provider.test.mjs",
     "Remote/dist/server/server.js", "Remote/dist/client/assets/index.js",
   ]) write(path);
   write("Desktop/node_modules/electron/dist/LICENSES.chromium.html",
@@ -95,19 +95,19 @@ test("stages the compiled application, pinned runtime dependencies, and license 
     "app/dist/ui/assets/index.js", "app/node_modules/koffi/node_modules/nested/package.json",
     "app/node_modules/@napi-rs/native-optional/package.json",
     `app/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
-    "Sidecar/worker.mjs", "Sidecar/provider.mjs", "Sidecar/package-lock.json", "Sidecar/node_modules/pi/package.json",
+    "Server/worker.mjs", "Server/provider.mjs", "Server/package-lock.json", "Server/node_modules/pi/package.json",
     "Remote/server/server.js", "Remote/client/assets/index.js", "LICENSES.chromium.html",
   ]) expect(existsSync(join(resources, path)), path).toBe(true);
   for (const path of [
     "app/node_modules/bundled-ui", "app/node_modules/@napi-rs/other-platform",
     "app/node_modules/node-pty/prebuilds/different-platform", "app/node_modules/koffi/tests", "app/node_modules/koffi/module.test.js",
-    "Sidecar/provider.test.mjs", "Sidecar/node_modules/unused-agent", "Remote/node_modules",
+    "Server/provider.test.mjs", "Server/node_modules/unused-agent", "Remote/node_modules",
   ]) expect(existsSync(join(resources, path)), path).toBe(false);
   expect(existsSync(join(contents, "Helpers/node"))).toBe(false);
   const notices = JSON.parse(readFileSync(join(resources, "ThirdPartyNotices.json"), "utf8")) as { id: string; texts: { text: string }[] }[];
   for (const id of [
     "t3code", "desktop/node_modules/bundled-ui", "desktop/node_modules/koffi/node_modules/nested",
-    "desktop/node_modules/@napi-rs/native-optional", "sidecar/node_modules/pi", "remote/node_modules/bundled-remote",
+    "desktop/node_modules/@napi-rs/native-optional", "server/node_modules/pi", "remote/node_modules/bundled-remote",
   ]) expect(notices.find(entry => entry.id === id)?.texts[0]?.text, id).toBeTruthy();
   expect(notices.filter(entry => entry.id === "desktop/node_modules/bundled-ui")).toHaveLength(1);
   expect(notices.filter(entry => entry.id === "node")).toMatchObject([

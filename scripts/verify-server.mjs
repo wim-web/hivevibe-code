@@ -8,15 +8,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-const sidecar = resolve(import.meta.dirname, "../Sidecar");
+const serverDir = resolve(import.meta.dirname, "../Server");
 const sdkPackage = "node_modules/@earendil-works/pi-coding-agent";
-const locked = JSON.parse(readFileSync(join(sidecar, "package-lock.json"), "utf8")).packages[sdkPackage].version;
-const manifest = join(sidecar, sdkPackage, "package.json");
-const install = "Install the pinned SDK with npm --prefix Sidecar ci --ignore-scripts.";
+const locked = JSON.parse(readFileSync(join(serverDir, "package-lock.json"), "utf8")).packages[sdkPackage].version;
+const manifest = join(serverDir, sdkPackage, "package.json");
+const install = "Install the pinned SDK with npm --prefix Server ci --ignore-scripts.";
 assert(existsSync(manifest), install);
 const installed = JSON.parse(readFileSync(manifest, "utf8")).version;
 assert.equal(installed, locked, install);
-const root = mkdtempSync(join(tmpdir(), "pi-sidecar-"));
+const root = mkdtempSync(join(tmpdir(), "pi-server-"));
 const cwd = join(root, "work");
 const agentDir = join(root, "config");
 const sessionDir = join(root, "session");
@@ -24,7 +24,7 @@ for (const path of [cwd, agentDir, sessionDir]) mkdirSync(path, { mode: 0o700 })
 const threadID = randomUUID().toUpperCase();
 const key = randomBytes(32).toString("hex");
 const invalidKey = randomBytes(32).toString("hex");
-const model = "sidecar-fixture";
+const model = "server-fixture";
 // A fork merged back into the thread: its handoff leads the second prompt.
 const mergedContext = "Context handoff (merge_back / fork_delta_summary):\nFork delta";
 const mergedPrompt = `${mergedContext}\n\nUser message:\nSecond prompt`;
@@ -92,7 +92,7 @@ function send(child, command) {
 }
 
 async function open() {
-  const child = spawn(process.execPath, [join(sidecar, "worker.mjs")], {
+  const child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

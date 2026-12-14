@@ -11,7 +11,7 @@ export type Scope = { threadID: string; sideChatID?: string };
 export const scopeID = (scope: Scope) => scope.sideChatID ?? scope.threadID;
 export interface Runtime {
   nodePath: string;
-  sidecarPath: string;
+  serverPath: string;
   env: NodeJS.ProcessEnv;
   providers: Pick<ProviderHost, "runtime" | "credential" | "selectableModel" | "validateDraft">;
   handleTool?: (request: SessionToolRequest, signal: AbortSignal,
@@ -102,7 +102,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   return {
     open,
     env: workerEnvironment(runtime.env, store.root, config, launch?.loginDirectory),
-    nodePath: runtime.nodePath, sidecarPath: runtime.sidecarPath,
+    nodePath: runtime.nodePath, serverPath: runtime.serverPath,
     credential: runtime.providers.credential, secretDirectory: join(store.root, "secrets"),
     processCwd: imported && !existsSync(cwd) ? store.root : cwd,
     tool: (request: SessionToolRequest, signal: AbortSignal, onWritten: (action: () => void) => void) => {

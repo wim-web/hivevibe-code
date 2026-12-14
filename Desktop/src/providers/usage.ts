@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import type { Workspace } from "../domain";
 import { type UsageRecord } from "./contract";
-import { parseJSON } from "./sidecar";
+import { parseJSON } from "./server";
 
 const usage = z.object({
   totalTokens: z.number().nonnegative().optional(),

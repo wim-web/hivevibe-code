@@ -23,13 +23,13 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: |
-            Sidecar/package-lock.json
+            Server/package-lock.json
             Remote/package-lock.json
             Desktop/package-lock.json
 
-      - name: Install pinned Sidecar dependencies
+      - name: Install pinned Server dependencies
         # The Claude Agent SDK's bundled Claude Code (optional) and its peers stay out, as in the app.
-        run: npm --prefix Sidecar ci --ignore-scripts --no-audit --no-fund --omit=optional --omit=peer
+        run: npm --prefix Server ci --ignore-scripts --no-audit --no-fund --omit=optional --omit=peer
 
       - name: Install pinned Remote dependencies
         run: npm --prefix Remote ci --ignore-scripts --no-audit --no-fund

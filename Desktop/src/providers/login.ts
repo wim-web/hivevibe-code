@@ -4,7 +4,7 @@ import { z } from "zod";
 import { type LoginState, loginNote, loginPrompt } from "./contract";
 import { type CredentialVault } from "./credentials";
 import { authKind, piCatalogID } from "./model";
-import type { ProviderTransport } from "./sidecar";
+import type { ProviderTransport } from "./server";
 
 const eventBase = z.object({type: z.literal("login")});
 const signInEvent = z.discriminatedUnion("step", [

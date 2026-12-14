@@ -26,13 +26,13 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: |
-            Sidecar/package-lock.json
+            Server/package-lock.json
             Remote/package-lock.json
             Desktop/package-lock.json
 
       - name: Build HiveVibe Code
         run: |
-          npm --prefix Sidecar ci --ignore-scripts --no-audit --no-fund --omit=optional --omit=peer
+          npm --prefix Server ci --ignore-scripts --no-audit --no-fund --omit=optional --omit=peer
           npm --prefix Remote ci --ignore-scripts --no-audit --no-fund
           npm --prefix Desktop ci --ignore-scripts --no-audit --no-fund
           node Desktop/node_modules/electron/install.js

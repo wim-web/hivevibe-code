@@ -34,7 +34,7 @@ import { Turns } from "./turns";
 
 export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopChild" | "worktree"> {
   nodePath: string;
-  sidecar: string;
+  server: string;
   remoteEntry: string;
   language: string;
   release?: boolean;
@@ -55,7 +55,7 @@ export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopCh
 export function createHost(store: WorkspaceStore, initial: Workspace, options: HostOptions) {
   const state = new WorkspaceState(store, initial);
   const { root } = store;
-  const { env, nodePath, sidecar, emit } = options;
+  const { env, nodePath, server, emit } = options;
   const { workspace, edit, snapshot } = state;
   const report = (error: unknown) => state.publish({ error: errorText(error) });
   const keys = createKeyHost({
@@ -81,10 +81,10 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     }
   }
   const providers = createProviderHost({
-    root, env, nodePath, sidecar, workspace, edit, vault: options.vault, openExternal: options.openExternal,
+    root, env, nodePath, server, workspace, edit, vault: options.vault, openExternal: options.openExternal,
     isThreadBusy: state.busy, onModelChanged: refreshThread,
   });
-  const runtime: Runtime = { nodePath, sidecarPath: sidecar, env, providers };
+  const runtime: Runtime = { nodePath, serverPath: server, env, providers };
   const turns = new Turns(state, runtime);
   const repos = repositories(state, turns, runtime);
   runtime.prepare = repos.prepare;

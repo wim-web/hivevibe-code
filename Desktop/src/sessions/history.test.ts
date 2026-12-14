@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { createHistoryReader } from "./history";
 
 const requireFromSource = createRequire(import.meta.url);
-const sidecarPath = join(import.meta.dirname, "../../../Sidecar");
+const serverPath = join(import.meta.dirname, "../../../Server");
 let root: string;
 let reader: ReturnType<typeof createHistoryReader>;
 
@@ -56,15 +56,15 @@ test("reads saved native messages and real attachments without opening an agent"
     { id: "reply", role: "assistant", text: "Reviewed" },
   ]) + '{"incomplete-line":');
   const [history, attachment] = await Promise.all([
-    reader.readHistory(sidecarPath, dir),
-    reader.readAttachment(sidecarPath, dir, "prompt", id.toUpperCase()),
+    reader.readHistory(serverPath, dir),
+    reader.readAttachment(serverPath, dir, "prompt", id.toUpperCase()),
   ]);
   expect(history.map(({ id, text }) => ({ id, text }))).toEqual([
     { id: "prompt", text: "Review this" }, { id: "widget", text: "Preview" }, { id: "reply", text: "Reviewed" },
   ]);
   expect(history[1]?.widget?.id).toBe(widget.toUpperCase());
   expect(attachment).toEqual({ mimeType: "text/plain", data });
-  expect(await reader.readAttachment(sidecarPath, dir, "reply", id)).toBeUndefined();
+  expect(await reader.readAttachment(serverPath, dir, "reply", id)).toBeUndefined();
 });
 
 test("reads Pi history with mixed native records, attachments, queue receipts, and a side chat cutoff", async () => {
@@ -89,15 +89,15 @@ test("reads Pi history with mixed native records, attachments, queue receipts, a
       role: "assistant", stopReason: "length", content: [{ type: "text", text: "Truncated answer" }],
     } },
   ]));
-  const history = await reader.readHistory(sidecarPath, dir);
+  const history = await reader.readHistory(serverPath, dir);
   expect(history.map(({ text }) => text)).toEqual(["Native history", "Inherited", "Visible question", "Truncated answer"]);
   expect(history[2]?.queuedID).toBe(queuedID);
   expect(history[3]?.incompleteReply).toBe("truncated");
-  const cutoff = await reader.readHistory(sidecarPath, dir, { piCutoff: "parent" });
+  const cutoff = await reader.readHistory(serverPath, dir, { piCutoff: "parent" });
   expect(cutoff.map(({ id }) => id)).toEqual(["native", "child", "reply"]);
-  expect(await reader.readAttachment(sidecarPath, dir, "child", id)).toEqual({ mimeType: "text/plain", data });
-  expect((await reader.readHistory(sidecarPath, dir, { imported: true })).map(({ id }) => id)).toEqual(["parent", "child", "reply"]);
-  await expect(reader.readHistory(sidecarPath, dir, { piCutoff: "unknown" })).rejects.toThrow("starting history is incomplete");
+  expect(await reader.readAttachment(serverPath, dir, "child", id)).toEqual({ mimeType: "text/plain", data });
+  expect((await reader.readHistory(serverPath, dir, { imported: true })).map(({ id }) => id)).toEqual(["parent", "child", "reply"]);
+  await expect(reader.readHistory(serverPath, dir, { piCutoff: "unknown" })).rejects.toThrow("starting history is incomplete");
 });
 
 test("rejects symlinks to both final files and history directories", async () => {
@@ -106,14 +106,14 @@ test("rejects symlinks to both final files and history directories", async () =>
   await writeFile(native, lines([{ id: "private", role: "assistant", text: "Outside the requested history" }]));
   const linked = await historyFolder();
   await symlink(native, join(linked.dir, "messages.ndjson"));
-  await expect(reader.readHistory(sidecarPath, linked.dir)).rejects.toThrow(/ELOOP|ENOTDIR/);
+  await expect(reader.readHistory(serverPath, linked.dir)).rejects.toThrow(/ELOOP|ENOTDIR/);
   const directoryLink = join(root, randomUUID());
   await symlink(external.dir, directoryLink);
-  await expect(reader.readHistory(sidecarPath, directoryLink)).rejects.toThrow(/ELOOP|ENOTDIR/);
+  await expect(reader.readHistory(serverPath, directoryLink)).rejects.toThrow(/ELOOP|ENOTDIR/);
   const pi = await historyFolder();
   await symlink(native, join(pi.dir, "conversation.jsonl"));
-  await expect(reader.readHistory(sidecarPath, pi.dir)).rejects.toThrow(/ELOOP|ENOTDIR/);
-  expect(await reader.readHistory(sidecarPath, join(root, randomUUID()))).toEqual([]);
+  await expect(reader.readHistory(serverPath, pi.dir)).rejects.toThrow(/ELOOP|ENOTDIR/);
+  expect(await reader.readHistory(serverPath, join(root, randomUUID()))).toEqual([]);
 });
 
 test("rejects a cyclic Pi branch and still serves another request afterward", async () => {
@@ -123,6 +123,6 @@ test("rejects a cyclic Pi branch and still serves another request afterward", as
     { type: "message", id: "a", parentId: "b", timestamp, message: { role: "user", content: "A" } },
     { type: "message", id: "b", parentId: "a", timestamp, message: { role: "user", content: "B" } },
   ]));
-  await expect(reader.readHistory(sidecarPath, dir)).rejects.toThrow("invalid branch");
-  expect(await reader.readHistory(sidecarPath, join(root, randomUUID()))).toEqual([]);
+  await expect(reader.readHistory(serverPath, dir)).rejects.toThrow("invalid branch");
+  expect(await reader.readHistory(serverPath, join(root, randomUUID()))).toEqual([]);
 });

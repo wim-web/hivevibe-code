@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-const sidecar = resolve(process.argv[2] ?? join(import.meta.dirname, "../Sidecar"));
-const sdk = join(sidecar, "node_modules/@earendil-works/pi-coding-agent");
+const serverDir = resolve(process.argv[2] ?? join(import.meta.dirname, "../Server"));
+const sdk = join(serverDir, "node_modules/@earendil-works/pi-coding-agent");
 assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.6.1");
 const { SessionManager } = await import(join(sdk, "dist/index.js"));
 const root = mkdtempSync(join(tmpdir(), "pi-conversation-fork-"));
@@ -64,7 +64,7 @@ let closed;
 let events;
 let stderr;
 function open(threadID, forkMessageID, requireHistory = false) {
-  child = spawn(process.execPath, [join(sidecar, "worker.mjs")], {
+  child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

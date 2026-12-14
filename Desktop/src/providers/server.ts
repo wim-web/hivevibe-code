@@ -8,12 +8,12 @@ export function parseJSON(text: string): unknown {
   try { return JSON.parse(text); } catch { return undefined; }
 }
 
-export function sidecarTransport(nodePath: string, sidecar: string, cwd: string, env: NodeJS.ProcessEnv) {
+export function serverTransport(nodePath: string, server: string, cwd: string, env: NodeJS.ProcessEnv) {
   type Helper = {send: (message: unknown) => void; close: () => void};
   const helpers = new Set<Helper>();
 
   function start(script: HelperScript, configure: NodeJS.ProcessEnv, receive: (event: unknown) => void, ended: () => void): Helper {
-    const child = spawn(nodePath, [join(sidecar, script)], {
+    const child = spawn(nodePath, [join(server, script)], {
       cwd, env: {...env, ...configure, NODE_OPTIONS: undefined, T3CODE_THREAD_ID: undefined},
       stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
     });
@@ -74,4 +74,4 @@ export function sidecarTransport(nodePath: string, sidecar: string, cwd: string,
 
   return {start, request, close: () => { for (const helper of helpers) helper.close(); }};
 }
-export type ProviderTransport = ReturnType<typeof sidecarTransport>;
+export type ProviderTransport = ReturnType<typeof serverTransport>;

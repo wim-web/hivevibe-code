@@ -27,10 +27,10 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "hvc-provider-test-"));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
-  const sidecar = join(root, "sidecar");
+  const server = join(root, "server");
   const credentials = join(root, "credentials");
   const loginDirectory = join(root, "pi-alias");
-  await Promise.all([mkdir(sidecar), mkdir(credentials)]);
+  await Promise.all([mkdir(server), mkdir(credentials)]);
   await symlink(credentials, loginDirectory);
   const workspace: Workspace = {
     model: modelSettings("pi:openai-codex", "gpt-6.2-sol"),
@@ -48,18 +48,18 @@ async function fixture() {
   const getLocal = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
     Response.json({data: [{id: "llama-fixture"}]}));
   const host = createProviderHost({
-    root, nodePath: process.execPath, sidecar, env: {HOME: root, PATH: "/bin:/usr/bin"}, loginDirectory,
+    root, nodePath: process.execPath, server, env: {HOME: root, PATH: "/bin:/usr/bin"}, loginDirectory,
     workspace: () => workspace, edit: (change) => change(workspace), vault: {exists, get, set, remove},
     openExternal, fetch: getLocal as typeof fetch,
   });
   cleanups.push(() => host.close());
   await Promise.all([
-    writeFile(join(sidecar, "pi-catalog.mjs"), `
+    writeFile(join(server, "pi-catalog.mjs"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', () => {console.log(JSON.stringify({type:'catalog',providers:${JSON.stringify(catalog)}})); input.close()});
     `),
-    writeFile(join(sidecar, "agent-status.mjs"), `
+    writeFile(join(server, "agent-status.mjs"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', line => {
@@ -76,7 +76,7 @@ async function fixture() {
         input.close();
       });
     `),
-    writeFile(join(sidecar, "limits.mjs"), `
+    writeFile(join(server, "limits.mjs"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', line => {
@@ -85,7 +85,7 @@ async function fixture() {
         console.log('{"type":"done"}'); input.close();
       });
     `),
-    writeFile(join(sidecar, "login.mjs"), `
+    writeFile(join(server, "login.mjs"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       const emit = (step, rest={}) => console.log(JSON.stringify({type:'login',step,...rest}));
@@ -106,7 +106,7 @@ async function fixture() {
       });
     `),
   ]);
-  return {root, sidecar, workspace, host, saved, exists, get, openExternal, getLocal, loginDirectory};
+  return {root, server, workspace, host, saved, exists, get, openExternal, getLocal, loginDirectory};
 }
 
 describe("provider host", () => {

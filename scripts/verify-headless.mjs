@@ -4,12 +4,12 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { sidecarTestFiles } from "./fixtures/sidecar-files.mjs";
+import { serverTestFiles } from "./fixtures/server-files.mjs";
 
 const usage = `Usage: node scripts/verify-headless.mjs
-Runs Sidecar fixtures, type checks, builds and tests for Remote and Desktop.
+Runs Server fixtures, type checks, builds and tests for Remote and Desktop.
 Requires macOS, Node.js 26 and the pinned dependencies. From the repository root:
-npm --prefix Sidecar ci --ignore-scripts --omit=optional --omit=peer
+npm --prefix Server ci --ignore-scripts --omit=optional --omit=peer
 npm --prefix Remote ci --ignore-scripts
 npm --prefix Desktop ci --ignore-scripts`;
 
@@ -31,12 +31,12 @@ if (process.argv.length > 2) {
 async function verify() {
   assert.equal(process.platform, "darwin", "Desktop tests require macOS.");
   const workspace = resolve(import.meta.dirname, "..");
-  const sidecar = join(workspace, "Sidecar");
+  const serverDir = join(workspace, "Server");
   const sdk = "node_modules/@earendil-works/pi-coding-agent";
-  const manifest = join(sidecar, sdk, "package.json");
-  const locked = JSON.parse(readFileSync(join(sidecar, "package-lock.json"), "utf8")).packages[sdk].version;
+  const manifest = join(serverDir, sdk, "package.json");
+  const locked = JSON.parse(readFileSync(join(serverDir, "package-lock.json"), "utf8")).packages[sdk].version;
   assert(existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).version === locked,
-    "Install the pinned Pi SDK with npm --prefix Sidecar ci --ignore-scripts --omit=optional --omit=peer from the repository root.");
+    "Install the pinned Pi SDK with npm --prefix Server ci --ignore-scripts --omit=optional --omit=peer from the repository root.");
   const remote = join(workspace, "Remote");
   const desktop = join(workspace, "Desktop");
   assert(existsSync(join(desktop, "node_modules/electron/package.json")),
@@ -82,11 +82,11 @@ async function verify() {
 
   try {
     await run("Repository invariant checks", process.execPath, ["scripts/check-repo.mjs"]);
-    for (const fixture of ["sidecar", "queued-sidecar", "conversation-fork"]) {
+    for (const fixture of ["server", "queued-server", "conversation-fork"]) {
       await run(`Pi ${fixture} fixture`, process.execPath, [`scripts/verify-${fixture}.mjs`]);
     }
     const [tap] = await run("Pi logins, tool approvals and questions", process.execPath,
-      ["--test", "--test-reporter=tap", ...sidecarTestFiles(sidecar).map(name => `Sidecar/${name}`)]);
+      ["--test", "--test-reporter=tap", ...serverTestFiles(serverDir).map(name => `Server/${name}`)]);
     assert.match(tap, /^# pass [1-9]\d*$/m, "The Node test runner reported no passes.");
     assert.match(tap, /^# skipped 0$/m, "The Node test runner must report zero skips.");
     assert.match(tap, /^# todo 0$/m, "The Node test runner must report zero pending tests.");
