@@ -289,9 +289,3 @@
 .tn-thread-details .tn-thread-details-choose { padding: 7px 10px; }
 .tn-thread-details:has(> .tn-thread-detail-section > :not(.tn-thread-workspace-pickers:empty)) .tn-thread-details-choose[aria-expanded="false"] { display: none; }
 .tn-thread-error { padding-inline: 7px; margin-block: 4px; color: var(--danger); }
-
-.tn-thread-background-output { max-height: min(55vh, 480px); overflow: auto; white-space: pre-wrap; font: .85em var(--mono); }
-.tn-thread-background-task + .tn-thread-background-task { margin-block-start: 16px; }
-.tn-thread-background-task h3 { display: flex; align-items: center; gap: 8px; font-size: .9em; }
-.tn-thread-background-task h3 small { margin-inline-start: auto; font-weight: 400; color: var(--muted); }
-.tn-thread-background-task pre { padding: 8px; border: 1px solid var(--border); border-radius: 6px; }

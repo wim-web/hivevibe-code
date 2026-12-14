@@ -75,6 +75,58 @@ function calls(action: ChatRequest["action"]) {
   return request.mock.calls.map(([value]) => value).filter((value) => value.action === action);
 }
 
+describe("background work in chat", () => {
+  const task = { id: "build", kind: "command", label: "Build", command: "npm run build",
+    outputFile: "/private/build.output" } as const;
+
+  it("shows details and stops just the background work while the turn continues", async () => {
+    const onStopBackgroundWork = vi.fn();
+    const onReadBackgroundOutput = vi.fn(async () => ({ type: "output" as const, text: "Compiling..." }));
+    const props = { onStopBackgroundWork, onReadBackgroundOutput };
+    const state: ThreadState = { ...idle, phase: "running", backgroundTasks: [{ ...task, startedAt: Date.now() - 65000 }] };
+    await render({ state, ...props });
+    const row = container.querySelector(".tn-chat-timeline")!;
+    expect(row.textContent).toContain("Build");
+    await click(button("Stop background work", row));
+    expect(onStopBackgroundWork).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
+    await click(button("Show background work details", row));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("npm run build");
+    expect(dialog.textContent).toContain("Running · 1m");
+    expect(dialog.textContent).toContain("Compiling...");
+    expect(dialog.textContent).not.toContain(task.outputFile);
+    expect(onReadBackgroundOutput).toHaveBeenCalledWith(task.id);
+
+    await render({ ...props, state: { ...state, phase: "idle" } });
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(button("Show background work details").closest(".tn-chat-dock")).not.toBeNull();
+    await click(button("Stop background work", dialog));
+    expect(onStopBackgroundWork).toHaveBeenCalledTimes(2);
+    await render({ ...props, state: { ...state, backgroundTasks: [] } });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Stop background work"]')).toBeNull();
+    await render({ ...props, state });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("lists multiple tasks in Japanese and keeps stop failures visible", async () => {
+    setLanguage("ja");
+    const state: ThreadState = { ...idle, backgroundTasks: [
+      { ...task, outputFile: undefined }, { id: "watch", kind: "monitor", label: "Watch", outputFile: undefined },
+    ] };
+    await render({ state, onStopBackgroundWork: async () => { throw new Error("停止失敗"); } });
+    const dock = container.querySelector(".tn-chat-dock")!;
+    expect(dock.textContent).toContain("2件");
+    await click(button("バックグラウンド作業を停止", dock));
+    expect(container.textContent).toContain("停止失敗");
+    await click(button("バックグラウンド作業の詳細を表示", dock));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Watch");
+    expect(dialog.textContent).toContain("npm run build");
+  });
+});
+
 describe("chat composer", () => {
   it("places model and permission pickers in the draft and thread composer rows", async () => {
     const controls = {

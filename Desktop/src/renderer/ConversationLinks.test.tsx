@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Desktop } from "../bridge";
-import type { Conversation as Thread, Project, Snapshot } from "../domain";
+import type { Conversation as Thread, Project, Snapshot, ThreadState } from "../domain";
 import { defaultDeviceSettings } from "../settings/contract";
 import { Conversation } from "./Conversation";
 
@@ -35,6 +35,7 @@ afterEach(async () => {
 });
 
 async function render(assistant: string, user = "", options: {
+  sideChatID?: string; state?: Partial<ThreadState>;
   pullRequestLinksOpenInApp?: boolean; compact?: boolean; thread?: Partial<Thread>; files?: Desktop["files"];
 } = {}) {
   const activeThread = { ...thread, ...options.thread };
@@ -53,15 +54,15 @@ async function render(assistant: string, user = "", options: {
   const report = vi.fn();
   const snapshot: Snapshot = {
     workspace: { projects: [project], model: { provider: "codex", model: "fixture", endpoint: "", contextWindow: 0 } },
-    threads: { [thread.id]: { phase: "idle", messages: [
+    threads: { [options.sideChatID ?? thread.id]: { phase: "idle", messages: [
       { id: "prompt", role: "user", text: user },
       { id: "answer", role: "assistant", text: assistant },
-    ] } },
+    ], ...options.state } },
     revision: 0,
     threadLinkScope: scope,
   };
   await act(async () => root.render(<Conversation bridge={methods as unknown as Desktop} {...{ snapshot, project, show, openThread, report }}
-    thread={activeThread} compact={options.compact}
+    thread={activeThread} compact={options.compact} sideChatID={options.sideChatID}
     device={{ ...defaultDeviceSettings, pullRequestLinksOpenInApp: options.pullRequestLinksOpenInApp ?? true }} settings={vi.fn()} />));
   return { ...methods, show, openThread, report };
 }
@@ -223,4 +224,22 @@ test("prose paths are clickable without looking up outside files before a click"
     { action: "followLink", threadID: thread.id, path: "/tmp/report.txt#L5", external: true },
     { action: "followLink", threadID: thread.id, path: "~/user.md", external: undefined },
   ]);
+});
+
+test("background output and stop target the side chat that owns the command", async () => {
+  const sideChatID = "aaaa1111-2222-3333-4444-555566667777";
+  const { workspace, chat } = await render("", "", {
+    compact: true, sideChatID,
+    thread: { sideChats: [{ id: sideChatID, draft: "", title: "Aside", hasStarted: true,
+      model: { provider: "claude", model: "fixture", endpoint: "", contextWindow: 0 } }] },
+    state: { phase: "running", backgroundTasks: [
+      { id: "build", label: "Build", kind: "command", outputFile: "/synthetic/build.output" },
+    ] },
+  });
+  const row = container.querySelector(".tn-chat-timeline")!;
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Stop background work"]')!.click());
+  expect(workspace).toHaveBeenCalledWith({ action: "stopBackground", threadID: sideChatID });
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Show background work details"]')!.click());
+  expect(workspace).toHaveBeenCalledWith({ action: "backgroundOutput", threadID: sideChatID, taskID: "build" });
+  expect(chat).not.toHaveBeenCalled();
 });

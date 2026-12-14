@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { ComposerAttachment, Conversation, Project, ThreadState, Workspace } from "../domain";
 import type { ProviderEntry } from "../providers/contract";
 import type { ChatAction, ChatRequest } from "./contract";
+import type { ReadBackgroundOutput } from "./BackgroundWork";
 import { ChatPane } from "./ChatPane";
 import type { FollowUp, SendShortcut } from "./logic";
 import type { MarkdownActions } from "./Markdown";
@@ -48,6 +49,7 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   onOpenAutomation?: (id: string) => void;
   delegatedChildren?: (parentMessageID?: string) => ReactNode;
   onWorktreeAction?: (action: "retry" | "cancel" | "workLocally") => Promise<void> | void;
+  onReadBackgroundOutput?: ReadBackgroundOutput;
   onStopBackgroundWork?: () => Promise<void> | void;
   onCopy?: (text: string) => Promise<void>;
 }

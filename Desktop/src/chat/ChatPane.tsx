@@ -4,10 +4,12 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ChevronDown, ChevronUp, History, LockKeyhole, X } from "lucide-react";
 import { t } from "../i18n";
+import { threadRunning } from "../details/model";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
 import { AttachmentPreview, type AttachmentPreviewItem } from "./AttachmentPreview";
 import type { ChatInvoke, ChatProps } from "./Chat";
+import { BackgroundControls, useBackgroundWork } from "./BackgroundWork";
 import { ChatDialog } from "./ChatDialog";
 import { Composer } from "./Composer";
 import { DraftHero } from "./DraftHero";
@@ -34,8 +36,11 @@ export function ChatPane(chat: ChatProps) {
   const scope = sideChatID ? `${thread.id}/${sideChatID}` : thread.id;
   const hideComposer = !!chat.readOnly
     || !sideChatID && !!(thread.archived || thread.importedPiSessionID || thread.providerSubagent);
+  const tasks = state.backgroundTasks ?? [];
+  const work = useBackgroundWork({ tasks, readOutput: chat.onReadBackgroundOutput, onStop: chat.onStopBackgroundWork });
+  const background = tasks.length > 0 && <BackgroundControls tasks={tasks} work={work} />;
   const useDraftLayout = thread.isDraft ?? (state.phase === "idle" && !state.messages.length);
-  const hero = useDraftLayout && !thread.queuedMessages?.length && !thread.worktreeLaunch && !state.messages.length
+  const hero = useDraftLayout && !tasks.length && !thread.queuedMessages?.length && !thread.worktreeLaunch && !state.messages.length
     && !state.partial && !compact && !hideComposer && !sideChatID && state.phase !== "running" && !findMessageID;
   const main = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -322,10 +327,10 @@ export function ChatPane(chat: ChatProps) {
           setOffBottom(distance > 48 && follow.current.mode === "released");
         }}>
         <div className="tn-chat-width tn-chat-timeline" ref={timeline} onClickCapture={event => {
-          const button = event.target instanceof Element && event.target.closest("[data-slot=progress-toggle],.tn-chat-background > summary");
+          const button = event.target instanceof Element && event.target.closest("[data-slot=progress-toggle]");
           if (button) disclosure.current = {button, top: button.getBoundingClientRect().top};
         }}>
-          <Timeline chat={chat} actions={actions} query={query} activeMessage={matchID}
+          <Timeline chat={chat} background={background} actions={actions} query={query} activeMessage={matchID}
             scroll={{ viewport, list, anchor: savedPosition?.anchor, initialOffset: savedPosition?.following === false ? savedPosition.top : undefined }}
             onAttachment={previewSent} onFork={fork} onRewind={askRewind} canRewind={canRewind} hideComposer={hideComposer} />
           <div ref={setQueueHost} className="empty:hidden" />
@@ -339,9 +344,14 @@ export function ChatPane(chat: ChatProps) {
           aria-label={t("Scroll to latest", "最新のメッセージへ")} onClick={() => { closeFind(); goLatest(); }}>
           <ArrowDown size={16} />
         </button>}
-        <div className="tn-chat-width">{footer}</div>
+        <div className="tn-chat-width">
+          {!threadRunning(state) && background && <div className="tn-chat-composer-banner mb-2">{background}</div>}
+          {work.error && <p className="tn-chat-action-error" role="alert">{work.error}</p>}
+          {footer}
+        </div>
       </div>
     </>}
+    {work.dialog}
     {preview && <AttachmentPreview item={preview} copy={chat.onCopy} close={() => setPreview(undefined)} />}
     {rewind && <ChatDialog title={rewind.resend ? t("Run this message again?", "このメッセージを再実行しますか？")
         : t("Edit from this message?", "このメッセージから編集しますか？")}
