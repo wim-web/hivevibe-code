@@ -1,0 +1,57 @@
+import type { ReactNode } from "react";
+import type { ComposerAttachment, Conversation, Project, ThreadState, Workspace } from "../domain";
+import type { ChatAction, ChatRequest } from "./contract";
+import { ChatPane } from "./ChatPane";
+import type { FollowUp, SendShortcut } from "./logic";
+import type { MarkdownActions } from "./Markdown";
+import type { SuggestionSources } from "./Suggestions";
+import "./chat.css";
+import "./composer.css";
+
+export type { ChatRequest } from "./contract";
+export { chatRequest } from "./contract";
+export { dispatchChatShortcut, type ChatShortcut } from "./shortcuts";
+
+export interface ChatProps extends MarkdownActions, SuggestionSources {
+  workspace: Workspace;
+  project: Project;
+  thread: Conversation;
+  state: ThreadState;
+  invoke: (request: ChatRequest) => Promise<void>;
+  sideChatID?: string;
+  compact?: boolean;
+  readOnly?: boolean;
+  readOnlyFooter?: ReactNode;
+  draftHeading?: ReactNode;
+  modelPicker?: ReactNode;
+  permissionPicker?: ReactNode;
+  workspacePicker?: ReactNode;
+  limits?: ReactNode;
+  managedShortcuts?: boolean;
+  sendShortcut?: SendShortcut | "modEnter";
+  followUp?: FollowUp;
+  canSideChat?: boolean;
+  canFork?: boolean;
+  canRewind?: boolean;
+  focusComposer?: boolean;
+  findMessageID?: string;
+  onModelPicker?: () => void;
+  onThreadLink?: (threadID: string) => void;
+  onSideChat?: (question: string, attachments: ComposerAttachment[]) => Promise<void> | void;
+  onPreviewFile?: (messageID: string, attachmentID: string, name: string) => void;
+  onLoadAttachment?: (messageID: string, attachmentID: string) => Promise<ComposerAttachment["payload"]>;
+  onSaveDraftFile?: (attachmentID: string) => Promise<void>;
+  onSaveAttachment?: (messageID: string, attachmentID: string) => Promise<void>;
+  onLoadWidget?: (id: string) => Promise<string | undefined>;
+  onOpenAutomation?: (id: string) => void;
+  delegatedChildren?: (parentMessageID?: string) => ReactNode;
+  onWorktreeAction?: (action: "retry" | "cancel" | "workLocally") => Promise<void> | void;
+  onStopBackgroundWork?: () => Promise<void> | void;
+  onCopy?: (text: string) => Promise<void>;
+}
+
+export type ChatInvoke = (action: ChatAction) => Promise<void>;
+
+export function Chat(props: ChatProps) {
+  return <ChatPane key={props.sideChatID ? `${props.thread.id}/${props.sideChatID}` : props.thread.id} {...props} />;
+}

@@ -66,6 +66,16 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
     return complete();
   }
   switch (prompt.split(/\s/, 1)[0]) {
+    case "async-question":
+    case "async-replay":
+    case "async-failed": {
+      const item = { type: "agentMessage", id: "question", phase: "final_answer", text: "Choose a color.",
+        delivery: "async", questions: [{ title: "Which color?", options: ["Ocean", "Ember"] }] };
+      notify("item/completed", { ...at, item });
+      if (prompt === "async-failed") return complete("failed", { message: "Failed while asking" });
+      const replay = prompt === "async-replay" ? { type: item.type, id: item.id, text: item.text } : item;
+      return notify("turn/completed", { threadId, turn: { id: turnId, status: "completed", items: [replay] } });
+    }
     case "during-answer":
     case "during-wait":
     case "late-subagent-v1":
@@ -121,7 +131,7 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
           type: "commandExecution", id: "item-1", command: terminals[0].command, cwd,
         } });
         notify("item/started", { ...at, item: {
-          type: "mcpToolCall", id: "pr", server: "tncode_pull_requests", tool: "pull_request_read",
+          type: "mcpToolCall", id: "pr", server: "hvc_pull_requests", tool: "pull_request_read",
         } });
         await waitFor("turn/steer");
         say("m1", "Continuing.");
@@ -195,8 +205,8 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
       notify("item/agentMessage/delta", { ...at, itemId: "m1", delta: "lo" });
       notify("item/completed", { ...at, item: { type: "agentMessage", id: "m1", text: "Hello" } });
       notify("item/started", { ...at, item: { type: "webSearch", id: "search-1", query: "" } });
-      notify("item/completed", { ...at, item: { type: "webSearch", id: "search-1", query: "tncode codex" } });
-      notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-1", server: "tncode_threads", tool: "read_thread" } });
+      notify("item/completed", { ...at, item: { type: "webSearch", id: "search-1", query: "HiveVibe Code codex" } });
+      notify("item/started", { ...at, item: { type: "mcpToolCall", id: "mcp-1", server: "hvc_threads", tool: "read_thread" } });
       notify("item/started", { ...at, item: { type: "commandExecution", id: "cmd-2", command: "bash -lc 'a' b" } });
       notify("item/started", { ...at, item: { type: "fileChange", id: "edit-0", changes: [
         { path: `${cwd}/src/a.txt`, kind: { type: "update" }, diff: "" },
@@ -308,7 +318,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   const fail = (code, text) => send({ id, error: { code, message: text } });
   switch (method) {
     case "initialize":
-      return reply({ userAgent: "tncode/9.9.9 (Mac OS; arm64) fixture", codexHome: "/fixture/home",
+      return reply({ userAgent: "hvc/9.9.9 (Mac OS; arm64) fixture", codexHome: "/fixture/home",
         platformFamily: "unix", platformOs: "macos" });
     case "initialized":
       return;

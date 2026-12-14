@@ -8,7 +8,7 @@ import { expandHome, findAgent } from "./agent-exec.mjs";
 
 // A fresh home outside any repository, with a launcher in libexec that prints the name it was started by.
 function fakeHome(t) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-agent-exec-test-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-agent-exec-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   mkdirSync(join(root, "libexec"));

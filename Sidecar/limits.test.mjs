@@ -25,7 +25,7 @@ function fixture(t) {
       cwd: root,
       env: {
         PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root, PI_CODING_AGENT_DIR: join(root, "agent"),
-        TNCODE_LOGIN_DIR: loginDir, TNCODE_LIMITS_FIXTURE_LOG: log, PI_OFFLINE: "1", PI_TELEMETRY: "0",
+        HVC_LOGIN_DIR: loginDir, HVC_LIMITS_FIXTURE_LOG: log, PI_OFFLINE: "1", PI_TELEMETRY: "0",
       },
       timeout: 10_000,
     });

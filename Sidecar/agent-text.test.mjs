@@ -22,7 +22,7 @@ ${script}
 }
 
 function setup(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tncode-text-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-text-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const home = join(root, "home");
@@ -204,7 +204,7 @@ test("OpenCode writes the answer in a session of its own that may use no tools, 
   assert.equal(text, "Echo: SYSTEM\n\nPATCH");
   const created = requests().find(({ method, path }) => method === "POST" && path === "/api/session");
   assert.deepEqual(created.body, {
-    title: "tncode text generation", location: { directory: root },
+    title: "HiveVibe Code text generation", location: { directory: root },
     model: { providerID: "openai", id: "gpt-5.5", variant: "low" },
     permissions: [{ action: "*", resource: "*", effect: "ask" }],
   });

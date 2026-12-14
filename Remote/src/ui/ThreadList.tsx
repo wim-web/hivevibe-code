@@ -22,13 +22,11 @@ import { DoubleRing, summary, UsageSheet } from "./Usage";
 // wait in shelves at the bottom; the footer has the settings and the accounts' limits. Swiping a row to the left
 // uncovers Snooze and Settle, and pressing it for a moment opens the rest of what the Mac's row offers: the pin.
 
-/** The app's name as the sidebar writes it: "tn" bold, the rest quiet. */
 export function Wordmark({ appName }: { appName: string }) {
-  const split = appName.toLowerCase().startsWith("tn") ? 2 : 0;
-  return <h1 className="wordmark">{appName.slice(0, split)}<span>{appName.slice(split)}</span></h1>;
+  return <h1 className="wordmark">{appName}</h1>;
 }
 
-const collapsedKey = "tncode.remote.collapsed";
+const collapsedKey = "hvc.remote.collapsed";
 
 /** The folders and shelves this device keeps closed. */
 function useCollapsed() {

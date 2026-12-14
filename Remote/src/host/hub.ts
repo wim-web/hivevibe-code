@@ -20,7 +20,7 @@ import {
 import { createUploads } from "./uploads";
 
 // What the server keeps while it runs: the paired devices, the open pairing, the threads the app sent, and the
-// pages listening. The app (RemoteAccess.swift) owns the devices and feeds the threads; nothing here outlives the
+// pages listening. The app (RemoteAccess.ts) owns the devices and feeds the threads; nothing here outlives the
 // process.
 
 const maxClients = 32;
@@ -449,7 +449,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     switch (command?.type) {
       case "configure": {
         const local = [`127.0.0.1:${command.port}`, `localhost:${command.port}`];
-        config = { appName: command.appName ?? "tncode", dev: Boolean(command.dev), origins: new Set(command.origins ?? []),
+        config = { appName: command.appName ?? "HiveVibe Code", dev: Boolean(command.dev), origins: new Set(command.origins ?? []),
           hosts: new Set([...(command.hosts ?? []), ...local].map((host) => host.toLowerCase())),
           // The app names the folder once, when it starts the server; a later configure leaves it.
           uploads: typeof command.uploads === "string" && command.uploads.startsWith("/") ? command.uploads : config?.uploads ?? null };

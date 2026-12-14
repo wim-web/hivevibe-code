@@ -26,7 +26,7 @@ import { toolPermissions } from "./tool-approval.mjs";
 import { createWorkerOutput } from "./worker-output.mjs";
 
 // One thread on an agent's own program (Codex app-server, Claude Code, GitHub Copilot over ACP, OpenCode's server), as
-// T3 Code runs each provider. It speaks the same lines with the app as worker.mjs does for Pi, keeps tncode's own
+// T3 Code runs each provider. It speaks the same lines with the app as worker.mjs does for Pi, keeps HiveVibe Code's own
 // history of the thread (agent-transcript.mjs) and hands the agent the thread's MCP servers. A thread that ran on Pi opens
 // here with what Pi added (thread-history.mjs).
 //
@@ -81,7 +81,7 @@ import { createWorkerOutput } from "./worker-output.mjs";
 //                       makes the thread's session a copy of the agent's session `session` cut after the turn whose
 //                       turn() returned `cursor` (T3 Code's native fork), and names it with saveSession. `latest`
 //                       says that turn is still the session's last, and `next` is the cursor of the turn after it
-//                       when tncode's history has it. False, or a rejection, when the agent cannot cut the session
+//                       when HiveVibe Code's history has it. False, or a rejection, when the agent cannot cut the session
 //                       there; the thread then starts a new session, which the worker gives the thread's history
 //   steer?({ text, images, mentions, onAccepted }) → Promise<boolean>   adds input to the running turn; false when
 //                       the agent refused it. Codex calls onAccepted(precedingText) at its acknowledgement, before
@@ -94,7 +94,7 @@ import { createWorkerOutput } from "./worker-output.mjs";
 //                       (T3 Code's Stop on background work), between turns or while a turn runs; false when
 //                       it could not
 //   freshSession?() → Promise<void>   the next turn starts a new session of the agent's own, without the earlier
-//                       context (/clear, and scheduled tasks that run in a fresh session); tncode's history keeps
+//                       context (/clear, and scheduled tasks that run in a fresh session); HiveVibe Code's history keeps
 //                       the earlier messages, and saveSession names the new session once it exists
 //   lostSession?        true once the agent found that its session no longer holds the thread's conversation, so
 //                       the next turn starts a fresh one (T3 Code's resume fallback); the worker then puts the
@@ -171,12 +171,13 @@ function showWidget({ id, title }) {
   emit({ type: "history", messages: transcript.history() });
 }
 
-/** tncode's approval card, for an agent that asks before a command or change. */
-function approve({ tool, details, title }) {
+/** HiveVibe Code's approval card, for an agent that asks before a command or change. */
+function approve({ tool, details, title, reason }) {
   const turnID = currentTurn();
   if (!turnID || approval) return Promise.resolve(false);
   const request = { requestID: randomUUID(), threadID, turnID, tool: String(tool || "tool"), details: String(details ?? "") };
   if (typeof title === "string" && title.trim()) request.title = title;
+  if (typeof reason === "string" && reason.trim()) request.reason = reason;
   return new Promise((resolve) => {
     approval = { request, resolve };
     emit({ type: "toolApproval", ...request });
@@ -238,7 +239,7 @@ function prepareInput(text, attachments = []) {
 
 async function loadAdapter(provider) {
   // Tests run the worker against a fake agent.
-  const override = process.env.TNCODE_TEST_AGENT_ADAPTER;
+  const override = process.env.HVC_TEST_AGENT_ADAPTER;
   const module = await import(override ? pathToFileURL(override).href : adapters[provider]);
   return module.open;
 }
@@ -269,7 +270,7 @@ async function open(command) {
   if (typeof command.forkMessageID === "string" && !transcript.records().some(({ id }) => id === command.forkMessageID)) {
     throw new Error("The fork history is missing.");
   }
-  // The saved history shows while tncode's tools and the agent's program start; `ready` follows with the same.
+  // The saved history shows while HiveVibe Code's tools and the agent's program start; `ready` follows with the same.
   const saved = transcript.history();
   if (saved.length) emit({ type: "history", messages: saved });
 
@@ -285,7 +286,7 @@ async function open(command) {
     const visualize = createVisualizeTools({ cwd, toolPermission, sessionDir, currentTurn, onShown: showWidget });
     mcpServers = await startThreadMcpServers({ threadReader, secrets, pullRequests, delegation, automations, visualize });
   } catch {
-    throw new Error("tncode's tools could not start.");
+    throw new Error("HiveVibe Code's tools could not start.");
   }
   if (!connected) {
     closeMcpServers();
@@ -410,6 +411,7 @@ function skillCommands(skills) {
     const description = text(skill.shortDescription) ?? text(skill.description);
     return [{
       name: `skill:${name}`, source: "skill",
+      ...(text(skill.displayName) && { displayName: text(skill.displayName) }),
       ...(description && { description }), ...(text(skill.scope) && { scope: text(skill.scope) }),
       ...(text(skill.path) && { path: skill.path }),
     }];
@@ -625,7 +627,7 @@ async function prompt(command) {
       return;
     }
     // prepareInput puts the user's text first; skills count only there.
-    const mentions = { from: 0, to: text.length };
+    const mentions = { from: command.questionResponse ? text.length : 0, to: text.length };
     if (typeof sideChatContext === "string" && sideChatContext.length <= 8000) {
       prepared.prompt = sideChatContext + "\n\n" + prepared.prompt;
       mentions.from += sideChatContext.length + 2;
@@ -681,7 +683,7 @@ async function prompt(command) {
       mentions.from += prepared.prompt.length - length;
       mentions.to += prepared.prompt.length - length;
     }
-    // Threads mentioned with `@` go along as T3 Code's thread context, read with tncode's read_thread.
+    // Threads mentioned with `@` go along as T3 Code's thread context, read with HiveVibe Code's read_thread.
     const threads = Array.isArray(command.threadContexts) ? command.threadContexts.slice(0, 20) : [];
     if (threads.length) {
       threadReader.remember(threads);
@@ -744,6 +746,7 @@ async function prompt(command) {
       },
     });
     if (typeof result?.text === "string") run.reply = result.text;
+    if (result?.asyncQuestions?.length) run.asyncQuestions = result.asyncQuestions;
     if (typeof result?.cursor === "string" && result.cursor) run.cursor = result.cursor;
     if (typeof result?.progress === "string" && result.progress.trim()) {
       transcript.append({ role: "assistant", text: result.progress, isProgress: true });
@@ -773,7 +776,8 @@ async function prompt(command) {
     delegation?.cancelAll();
     automations?.cancelAll();
     settleApproval();
-    emit({ type: "finished", turnID, messages: transcript.history(), error, handled: false });
+    emit({ type: "finished", turnID, messages: transcript.history(), error, handled: false,
+      ...(!run.cancelled && !error && run.asyncQuestions && { asyncQuestions: run.asyncQuestions }) });
   }
 }
 

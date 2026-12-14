@@ -1,0 +1,458 @@
+import { build } from "esbuild";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import type { AppCommand, AppRequest, Outcome } from "../../../Remote/src/shared/protocol";
+import type { Snapshot } from "../domain";
+import { RemoteAccess } from "./RemoteAccess";
+import { RemoteThreadFeed, buildThreadList } from "./RemoteThreadFeed";
+import { rasterSVG } from "./raster";
+import { applyRowAction, setShelf, snoozeThread } from "./threadRows";
+import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
+import { remoteRequest, type RemoteAction } from "./contract";
+
+const host = "mac.fixture.ts.net";
+const origin = `https://${host}`;
+const projectID = "988721BD-1030-42C4-A736-B704C3D73C24";
+const threadID = "AB854F2F-7ABC-44D0-9729-9572A924863C";
+const otherThread = "7F2C1BDB-8156-4378-AD0E-66772062C1F7";
+const attachmentID = "7D573CA9-E052-4742-A938-2C4BF3A620D9";
+const messageID = "assistant-1";
+const created: RemoteAccess[] = [];
+const temporary: string[] = [];
+
+async function fixture() {
+  const folder = await mkdtemp(join(tmpdir(), "hvc-remote-test-"));
+  temporary.push(folder);
+  return folder;
+}
+
+afterEach(async () => {
+  await Promise.all(created.splice(0).map((host) => host.terminate()));
+});
+
+afterAll(async () => {
+  await Promise.all(temporary.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
+});
+
+function makeSnapshot(directory: string): Snapshot {
+  return {
+    revision: 1,
+    workspace: {
+      model: { provider: "codex", model: "gpt-fixture", endpoint: "http://127.0.0.1:11434/v1", contextWindow: 8192 },
+      projects: [{
+        id: projectID, title: "Fixture repo", path: directory,
+        conversations: [
+          { id: threadID, title: "Current thread", archived: false },
+          { id: otherThread, title: "Private archive", archived: true },
+        ],
+        selectedConversation: threadID,
+      }],
+      selectedProject: projectID,
+    },
+    threads: {
+      [threadID]: {
+        phase: "running",
+        messages: [
+          { id: "user-1", role: "user", text: "Please show an example",
+            attachments: [{ id: attachmentID, name: "image.png", mimeType: "image/png", hasImage: true }] },
+          { id: messageID, role: "assistant", text: "An example\n\nvisualize{\"path\":\"fixture.html\",\"title\":\"Fixture\"}" },
+        ],
+        partial: "Hello 👋",
+      },
+    },
+  };
+}
+
+function tailscaleFixture(initial: Record<string, unknown> = {}) {
+  const calls: string[][] = [];
+  const mounts = new Map<number, string>();
+  let connected = true;
+  const cli = new RemoteTailscale(async (args) => {
+    calls.push(args);
+    if (args[0] === "status") {
+      return JSON.stringify({ BackendState: connected ? "Running" : "Stopped", Self: { DNSName: host.toUpperCase() + "." }, CertDomains: [host] });
+    }
+    if (args[1] === "status") {
+      return JSON.stringify({
+        ...initial,
+        Web: {
+          ...(initial.Web as Record<string, unknown> ?? {}),
+          ...Object.fromEntries([...mounts].map(([port, proxy]) => [`${host}:${port}`, { Handlers: { "/": { Proxy: proxy } } }])),
+        },
+      });
+    }
+    const port = Number(args.find((arg) => arg.startsWith("--https="))?.slice(8));
+    const destination = args.at(-1);
+    if (destination === "off") mounts.delete(port);
+    else if (destination) mounts.set(port, destination);
+    return "";
+  });
+  return { cli, calls, mounts, disconnect: () => { connected = false; }, connect: () => { connected = true; } };
+}
+
+class Browser {
+  private cookie?: string;
+
+  constructor(readonly port: number, readonly login = "fixture@example.invalid", readonly domain = host) {}
+
+  async got(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("host", this.domain);
+    if (this.login) headers.set("tailscale-user-login", this.login);
+    if (this.cookie && !headers.has("cookie")) headers.set("cookie", this.cookie);
+    if (init.method === "POST") headers.set("origin", headers.get("origin") ?? origin);
+    const response = await new Promise<Response>((resolve, reject) => {
+      const request = httpRequest({
+        host: "127.0.0.1", port: this.port, path, method: init.method,
+        headers: Object.fromEntries(headers), signal: init.signal ?? AbortSignal.timeout(5000),
+      }, (incoming) => {
+        const headers = new Headers();
+        for (let index = 0; index + 1 < incoming.rawHeaders.length; index += 2) {
+          headers.append(incoming.rawHeaders[index]!, incoming.rawHeaders[index + 1]!);
+        }
+        resolve(new Response(Readable.toWeb(incoming) as ReadableStream<Uint8Array>, { status: incoming.statusCode, headers }));
+      });
+      request.once("error", reject);
+      request.end(typeof init.body === "string" ? init.body : undefined);
+    });
+    const cookie = response.headers.getSetCookie()[0]?.split(";")[0];
+    if (cookie) this.cookie = cookie;
+    return response;
+  }
+
+  async pair(code: string) {
+    return await (await this.got("/pair", { method: "POST", body: code })).json();
+  }
+
+  async perform(request: AppRequest): Promise<Outcome> {
+    return await (await this.got("/perform", { method: "POST", body: JSON.stringify(request) })).json() as Outcome;
+  }
+
+  copyCookie(): string { return this.cookie ?? ""; }
+}
+
+describe("remote settings validation and Tailscale ownership", () => {
+  test("rejects excess renderer fields and parses existing tailnet state", () => {
+    expect(remoteRequest.safeParse({ type: "setEnabled", enabled: true, entry: "/some/path" }).success).toBe(false);
+    expect(remoteRequest.safeParse({ type: "removeDevice", id: "../devices" }).success).toBe(false);
+    expect(tailscaleStatus(JSON.stringify({ BackendState: "Running", Self: { DNSName: host.toUpperCase() + "." },
+      CertDomains: [host.toUpperCase()] }))).toEqual({ running: true, dnsName: host, hasCertificate: true });
+    const config = tailscaleServeConfig(JSON.stringify({
+      TCP: { 443: { HTTPS: true } },
+      Web: { [`${host}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:32001" } } } },
+      AllowFunnel: { [`${host}:8443`]: true },
+      Foreground: { token: { Web: { [`${host}:10000`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:32001" } } } } } },
+    }));
+    expect(config.usedPorts).toEqual(new Set([443, 8443, 10000]));
+    expect(config.proxies.size).toBe(0);
+  });
+
+  test("removes only the app's stale mount and leaves another owner's mounts in place", async () => {
+    const fake = tailscaleFixture({ Web: { [`${host}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:33000" } } } } });
+    const mounted = await fake.cli.serve(32100);
+    expect(mounted).toMatchObject({ address: `${origin}:8443`, served: { localPort: 32100, httpsPort: 8443 } });
+    await fake.cli.remove({ localPort: 32100, httpsPort: 443 });
+    expect(fake.calls.some((args) => args.at(-1) === "off")).toBe(false);
+    const moved = await fake.cli.serve(32101, { localPort: 32100, httpsPort: 8443 });
+    expect(moved).toMatchObject({ served: { localPort: 32101, httpsPort: 8443 } });
+    expect(fake.calls.filter((args) => args.at(-1) === "off")).toEqual([["serve", "--yes", "--https=8443", "off"]]);
+  });
+
+  test("does not inspect or start the tailnet on a clean install until the user enables it", async () => {
+    const root = await fixture();
+    const disabled = new RemoteAccess({
+      root, nodePath: "/no-server", entry: "/no-server-entry", snapshot: () => makeSnapshot(root),
+      perform: async () => ({ ok: true }),
+      findTailscale: () => { throw new Error("Remote access is disabled."); },
+    });
+    created.push(disabled);
+    disabled.start();
+    expect(disabled.status()).toMatchObject({ enabled: false, phase: { kind: "off" }, devices: [] });
+    await disabled.invoke({ type: "retry" });
+    await disabled.invoke({ type: "startPairing" });
+    await expect(stat(join(root, "remote-access.json"))).rejects.toThrow();
+  });
+
+  test("disable waits behind in-flight setup and removes the mount it just created", async () => {
+    const root = await fixture();
+    const entry = join(root, "fixture.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      const lines = createInterface({ input: process.stdin });
+      let configured = false;
+      lines.on("line", (line) => {
+        const command = JSON.parse(line);
+        if (!configured && command.type === "configure") {
+          configured = true;
+          console.log(JSON.stringify({ type: "listening", port: command.port }));
+        }
+      });
+      lines.on("close", () => process.exit(0));
+    `);
+    let finishServe: (() => void) | undefined;
+    let proxy: string | undefined;
+    const stopped = vi.fn();
+    const tailscale = new RemoteTailscale(async (args) => {
+      if (args[0] === "status") {
+        return JSON.stringify({ BackendState: "Running", Self: { DNSName: host }, CertDomains: [host] });
+      }
+      if (args[1] === "status") {
+        return JSON.stringify(proxy ? { Web: { [`${host}:443`]: { Handlers: { "/": { Proxy: proxy } } } } } : {});
+      }
+      if (args.at(-1) === "off") {
+        stopped();
+        proxy = undefined;
+      } else {
+        await new Promise<void>((resolve) => { finishServe = resolve; });
+        proxy = args.at(-1);
+      }
+      return "";
+    });
+    const access = new RemoteAccess({
+      root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
+      perform: async () => ({ ok: true }), findTailscale: () => tailscale,
+    });
+    created.push(access);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(finishServe).toBeTypeOf("function"));
+    try {
+      const disabling = access.invoke({ type: "setEnabled", enabled: false });
+      expect(access.status().phase).toEqual({ kind: "off" });
+      finishServe?.();
+      await disabling;
+      expect(proxy).toBeUndefined();
+      expect(stopped).toHaveBeenCalledOnce();
+      expect(JSON.parse(await readFile(join(root, "remote-access.json"), "utf8"))).toMatchObject({ enabled: false });
+    } finally {
+      finishServe?.();
+    }
+  });
+});
+
+const loopbackAvailable = await new Promise<boolean>((resolve, reject) => {
+  const server = createServer();
+  server.once("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EPERM" || error.code === "EACCES") resolve(false);
+    else reject(error);
+  });
+  server.listen(0, "127.0.0.1", () => server.close(() => resolve(true)));
+});
+
+describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main bridge", () => {
+  let entry: string;
+  beforeAll(async () => {
+    const location = await fixture();
+    const main = fileURLToPath(new URL("../../../Remote/src/host/main.ts", import.meta.url));
+    const scope = fileURLToPath(new URL("../../../Remote/src/host/scope.ts", import.meta.url));
+    const gate = fileURLToPath(new URL("../../../Remote/src/host/gate.ts", import.meta.url));
+    entry = join(location, "server", "server.mjs");
+    await build({
+      bundle: true, platform: "node", format: "esm", outfile: entry,
+      stdin: { resolveDir: dirname(main), sourcefile: "fixture.ts", contents: `
+        import { startHost } from ${JSON.stringify(main)};
+        import { requestScope } from ${JSON.stringify(scope)};
+        import { sessionCookie } from ${JSON.stringify(gate)};
+        startHost(import.meta.url, async (request) => {
+          const { hub, device, login } = requestScope();
+          const url = new URL(request.url);
+          if (url.pathname === "/pair") {
+            const pair = hub.pair(login, await request.text(), "iPhone");
+            return pair.ok ? Response.json({ok: true}, {headers: {"set-cookie": sessionCookie(pair.token)}}) : Response.json(pair);
+          }
+          if (url.pathname === "/perform" && device) return Response.json(await hub.request(device, await request.json()));
+          if (url.pathname === "/fixture-exit" && device) process.exit(0);
+          return Response.json({ok: false, error: "unpaired"}, {status: 401});
+        });
+      ` },
+    });
+  });
+
+  async function makeAccess(root: string, fake = tailscaleFixture(), perform = vi.fn(async (_request: RemoteAction): Promise<Outcome> => ({ ok: true })),
+    clock?: () => number) {
+    const source = makeSnapshot(root);
+    const access = new RemoteAccess({
+      root: join(root, "access"), nodePath: process.execPath, entry, snapshot: () => source, perform, clock,
+      findTailscale: () => fake.cli, layout: () => ({ grouped: true, machine: { kind: "laptop", label: "Fixture Mac" } }),
+      readSentImage: async ({ attachmentID: wanted }) => wanted === attachmentID ? Buffer.from("fixture image") : undefined,
+      resizeImage: async (bytes) => bytes,
+    });
+    created.push(access);
+    const port = async () => {
+      await vi.waitFor(() => expect(access.status().phase).toMatchObject({ kind: "ready", address: origin }));
+      return Number(fake.mounts.get(443)?.split(":").at(-1));
+    };
+    return { source, access, perform, fake, port };
+  }
+
+  test("pairs, streams scoped changes, stages previews and uploads, revokes the cookie, and persists consent", async () => {
+    const root = await fixture();
+    const { access, source, perform, port, fake } = await makeAccess(root);
+    await writeFile(join(root, "fixture.html"), "<p>Fixture preview</p>");
+    expect((await access.invoke({ type: "setEnabled", enabled: true })).enabled).toBe(true);
+    const localPort = await port();
+    const browser = new Browser(localPort);
+    const unpaired = await browser.got("/api/events");
+    expect(unpaired.status).toBe(401);
+    await unpaired.text();
+    const withoutLogin = await new Browser(localPort, "").got("/api/events");
+    expect(withoutLogin.status).toBe(403);
+    await withoutLogin.text();
+    const wrongHost = await new Browser(localPort, "fixture@example.invalid", "not-mine.invalid").got("/api/events");
+    expect(wrongHost.status).toBe(421);
+    await wrongHost.text();
+
+    const pin = (await access.invoke({ type: "startPairing" })).pairing;
+    expect(pin?.code).toMatch(/^\d{8}$/);
+    expect(pin!.expiresAt - Date.now()).toBeGreaterThan(295_000);
+    const foreign = await browser.got("/pair", { method: "POST", body: pin!.code, headers: { origin: "https://elsewhere.invalid" } });
+    expect(foreign.status).toBe(403);
+    await foreign.text();
+    expect(await browser.pair(pin!.code)).toEqual({ ok: true });
+    await vi.waitFor(() => expect(access.status()).toMatchObject({ pairing: undefined, devices: [{ name: "iPhone", login: "fixture@example.invalid" }] }));
+    const id = access.status().devices[0]!.id;
+    expect(access.status().devices[0]).not.toHaveProperty("tokenHash");
+    const persisted = join(root, "access", "remote-access.json");
+    expect((await stat(persisted)).mode & 0o777).toBe(0o600);
+    const pairedJson = await readFile(persisted, "utf8");
+    expect(JSON.parse(pairedJson).devices[0].tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(pairedJson).not.toContain(browser.copyCookie().split("=")[1]);
+
+    const impostor = await new Browser(localPort, "other@example.invalid").got("/api/events", { headers: { cookie: browser.copyCookie() } });
+    expect(impostor.status).toBe(401);
+    await impostor.text();
+
+    const stream = await browser.got(`/api/events?thread=${threadID.toLowerCase()}`);
+    expect(stream.status).toBe(200);
+    const reader = stream.body!.getReader();
+    const events = async (until: string) => {
+      let data = "";
+      while (!data.includes(until)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        data += Buffer.from(value).toString("utf8");
+      }
+      return data;
+    };
+    const first = await events("event: threads");
+    expect(first).toContain("Current thread");
+    expect(first).not.toContain("Private archive");
+    await vi.waitFor(() => expect(access.status().openPages).toBe(1));
+
+    expect((await browser.got(`/api/image?threadID=${threadID}&messageID=user-1&attachmentID=${attachmentID}`)).status).toBe(400);
+    const image = await browser.got(`/api/image?threadID=${threadID}&messageID=user-1&attachmentID=${attachmentID}&size=thumb`);
+    expect(image.headers.get("content-type")).toBe("image/png");
+    expect(await image.text()).toBe("fixture image");
+    const preview = (line: number) => browser.got(`/api/preview?threadID=${threadID}&messageID=${messageID}&kind=visualization&line=${line}`,
+      { headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe" } });
+    const html = await preview(2);
+    expect(html.status).toBe(200);
+    expect(await html.text()).toContain("Fixture preview");
+    expect(html.headers.get("content-security-policy")).toContain("connect-src 'none'");
+    const unreferenced = await preview(0);
+    expect(unreferenced.status).toBe(404);
+    await unreferenced.text();
+
+    source.threads[threadID] = { ...source.threads[threadID]!, partial: "Hello 👋 world" };
+    access.changed();
+    const changed = await events(" world");
+    expect(changed).toContain('"partialFrom":8');
+    const uploaded = await browser.got("/api/upload", { method: "POST", body: "Attachment text",
+      headers: { "content-type": "application/octet-stream", "sec-fetch-site": "same-origin" } });
+    expect(uploaded.status).toBe(200);
+    const { id: uploadID } = await uploaded.json() as { id: string };
+    expect(await browser.perform({ type: "send", threadID: threadID.toLowerCase(), text: "  next message  ",
+      attachments: [{ id: uploadID, name: "folder/notes.txt" }] })).toEqual({ ok: true });
+    expect(perform).toHaveBeenCalledWith({ type: "send", threadID, text: "next message", attachments: [
+      expect.objectContaining({ name: "notes.txt", payload: { mimeType: "text/plain", data: Buffer.from("Attachment text").toString("base64") } }),
+    ] });
+    expect(await browser.perform({ type: "stop", threadID: otherThread })).toEqual({ ok: false, error: "This thread is no longer available." });
+
+    await access.invoke({ type: "removeDevice", id });
+    const revoked = await browser.got("/api/events");
+    expect(revoked.status).toBe(401);
+    await revoked.text();
+    await reader.cancel();
+    expect(access.status().devices).toEqual([]);
+    await access.terminate();
+    expect(fake.mounts.size).toBe(0);
+    expect(JSON.parse(await readFile(persisted, "utf8"))).toMatchObject({ enabled: true, devices: [] });
+  }, 10_000);
+
+  test("tries again after Tailscale reconnects and restarts a steady server on its stored port", async () => {
+    let milliseconds = Date.now();
+    const root = await fixture();
+    const fake = tailscaleFixture();
+    fake.disconnect();
+    const { access, port } = await makeAccess(root, fake, undefined, () => milliseconds);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "problem", problem: { kind: "tailscaleStopped" } }));
+    expect(fake.mounts.size).toBe(0);
+    fake.connect();
+    await access.invoke({ type: "retry" });
+    const initialPort = await port();
+    const browser = new Browser(initialPort);
+    const pin = (await access.invoke({ type: "startPairing" })).pairing!;
+    expect(await browser.pair(pin.code)).toEqual({ ok: true });
+    await vi.waitFor(() => expect(access.status().devices).toHaveLength(1));
+    milliseconds += 11_000;
+    await expect(browser.got("/fixture-exit")).rejects.toThrow();
+    await vi.waitFor(() => expect(fake.calls.filter((args) => args[0] === "status")).toHaveLength(3));
+    expect(await port()).toBe(initialPort);
+    expect(access.status().devices).toHaveLength(1);
+    const stream = await browser.got("/api/events");
+    expect(stream.status).toBe(200);
+    await stream.body?.cancel();
+    await access.invoke({ type: "setEnabled", enabled: false });
+    expect(access.status().phase).toEqual({ kind: "off" });
+    await vi.waitFor(() => expect(fake.mounts.size).toBe(0));
+  }, 10_000);
+});
+
+test("feeds only changed UTF-16 text and reports an archived watch as missing", () => {
+  const snapshot = makeSnapshot("/fixture");
+  const commands: AppCommand[] = [];
+  const hydrate = vi.fn();
+  const feed = new RemoteThreadFeed({ snapshot: () => snapshot, watchThread: hydrate }, (command) => commands.push(command));
+  feed.watch(threadID.toLowerCase());
+  expect(commands[0]).toMatchObject({ type: "thread", threadID, from: 0, partialFrom: 0, partial: "Hello 👋" });
+  snapshot.threads[threadID] = { ...snapshot.threads[threadID]!, partial: "Hello 👋 again" };
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ type: "thread", from: 2, messages: [], partialFrom: 8, partial: " again" });
+  expect(feed.messageSource(threadID, messageID)?.shown.visualizations).toEqual([{ line: 2, title: "Fixture" }]);
+  snapshot.workspace.projects[0]!.conversations[0]!.archived = true;
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ type: "thread", missing: true, from: 0, messages: [], partialFrom: 0, partial: "" });
+  expect(feed.messageSource(threadID, messageID)).toBeUndefined();
+  feed.stop();
+});
+
+test("puts a snoozed thread back on its shelf when it wakes and orders new pins first", () => {
+  const snapshot = makeSnapshot("/fixture");
+  const project = snapshot.workspace.projects[0]!;
+  project.conversations[1]!.archived = false;
+  setShelf(snapshot.workspace, otherThread, "pinned", 10);
+  setShelf(snapshot.workspace, threadID, "pinned", 11);
+  expect(buildThreadList(snapshot, 12, {}).pinned?.map(({ id }) => id)).toEqual([threadID, otherThread]);
+  setShelf(snapshot.workspace, threadID, "active", 13);
+  snoozeThread(snapshot, threadID, 300, 100);
+  snapshot.threads[threadID]!.phase = "idle";
+  expect(buildThreadList(snapshot, 299, { grouped: true }).snoozed[0]).toMatchObject({ id: threadID });
+  expect(buildThreadList(snapshot, 300, { grouped: true }).projects[0]?.threads[0]).toMatchObject({ id: threadID, status: "woke" });
+  applyRowAction(snapshot.workspace, threadID, "dismissWoke", 300);
+  expect(buildThreadList(snapshot, 300, {}).active?.[0]?.status).toBeUndefined();
+});
+
+test("rasterizes a bounded SVG and refuses escaped CSS before decoding", async () => {
+  const safe = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="960"><rect width="240" height="960" fill="red"/></svg>');
+  const image = Buffer.from(await rasterSVG(safe, 480) ?? []);
+  expect(image.readUInt32BE(16)).toBe(120);
+  expect(image.readUInt32BE(20)).toBe(480);
+  const unsafe = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><style>rect { fill: u\\72l(file:/private/data) }</style></svg>');
+  expect(await rasterSVG(unsafe, 480)).toBeUndefined();
+});

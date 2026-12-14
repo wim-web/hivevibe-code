@@ -6,14 +6,25 @@ import { defineConfig, type Plugin } from "vite";
 
 const root = import.meta.dirname;
 
+// TanStack includes absolute source paths in the server's route manifest.
+// Only ship the paths relative to this package, never the checkout directory.
+const portableRoutes: Plugin = {
+  name: "hvc-relative-route-paths",
+  apply: "build",
+  transform(code, id) {
+    if (!id.endsWith("tanstack-start-manifest:v")) return;
+    return code.replaceAll(root + "/src/routes/", "src/routes/");
+  },
+};
+
 /**
  * Lists the packages whose code went into the build, for the app's third-party notices
- * (scripts/bundle-notices.mjs): the app ships the build, not node_modules.
+ * (Desktop/scripts/notices.mjs): the app ships the build, not node_modules.
  */
 function bundledPackages(): Plugin {
   const packages = new Set<string>();
   return {
-    name: "tncode-bundled-packages",
+    name: "hvc-bundled-packages",
     generateBundle() {
       for (const id of this.getModuleIds()) {
         const file = id.replace(/^\0/, "").split("?")[0] ?? "";
@@ -30,7 +41,7 @@ function bundledPackages(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [tanstackStart(), viteReact(), bundledPackages()],
+  plugins: [tanstackStart(), viteReact(), portableRoutes, bundledPackages()],
   // The app ships the built server without node_modules.
   ssr: { noExternal: true },
 });

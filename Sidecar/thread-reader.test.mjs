@@ -23,7 +23,7 @@ function savedThread(root, write) {
 }
 
 test("read_thread reads only attached threads, across /clear, a page at a time", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-thread-reader-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-thread-reader-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const thread = savedThread(root, (manager) => {
     manager.appendMessage({ ...text("user", "expanded skill body"), workspaceInput: { text: "/skill:review" } });
@@ -58,7 +58,7 @@ test("read_thread reads only attached threads, across /clear, a page at a time",
 });
 
 test("an agent thread reads without the /compact the app sent while it sat idle, or its compaction notes", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "tncode-thread-reader-"));
+  const dir = mkdtempSync(join(tmpdir(), "hvc-thread-reader-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, agentThreadFile), JSON.stringify({ version: 1, agent: "claude", session: "s" }));
   writeFileSync(join(dir, agentMessagesFile), [

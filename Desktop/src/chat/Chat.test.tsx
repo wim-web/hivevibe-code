@@ -1,0 +1,791 @@
+// @vitest-environment jsdom
+
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
+import { editPrompt, draftText } from "../../test/prompt";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Conversation, ModelSettings, Project, ThreadState, Workspace } from "../domain";
+import { ComposerProviderLimits } from "../providers/LimitIndicators";
+import { setLanguage } from "../i18n";
+import { Chat, dispatchChatShortcut, type ChatProps, type ChatRequest } from "./Chat";
+
+const model: ModelSettings = { provider: "codex", model: "gpt-5", endpoint: "", contextWindow: 0 };
+const thread: Conversation = { id: "thread", title: "Thread", archived: false };
+const project: Project = { id: "project", path: "/synthetic/project", title: "Project", conversations: [thread] };
+const workspace: Workspace = { projects: [project], model };
+const idle: ThreadState = { messages: [], phase: "idle" };
+
+let container: HTMLDivElement;
+let root: Root;
+let request: ReturnType<typeof vi.fn<(value: ChatRequest) => Promise<void>>>;
+
+beforeEach(() => {
+  setLanguage("en");
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  request = vi.fn(async () => {});
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+async function render(props: Partial<ChatProps> = {}) {
+  await act(async () => root.render(<Chat workspace={workspace} project={project} thread={thread}
+    state={idle} invoke={request} {...props} />));
+}
+
+function prompt() {
+  return container.querySelector<TiptapEditorHTMLElement>('[role="textbox"][aria-label="Message"]')!;
+}
+
+async function input(element: HTMLInputElement | HTMLTextAreaElement | TiptapEditorHTMLElement, value: string, position = value.length) {
+  if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
+    await act(async () => { editPrompt(element, value, position); });
+    return;
+  }
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
+    element.setSelectionRange(position, position);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function key(target: EventTarget, name: string, options: KeyboardEventInit = {}) {
+  await act(async () => target.dispatchEvent(new KeyboardEvent("keydown", {
+    bubbles: true, cancelable: true, key: name, ...options,
+  })));
+}
+
+function button(name: string, scope: ParentNode = container) {
+  const found = Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find(
+    (candidate) => (candidate.getAttribute("aria-label") || candidate.textContent?.trim()) === name);
+  if (!found) throw new Error(`Could not find button: ${name}`);
+  return found;
+}
+
+async function click(element: HTMLElement) { await act(async () => element.click()); }
+
+function calls(action: ChatRequest["action"]) {
+  return request.mock.calls.map(([value]) => value).filter((value) => value.action === action);
+}
+
+describe("chat composer", () => {
+  it("places model and permission pickers in the draft and thread composer rows", async () => {
+    const controls = {
+      modelPicker: <span data-testid="model-picker" />,
+      permissionPicker: <span data-testid="permission-picker" />,
+      workspacePicker: <span data-testid="workspace-picker" />,
+    };
+    await render({ ...controls, thread: { ...thread, isDraft: true } });
+    expect(container.querySelector("[data-testid='model-picker']")?.closest(".tn-chat-composer-controls")).not.toBeNull();
+    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".tn-chat-context-actions")).not.toBeNull();
+    expect(container.querySelector("[data-testid='workspace-picker']")?.closest(".tn-chat-workspace-picker")).not.toBeNull();
+
+    await render({ ...controls, thread: { ...thread, isDraft: false }, state: {
+      ...idle, messages: [{ id: "first", role: "user", text: "hello" }],
+    } });
+    expect(container.querySelector("[data-testid='model-picker']")?.closest(".tn-chat-composer-controls")).not.toBeNull();
+    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".tn-chat-composer-actions")).not.toBeNull();
+  });
+
+  it("persists the draft and submits once after composition ends", async () => {
+    await render();
+    expect(document.activeElement).toBe(prompt());
+    await act(async () => prompt().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    await input(prompt(), "日本語");
+    await key(prompt(), "Enter", { isComposing: true });
+    expect(calls("send")).toEqual([]);
+    await act(async () => prompt().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" })));
+    await key(prompt(), "Enter", { shiftKey: true });
+    expect(calls("send")).toEqual([]);
+    await key(prompt(), "Enter");
+    expect(calls("draft").at(-1)).toMatchObject({ text: "日本語\n" });
+    expect(calls("send")).toEqual([expect.objectContaining({ text: "日本語", threadID: thread.id, mode: "send" })]);
+    expect(draftText(prompt())).toBe("");
+  });
+
+  it("keeps unsent text when a submission fails and allows retry", async () => {
+    request.mockImplementation(async (value) => {
+      if (value.action === "send") throw new Error("Connection failed");
+    });
+    await render({ thread: { ...thread, composerText: "Previous draft" } });
+    await click(button("Send message"));
+    expect(container.textContent).toContain("Connection failed");
+    expect(draftText(prompt())).toBe("Previous draft");
+    request.mockResolvedValue(undefined);
+    await click(button("Send message"));
+    expect(calls("send")).toHaveLength(2);
+    expect(draftText(prompt())).toBe("");
+  });
+
+  it("restores an optimistic draft if the launched turn fails before recording it", async () => {
+    const draft = { ...thread, composerText: "Keep until accepted" };
+    await render({ thread: draft });
+    await click(button("Send message"));
+    expect(draftText(prompt())).toBe("");
+    await render({ thread: draft, state: { ...idle, phase: "starting", turnID: "new-turn" } });
+    await render({ thread: draft, state: { ...idle, phase: "failed", error: "Cannot connect" } });
+    expect(draftText(prompt())).toBe("Keep until accepted");
+    expect(button("Retry")).toBeTruthy();
+  });
+
+  it("does not flash a stale saved draft while a newer edit is waiting", async () => {
+    let release: (() => void) | undefined;
+    request.mockImplementation(async (value) => {
+      if (value.action === "draft" && value.text === "old") {
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+    });
+    await render();
+    await input(prompt(), "old");
+    await input(prompt(), "");
+    await render({ thread: { ...thread, composerText: "old" } });
+    expect(draftText(prompt())).toBe("");
+    await act(async () => { release?.(); });
+    expect(calls("draft").at(-1)).toMatchObject({ text: "" });
+  });
+
+  it("queries file mentions and replaces a partial word at the caret", async () => {
+    const files = vi.fn(async () => [{ kind: "file" as const, name: "main.swift", path: "src/main.swift" }]);
+    await render({ onFindFiles: files });
+    await input(prompt(), "Open @maiZZ please", 9);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 130)); });
+    expect(files).toHaveBeenCalledWith("mai");
+    expect(document.getElementById(prompt().getAttribute("aria-activedescendant")!)?.textContent).toContain("main.swift");
+    await key(prompt(), "Tab");
+    expect(draftText(prompt())).toBe("Open [main.swift](src/main.swift) please");
+    expect(prompt().querySelector("[data-composer-mention-chip]")?.textContent).toBe("main.swift");
+    expect(calls("send")).toHaveLength(0);
+  });
+
+  it("round trips file tokens before emoji, newlines and another file without changing their paths", async () => {
+    const { editorPosition, promptText } = await import("./promptDocument");
+    const { serializeFileMention } = await import("../files/links");
+    const source = serializeFileMention("src/a_[b] (c) & #11.ts");
+    const other = serializeFileMention("日本語/🐋.md");
+    const draft = source + " 🐳\n\n" + other + " end";
+    await render({ thread: { ...thread, composerText: draft } });
+    expect(draftText(prompt())).toBe(draft);
+    expect(prompt().querySelectorAll("[data-composer-mention-chip]")).toHaveLength(2);
+    const { doc } = prompt().editor!.state;
+    for (const prefix of ["", source, source + " 🐳", source + " 🐳\n", source + " 🐳\n\n", draft]) {
+      expect(promptText(doc, editorPosition(doc, prefix.length))).toEqual(prefix);
+    }
+    await key(prompt(), "Enter");
+    expect(calls("send").at(-1)).toMatchObject({ text: draft, attachments: [] });
+  });
+
+  it("treats arbitrary links, code-like text and malformed local paths as plain draft text", async () => {
+    const draft = "[take](../file.md) [external](https://example.test) [x.ts](src/%zz) [x](hvc://thread/bad) $HOME";
+    await render({ thread: { ...thread, composerText: draft } });
+    expect(draftText(prompt())).toEqual(draft);
+    expect(prompt().querySelector("[data-node-view-wrapper]")).toBeNull();
+  });
+
+  it("highlights references only when the selection includes the chip, including after undo", async () => {
+    const attachment = { id: "8c20d22e-47a9-4925-a459-85f17a19395d", name: "notes.txt",
+      payload: { mimeType: "text/plain" as const, data: "eA==" } };
+    await render({ thread: { ...thread, composerText: "Notes", composerAttachments: [attachment] } });
+    const editor = prompt().editor!;
+    const chipHighlight = () => prompt().querySelector(".composer-chip-range-selected");
+    await act(async () => { editor.commands.setTextSelection({from: 2, to: 7}); });
+    expect(chipHighlight()).toBeNull();
+    await act(async () => { editor.commands.selectAll(); });
+    expect(chipHighlight()?.textContent).toContain("notes.txt");
+    await act(async () => { editor.commands.deleteSelection(); });
+    expect(chipHighlight()).toBeNull();
+    await act(async () => { editor.commands.undo(); });
+    expect(chipHighlight()?.textContent).toContain("notes.txt");
+    expect(draftText(prompt())).toBe("Notes");
+    await act(async () => { editor.commands.setTextSelection(7); });
+    expect(chipHighlight()).toBeNull();
+  });
+
+  it("keeps deletion separate from typing when undo is pressed quickly", async () => {
+    await render();
+    const editor = prompt().editor!;
+    await act(async () => { editor.commands.insertContent("hello"); });
+    await act(async () => { editor.commands.deleteRange({from: 5, to: 6}); });
+    expect(draftText(prompt())).toBe("hell");
+    await act(async () => { editor.commands.undo(); });
+    expect(draftText(prompt())).toBe("hello");
+    await act(async () => { editor.commands.undo(); });
+    expect(draftText(prompt())).toBe("");
+  });
+
+  it("deletes and restores an attachment chip with the rest of the draft", async () => {
+    const reference = { id: "8c20d22e-47a9-4925-a459-85f17a19395d", name: "Side chat: Draft",
+      payload: { mimeType: "text/plain" as const, data: "eA==" }, sideChatReference: true };
+    await render({ thread: { ...thread, composerText: "Notes", composerAttachments: [reference] } });
+    expect(prompt().querySelector("[data-node-view-wrapper]")?.textContent).toContain("Draft");
+    const editor = prompt().editor!;
+    await act(async () => { editor.chain().selectAll().deleteSelection().run(); });
+    expect(calls("draft").at(-1)).toMatchObject({ text: "", attachments: [] });
+    await act(async () => { editor.commands.undo(); });
+    expect(calls("draft").at(-1)).toMatchObject({ text: "Notes", attachments: [reference] });
+    expect(prompt().querySelector("[data-node-view-wrapper]")?.textContent).toContain("Draft");
+    await key(prompt(), "Enter");
+    expect(calls("send").at(-1)).toMatchObject({ text: "Notes", attachments: [reference] });
+    await act(async () => { editor.commands.undo(); });
+    expect(draftText(prompt())).toBe("");
+  });
+
+  it("shows the parent context before the first side chat message", async () => {
+    await render({ sideChatID: "aside", compact: true, thread: { ...thread, title: "Original discussion",
+      sideChats: [{ id: "aside", draft: "", title: "Aside", model, hasStarted: false }] } });
+    const timeline = container.querySelector(".tn-chat-timeline");
+    expect(timeline?.textContent).toContain("Context from");
+    expect(timeline?.textContent).toContain("Original discussion");
+    expect(timeline?.querySelector(".tn-chat-empty")).toBeNull();
+  });
+
+  it("keeps the highlighted completion through select and keyup before accepting /model", async () => {
+    const open = vi.fn();
+    await render({ onModelPicker: open, state: { ...idle, commands: [
+      { source: "skill", name: "mosaic", description: "A sample command" },
+    ] } });
+    await input(prompt(), "/mo");
+    const active = () => document.getElementById(prompt().getAttribute("aria-activedescendant")!)?.textContent;
+    const arrow = async (name: string) => {
+      await key(prompt(), name);
+      await act(async () => {
+        document.dispatchEvent(new Event("selectionchange"));
+        prompt().dispatchEvent(new KeyboardEvent("keyup", { key: name, bubbles: true }));
+      });
+    };
+    expect(active()).toContain("/model");
+    await arrow("ArrowDown");
+    expect(active()).toContain("mosaic");
+    await arrow("ArrowUp");
+    expect(active()).toContain("/model");
+    await key(prompt(), "Tab");
+    expect(open).toHaveBeenCalledOnce();
+    expect(calls("send")).toHaveLength(0);
+  });
+
+  it.each(["/skill:review-ch", "$review-ch", "$変更"])("uses the display name for %s, keeping the same skill token", async query => {
+    await render({ state: { ...idle, commands: [
+      { source: "skill", name: "skill:review-changes", displayName: "変更を確認", scope: "user" },
+      { source: "skill", name: "skill:other", description: "r e v i e w - c h, 変 更" },
+    ] } });
+    await input(prompt(), query);
+    const active = document.getElementById(prompt().getAttribute("aria-activedescendant")!);
+    expect(active?.textContent).toContain("変更を確認");
+    expect(active?.parentNode?.querySelectorAll('[role="option"]')).toHaveLength(1);
+    await key(prompt(), "Tab");
+    expect(prompt().querySelector("[data-node-view-wrapper]")?.textContent).toBe("変更を確認");
+    expect(draftText(prompt())).toBe("$review-changes ");
+    expect(calls("send")).toHaveLength(0);
+  });
+
+  it("decorates a restored skill after commands arrive without moving the caret to the end", async () => {
+    const draft = { ...thread, composerText: "$review next" };
+    await render({ thread: draft });
+    await act(async () => { prompt().editor!.commands.setTextSelection(10); });
+    await render({ thread: draft, state: { ...idle, commands: [
+      { source: "skill", name: "skill:review", displayName: "Review Changes" },
+    ] } });
+    expect(prompt().querySelector("[data-node-view-wrapper]")?.textContent).toBe("Review Changes");
+    expect(draftText(prompt())).toBe("$review next");
+    expect(prompt().editor!.state.selection.from).toBe(4);
+  });
+
+  it("arms /clear and submits the next prompt with a fresh session", async () => {
+    await render({ state: { ...idle, messages: [{ id: "first", role: "user", text: "initial message" }] } });
+    await input(prompt(), "/clear");
+    await key(prompt(), "Enter");
+    expect(calls("send")).toHaveLength(0);
+    expect(container.textContent).toContain("The next message starts a fresh session.");
+    await input(prompt(), "Hello again");
+    await key(prompt(), "Enter");
+    expect(calls("send")).toEqual([expect.objectContaining({ text: "Hello again", newSession: true })]);
+  });
+
+  it("routes a /btw question to its side chat", async () => {
+    const start = vi.fn(async () => {});
+    await render({ onSideChat: start, state: { ...idle, messages: [{ id: "first", role: "user", text: "hello" }] } });
+    await input(prompt(), "/btw why does it do this?");
+    await key(prompt(), "Enter");
+    expect(start).toHaveBeenCalledWith("why does it do this?", []);
+    expect(calls("send")).toHaveLength(0);
+  });
+
+  it("lets workspace keybindings route alternate send and find to the active chat", async () => {
+    await render({ managedShortcuts: true, state: { ...idle, phase: "running", inputMode: "steer" } });
+    await input(prompt(), "Wait for the remapped shortcut.");
+    await key(prompt(), "Enter", { metaKey: true });
+    expect(calls("send")).toHaveLength(0);
+    await act(async () => expect(dispatchChatShortcut("sendAlternate")).toBe(true));
+    expect(calls("send")).toEqual([expect.objectContaining({ mode: "queue" })]);
+    await key(window, "f", { metaKey: true });
+    expect(container.querySelector(".tn-chat-find")).toBeNull();
+    await act(async () => expect(dispatchChatShortcut("find")).toBe(true));
+    expect(container.querySelector(".tn-chat-find")).not.toBeNull();
+  });
+
+  it("lets the configured opposite Enter stroke reach the workspace before splitting a paragraph", async () => {
+    const { compiledDefaults } = await import("../keys/config");
+    const { dispatchKeybinding } = await import("../keys/useKeybindings");
+    const listen = (event: KeyboardEvent) => dispatchKeybinding(event, compiledDefaults, {
+      context: { turnRunning: true, platform: "Mac" },
+      onCommand: command => command === "composer.sendAlternate" && dispatchChatShortcut("sendAlternate"),
+    });
+    await render({ managedShortcuts: true, state: { ...idle, phase: "running", inputMode: "steer" } });
+    document.addEventListener("keydown", listen);
+    try {
+      await input(prompt(), "Queue this");
+      await key(prompt(), "Enter", { metaKey: true });
+      expect(calls("send")).toEqual([expect.objectContaining({ mode: "queue", text: "Queue this" })]);
+      expect(draftText(prompt())).toBe("");
+    } finally { document.removeEventListener("keydown", listen); }
+  });
+
+  it("keeps long queues in the timeline with the pending editor's cancel action", async () => {
+    const queuedMessages = Array.from({ length: 4 }, (_, index) => ({ id: "q" + index, text: "Pending " + index }));
+    await render({ thread: { ...thread, isDraft: false, queuedMessages }, state: { ...idle, queuePaused: true } });
+    const rows = () => container.querySelectorAll(".tn-chat-timeline .tn-chat-queue ol > li");
+    expect(rows()).toHaveLength(2);
+    await click(button("Show all 4 queued"));
+    expect(rows()).toHaveLength(4);
+    await click(button("Edit queued message", rows()[3]!));
+    expect(draftText(prompt())).toBe("Pending 3");
+    await click(button("Cancel editing queued message"));
+    expect(calls("endQueueEdit").at(-1)).toMatchObject({ queuedID: "q3" });
+    await click(button("Show fewer"));
+    await click(button("Resume thread"));
+    expect(calls("resume")).toHaveLength(1);
+  });
+
+  it("queues or steers follow-ups and scopes side chat drafts separately", async () => {
+    await render({ state: { ...idle, phase: "running", inputMode: "steer" } });
+    await input(prompt(), "This is a follow-up.");
+    await key(prompt(), "Enter", { metaKey: true });
+    expect(calls("send")).toEqual([expect.objectContaining({ mode: "queue" })]);
+    await input(prompt(), "Steer instead.");
+    await key(prompt(), "Enter");
+    expect(calls("send").at(-1)).toMatchObject({ mode: "steer" });
+    await render({ sideChatID: "side", thread: { ...thread, sideChats: [
+      { id: "side", draft: "Saved side draft", title: "Aside", model, hasStarted: true },
+    ] } });
+    expect(draftText(prompt())).toBe("Saved side draft");
+    await input(prompt(), "New side draft");
+    expect(calls("draft").at(-1)).toMatchObject({ threadID: "thread", sideChatID: "side", text: "New side draft" });
+  });
+
+  it("locks a queued edit, saves it, and returns to the main draft", async () => {
+    await render({ thread: { ...thread, composerText: "Main draft", queuedMessages: [{ id: "queued", text: "Pending" }] } });
+    await click(button("Edit queued message"));
+    expect(draftText(prompt())).toBe("Pending");
+    await input(prompt(), "Revised");
+    await click(button("Update queued message"));
+    expect(request.mock.calls.map(([value]) => value.action)).toEqual(["beginQueueEdit", "queueEdit", "endQueueEdit"]);
+    expect(calls("queueEdit")).toEqual([expect.objectContaining({ text: "Revised", queuedID: "queued" })]);
+    expect(draftText(prompt())).toBe("Main draft");
+  });
+
+  it("attaches a large paste and previews and removes the attachment", async () => {
+    await render();
+    const text = "sample\n".repeat(5_000);
+    await act(async () => {
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: { files: [], getData: () => text } });
+      prompt().dispatchEvent(paste);
+      expect(paste.defaultPrevented).toBe(true);
+    });
+    expect(draftText(prompt())).toBe("");
+    expect(calls("draft").at(-1)).toMatchObject({ attachments: [expect.objectContaining({ name: "Pasted text" })] });
+    expect(prompt().querySelector('[data-slot="context-chip-label"]')?.textContent).toBe("Pasted text");
+    await click(button("Attached file, Pasted text, 35 KB"));
+    expect(document.querySelector('[role="dialog"] pre')?.textContent).toBe(text);
+    await click(button("Remove from Draft", document));
+    expect(calls("draft").at(-1)).toMatchObject({ attachments: [] });
+  });
+});
+
+describe("transcript and requests", () => {
+  it("renders GFM, opens references, and runs only completed shell fences on demand", async () => {
+    const run = vi.fn(async () => {});
+    const open = vi.fn();
+    await render({
+      onRunCode: run, onFileLink: open, state: { ...idle, messages: [{
+        id: "answer", role: "assistant", text: [
+          "## Result", "", "| Name | Status |", "| ---- | ------ |", "| demo | OK |", "",
+          "- [x] Done", "", "[source](src/main.swift#L12)", "", "[unsafe](javascript:bad)", "",
+          "```sh", "printf hello", "```",
+        ].join("\n"),
+      }], partial: "```bash\nprintf still-streaming" },
+    });
+    expect(container.querySelector("table td")?.textContent).toBe("demo");
+    expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+    expect(container.querySelector('a[href^="javascript"]')).toBeNull();
+    await click(container.querySelector("a.tn-chat-file-link")!);
+    expect(open).toHaveBeenCalledWith({ path: "src/main.swift", line: 12 }, "src/main.swift#L12", undefined);
+    expect(run).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('[aria-label="Run in terminal"]')).toHaveLength(1);
+    await click(button("Run in terminal"));
+    expect(run).toHaveBeenCalledWith("printf hello");
+  });
+
+  it("keeps preview HTML in an opaque offline iframe", async () => {
+    const widget = vi.fn(async () => "<h1>Chart</h1><script>document.title = 'inside'</script>");
+    await render({ onLoadWidget: widget, state: { ...idle, messages: [{
+      id: "chart-row", role: "assistant", text: "Chart", widget: { id: "widget", title: "Chart" },
+    }] } });
+    expect(widget).toHaveBeenCalledExactlyOnceWith("widget");
+    const frame = container.querySelector<HTMLIFrameElement>('iframe[title="Chart"]')!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.srcdoc).toContain("default-src 'none'");
+    expect(frame.srcdoc).toContain("connect-src 'none'");
+    expect(frame.srcdoc).toContain("<h1>Chart</h1>");
+  });
+
+  it("copies a shareable prompt and toggles code wrapping", async () => {
+    const copy = vi.fn(async (_text: string) => {});
+    await render({ onCopy: copy, state: { ...idle, messages: [
+      { id: "prompt", role: "user", text: "Hello world" },
+      { id: "code", role: "assistant", text: "```ts\nconst count = 4;\n```" },
+    ] } });
+    await click(button("Copy prompt link"));
+    const copied = copy.mock.calls.at(0)?.[0];
+    expect(copied && new URL(copied).searchParams.get("prompt")).toBe("Hello world");
+    const keyword = container.querySelector(".tn-chat-code-block code span");
+    expect(keyword?.textContent?.trim()).toBe("const");
+    expect(keyword?.matches(".tn-chat-token-keyword, [style*='color']")).toBe(true);
+    expect(button("Disable line wrap").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Disable line wrap"));
+    expect(button("Wrap lines").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("folds progress separately from the answer and reveals a search result inside the fold", async () => {
+    await render({state: {...idle, messages: [
+      {id: "progress", role: "assistant", text: "Examining **buttons**", isProgress: true},
+      {id: "reply", role: "assistant", text: "Finished."},
+    ]}});
+    expect(button("Progress updates").getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).toContain("Finished.");
+    expect(container.textContent).not.toContain("Examining");
+    await click(button("Progress updates"));
+    expect(container.querySelector(".tn-chat-progress strong")?.textContent).toBe("buttons");
+    await click(button("Progress updates"));
+    await key(window, "f", {metaKey: true});
+    const find = container.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]')!;
+    await input(find, "buttons");
+    expect(container.querySelector(".tn-chat-progress mark.is-current-match")?.textContent).toBe("buttons");
+    await key(find, "Escape");
+    expect(button("Progress updates").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("follows layout growth, suspends on an upward wheel gesture, and follows again after scrolling down", async () => {
+    const state: ThreadState = {...idle, messages: [{id: "head", role: "user", text: "First turn"}]};
+    await render({state});
+    const viewport = container.querySelector<HTMLElement>(".tn-chat-viewport")!;
+    let height = 1000;
+    let top = 600;
+    Object.defineProperties(viewport, {
+      clientHeight: {value: 400},
+      scrollHeight: {get: () => height},
+      scrollTop: {get: () => top, set: value => { top = Math.min(value, height - 400); }},
+    });
+    const scroll = async (to: number) => act(async () => {
+      top = to;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    const wheel = async (deltaY: number, deltaX = 0) => act(async () => {
+      viewport.dispatchEvent(new WheelEvent("wheel", {bubbles: true, deltaX, deltaY}));
+    });
+    await scroll(600);
+    // The browser adjusted scrollTop by a few pixels while the new rows grew.
+    await wheel(-2, 42);
+    height += 83;
+    await scroll(609);
+    await render({state: {...state, partial: "In progress"}});
+    expect(top).toBe(683);
+    await wheel(-180);
+    await scroll(503);
+    height += 40;
+    await render({state: {...state, partial: "In progress…"}});
+    expect(top).toBe(503);
+    expect(button("Scroll to latest")).toBeDefined();
+    await wheel(220);
+    await scroll(723);
+    height += 55;
+    await render({state: {...state, partial: "Ready"}});
+    expect(top).toBe(778);
+    expect(container.querySelector('[aria-label="Scroll to latest"]')).toBeNull();
+  });
+
+  it("keeps the progress toggle in view while reading older work, then resumes following at the bottom", async () => {
+    let resize: (() => void) | undefined;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: () => void) {}
+      observe(node: Element) {
+        if (node.matches(".tn-chat-timeline")) resize = this.callback;
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    try {
+      const state: ThreadState = {...idle, messages: [
+        {id: "progress", role: "assistant", text: "Some progress", isProgress: true},
+        {id: "reply", role: "assistant", text: "Finished."},
+      ]};
+      await render({state});
+      const viewport = container.querySelector<HTMLElement>(".tn-chat-viewport")!;
+      let height = 600;
+      Object.defineProperties(viewport, {
+        scrollHeight: {get: () => height},
+        clientHeight: {value: 400},
+      });
+      viewport.scrollTop = 200;
+      expect(resize).toBeDefined();
+      await click(button("Progress updates"));
+      height += 160;
+      await act(async () => { resize!(); });
+      expect(viewport.scrollTop).toBe(200);
+      expect(button("Scroll to latest")).toBeDefined();
+      await click(button("Progress updates"));
+      height -= 160;
+      await act(async () => { resize!(); });
+      expect(container.querySelector('[aria-label="Scroll to latest"]')).toBeNull();
+      await render({state: {...state, partial: "New reply"}});
+      expect(viewport.scrollTop).toBe(height);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("finds and cycles through visible occurrences", async () => {
+    await render({ state: { ...idle, messages: [
+      { id: "user", role: "user", text: "Find Alpha" },
+      { id: "assistant", role: "assistant", text: "Found **alpha** again." },
+    ] } });
+    await key(window, "f", { metaKey: true });
+    const find = container.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]')!;
+    await input(find, "alpha");
+    expect(container.querySelector(".tn-chat-find")?.textContent).toBe("1/2");
+    expect(container.querySelector("mark.is-current-match")?.textContent).toBe("Alpha");
+    await key(find, "Enter");
+    expect(container.querySelector(".tn-chat-find")?.textContent).toBe("2/2");
+    expect(container.querySelector("mark.is-current-match")?.textContent).toBe("alpha");
+    await key(find, "Escape");
+    expect(container.querySelector(".tn-chat-find")).toBeNull();
+    expect(document.activeElement).toBe(prompt());
+  });
+
+  it("requires confirmation to rewind and forks a completed reply", async () => {
+    await render({ state: { ...idle, messages: [
+      { id: "user", role: "user", text: "Prompt" },
+      { id: "assistant", role: "assistant", text: "Reply", canFork: true },
+    ] } });
+    await click(button("Fork from this response"));
+    expect(calls("fork")).toEqual([expect.objectContaining({ messageID: "assistant" })]);
+    await click(button("Edit from here"));
+    expect(calls("rewind")).toHaveLength(0);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    await click(button("Edit from here", dialog));
+    expect(calls("rewind")).toEqual([expect.objectContaining({ messageID: "user", resend: false })]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("shows the sent file as a card and an inline reference to the same scoped preview", async () => {
+    const open = vi.fn();
+    const save = vi.fn(async () => {});
+    const load = vi.fn(async () => undefined);
+    await render({ onPreviewFile: open, onLoadAttachment: load, onSaveAttachment: save, state: { ...idle, messages: [
+      { id: "message", role: "user", text: "Read it", attachments: [
+        { id: "file", name: "ocean.txt", hasText: true, mimeType: "text/plain", sizeBytes: 19 },
+      ] },
+    ] } });
+    expect(button("Preview ocean.txt").textContent).toContain("TXT · 19 B");
+    expect(load).not.toHaveBeenCalled();
+    await click(button("Preview ocean.txt"));
+    await click(button("File attachment, ocean.txt, 1 KB"));
+    expect(open.mock.calls).toEqual([["message", "file", "ocean.txt"], ["message", "file", "ocean.txt"]]);
+    expect(save).not.toHaveBeenCalled();
+    await click(button("Download ocean.txt"));
+    expect(save).toHaveBeenCalledWith("message", "file");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("distinguishes a steer from a queued message without offering a rewind from mid-turn", async () => {
+    await render({ state: { ...idle, messages: [
+      { id: "first", role: "user", text: "Hello", queuedID: "one" },
+      { id: "follow", role: "user", text: "Update", queuedID: "two", steered: true },
+    ] } });
+    expect(container.querySelectorAll("[data-user-message-intent=steer]")).toHaveLength(1);
+    expect(container.querySelector('[data-message-id="first"] button[aria-label="Edit from here"]')).not.toBeNull();
+    expect(container.querySelector('[data-message-id="follow"] button[aria-label="Edit from here"]')).toBeNull();
+  });
+
+  it("keeps the command intact, separates its reason, and declines only the displayed request", async () => {
+    const command = "printf 'line 1\\n'\n\nprintf 'line 2'\u200b\ncwd /fixture";
+    const reason = "Test approval";
+    await render({ state: { ...idle, phase: "running", toolApprovals: [{
+      type: "toolApproval", tool: "bash", details: command + "\n\n" + reason, reason,
+      requestID: "only", turnID: "here", threadID: "thread",
+    }] } });
+    expect(container.querySelector("[data-approval-detail=complete]")?.textContent).toBe(command.replace("\u200b", "U+200B"));
+    expect(container.textContent?.split(reason)).toHaveLength(2);
+    expect(button("Approve").disabled).toBe(false);
+    await click(button("Decline"));
+    expect(calls("approval")).toEqual([expect.objectContaining({ requestID: "only", turnID: "here", decision: "decline" })]);
+    expect(button("Approve").disabled).toBe(true);
+  });
+
+  it("sends scoped approvals and answers multi-page questions", async () => {
+    await render({ state: { ...idle, phase: "running", toolApprovals: [{
+      type: "toolApproval", tool: "Write", details: "notes.md", requestID: "approval", turnID: "turn", threadID: "thread",
+    }], agentQuestions: [{
+      type: "agentQuestion", scope: { requestID: "question", turnID: "turn", threadID: "thread" },
+      questions: [
+        { id: "region", header: "Region", prompt: "Where?", multiSelect: true, options: [{ label: "East" }, { label: "West" }] },
+        { id: "name", header: "Name", prompt: "What name?", multiSelect: false, options: [] },
+      ],
+    }] } });
+    await click(button("Approve"));
+    expect(calls("approval")).toEqual([expect.objectContaining({ requestID: "approval", turnID: "turn", decision: "approve" })]);
+    expect(button("Approve").disabled).toBe(true);
+    expect(button("Next").disabled).toBe(true);
+    expect(prompt()).toBeNull();
+    await click(container.querySelector('[data-slot="question-option"]')!);
+    await click(button("Next"));
+    await input(container.querySelector<TiptapEditorHTMLElement>('[role=textbox][aria-label="Type an answer"]')!, "Second answer");
+    await click(button("Submit"));
+    expect(calls("question")).toEqual([expect.objectContaining({ requestID: "question", reply: { decision: "answer", answers: [
+      { questionID: "region", kind: "options", selected: [0] },
+      { questionID: "name", kind: "text", text: "Second answer" },
+    ] } })]);
+  });
+
+  it("advances a message choice once, cancels on typing and keeps the normal draft untouched", async () => {
+    const state: ThreadState = { ...idle, agentQuestions: [{
+      type: "agentQuestion", responseMode: "message", scope: { requestID: "async", turnID: "turn", threadID: "thread" },
+      questions: [{ id: "color", header: "Question", prompt: "Color?", multiSelect: false,
+        options: [{ label: "Ocean" }, { label: "Ember" }] }],
+    }] };
+    const draft = { ...thread, composerText: "Later" };
+    await render({ thread: draft, state });
+    expect(prompt()).toBeNull();
+    const answer = container.querySelector<TiptapEditorHTMLElement>('[role=textbox][aria-label="Type an answer"]')!;
+    const choices = container.querySelectorAll<HTMLButtonElement>('[data-slot="question-option"]');
+    const toggle = container.querySelector<HTMLButtonElement>("[data-pending-user-input-toggle]")!;
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Color?");
+    await click(toggle);
+    await click(container.querySelector('[data-slot="question-option"]')!);
+    await input(answer, "Other");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 230)); });
+    expect(calls("question")).toHaveLength(0);
+    expect(calls("draft")).toHaveLength(0);
+    await key(answer, "Enter", { isComposing: true });
+    expect(calls("question")).toHaveLength(0);
+    await key(answer, "2", { altKey: true, code: "Digit2" });
+    expect(choices.length).toBe(2);
+    expect(draftText(answer)).toBe("");
+    expect(container.querySelector('[data-slot="question-option"][aria-pressed=true]')?.textContent).toContain("Ember");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 230)); });
+    expect(calls("question")).toEqual([expect.objectContaining({ requestID: "async", reply: { decision: "answer", answers: [
+      { questionID: "color", kind: "options", selected: [1] },
+    ] } })]);
+    await render({ thread: draft });
+    expect(draftText(prompt())).toBe("Later");
+    expect(calls("send")).toHaveLength(0);
+  });
+
+  it("does not submit an in-flight choice after the user dismisses the question", async () => {
+    await render({ state: { ...idle, agentQuestions: [{
+      type: "agentQuestion", responseMode: "message", scope: { requestID: "choice", turnID: "turn", threadID: "thread" },
+      questions: [{ id: "option", header: "Question", prompt: "Pick one", multiSelect: false, options: [{ label: "A" }] }],
+    }] } });
+    await click(container.querySelector('[data-slot="question-option"]')!);
+    await click(container.querySelector("[data-pending-user-input-dismiss]")!);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 230)); });
+    expect(calls("question")).toEqual([expect.objectContaining({ requestID: "choice", reply: { decision: "decline" } })]);
+  });
+
+  it("keeps secret values out of drafts and errors", async () => {
+    request.mockRejectedValueOnce(new Error("server echoed private-value"));
+    await render({ state: { ...idle, phase: "running", agentQuestions: [{
+      type: "agentQuestion", scope: { requestID: "secret", turnID: "turn", threadID: "thread" }, questions: [],
+      secret: { label: "API token", reason: "Authenticate", url: "javascript:invalid",
+        fields: [{ name: "toString", label: "Token", secret: true }] },
+    }] } });
+    const secret = container.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await input(secret, "private-value");
+    await click(button("Save securely"));
+    expect(container.textContent).toContain("Could not save the secret.");
+    expect(container.textContent).not.toContain("private-value");
+    expect(secret.value).toBe("private-value");
+    await click(button("Save securely"));
+    expect(calls("question").at(-1)).toMatchObject({ requestID: "secret", reply: { decision: "save", values: ["private-value"] } });
+    expect(calls("draft")).toHaveLength(0);
+    expect(secret.value).toBe("");
+    expect(container.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+});
+
+describe("draft lifetime across surfaces", () => {
+  it("keeps a failed draft and its retry action after switching away and back", async () => {
+    const { flushComposerEdits } = await import("./useDraft");
+    request.mockRejectedValueOnce(new Error("Disk full"));
+    await render({ thread: { ...thread, id: "failing-draft" } });
+    await input(prompt(), "保存に失敗した文章");
+    expect(container.textContent).toContain("Disk full");
+    await render({ thread: { ...thread, id: "another-thread" } });
+    expect(draftText(prompt())).toBe("");
+    await expect(flushComposerEdits()).resolves.toBeUndefined();
+    await expect(flushComposerEdits("quit")).rejects.toThrow("Disk full");
+    await render({ thread: { ...thread, id: "failing-draft" } });
+    expect(draftText(prompt())).toBe("保存に失敗した文章");
+    await click(button("Retry Saving"));
+    await act(async () => { await expect(flushComposerEdits("quit")).resolves.toBeUndefined(); });
+    expect(calls("draft").at(-1)).toMatchObject({ threadID: "failing-draft", text: "保存に失敗した文章" });
+  });
+
+  it("combines rapid typing and sends the latest revision before the navigation flush finishes", async () => {
+    const { flushComposerEdits } = await import("./useDraft");
+    await render();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      for (const text of ["a", "ab", "abc", "abcd"]) await input(prompt(), text);
+      expect(calls("draft")).toHaveLength(1);
+      await act(async () => flushComposerEdits());
+      expect(calls("draft")).toHaveLength(2);
+      expect(calls("draft").at(-1)).toMatchObject({ text: "abcd" });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("docks the limits badge on the right, next to the stash and after extension statuses", async () => {
+    const limits = <ComposerProviderLimits provider="codex" invoke={async () => ({type: "providerLimits", limits: []})} />;
+    await render({ limits });
+    const dock = () => button("Limits").closest('[data-slot="composer-banner-attachment"]')!;
+    expect(dock().lastElementChild?.contains(button("Limits"))).toBe(true);
+    await render({ limits, state: {...idle, extensionStatuses: {example: "Running"}},
+      workspace: {...workspace, stashedPrompts: [{id: "saved", prompt: "Later", attachments: [], createdAt: 0}]} });
+    expect(dock().firstElementChild?.textContent).toContain("Running");
+    expect([...dock().querySelectorAll("button")].map(el => el.dataset.slot)).toEqual(["limits-toggle", "stash-badge"]);
+    await click(button("Limits"));
+    const panel = dock().querySelector("[data-composer-limits-panel]");
+    expect(panel?.parentElement).toBe(dock());
+    expect(panel?.contains(button("Limits"))).toBe(false);
+    await click(button("Limits"));
+  });
+
+  it("remembers the Limits disclosure across threads", async () => {
+    const limits = <ComposerProviderLimits provider="codex" invoke={async () => ({ type: "providerLimits", limits: [] })} />;
+    await render({ limits });
+    await click(button("Limits"));
+    await render({ limits, thread: { ...thread, id: "second" } });
+    expect(button("Limits").getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[aria-label="Provider limits"]')).toBeTruthy();
+    expect(Array.from(container.querySelectorAll("button")).filter(b => b.textContent === "Limits")).toHaveLength(1);
+    await click(button("Limits"));
+  });
+});

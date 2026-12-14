@@ -33,10 +33,10 @@ export function handoffBudget({ modelContextWindow, userText, attachments }) {
   return Math.max(0, Math.min(tokenCap, byteCap, window - current - workReserve));
 }
 
-/** T3 Code's withMessageSenderNote, for the one sender tncode keeps on a message: the scheduled task that sent it. */
+/** T3 Code's withMessageSenderNote, for the one sender HiveVibe Code keeps on a message: the scheduled task that sent it. */
 function withSenderNote(record, text) {
   if (typeof record.automationTaskID !== "string" || leadingCommand.test(text)) return text;
-  const note = `[tncode: scheduled task ${JSON.stringify(record.automationTaskID)} sent this prompt, not the user ` +
+  const note = `[HiveVibe Code: scheduled task ${JSON.stringify(record.automationTaskID)} sent this prompt, not the user ` +
     "typing in this chat.]";
   return text === "" ? note : `${note}\n\n${text}`;
 }

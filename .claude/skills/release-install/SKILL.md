@@ -1,35 +1,18 @@
 ---
 name: release-install
-description: tncode の正式版（release 版）をこの checkout からビルドし、~/Applications/tncode.app を入れ替える。ユーザーが正式版のビルドとインストールを頼んだときだけ使う。
+description: ユーザーが HiveVibe Code の正式版のインストールを明示的に頼んだときだけ、署名済みの GitHub Release を検証して ~/Applications に入れる。
 ---
 
-# 正式版をビルドして ~/Applications に入れる
+# 正式版をインストールする
 
-この checkout の中身で `tncode.app` を作り、ユーザーが普段使っている `~/Applications/tncode.app` と入れ替える。AGENTS.md は `--install` を禁じているが、ユーザーが頼んだときだけの例外として付ける。アプリは起動しない。
+正式版は main へのマージ後に GitHub Actions が署名して公開する。手元の未公開の変更は含まれない。チェックアウトの変更を試す場合は dev-build を使う。
 
-## 手順
-
-1. ビルドする中身を確かめる。`git log -1 --oneline` と `git status --short` を見て、`git fetch --quiet origin main` のあと `git rev-list --count HEAD..origin/main` で origin/main より遅れている commit の数を数える。ここでは止めずに、返信で伝える。
-2. リポジトリの直下で `./scripts/build-app.sh --install` を実行する。リリース構成なので数分かかる。コマンドの時間切れで途中で止めないように走らせ、終わるまで待つ（Claude Code なら Bash の `run_in_background` で走らせ、T3 Code の中なら `t3_background_wait` で待つ）。
-3. `…/Applications/tncode.app is running. Quit it, then run this again.` で止まったら、正式版の tncode が起動中で入れ替えられない。こちらで終了させず、ユーザーに終了してもらってから、もう一度このスキルを使うよう伝える。ビルドの途中でこれが出たときも、`~/Applications` の中身は前のまま残っている。
-4. ほかのエラーで失敗したら、出力の最後のエラーを読んで報告する。`~/Applications` の中身は前のまま残っている。
-5. 成功すると、出力の最後の行が入れたアプリの絶対パスになる（`/Users/…/Applications/tncode.app`）。
-
-## 返信
-
-最後の返信に、5 のパスでリンクを貼る。
+1. [Releases](https://github.com/wim-web/tncode/releases) で指定された正式版、指定がなければ最新の正式版を確認する。`HiveVibe-Code.zip` がなければインストールを中止する。
+2. `~/Applications/HiveVibe Code.app` が起動中なら入れ替えず、終了が必要なことを伝える。強制終了しない。既存の対象がシンボリックリンクや別のアプリの場合も中止する。
+3. `~/Applications` 内の一時ディレクトリに ZIP をダウンロードし、macOS の ditto で展開する。Node.js 26 で [verifyBundle](../../../Desktop/src/update/installer.ts) に展開したアプリのパスとタグ先頭の v を除いたバージョンを渡す。署名者には既定値を使う。検証に失敗したら入れ替えない。
+4. 既存のアプリは同じボリュームに退避し、検証済みのアプリを配置する。配置後にも同じ検証を行い、失敗したら元に戻す。復旧に失敗したら退避先を残して報告する。
+5. 成功したらバージョン、コミット、インストール先の絶対パスをリンクで返信する。アプリは起動しない。
 
 ```markdown
-[tncode.app](</Users/…/Applications/tncode.app>)
+[HiveVibe Code.app](</Users/…/Applications/HiveVibe Code.app>)
 ```
-
-リンクのあとに、次を短く添える。
-
-- ビルドした branch と commit
-- commit していない変更が入っていれば、そう書く
-- 1 で origin/main より遅れていたら、その commit 数。main に入った変更の一部が入っていないことになる
-
-## しないこと
-
-- 起動中の tncode を終了させる（`kill`、`osascript` の quit など）
-- 入れたアプリを `open` などで起動する

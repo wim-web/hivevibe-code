@@ -18,7 +18,7 @@ export interface RequestScope {
 }
 
 // One store for the process, however many copies of this module a bundler or a test runner makes.
-const key = Symbol.for("tncode.remote.scope");
+const key = Symbol.for("hvc.remote.scope");
 const shared = globalThis as { [key]?: AsyncLocalStorage<RequestScope> };
 const storage = (shared[key] ??= new AsyncLocalStorage<RequestScope>());
 

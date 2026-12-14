@@ -1,35 +1,12 @@
-# tncode
+# HiveVibe Code
 
-tncode is a native macOS client for local projects and conversations. As in T3 Code, Codex, Claude, GitHub Copilot and OpenCode conversations run on each agent's own program, and other models run on the bundled Pi agent. [T3 Code sidebar](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/thread-sidebar.md)
+HiveVibe Code is an Electron desktop app for local projects and conversations on macOS.
 
-## Build and open
+## Install and update
 
-Install Xcode with Swift 6.2 or later and Node.js 22.19 or newer with npm. From the repository root, run:
+Download `HiveVibe-Code.zip` from [Releases](https://github.com/wim-web/tncode/releases) and move `HiveVibe Code.app` to a writable Applications folder. The app uses `~/.hvc` and starts with a new workspace. The old tncode app and its data stay in place.
 
-```sh
-./scripts/build-app.sh
-open "dist/tncode.app"
-```
-
-The app bundles Node.js and Pi. Local builds use the current Mac's architecture and ad-hoc signing. GitHub Actions signs each release with the same self-signed certificate and the bundle ID `dev.tncode.app`. Gatekeeper may still warn when you first open a download.
-
-Release builds use a signed helper, `tncode-keychain`, to read and update saved API keys, server passwords, and linked environment grants. The first time the helper accesses an existing item, macOS may ask for your login keychain password. Choose **Always Allow** to remember the decision for that item. macOS checks the helper's code hash, which stays the same when only the app changes. A change to the helper or the compiler can trigger another prompt. Local and Dev builds access Keychain directly and may prompt after each rebuild.
-
-The release workflow imports the base64-encoded PKCS#12 identity from the Actions secret `TNCODE_CERTIFICATE_P12` using the password in `TNCODE_CERTIFICATE_PASSWORD`. To restore the signing identity on a new runner or repository, reuse the backed-up PKCS#12 file and its password. Replacing the certificate changes the app's Keychain identity.
-
-`./scripts/build-app.sh --install` puts the app in `~/Applications` instead of `dist`, so it stays when the checkout is removed. If the installed copy is running, the script stops without replacing it: a running app starts its thread workers from its own bundle. Quit it and run the script again.
-
-To try a change while you keep using tncode, build the Dev edition with `./scripts/build-app.sh --dev` and open `dist/tncode Dev.app`. It has its own bundle ID, data folder (`~/.tncode-dev`), and link scheme (`tncode-dev://`), so it runs beside the release app. The first launch of each Dev build copies the release app's threads and settings from `~/.tncode` and the app's preferences; the Dev build's own changes last until the next build. Worktrees aren't copied: a copied thread opens the same checkout in both editions, so files the Dev build changes there change for the release app too. New Dev worktrees go in `~/.tncode-dev/worktrees` unless **Settings → Worktrees** names another folder. Pending GitHub comments stay with the release app. Like T3 Code's Dev build, it shows blueprint artwork across the top of the sidebar and in the send button; **Settings → Appearance → Interface → Advanced → Environment identification** switches it to Nightly artwork, a version pill, or nothing. Pi sign-ins in `~/.pi/agent` and API keys in Keychain are shared.
-
-To keep a build for comparison, pass its destination directory to `./scripts/build-app.sh`. Set `TNCODE_VERIFY_APP` to the resulting `.app` path when running the UI verifier.
-
-**tncode → About tncode** shows the bundled version, build, and runtime versions. Select **Open source licenses…** to search the notices included in that build.
-
-Open `tncode://settings/open-source-licenses` to go directly to the notices. `tncode://settings/about#app-version` and the **Version** Settings search result show the packaged version.
-
-### Update the app
-
-Each push to `main` that passes verification is built by GitHub Actions and published as a [release](https://github.com/wim-web/tncode/releases). A release build names itself after its commit, such as `2026.12.07-7b22839` (the commit's day and short hash), and so does its release. The app checks for newer releases 15 seconds after launch and every four hours. The round button at the end of the sidebar footer checks on demand; when an update is out it fills, shows the commits since your build on hover, and downloads the update on click. Once downloaded, click it again and confirm to quit, swap the app in place, and reopen it. Running tasks stop at the restart. **Settings → About → Version** does the same with **Check for Updates**, **Download**, and **Install**. A build made with `./scripts/build-app.sh` from a branch updates too, to releases published after its commit. Dev builds don't update themselves.
+Open **Settings → About → Version** to check for updates. When a new release is available, the sidebar also offers a download. Confirm the restart to install the verified bundle. For local builds and signing, see the [build guide](electron.md).
 
 ## Start a conversation
 
@@ -47,11 +24,11 @@ To start directly in a particular project, click **New Thread** on its sidebar f
 
 **Settings → Archive** lists archived threads by project and checkout. Choose **Unarchive** to return a thread to the sidebar and keep editing the current conversation. Turn on **Archive confirmation** in **Settings → General** to see the thread name before archiving it.
 
-In **Project Overview**, choose a symbol, emoji, monogram, or image for the sidebar. tncode saves the imported image with the project. **Reset project icon to default** restores that project's original icon.
+In **Project Overview**, choose a symbol, emoji, monogram, or image for the sidebar. HiveVibe Code saves the imported image with the project. **Reset project icon to default** restores that project's original icon.
 
 **Welcome → Find Pi Projects** lists projects with local Pi history. Select a session to import its saved messages as a read-only conversation. Pi records its provider and model, but an external session does not identify the account that originally received those messages.
 
-To start from a repository you do not have yet, paste its Git URL (https, ssh, git, or `git@host:owner/repo`) into **Add project** and press Return. tncode runs `ghq get`, so the checkout lands under ghq's root, and opens it. A URL that ghq already has opens the existing checkout without cloning. Escape stops a clone in progress. tncode runs ghq with your login shell's environment, so a ghq installed with Homebrew, aqua or mise is found; without ghq, **Browse for a folder…** still adds any folder.
+To start from a repository you do not have yet, paste its Git URL (https, ssh, git, or `git@host:owner/repo`) into **Add project** and press Return. HiveVibe Code runs `ghq get`, so the checkout lands under ghq's root, and opens it. A URL that ghq already has opens the existing checkout without cloning. Escape stops a clone in progress. HiveVibe Code runs ghq with your login shell's environment, so a ghq installed with Homebrew, aqua or mise is found; without ghq, **Browse for a folder…** still adds any folder.
 
 Choose **Add project** from a draft's project picker to register another folder. Cancel returns to the draft. A new folder opens its own empty draft. A previously registered folder opens its latest unarchived conversation, or an empty draft if that conversation is settled or there is no saved conversation. Your earlier draft and attachments stay in the sidebar.
 
@@ -80,9 +57,9 @@ For a submitted conversation, right-click its sidebar row and choose **Copy → 
 
 Hover over a message you sent. **Copy prompt link** copies a link that opens its text as a new draft. To change the conversation in the current thread, wait for the turn to finish and stash any draft. Choose **Edit from here** to put the original text and attachments back in the composer, or **Run again** to resend them. Confirming either action removes the selected message and everything after it from the chat history. Rewinding keeps the current contents of your working files.
 
-A shared prompt link such as `tncode://new/v1?prompt=Review+the+tests&repo=owner%2Frepo` opens a review sheet. Confirm the project or choose **Use without project** to open an unsent draft. Select **Send** when the draft is ready.
+A shared prompt link such as `hvc://new/v1?prompt=Review+the+tests&repo=owner%2Frepo` opens a review sheet. Confirm the project or choose **Use without project** to open an unsent draft. Select **Send** when the draft is ready.
 
-For a PR link such as `tncode://new/v1?pr=owner%2Frepo%2F42&prompt=Review+this+change`, review the folder and commit before selecting **Check out**. If you clone the repository first, open the link again. When a linked conversation already exists, **Open Thread** keeps its draft. **Replace Draft and Open** applies the linked prompt to it.
+For a PR link such as `hvc://new/v1?pr=owner%2Frepo%2F42&prompt=Review+this+change`, review the folder and commit before selecting **Check out**. If you clone the repository first, open the link again. When a linked conversation already exists, **Open Thread** keeps its draft. **Replace Draft and Open** applies the linked prompt to it.
 
 Choose **Fork from this response** on a completed reply to start a separate conversation with the messages through that reply. As in T3 Code, this works while a later turn is still running: the fork opens, and the turn carries on in the background. **Forked from conversation** and **Conversation fork** take you between the two histories. On Codex, Claude and OpenCode the fork's first message continues in a copy of the agent's own session that ends at that reply, as in T3 Code. When the agent cannot copy its session there, and on GitHub Copilot, the fork starts a new session and its first message takes the earlier messages along as context, with a context handoff row above that message.
 
@@ -102,25 +79,25 @@ Choose **Start without a project** on the empty home screen to work in a private
 
 Unsent composer text stays with its thread when you switch threads or quit. If saving fails, the app keeps the draft open. Restore write access, then select **Retry Saving** or **Retry and Quit**. Right-click a draft in the sidebar to copy its working path or selected branch, open its project settings, or discard it.
 
-With models that support tools, agents can run commands, edit files, and call tools through extensions and MCP servers using your macOS account. **Supervised** asks before each action. **Auto-accept edits** allows file changes and asks before other actions. **Automatic review** lets Codex, Claude Code, or GitHub Copilot review eligible actions. tncode asks you to decide on any approval requests the agent still sends. Copilot uses **Assisted** when available and falls back to **Manual** on older versions. **Full access** runs without asking.
+With models that support tools, agents can run commands, edit files, and call tools through extensions and MCP servers using your macOS account. **Supervised** asks before each action. **Auto-accept edits** allows file changes and asks before other actions. **Automatic review** lets Codex, Claude Code, or GitHub Copilot review eligible actions. HiveVibe Code asks you to decide on any approval requests the agent still sends. Copilot uses **Assisted** when available and falls back to **Manual** on older versions. **Full access** runs without asking.
 
-Open **Settings → Providers**, select a provider, and change **Base permission**. Codex, Claude Code, and GitHub Copilot start with **Automatic review**, OpenCode starts with **Full access**, and Pi providers start with **Supervised**. To change one provider in one project, open **Settings → Threads**, select the project at the top, then use its row under **Permissions by provider**. For example, choose **Supervised** for OpenCode in tncode while the playground project still uses **Full access**. **Use base setting** follows the provider's current base. The composer shows the effective mode and opens the settings it came from. A delegated thread can lower its own permission. Scheduled tasks, side chats, and linked environments can apply stricter limits. A running turn keeps the mode its worker started with.
+Open **Settings → Providers**, select a provider, and change **Base permission**. Codex, Claude Code, and GitHub Copilot start with **Automatic review**, OpenCode starts with **Full access**, and Pi providers start with **Supervised**. To change one provider in one project, open **Settings → Threads**, select the project at the top, then use its row under **Permissions by provider**. For example, choose **Supervised** for OpenCode in HiveVibe Code while the playground project still uses **Full access**. **Use base setting** follows the provider's current base. The composer shows the effective mode and opens the settings it came from. A delegated thread can lower its own permission. Scheduled tasks, side chats, and linked environments can apply stricter limits. A running turn keeps the mode its worker started with.
 
 When an earlier workspace opens, existing provider settings become the bases. A saved new-project default other than Full access fills in bases for already configured or used providers that had no setting of their own. A saved project-wide mode becomes an override for providers that previously followed it. Older builds also saved Full access when creating a project, so the upgrade keeps it if the new base differs and follows the base where it already matches. An older **Automatic review** setting for OpenCode or Pi migrates as **Supervised**.
 
-tncode's own tools ask before they change GitHub or scheduled tasks. Pull request and issue changes, such as `pull_request_create`, `pull_request_merge` and `create_issue`, ask unless the thread has **Full access**; `schedule_task` and `delete_scheduled_task` ask in every mode. **Settings → Threads → Tool approvals** lists these tools. Turn one off to let agents use it without asking in every permission mode. T3 Code asks before none of them.
+HiveVibe Code's own tools ask before they change GitHub or scheduled tasks. Pull request and issue changes, such as `pull_request_create`, `pull_request_merge` and `create_issue`, ask unless the thread has **Full access**; `schedule_task` and `delete_scheduled_task` ask in every mode. **Settings → Threads → Tool approvals** lists these tools. Turn one off to let agents use it without asking in every permission mode. T3 Code asks before none of them.
 
-Pi starts as the `pi` command does. It reads your extensions, skills, prompt templates, settings and `AGENTS.md` files from your Pi folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`), `~/.agents/skills`, and the project. It also reads the skills you made for Claude Code and Codex in `~/.claude/skills` and `~/.codex/skills`; when two skills share a name, Pi's own wins. A project's own `.pi` resources, `.agents/skills`, `.claude/skills` and `.codex/skills` load only after you trust the folder: run `pi` in it and choose `/trust`, then start a new thread there. Until then the first reply notes that they were skipped. To trust every project instead, add `--approve` to the provider's **Launch arguments** under **Settings → Providers → Runtime**; `--no-approve` keeps project resources off without the note. Launch arguments take the `pi` command's options, such as `--skill`, `--extension`, `--no-skills` or `--tools`, and apply to threads opened after you change them. The model, its effort and the session stay tncode's choice, so options such as `--model`, `--thinking` and `--session` are refused. When an extension asks for confirmation, a choice or text, the composer shows it like a tool approval or a question. Its notifications appear in the transcript, and its status text appears above the composer.
+Pi starts as the `pi` command does. It reads your extensions, skills, prompt templates, settings and `AGENTS.md` files from your Pi folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`), `~/.agents/skills`, and the project. It also reads the skills you made for Claude Code and Codex in `~/.claude/skills` and `~/.codex/skills`; when two skills share a name, Pi's own wins. A project's own `.pi` resources, `.agents/skills`, `.claude/skills` and `.codex/skills` load only after you trust the folder: run `pi` in it and choose `/trust`, then start a new thread there. Until then the first reply notes that they were skipped. To trust every project instead, add `--approve` to the provider's **Launch arguments** under **Settings → Providers → Runtime**; `--no-approve` keeps project resources off without the note. Launch arguments take the `pi` command's options, such as `--skill`, `--extension`, `--no-skills` or `--tools`, and apply to threads opened after you change them. The model, its effort and the session stay HiveVibe Code's choice, so options such as `--model`, `--thinking` and `--session` are refused. When an extension asks for confirmation, a choice or text, the composer shows it like a tool approval or a question. Its notifications appear in the transcript, and its status text appears above the composer.
 
 A local model with tools enabled can ask a question during its turn. Select the options or type an answer, use **Next** and **Previous** to review the pages, then select **Submit**. **Dismiss** sends the model a declined response. **Stop** ends the turn. A supervised write requested after an answer still needs its own approval.
 
-When a model supports tools, Pi asks for a password, token, PIN or pairing code in a card in the transcript instead of in chat. Type the value and select **Save securely**, or select **Decline**. The value is written to a file in `~/.tncode/secrets` that only your macOS user can read, and Pi receives only the file's path for its commands. The value stays out of the chat and the model's context unless a command prints it. Files are deleted 24 hours after they are written. A card closes after 10 minutes without an answer.
+When a model supports tools, Pi asks for a password, token, PIN or pairing code in a card in the transcript instead of in chat. Type the value and select **Save securely**, or select **Decline**. The value is written to a file in `~/.hvc/secrets` that only your macOS user can read, and Pi receives only the file's path for its commands. The value stays out of the chat and the model's context unless a command prints it. Files are deleted 24 hours after they are written. A card closes after 10 minutes without an answer.
 
-Codex, Claude, GitHub Copilot and OpenCode run on the programs installed on this Mac, as in T3 Code: `codex app-server`, Claude Code through the Claude Agent SDK, `copilot --acp`, and OpenCode 2's `opencode serve`. Install and sign in with each CLI (`codex login`, `claude auth login`, or `copilot` then `/login`). OpenCode's free models, such as `opencode/big-pickle`, need no sign-in, and its other models come from the providers set up in OpenCode. As in T3 Code, OpenCode starts turned off; turn it on under **Settings → Providers**. **Settings → Providers** lists them under **Agents**, above Pi's accounts under **Pi**, and the model picker's rail keeps the two groups apart; Pi's own ChatGPT, Claude and GitHub Copilot sign-ins show as "ChatGPT (Pi)" and so on outside that list. tncode looks for them on your login shell's `PATH` and in the usual install folders, and **Settings → Providers → Runtime** sets a **Binary path**, **Launch arguments**, and Codex's `CODEX_HOME` or Claude's `CLAUDE_CONFIG_DIR`. tncode starts an OpenCode server on 127.0.0.1 for each thread; to use a server you run yourself, enter its **Server URL** and, if it has one, its **Server password**, which is stored in Keychain. Each provider's status shows whether its CLI was found and signed in, and its models come from the CLI. The agent keeps its own session; tncode keeps a copy of the messages beside the thread for the transcript, search and `@` thread references. Codex web search, Computer Use and other features of the agent's program work as they do in that agent. The model picker shows each agent's own options for the model, as T3 Code does. Its footer offers the speed: Codex's service tiers (**Standard**, **Fast** and any other tier Codex lists, such as **Ultrafast**) or Claude's **Fast Mode**, and Claude's **Ultracode** switch sits beside it. Under the effort levels come the other options: Claude's context window (200k or 1M) on the models that have one, Codex's cyber access program, and GitHub Copilot's session options such as its mode and agent. Claude Haiku 4.5 has **Thinking** on or off in place of effort levels, and Codex's models can also run at **Ultra**. The composer's model button shows a lightning bolt while a faster speed is on, Ultracode's icon while it is on, and the context window. Without a choice a model runs at the agent's own default: Codex reads `service_tier` from your Codex config. Commit messages from Codex or Claude use the writer model's speed and Claude options too. Tool approvals, questions and secret cards appear in tncode, and each agent also gets tncode's `request_secret` and `read_thread` tools over a local MCP connection. A side chat on an agent gets the main thread's recent messages as text. As in T3 Code, a started thread can move to another agent or another Claude account: pick its model in the thread, and the next message carries the conversation over as a **Context handoff**, shown in the transcript with the models it went from and to. Each agent keeps its own session, so moving back resumes it and hands over only what was said since. A thread moves between an agent and a Pi account the same way, in either direction: the transcript keeps showing the whole thread, and the side it moves to gets what it has not seen as a context handoff. A fork made on Pi starts at one of Pi's own replies. A thread on Pi changes to another Pi account's model inside its session, without a handoff. Commit messages from Codex or Claude use `codex exec` or `claude -p` without tools or a saved session, and OpenCode writes them in a session without tools that it then deletes; GitHub Copilot can't write them.
+Codex, Claude, GitHub Copilot and OpenCode run on the programs installed on this Mac, as in T3 Code: `codex app-server`, Claude Code through the Claude Agent SDK, `copilot --acp`, and OpenCode 2's `opencode serve`. Install and sign in with each CLI (`codex login`, `claude auth login`, or `copilot` then `/login`). OpenCode's free models, such as `opencode/big-pickle`, need no sign-in, and its other models come from the providers set up in OpenCode. As in T3 Code, OpenCode starts turned off; turn it on under **Settings → Providers**. **Settings → Providers** lists them under **Agents**, above Pi's accounts under **Pi**, and the model picker's rail keeps the two groups apart; Pi's own ChatGPT, Claude and GitHub Copilot sign-ins show as "ChatGPT (Pi)" and so on outside that list. HiveVibe Code looks for them on your login shell's `PATH` and in the usual install folders, and **Settings → Providers → Runtime** sets a **Binary path**, **Launch arguments**, and Codex's `CODEX_HOME` or Claude's `CLAUDE_CONFIG_DIR`. HiveVibe Code starts an OpenCode server on 127.0.0.1 for each thread; to use a server you run yourself, enter its **Server URL** and, if it has one, its **Server password**, which is stored in Keychain. Each provider's status shows whether its CLI was found and signed in, and its models come from the CLI. The agent keeps its own session; HiveVibe Code keeps a copy of the messages beside the thread for the transcript, search and `@` thread references. Codex web search, Computer Use and other features of the agent's program work as they do in that agent. The model picker shows each agent's own options for the model, as T3 Code does. Its footer offers the speed: Codex's service tiers (**Standard**, **Fast** and any other tier Codex lists, such as **Ultrafast**) or Claude's **Fast Mode**, and Claude's **Ultracode** switch sits beside it. Under the effort levels come the other options: Claude's context window (200k or 1M) on the models that have one, Codex's cyber access program, and GitHub Copilot's session options such as its mode and agent. Claude Haiku 4.5 has **Thinking** on or off in place of effort levels, and Codex's models can also run at **Ultra**. The composer's model button shows a lightning bolt while a faster speed is on, Ultracode's icon while it is on, and the context window. Without a choice a model runs at the agent's own default: Codex reads `service_tier` from your Codex config. Commit messages from Codex or Claude use the writer model's speed and Claude options too. Tool approvals, questions and secret cards appear in HiveVibe Code, and each agent also gets HiveVibe Code's `request_secret` and `read_thread` tools over a local MCP connection. A side chat on an agent gets the main thread's recent messages as text. As in T3 Code, a started thread can move to another agent or another Claude account: pick its model in the thread, and the next message carries the conversation over as a **Context handoff**, shown in the transcript with the models it went from and to. Each agent keeps its own session, so moving back resumes it and hands over only what was said since. A thread moves between an agent and a Pi account the same way, in either direction: the transcript keeps showing the whole thread, and the side it moves to gets what it has not seen as a context handoff. A fork made on Pi starts at one of Pi's own replies. A thread on Pi changes to another Pi account's model inside its session, without a handoff. Commit messages from Codex or Claude use `codex exec` or `claude -p` without tools or a saved session, and OpenCode writes them in a session without tools that it then deletes; GitHub Copilot can't write them.
 
 For a long task, open the model picker and choose **Codex → GPT-6.3 Astra**. Under **Effort**, choose **Persistent**. Codex can work on one request for hours and may use considerably more tokens. To turn it off, choose another effort level. **Persistent** appears only when your Codex CLI lists it for the selected model.
 
-Pi uses the bundled Pi SDK and the accounts saved in `~/.pi/agent`, which the Pi command line shares. **Settings → Providers** lists the Pi providers you use. **Add provider** searches every provider Pi knows, grouped as sign-in, API key and local, and adds the one you choose; its **Setup** asks what Pi asks for that provider. Select a provider to sign in under **Setup**, rename it, hide or star its models, or add custom models. **Remove provider** in its editor takes it off the list and deletes its saved API key; threads on it keep running, and a saved sign-in stays in Pi. Turn a provider's switch off to keep it out of the model picker. API keys are stored in Keychain. The workspace index and Pi conversation files live in `~/.tncode`, and new worktrees go in `~/.tncode/worktrees` unless **Settings → Worktrees** names another folder.
+Pi uses the bundled Pi SDK and the accounts saved in `~/.pi/agent`, which the Pi command line shares. **Settings → Providers** lists the Pi providers you use. **Add provider** searches every provider Pi knows, grouped as sign-in, API key and local, and adds the one you choose; its **Setup** asks what Pi asks for that provider. Select a provider to sign in under **Setup**, rename it, hide or star its models, or add custom models. **Remove provider** in its editor takes it off the list and deletes its saved API key; threads on it keep running, and a saved sign-in stays in Pi. Turn a provider's switch off to keep it out of the model picker. API keys are stored in Keychain. The workspace index and Pi conversation files live in `~/.hvc`, and new worktrees go in `~/.hvc/worktrees` unless **Settings → Worktrees** names another folder.
 
 **Settings → Threads → New threads → Model** sets the model new threads start with. Choose a project in **Applying settings for** at the top of the page to give that project its own model; its reset button returns the project to the default.
 
@@ -130,7 +107,7 @@ Open **Settings** from the sidebar or press ⌘, to search the available control
 
 Switches and menus in Settings save as soon as you change them. A text field saves when you click outside it or close Settings, and a single-line field also saves when you press Return. A text field you are editing shows a highlighted border. Once a change is saved, **Saved** appears briefly next to the setting's name. If a value is rejected, the field shows the stored value again, or a message under the field explains why.
 
-**Settings → Keybindings** lists the keyboard shortcuts, grouped as in T3 Code; the keys in this guide are the defaults. Select a shortcut, press the new keys, then select **Save**; Escape keeps the old one. **When** limits where a shortcut works, for example `!terminalFocus` everywhere but the terminal, and a warning marks keys that another command also uses there. A row's **…** menu resets, unassigns or removes it, and **Add keybinding** gives a command another key. Changes are saved in `keybindings.json` in the data folder, in T3 Code's format. The file button opens it in your editor; tncode reads your edits when you return to it. Settings search also finds each command.
+**Settings → Keybindings** lists the keyboard shortcuts, grouped as in T3 Code; the keys in this guide are the defaults. Select a shortcut, press the new keys, then select **Save**; Escape keeps the old one. **When** limits where a shortcut works, for example `!terminalFocus` everywhere but the terminal, and a warning marks keys that another command also uses there. A row's **…** menu resets, unassigns or removes it, and **Add keybinding** gives a command another key. Changes are saved in `keybindings.json` in the data folder, in T3 Code's format. The file button opens it in your editor; HiveVibe Code reads your edits when you return to it. Settings search also finds each command.
 
 **Settings → Threads → Snooze options** sets the choices in the Snooze menu. Add a duration or a local day and time. You can keep up to eight choices. **Reset to defaults** restores the preset list. Existing reminders keep their scheduled times.
 
@@ -148,13 +125,13 @@ Press ⌘U to open Usage from the workspace. With focus on the report, C selects
 
 If the app cannot read its workspace index, the startup screen shows the affected folder and offers **Retry**. If a valid previous index exists, **Restore Previous Workspace** restores that project and thread list and keeps the damaged index and conversation files.
 
-**tncode → Appearance Settings…** changes the color scheme, themes and chat width across projects. Each changed row has a reset button; **Settings → General → Restore device defaults** resets them all.
+**HiveVibe Code → Appearance Settings…** changes the color scheme, themes and chat width across projects. Each changed row has a reset button; **Settings → General → Restore device defaults** resets them all.
 
 **Settings → General → Restore device defaults** lists the local preferences it will change. Review the list, then choose **Confirm** to restore them.
 
 ## Schedule work and delegate to agents
 
-Click the timer at the top of the sidebar to open **Scheduled tasks**, then **New task**. Choose a project and enter the prompt. Use **Fixed time** for a daily or weekday run, **Once** for a specific date, or **Interval** for a repeating timer. Each run starts a thread in the selected project without changing the conversation on screen. The Mac must be awake and tncode running to execute work.
+Click the timer at the top of the sidebar to open **Scheduled tasks**, then **New task**. Choose a project and enter the prompt. Use **Fixed time** for a daily or weekday run, **Once** for a specific date, or **Interval** for a repeating timer. Each run starts a thread in the selected project without changing the conversation on screen. The Mac must be awake and HiveVibe Code running to execute work.
 
 Click a task to open its page. It shows the trigger, the next run and where runs post, and **Run history** lists the runs so far; click one to open its thread. Use the header to edit the task, run it now or pause it. **Model** sets the model and effort for the task's runs. Until you pick one, the task follows its project's model. A task that posts into one thread moves that thread to the task's model as each run starts. The same list is in **Settings → Scheduled tasks**.
 
@@ -168,9 +145,9 @@ Remote access opens your threads in a browser on a phone or another computer in 
 
 Before the first use, install Tailscale on the Mac and the phone and sign in to the same tailnet on both. Then turn on **HTTPS Certificates** on the **DNS** page of the Tailscale admin console.
 
-1. Open **Settings → Remote access** and turn on **Remote access**. tncode sets up Tailscale Serve and shows the address, for example `https://your-mac.your-tailnet.ts.net`.
+1. Open **Settings → Remote access** and turn on **Remote access**. HiveVibe Code sets up Tailscale Serve and shows the address, for example `https://your-mac.your-tailnet.ts.net`.
 2. Select **Pair a device**. A QR code and an eight-digit pairing code appear. The code works once, for five minutes.
-3. Scan the QR code with the phone’s camera, or open the address in its browser. On an iPhone or iPad, tap **Share**, then **Add to Home Screen**, and open tncode from the Home Screen. The Home Screen app keeps its own sign-in, so pair there and not in Safari.
+3. Scan the QR code with the phone’s camera, or open the address in its browser. On an iPhone or iPad, tap **Share**, then **Add to Home Screen**, and open HiveVibe Code from the Home Screen. The Home Screen app keeps its own sign-in, so pair there and not in Safari.
 4. Enter the pairing code on the phone. The thread list opens, laid out as the Mac’s sidebar is in **Settings → Appearance**: pinned threads first, then each project’s threads (or every thread as a card, without **Group sidebar by project**), then **Snoozed** and **Settled**. With **Two-line folder rows** on, a row’s second line shows the Mac’s name, running terminals and subagents, linked pull requests and issues, and the provider. Tap a project to close or open it.
 5. Tap a thread to open it. Type under the conversation and tap the arrow to send. While a turn runs, the button stops it; a message you send meanwhile waits in the thread’s queue and goes out after the turn, as a queued message does on the Mac.
 
@@ -184,7 +161,7 @@ HTML previews appear in the conversation. Your device requests each preview from
 
 To start a thread, tap the pencil at the top of the list. Tap the project name to choose another project, or tap **or start without a project**. The thread starts on the Mac in the background, and the Mac keeps showing the thread it had open.
 
-Under the composer of a new thread, the left button names where the thread will run: **Current checkout** or **New worktree**, as the project’s Workspace setting says. Tap it to choose the other, or **Previous worktree** when another thread in the project used one. For a new worktree, tncode makes the worktree before the agent starts. A project without a Git repository has no choice here.
+Under the composer of a new thread, the left button names where the thread will run: **Current checkout** or **New worktree**, as the project’s Workspace setting says. Tap it to choose the other, or **Previous worktree** when another thread in the project used one. For a new worktree, HiveVibe Code makes the worktree before the agent starts. A project without a Git repository has no choice here.
 
 The right button names the mode the thread’s tools run in and where it is set, for example **Automatic review · Project settings**. Tap it to pick another mode. The pick changes that setting on the Mac: the project’s permission for the provider, which **Provider default** hands back to the provider, or the provider’s base permission for a thread without a project. It then applies to every thread that follows the setting. A thread you already opened has the same button under its composer. A delegated thread changes only its own mode.
 
@@ -194,11 +171,11 @@ To clear a thread from the list, swipe its row to the left and tap **Settle**, o
 
 The filter button beside the pencil limits the list to the projects or the project group you choose. The choice is kept on the device and does not change the Mac’s sidebar. The rings at the bottom show what is left of each account’s usage limits, for the accounts the Mac’s sidebar shows; tap them for each window and its reset time.
 
-When the agent asks to run a tool, **Decline** and **Approve** appear above the composer. A question from the agent is shown, and answered on the Mac. The Mac must be awake and tncode running.
+When the agent asks to run a tool, **Decline** and **Approve** appear above the composer. A question from the agent is shown, and answered on the Mac. The Mac must be awake and HiveVibe Code running.
 
 **Devices** lists each paired device with the Tailscale account it paired from. A device keeps working only while it is signed in to that account. Select **Remove** to sign a device out, or tap the gear on the phone’s thread list and choose **Disconnect this device**.
 
-Turning remote access off, or quitting tncode, removes the Tailscale Serve entry. tncode uses HTTPS port 443, 8443 or 10000, whichever is free, and never replaces a Serve configuration it did not make.
+Turning remote access off, or quitting HiveVibe Code, removes the Tailscale Serve entry. HiveVibe Code uses HTTPS port 443, 8443 or 10000, whichever is free, and never replaces a Serve configuration it did not make.
 
 ## Work in a Git checkout
 
@@ -214,7 +191,7 @@ Turning remote access off, or quitting tncode, removes the Tailscale Serve entry
 
 Use the branch button or ⌘⇧G to search local and cached remote refs. Type a name that isn't listed and choose **Create new ref** to create a branch. Selecting a branch that already has a linked checkout moves the thread to that checkout.
 
-For a new worktree, **Start from remote** defaults to on. On the first send, tncode fetches the selected branch's upstream, or the same branch on `origin`. If the remote has no such branch, the app uses the local ref. Turn the option off to start at the selected local or cached ref. **Settings → Worktrees** changes the default for future drafts.
+For a new worktree, **Start from remote** defaults to on. On the first send, HiveVibe Code fetches the selected branch's upstream, or the same branch on `origin`. If the remote has no such branch, the app uses the local ref. Turn the option off to start at the selected local or cached ref. **Settings → Worktrees** changes the default for future drafts.
 
 Open **Files** to search or browse the selected checkout. Small text files save after a short pause in typing. A read-only file keeps pending edits until write access returns. If another program replaces or edits the file, copy your pending text or choose **Discard Edits** to reload the disk version.
 
@@ -230,7 +207,7 @@ Open a ZIP, JAR, TAR, TAR.GZ, TGZ, or GZIP file to browse its entries. Select a 
 
 For text files over 1 MiB, enter a line number in **Go to Line** or use **Next Page** and **Previous Page**. Each page holds up to 32 lines. Lines longer than 16 KiB show their first 16 KiB, up to a complete UTF-8 character.
 
-Open **Browser** in the thread header. Enter a URL, a host such as `localhost:5173`, or search terms, then press Return. **tncode → Browser Settings…** selects the search engine. A custom HTTP or HTTPS search URL uses `%s` for the query. Use **New Browser Tab** to choose the Default or Alternate profile. Tabs keep their own history and zoom. Tabs in the same thread and profile share temporary website data until you quit the app.
+Open **Browser** in the thread header. Enter a URL, a host such as `localhost:5173`, or search terms, then press Return. **HiveVibe Code → Browser Settings…** selects the search engine. A custom HTTP or HTTPS search URL uses `%s` for the query. Use **New Browser Tab** to choose the Default or Alternate profile. Tabs keep their own history and zoom. Tabs in the same thread and profile share temporary website data until you quit the app.
 
 Choose **Open Mini Player** to keep the page over the conversation. Drag the arrow handle to move it or drag an edge to resize it. **Open in Browser Panel** returns the page to its tab. **Open in Floating Window** moves it to a separate macOS window.
 
@@ -238,15 +215,13 @@ With the page focused, press ⌘F or choose **Find on page**. Return and ⇧Retu
 
 An unfinished custom search URL stays editable after you save it. Until the URL contains a usable `%s` placeholder, address-bar searches use DuckDuckGo. **Reset** beside **Search engine** restores DuckDuckGo and clears the custom URL.
 
-Select **Pull requests** at the bottom of the sidebar to browse PRs across your registered GitHub.com projects. Filter by project, people, labels, review or check status, and save a view to reuse its filters. Each PR opens in its own tab. **Issues** lists issues for the current checkout. **Back** returns to the conversation.
-
 A file a reply names opens from the chat, as in T3 Code: a Markdown link to it, a path in inline code such as `Sources/Foo.swift:42`, or an absolute path in the text is a link when the file exists. Click it to open the file in **Files** at that line; ⌘-click, a file outside the thread's checkout, or an app opens in its default app. Code blocks in replies are syntax-highlighted for common languages, and `diff` blocks colour added and removed lines.
 
-Ask the agent to show a screenshot in its reply or compare two designs side by side. For a single screenshot, tncode asks the agent to use a Markdown image in the thread’s working folder. Keep that image in place so the reply can still display it later.
+Ask the agent to show a screenshot in its reply or compare two designs side by side. For a single screenshot, HiveVibe Code asks the agent to use a Markdown image in the thread’s working folder. Keep that image in place so the reply can still display it later.
 
-For an HTML comparison, the agent can call `show_widget` with HTML or SVG. With **Full access**, it can also pass an HTML file from the working folder. tncode saves a copy in the thread history and embeds local PNG, JPEG, WebP and GIF images referenced by `<img src>`. Those files must also be in the working folder. The saved preview can still display them after the original files move.
+For an HTML comparison, the agent can call `show_widget` with HTML or SVG. With **Full access**, it can also pass an HTML file from the working folder. HiveVibe Code saves a copy in the thread history and embeds local PNG, JPEG, WebP and GIF images referenced by `<img src>`. Those files must also be in the working folder. The saved preview can still display them after the original files move.
 
-A reply's one-line shell command (a `sh`, `bash`, `zsh` or `fish` code block) has a **Run in terminal** button, as in T3 Code. tncode adds a note to each agent's system prompt that asks it to put a command you might run in its own `sh` code block, as the Claude desktop app does for Claude Code. A command in a `text` block or an untagged one gets no button. The button opens the thread's terminal and types the command at the prompt, in a new terminal when the selected one is busy. When the command ends, tncode sends the thread its exit code and output as the next message, so the agent carries on by itself; during a turn the report waits in the queue. This needs zsh or fish as your shell: tncode starts them with hooks that mark each command's start and end. In another shell the command runs without a report.
+A reply's one-line shell command (a `sh`, `bash`, `zsh` or `fish` code block) has a **Run in terminal** button, as in T3 Code. HiveVibe Code adds a note to each agent's system prompt that asks it to put a command you might run in its own `sh` code block, as the Claude desktop app does for Claude Code. A command in a `text` block or an untagged one gets no button. The button opens the thread's terminal and types the command at the prompt, in a new terminal when the selected one is busy. When the command ends, HiveVibe Code sends the thread its exit code and output as the next message, so the agent carries on by itself; during a turn the report waits in the queue. This needs zsh or fish as your shell: HiveVibe Code starts them with hooks that mark each command's start and end. In another shell the command runs without a report.
 
 Click a PR link in chat to open its thread panel. A link to a comment opens **Timeline**. A link to a changed line opens **Code**. Command-click opens GitHub. **Settings → Diffs & pull requests** controls where ordinary clicks open.
 
@@ -272,126 +247,18 @@ To resume a thread when GitHub reports changes, turn on **Automatically watch li
 
 **Watched pull request changes** in **Settings → Threads** sets what a watch does with each change: **Do nothing**, **Report**, or **Fix automatically**. **Report** starts a turn in which the agent reads the change and replies without changing anything. **Fix automatically** also lets it commit and push to the PR's branch, as long as the thread's checkout is on that branch. Merge conflicts and failing checks start as **Fix automatically**. New comments and reviews, passing checks, and a merge or close start as **Do nothing**. The agent resolves conflicts by merging the base branch, without a rebase or force push. After 3 fixes that leave checks failing, the watch reports the failures instead. A watch you ask the agent to start reports every change and still fixes what the settings allow.
 
-A workflow awaiting maintainer approval always wakes the thread, once for that commit. If an unmerged PR leaves the merge queue, the thread receives GitHub's reason when one is available. Watches run while tncode is open and resume after relaunch.
+A workflow awaiting maintainer approval always wakes the thread, once for that commit. If an unmerged PR leaves the merge queue, the thread receives GitHub's reason when one is available. Watches run while HiveVibe Code is open and resume after relaunch.
 
 For a failed GitHub Actions check, choose **View log** to read up to the last 200 lines and 96 KiB of the selected job. **Retry** fetches it again after access is restored.
 
-Pull Requests uses the GitHub CLI (`gh`) on your login shell's `PATH` or in a standard Homebrew or MacPorts location. tncode reads the shell's `PATH` once at startup, including when you open the app from the Dock. Restart tncode after changing your shell's `PATH`. Sign in to GitHub CLI from Terminal before opening the list. The app uses the checkout's GitHub.com `origin` fetch remote or its sole GitHub.com fetch repository.
+Pull Requests uses the GitHub CLI (`gh`) on your login shell's `PATH` or in a standard Homebrew or MacPorts location. HiveVibe Code reads the shell's `PATH` once at startup, including when you open the app from the Dock. Restart HiveVibe Code after changing your shell's `PATH`. Sign in to GitHub CLI from Terminal before opening the list. The app uses the checkout's GitHub.com `origin` fetch remote or its sole GitHub.com fetch repository.
 
 To open a specific folder when launching a new instance, run:
 
 ```sh
-open -na "dist/tncode.app" --args --project "/path/to/project"
+open -na "dist/HiveVibe Code.app" --args --project "/path/to/project"
 ```
 
 ## Verify the app locally
 
-Run the headless suite while using your Mac. It exercises the Pi worker, saved conversations, and checkout Git operations with private fixtures, and runs every Swift test that does not create AppKit windows. Tests that create windows call `requireTestDesktop()` first and skip unless `TNCODE_TEST_DESKTOP=dedicated` is set, so plain `swift test` leaves your screen and keyboard alone. Any other skipped test makes the run fail.
-
-```sh
-node scripts/verify-headless.mjs
-```
-
-To test Keychain access across releases, run the following check with `rcodesign` 0.29.0 and an unlocked login keychain. It signs two command-line clients with a temporary certificate, creates a disposable Keychain item, reads and updates it from the second build, and removes it. It also checks that each side rejects a peer with the wrong signature. The check disables Keychain prompts in the test processes.
-
-```sh
-bash scripts/verify-keychain-update.sh /path/to/rcodesign
-```
-
-For the full native UI suite, use a separate macOS login session or virtual machine with Accessibility and keyboard input access for the test driver. Build the app and run the following commands inside that session.
-
-```sh
-export TNCODE_TEST_DESKTOP=dedicated
-swift test -c release
-swiftc -module-cache-path .build/ax-cache scripts/ax.swift -o .build/ax
-node scripts/verify-app.mjs "$PWD/.build/ax" --fixture-model
-node scripts/verify-app.mjs "$PWD/.build/ax" --fixture-model --worktree
-node scripts/verify-app.mjs "$PWD/.build/ax" --usage-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --workspace-controls-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --conversation-controls-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --project-flows-only
-node scripts/verify-native-paste.mjs "$PWD/.build/ax" "dist/tncode.app"
-node scripts/verify-app.mjs "$PWD/.build/ax" --thread-actions-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --queue-edit-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --sidebar-and-checks-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --image-preview-only
-node scripts/verify-text-attachment-save.mjs --foreground "$PWD/.build/ax" "dist/tncode.app"
-node scripts/verify-app.mjs "$PWD/.build/ax" --new-thread-routes-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --draft-projects-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --palette-files-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --startup-draft-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --recovery-actions-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --pr-files-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --right-terminal-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --model-account-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --side-chat-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --settings-links-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --chat-settings-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --prompt-links-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --pr-prompt-links-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --issue-edits-only
-node scripts/verify-draft-links.mjs "$PWD/.build/ax" "dist/tncode.app"
-node scripts/verify-app.mjs "$PWD/.build/ax" --local-changes-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --sqlite-files-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --archive-files-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --browser-find-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --browser-find-keys-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --browser-search-settings-only
-node scripts/verify-commit-generation.mjs "$PWD/.build/ax" "dist/tncode.app"
-node scripts/verify-stop-retry.mjs "dist/tncode.app" "$PWD/.build/ax"
-node scripts/verify-app.mjs "$PWD/.build/ax" --snooze-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --snooze-options-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --project-settings-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --project-icons-only
-node scripts/verify-app.mjs "$PWD/.build/ax" --archived-threads-only
-node scripts/verify-file-drops.mjs "$PWD/.build/ax" "dist/tncode.app"
-node scripts/verify-attachments.mjs --release-suite "dist/tncode.app"
-```
-
-The app verifier writes its report under `dist/verification-*/logs`. The neighboring `fixture` link points to the test data in a temporary folder outside the source checkout. Model turns use a disposable Keychain item. The worktree run checks failure and retry, terminal lifetime, selected commits, and PR details from the mock GitHub CLI. The file-drop verifier moves the pointer across a disposable source window and the app. The release suite supplies loopback providers for both the attachment and question tests. To test real local model replies, run Ollama on port 18541 with `smollm2:135m` installed and omit `--fixture-model`.
-
-The desktop verifier runs a private copy of the named build. Every real-app scenario checks for `TNCODE_TEST_DESKTOP=dedicated` before starting. The idle timer can delay those scenarios within the dedicated session.
-
-The startup-draft, recovery-actions, PR-files, right-terminal, model-account, side-chat, settings-links, chat-settings, prompt-links, PR-prompt-links, issue-edits, queue-edit, snooze-options, and local-changes scenarios use background Accessibility actions. They can run while another application has keyboard focus. The settings-links check opens the packaged version and license list while retaining an unsaved project model edit. The PR-link check clones from a local Git mirror and changes the simulated PR head before confirmation. The issue-edits check uses a private mock GitHub CLI and counts its requests across two app restarts.
-
-The model-account check routes an existing conversation and a fresh draft after a project settings reset. The side-chat check holds the first parent turn, verifies the child's reply, and follows its attachment back into the parent after relaunch. The separate Stop-retry verifier holds the private app's Pi worker for the ten-second retry. Its watchdog releases that worker on controller exit or after 18 seconds.
-
-`logs/artifact.json` records the bundle's code directory hash and bundled Pi version. Its SHA-256 digests cover the app executable, Pi worker, Accessibility driver, verification scripts, fixture modules, and the private copy of the mock GitHub CLI.
-
-To test which network connections the packaged Pi helper attempts during startup, idle time, an explicit local turn, and shutdown, run `node scripts/verify-default-telemetry.mjs`. It checks the Node network and child-process APIs against a loopback receiver and applies a macOS process sandbox. Native app and WebKit traffic require separate observation.
-
-### Check the sidebar project scope
-
-After `node scripts/verify-app.mjs "$PWD/.build/ax" --sidebar-and-checks-only` in the dedicated session, the report is in `dist/verification-*/logs/report.txt`. The fixture starts with Alpha and Beta threads, Gamma's active unsent draft, and an empty project.
-
-1. Right-click the sidebar folder button (`thread-filters`) and enable **Group by Project**. Open the filter and press Return. Confirm **All projects** closes the picker and Gamma's draft stays open.
-2. Open the picker and click Alpha. Reopen the picker and Shift-click Beta twice to add and remove it. Search for an unmatched title in **Search projects** (`project-filter-search`). Confirm **No matching projects** (`project-filter-no-results`) appears and Return keeps the picker open.
-3. Replace the query with `a`. Press Down to highlight Beta. Press Shift-Return to add Beta, then press it again to remove Beta. Confirm the query stays in the field. Add Beta again and press Escape to close the picker. Collapse Alpha, quit, and reopen the fixture. Confirm the saved scope contains Alpha and Beta, Alpha stays collapsed, and Gamma's unsent draft is still active.
-4. Choose **All projects** (`project-filter-all`). Reopen the picker, search for `EMPTY`, and press Return. Confirm the picker closes and the sidebar offers **Show All Projects** (`sidebar-clear-project-scope`). Press it to restore the full scope.
-5. Open the context menu on Beta's inactive thread. Choose **Filter by Beta**, then reopen the menu and choose **Show All Projects** (`thread-project-scope`). Confirm both actions keep Gamma's draft active.
-
-In the dedicated session, run `swift test --filter SidebarPersistenceTests` for the offscreen AppKit check that sends Shift-Return while the search field contains marked text.
-
-### Verify GitHub reads
-
-From the repository root, run the Swift verifier with the mock GitHub CLI. It creates a disposable repository and linked worktree. It checks PR and Issue reads, search, pagination, retry, and responses that arrive after a newer request.
-
-```sh
-mkdir -p .build
-swiftc -module-cache-path .build/pr-test-cache \
-    Sources/tncode/GitWorkspace.swift Sources/tncode/LoginShellEnvironment.swift \
-    Sources/tncode/GitHubPullRequests.swift Sources/tncode/GitHubPartialRead.swift \
-    Sources/tncode/GitHubPullRequestFiles.swift \
-    Sources/tncode/GitHubBrowse.swift \
-    scripts/verify-github-pull-requests.swift -o .build/verify-github-pull-requests
-.build/verify-github-pull-requests "$PWD/scripts/fixtures/github-read"
-```
-
-With a signed-in GitHub CLI, `.build/verify-github-pull-requests --public-cli` checks real list, label-search, pagination, and detail responses for the public `cli/cli` repository. It uses a temporary local checkout.
-
-For a packaged-app check, initialize a disposable checkout with fetch remote `git@github.com:fixture/workspace.git`. Launch the app binary with `scripts/fixtures/github-read` on the front of PATH. Pass the checkout with `--project` and a disposable app store with `--workspace`. Set `PI_GH_FIXTURE_STATE` to a file containing `initial`.
-
-- Open `pull-requests` and switch tabs with `github-tab-pull-requests` or `github-tab-issues`. Each list uses the `pr-` or `issue-` prefix for `checkout`, `repository`, `search`, `search-submit`, `filter`, `refresh`, and `load-more`.
-- Search for `label:bug`. The PR list shows `pr-row-42`, then adds `pr-row-44`. The Issue list shows `issue-row-71`, then adds `issue-row-73`. In the Issue list, select **Closed** to see `issue-row-70`. Search for `empty` with **Open** selected to exercise `list-empty` and `search-clear`.
-- Select `pr-row-42` to inspect `pr-detail-title`, `pr-check-status-0`, `pr-open`, and `pr-check-open-0`. Select `issue-row-71` to inspect `issue-detail-title`, `issue-detail-state`, `issue-detail-author`, `issue-detail-labels`, `issue-detail-body`, and `issue-open`. The Swift verifier checks link destinations.
-- Change the fixture state to `updated` and refresh to see a changed PR head and Issue description. Use `no-auth` or `network` with list refresh to exercise `list-error` and `list-retry`. Use `page-error` with **Load more** to exercise `page-error` and `page-retry`. Use `missing` with `issue-detail-refresh` to exercise `issue-detail-error` and `issue-detail-retry`. Restore `initial` before retrying. Close the browser with `pr-close`.
+See [headless checks](electron.md#ウィンドウを出さずに確認する) for the current desktop app.

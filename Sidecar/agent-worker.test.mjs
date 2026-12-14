@@ -10,7 +10,7 @@ import { agentMessagesFile, agentThreadFile } from "./agent-transcript.mjs";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 
-function startWorker(t, home, adapterEnv = { TNCODE_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/fake-agent.mjs") }) {
+function startWorker(t, home, adapterEnv = { HVC_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/fake-agent.mjs") }) {
   const child = spawn(process.execPath, [join(import.meta.dirname, "agent-worker.mjs")], {
     cwd: home,
     env: { HOME: home, PATH: "/usr/bin:/bin", ...adapterEnv },
@@ -56,7 +56,7 @@ function openCommand(home, threadID, overrides = {}) {
 }
 
 test("progress reopens separately from the final reply", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const open = openCommand(home, randomUUID());
   const worker = startWorker(t, home);
@@ -77,7 +77,7 @@ test("progress reopens separately from the final reply", async (t) => {
 });
 
 test("Codex commentary stays on its side of a steer during streaming and after reopening", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const binaryPath = join(home, "codex");
   writeFileSync(binaryPath, '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_SERVER" "$@"\n', { mode: 0o700 });
@@ -112,7 +112,7 @@ test("Codex commentary stays on its side of a steer during streaming and after r
 });
 
 test("the agent's own subagents reach the app as child thread events, and Stop reaches one of them", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID()));
@@ -134,7 +134,7 @@ test("the agent's own subagents reach the app as child thread events, and Stop r
 });
 
 test("the agent's background shells reach the app with only the fields it reads", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID()));
@@ -154,7 +154,7 @@ test("the agent's background shells reach the app with only the fields it reads"
 });
 
 test("Stop on background work reaches the agent while its turn runs", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID()));
@@ -171,7 +171,7 @@ test("Stop on background work reaches the agent while its turn runs", async (t) 
 });
 
 test("Stop on background work reaches the agent between turns, and the app hears when it could not stop", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID()));
@@ -184,7 +184,7 @@ test("Stop on background work reaches the agent between turns, and the app hears
 });
 
 test("the agent's context readings reach the app once each, with only real counts", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID(), {
@@ -207,7 +207,7 @@ test("the agent's context readings reach the app once each, with only real count
 });
 
 test("an idle compaction keeps why it ran and the compaction on its message, and a turn's compaction shows at once", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const open = openCommand(home, randomUUID(), {
     runtime: { binaryPath: "", launchArgs: "", idleCompaction: "beforeCacheExpires" },
@@ -256,7 +256,7 @@ test("an idle compaction keeps why it ran and the compaction on its message, and
 });
 
 test("Skip compaction stops a compacting turn for the queued message, and a turn that is not compacting refuses it", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID(), { config: { provider: "codex", model: "gpt-slow-compact" } }));
@@ -285,7 +285,7 @@ test("Skip compaction stops a compacting turn for the queued message, and a turn
 });
 
 test("streamed snapshots arrive in order with activity, questions and the interrupted history", { timeout: 10000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID();
   const turnID = randomUUID();
@@ -320,8 +320,8 @@ test("streamed snapshots arrive in order with activity, questions and the interr
   assert.deepEqual(worker.events, []);
 });
 
-test("an agent thread runs turns, keeps tncode's own history and reopens the agent's session", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+test("an agent thread runs turns, keeps HiveVibe Code's own history and reopens the agent's session", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const worker = startWorker(t, home);
@@ -346,7 +346,7 @@ test("an agent thread runs turns, keeps tncode's own history and reopens the age
   assert(!worker.events.some((event) => event.type === "partial"));
   assert.deepEqual(finished.messages.map(({ role, text }) => [role, text]), [
     ["user", "hello there"],
-    ["assistant", "gpt-test | auto | high | new | images=1 | tncode_threads | loopback | hello there"],
+    ["assistant", "gpt-test | auto | high | new | images=1 | hvc_threads | loopback | hello there"],
   ]);
   assert.equal(finished.messages[0].submissionID, submissionID);
   assert.deepEqual(finished.messages[0].attachments,
@@ -379,7 +379,7 @@ test("an agent thread runs turns, keeps tncode's own history and reopens the age
   const next = randomUUID().toUpperCase();
   reopened.send({ type: "prompt", turnID: next, text: "again" });
   const done = await reopened.next((event) => event.type === "finished");
-  assert.equal(done.messages.at(-1).text, "gpt-test | auto | high | fake-session-1 | images=0 | tncode_threads | loopback | again");
+  assert.equal(done.messages.at(-1).text, "gpt-test | auto | high | fake-session-1 | images=0 | hvc_threads | loopback | again");
 
   // Another agent opens the thread with the same history.
   reopened.close();
@@ -390,7 +390,7 @@ test("an agent thread runs turns, keeps tncode's own history and reopens the age
 });
 
 test("a thread moves to another agent and back, and each is handed what it has not seen", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const codex = openCommand(home, threadID);
@@ -428,7 +428,7 @@ test("a thread moves to another agent and back, and each is handed what it has n
   assert.equal((await send("/status")).messages.at(-2).handoffs, undefined);
   const first = await send("two");
   const firstPrompt = first.messages.at(-1).text;
-  assert.ok(firstPrompt.startsWith("claude-test | auto | default | new | images=0 | tncode_threads | loopback | " +
+  assert.ok(firstPrompt.startsWith("claude-test | auto | default | new | images=0 | hvc_threads | loopback | " +
     `Context handoff (full_thread_summary):\nProvider context handoff. Thread: ${threadID}. Covered app runs: 1-2.`), firstPrompt);
   assert.ok(firstPrompt.includes("; item=1; status=completed]\none\n\n"));
   assert.ok(firstPrompt.endsWith("\n\nUser message:\ntwo"));
@@ -436,7 +436,7 @@ test("a thread moves to another agent and back, and each is handed what it has n
     [{ provider: "claude", model: "claude-test", fromModel: "gpt-test", fromProvider: "codex" }]);
   assert.equal(savedThread().catchUp, undefined);
   // Once told, Claude's session holds the thread.
-  assert.equal((await send("three")).messages.at(-1).text, "claude-test | auto | default | new | images=0 | tncode_threads | loopback | three");
+  assert.equal((await send("three")).messages.at(-1).text, "claude-test | auto | default | new | images=0 | hvc_threads | loopback | three");
   const seenByClaude = savedRecords().at(-1).id;
 
   // Codex takes its own session back and is handed only what Claude's turns added.
@@ -447,7 +447,7 @@ test("a thread moves to another agent and back, and each is handed what it has n
   });
   const back = await send("four");
   const backPrompt = back.messages.at(-1).text;
-  assert.ok(backPrompt.startsWith("gpt-test | auto | high | fake-session-1 | images=0 | tncode_threads | loopback | " +
+  assert.ok(backPrompt.startsWith("gpt-test | auto | high | fake-session-1 | images=0 | hvc_threads | loopback | " +
     `Context handoff (delta_since_target_last_seen):\nProvider context handoff. Thread: ${threadID}. Covered app runs: 2-4.`), backPrompt);
   assert.ok(backPrompt.includes("\nSource item range: 3 through 8.\n"), backPrompt);
   assert.ok(backPrompt.includes("; item=3; status=completed]\n/status\n\n"));
@@ -465,7 +465,7 @@ test("a thread moves to another agent and back, and each is handed what it has n
     others: { claude: { session: "fake-session-1", seen: seenByClaude } },
   });
   const plain = await send("five");
-  assert.equal(plain.messages.at(-1).text, "gpt-test | auto | high | fake-session-1 | images=0 | tncode_threads | loopback | five");
+  assert.equal(plain.messages.at(-1).text, "gpt-test | auto | high | fake-session-1 | images=0 | hvc_threads | loopback | five");
   assert.equal(plain.messages.at(-2).handoffs, undefined);
 
   // A fresh context starts the next agent without the thread.
@@ -480,7 +480,7 @@ test("a thread moves to another agent and back, and each is handed what it has n
 });
 
 test("a fresh context starts the agent's new session, and a scheduled task's message keeps the task", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const taskID = randomUUID().toUpperCase();
@@ -497,7 +497,7 @@ test("a fresh context starts the agent's new session, and a scheduled task's mes
     automationTaskID: taskID });
   const fresh = await worker.next((event) => event.type === "finished");
   assert.equal(fresh.messages.at(-1).text, "fake-fresh-1");
-  // tncode's history keeps the earlier messages; the scheduled task stays on the message it sent.
+  // HiveVibe Code's history keeps the earlier messages; the scheduled task stays on the message it sent.
   assert.deepEqual(fresh.messages.map(({ role }) => role), ["user", "assistant", "user", "assistant"]);
   assert.equal(fresh.messages[2].automationTaskID, taskID);
   worker.close();
@@ -512,7 +512,7 @@ test("a fresh context starts the agent's new session, and a scheduled task's mes
 });
 
 test("a lost session continues in a fresh one that gets the thread's history, as T3 Code's resume fallback", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const sessionDir = join(home, "sessions", threadID);
@@ -577,7 +577,7 @@ test("a lost session continues in a fresh one that gets the thread's history, as
 });
 
 test("a session the agent could not load hands the history to its first turn, within T3 Code's budget", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const sessionDir = join(home, "sessions", threadID);
@@ -619,7 +619,7 @@ test("a session the agent could not load hands the history to its first turn, wi
 });
 
 test("a session the agent finds gone when it starts hands the history to that same turn", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const sessionDir = join(home, "sessions", threadID);
@@ -649,7 +649,7 @@ test("a session the agent finds gone when it starts hands the history to that sa
 });
 
 test("a message takes up to 100 attachments, as in T3 Code", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase()));
@@ -667,7 +667,7 @@ test("a message takes up to 100 attachments, as in T3 Code", async (t) => {
 });
 
 test("an image is refused over Pi's resize budget, which the app shrinks images under", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase()));
@@ -689,7 +689,7 @@ test("an image is refused over Pi's resize budget, which the app shrinks images 
 });
 
 test("an agent reads an attached Pi thread with read_thread", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const piThread = randomUUID().toUpperCase();
@@ -715,7 +715,7 @@ test("an agent reads an attached Pi thread with read_thread", async (t) => {
 });
 
 test("a merged-back fork leads the agent's prompt, and the transcript keeps the user's words", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const fork = randomUUID().toUpperCase();
@@ -750,8 +750,8 @@ test("a merged-back fork leads the agent's prompt, and the transcript keeps the 
   assert.ok((await worker.next((event) => event.type === "finished")).messages.at(-1).text.endsWith(" | plain"));
 });
 
-test("approvals, questions, steering and Stop go through tncode's cards and inputs", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+test("approvals, questions, steering and Stop go through HiveVibe Code's cards and inputs", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const worker = startWorker(t, home);
@@ -784,6 +784,7 @@ test("approvals, questions, steering and Stop go through tncode's cards and inpu
   const queuedID = randomUUID().toUpperCase();
   worker.send({ type: "steer", turnID: steerTurn, queuedID, text: "also this" });
   const steered = await worker.next((event) => event.type === "finished");
+  assert.equal(steered.messages.at(-2).steered, true);
   assert.deepEqual(steered.messages.slice(-3).map(({ role, text, queuedID: id }) => [role, text, id]), [
     ["user", "steer please", undefined],
     ["user", "also this", queuedID],
@@ -800,13 +801,13 @@ test("approvals, questions, steering and Stop go through tncode's cards and inpu
 });
 
 test("an agent's skills reach the composer, and only the user's own words name them", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase(), { config: { provider: "codex", model: "gpt-skills" } }));
   const ready = await worker.next((event) => event.type === "ready");
   assert.deepEqual(ready.commands, [
-    { name: "skill:review", source: "skill", description: "Review the diff", scope: "repo",
+    { name: "skill:review", source: "skill", displayName: "Review Changes", description: "Review the diff", scope: "repo",
       path: "/repo/.codex/skills/review/SKILL.md" },
     { name: "skill:deploy", source: "skill", description: "Ships it.", scope: "user",
       path: "/home/.claude/skills/deploy/SKILL.md" },
@@ -824,7 +825,7 @@ test("an agent's skills reach the composer, and only the user's own words name t
 });
 
 test("an agent's own commands reach the composer, and OpenCode's server settings reach the agent", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase(), {
@@ -842,7 +843,7 @@ test("an agent's own commands reach the composer, and OpenCode's server settings
 
 // provider-switch.test.mjs moves a thread between an agent and Pi.
 test("a folder with a Pi file that holds no session opens on an agent with nothing to show", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const command = openCommand(home, threadID);
@@ -856,7 +857,7 @@ test("a folder with a Pi file that holds no session opens on an agent with nothi
 });
 
 test("an unsent draft moves to another agent, and its first message claims it", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const codex = openCommand(home, threadID);
@@ -878,7 +879,7 @@ test("an unsent draft moves to another agent, and its first message claims it", 
   assert.equal(existsSync(threadFile), false);
   switched.send({ type: "prompt", turnID: randomUUID(), text: "hello" });
   const { messages } = await switched.next((event) => event.type === "finished");
-  assert.equal(messages.at(-1).text, "claude-test | auto | default | new | images=0 | tncode_threads | loopback | hello");
+  assert.equal(messages.at(-1).text, "claude-test | auto | default | new | images=0 | hvc_threads | loopback | hello");
   switched.close();
   await switched.exited;
   assert.deepEqual(JSON.parse(readFileSync(threadFile, "utf8")), { version: 1, agent: "claude", session: "fake-session-1" });
@@ -892,7 +893,7 @@ test("an unsent draft moves to another agent, and its first message claims it", 
 });
 
 test("a named Claude thread reopens with its account and moves to another with a handoff", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const account = randomUUID();
   const config = { provider: `claude:${account}`, model: "claude-test" };
@@ -938,7 +939,7 @@ test("a named Claude thread reopens with its account and moves to another with a
 });
 
 test("a named Codex thread needs its CODEX_HOME and keeps its session apart from Codex's own", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const config = { provider: `codex:${randomUUID()}`, model: "gpt-test" };
   const command = openCommand(home, randomUUID(), { config, runtime: { home: "~/.codex-work" } });
@@ -969,7 +970,7 @@ test("a named Codex thread needs its CODEX_HOME and keeps its session apart from
 
 test("agent-status reports each agent's program and leaves out what the app does not read", async (t) => {
   const child = spawn(process.execPath, [join(import.meta.dirname, "agent-status.mjs")], {
-    env: { HOME: tmpdir(), PATH: "/usr/bin:/bin", TNCODE_TEST_AGENT_STATUS: join(import.meta.dirname, "fixtures/fake-status.mjs") },
+    env: { HOME: tmpdir(), PATH: "/usr/bin:/bin", HVC_TEST_AGENT_STATUS: join(import.meta.dirname, "fixtures/fake-status.mjs") },
     stdio: ["pipe", "pipe", "ignore"],
   });
   t.after(() => child.kill());
@@ -989,15 +990,15 @@ test("agent-status reports each agent's program and leaves out what the app does
 });
 
 test("native agent workers mount the MCP servers available to the thread", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const always = ["tncode_threads", "tncode_secrets", "tncode_visualize"];
+  const always = ["hvc_threads", "hvc_secrets", "hvc_visualize"];
   for (const [options, expected] of [
     [{}, always],
     [{ automationContext: { url: "https://github.com/owner/repo/issues/1", title: "Issue", body: "Details" } },
-      [...always, "tncode_automations"]],
+      [...always, "hvc_automations"]],
     [{ pullRequestTools: true, delegationTools: true, automationTools: true },
-      [...always, "tncode_pull_requests", "tncode_issues", "tncode_ci", "tncode_delegation", "tncode_automations"]],
+      [...always, "hvc_pull_requests", "hvc_issues", "hvc_ci", "hvc_delegation", "hvc_automations"]],
   ]) {
     const worker = startWorker(t, home);
     worker.send(openCommand(home, randomUUID(), options));
@@ -1011,7 +1012,7 @@ test("native agent workers mount the MCP servers available to the thread", { tim
 });
 
 test("native agent workers pass PR tool calls to the owning app turn", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   for (const provider of ["codex", "claude", "copilot", "opencode"]) {
     const worker = startWorker(t, home);
@@ -1037,7 +1038,7 @@ test("native agent workers pass PR tool calls to the owning app turn", { timeout
 
 // T3 Code's fork from a run, on a native agent: threads of one project, each with a worker of its own.
 function forkFixture(t, model) {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const folder = (threadID) => join(home, "sessions", threadID);
   const open = async (threadID, overrides = {}) => {
@@ -1170,7 +1171,7 @@ test("a fork starts with the thread's history through a reply, and its first tur
   await child.worker.exited;
   const reopened = await open(forkID, { forkMessageID: messages[1].id });
   assert.equal((await reopened.send("again")).messages.at(-1).text,
-    `gpt-forks | auto | high | ${copy} | images=0 | tncode_threads | loopback | again`);
+    `gpt-forks | auto | high | ${copy} | images=0 | hvc_threads | loopback | again`);
 });
 
 test("a fork whose agent cannot copy the session starts a new one with the copied history, as T3 Code's portable fork", async (t) => {
@@ -1186,7 +1187,7 @@ test("a fork whose agent cannot copy the session starts a new one with the copie
   const first = await child.send("carry on");
   assert.equal(first.error, undefined);
   const prompt = first.messages.at(-1).text;
-  assert.ok(prompt.startsWith("gpt-test | auto | high | new | images=0 | tncode_threads | loopback | " +
+  assert.ok(prompt.startsWith("gpt-test | auto | high | new | images=0 | hvc_threads | loopback | " +
     `Context handoff (full_thread_summary):\nProvider context handoff. Thread: ${forkID}. `), prompt);
   assert.ok(prompt.endsWith(`\n\n[Historical user; user_message; thread=${forkID}; item=1; status=completed]\n` +
     "which-session first question\n\n" +
@@ -1298,7 +1299,7 @@ test("a fork needs a whole reply and an empty folder of its own", async (t) => {
 });
 
 test("rewind preparation rejects running turns, steered prompts, and prompts after interruption", { timeout: 10_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-agent-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const threadID = randomUUID().toUpperCase();
   const open = openCommand(home, threadID);

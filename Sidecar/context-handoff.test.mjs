@@ -20,7 +20,7 @@ test("the history starts at the user's latest fresh context, which a scheduled t
   assert.ok(!context.includes("before the clear") && !context.includes("old answer"));
   assert.ok(!context.includes("/compact"), "a compaction the app sent on its own is not part of the conversation");
   // T3 Code's sender note: the scheduled task's prompt says who sent it.
-  assert.ok(context.includes(`item=5; status=completed]\n[tncode: scheduled task "TASK-1" sent this prompt, not the user ` +
+  assert.ok(context.includes(`item=5; status=completed]\n[HiveVibe Code: scheduled task "TASK-1" sent this prompt, not the user ` +
     "typing in this chat.]\n\nscheduled run"), context);
 });
 

@@ -21,7 +21,7 @@ export const getSession = createServerFn().handler((): Session => {
   const { hub, device, token, japanese } = requestScope();
   // Each visit pushes the cookie's end out again.
   if (device && token) setResponseHeader("set-cookie", sessionCookie(token));
-  return { paired: Boolean(device), device: device?.name ?? null, appName: hub.config?.appName ?? "tncode",
+  return { paired: Boolean(device), device: device?.name ?? null, appName: hub.config?.appName ?? "HiveVibe Code",
     dev: hub.config?.dev ?? false, japanese };
 });
 

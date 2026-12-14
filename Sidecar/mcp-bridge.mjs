@@ -13,7 +13,7 @@ const hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHi
 
 /** Connects to `config` (an MCP server entry with `url` and `headers`) and returns its tools as Pi tools. */
 export async function connectMcpTools({ server, config }) {
-  const client = new McpClient({ name: "tncode-pi", version: "1.0.0" });
+  const client = new McpClient({ name: "hvc-pi", version: "1.0.0" });
   try {
     await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers, openGetStream: false }));
     const tools = await client.listTools();

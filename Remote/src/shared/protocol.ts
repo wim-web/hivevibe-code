@@ -1,5 +1,4 @@
-// What the Mac app, this server and the page say to each other. RemoteAccess.swift and RemoteThreadFeed.swift hold
-// the Swift side of the same shapes.
+// Shared wire format for the desktop host, the server and the mobile page.
 
 /** The sidebar's status word for a thread (`SidebarRowState.Badge`). */
 export type ThreadStatus = "preparing" | "working" | "waiting" | "approval" | "input" | "failed" | "woke" | "done";

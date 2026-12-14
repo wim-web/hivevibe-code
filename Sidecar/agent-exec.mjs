@@ -185,10 +185,10 @@ export function launchArguments(text) {
   return args;
 }
 
-// Variables for tncode's own helpers, or from a parent agent session, that must not reach the agent.
+// Variables for HiveVibe Code's own helpers, or from a parent agent session, that must not reach the agent.
 const privateVariables = [
   "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_TELEMETRY", "CODEX_THREAD_ID",
-  // A Claude Code session tncode was started from, as T3 Code's ClaudeHome removes them.
+  // A Claude Code session HiveVibe Code was started from, as T3 Code's ClaudeHome removes them.
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_HOST_SESSION_ID",
   "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET",
   "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_DESKTOP_APP_VERSION", "CLAUDE_EFFORT", "CLAUDE_PID",
@@ -198,7 +198,7 @@ const privateVariables = [
 /** The environment an agent runs with: the app's (the user's login shell), its folders on PATH, and the instance's own variables. */
 export function agentEnvironment({ env = process.env, folders, extra = {} } = {}) {
   const next = Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !privateVariables.includes(key) && !key.startsWith("TNCODE_")));
+    !privateVariables.includes(key) && !key.startsWith("HVC_") && !key.startsWith("TNCODE_")));
   if (folders?.length) next.PATH = [...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...folders])].join(delimiter);
   for (const [key, value] of Object.entries(extra)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string") next[key] = value;

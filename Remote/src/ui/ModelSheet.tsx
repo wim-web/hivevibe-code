@@ -10,7 +10,7 @@ import {
 import { Sheet } from "./Sheet";
 import type { Text } from "./text";
 
-// The Mac composer's model picker (ComposerModelPicker.swift) on a phone, in one sheet: the search, the rail of
+// The Mac composer's model picker on a phone, in one sheet: the search, the rail of
 // accounts laid on its side, the models, then what the chosen model offers: its effort, its other options, its
 // speeds and Ultracode. A pick stays in the sheet, as on the Mac; tapping beside the sheet closes it.
 

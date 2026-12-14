@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
+import { startThreadMcpServers } from "./thread-mcp-servers.mjs";
 import { connectMcpTools } from "./mcp-bridge.mjs";
 import { mcpServerName, startMcpServer, toolJSON } from "./mcp-server.mjs";
 
@@ -44,7 +45,7 @@ async function connect(config) {
   return client;
 }
 
-test("any MCP client lists and calls tncode's tools with the server's token", async (t) => {
+test("any MCP client lists and calls HiveVibe Code's tools with the server's token", async (t) => {
   const { tools, calls } = fixture();
   const server = await startMcpServer({ tools });
   t.after(() => server.close());
@@ -125,8 +126,8 @@ test("Pi gets the server's tools under Pi's MCP names", async (t) => {
   t.after(() => bridge.close());
   const [echo, wait] = bridge.tools;
   assert.deepEqual([echo.name, echo.label, echo.executionMode, echo.annotations],
-    ["mcp__tncode__echo", "Echo", undefined, { readOnlyHint: true }]);
-  assert.deepEqual([wait.name, wait.executionMode], ["mcp__tncode__wait", "sequential"]);
+    ["mcp__hvc__echo", "Echo", undefined, { readOnlyHint: true }]);
+  assert.deepEqual([wait.name, wait.executionMode], ["mcp__hvc__wait", "sequential"]);
   assert.deepEqual(await echo.execute("call", { text: "hi" }), {
     content: [{ type: "text", text: JSON.stringify({ text: "hi" }) }],
     details: { server: mcpServerName, tool: "echo" },
@@ -136,4 +137,25 @@ test("Pi gets the server's tools under Pi's MCP names", async (t) => {
     details: { server: mcpServerName, tool: "echo" },
     isError: true,
   });
+});
+
+test("all eight thread servers advertise the HiveVibe namespaces over MCP", async (t) => {
+  const { tools } = fixture();
+  const servers = await startThreadMcpServers({
+    threadReader: { tool: tools[0] }, secrets: { tool: tools[0] },
+    pullRequests: { pullRequestTools: tools, issueTools: tools, ciTools: tools },
+    delegation: { tools }, automations: { tools }, visualize: { tools },
+  });
+  t.after(() => servers.forEach(server => server.close()));
+  const names = ["hvc_threads", "hvc_secrets", "hvc_pull_requests", "hvc_issues",
+    "hvc_ci", "hvc_delegation", "hvc_automations", "hvc_visualize"];
+  assert.deepEqual(servers.map(({config}) => config.name), names);
+  for (const {config} of servers) {
+    const client = await connect(config);
+    try {
+      assert.equal(client.serverInfo.name, config.name);
+      assert.equal((await client.listTools())[0].name, "echo");
+      assert.deepEqual(await client.callTool("echo", {text: config.name}), toolJSON({text: config.name}));
+    } finally { await client.close(); }
+  }
 });

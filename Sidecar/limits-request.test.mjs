@@ -8,7 +8,7 @@ import { getJSON, LimitsError, limitsFailure, waitSeconds } from "./limits-reque
 const url = "https://api.anthropic.com/api/oauth/usage";
 
 function endpoint(t, answer) {
-  const directory = mkdtempSync(join(tmpdir(), "tncode-limits-request-"));
+  const directory = mkdtempSync(join(tmpdir(), "hvc-limits-request-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   let clock = Date.parse("2026-12-11T08:50:00Z");
   const asked = [];

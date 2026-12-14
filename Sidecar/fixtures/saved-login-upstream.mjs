@@ -57,14 +57,14 @@ function anthropicReply() {
 
 function install() {
   globalThis.WebSocket = undefined;
-  const log = process.env.TNCODE_OAUTH_FIXTURE_LOG;
+  const log = process.env.HVC_OAUTH_FIXTURE_LOG;
   function record(name) {
     if (log) appendFileSync(log, name + "\n");
   }
   const loopback = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    // The worker's own tncode MCP server.
+    // The worker's own HiveVibe Code MCP server.
     if (url.hostname === "127.0.0.1") return loopback(input, init);
     const headers = new Headers(init?.headers);
     const route = otherLoginRoutes.find(entry => entry.endpoint === url.origin + url.pathname);
@@ -96,8 +96,8 @@ function install() {
         .some(({ access }) => auth === "Bearer " + access), "Unexpected saved login bearer");
       assert.equal(headers.get("chatgpt-account-id"), codexCredential().accountId);
       const body = JSON.parse(headers.get("content-encoding") === "zstd" ? zstdDecompressSync(init.body) : init.body);
-      assert.equal(body.model, process.env.TNCODE_OAUTH_FIXTURE_MODEL ?? codexModel);
-      const efforts = process.env.TNCODE_OAUTH_FIXTURE_EFFORT_LOG;
+      assert.equal(body.model, process.env.HVC_OAUTH_FIXTURE_MODEL ?? codexModel);
+      const efforts = process.env.HVC_OAUTH_FIXTURE_EFFORT_LOG;
       if (efforts) appendFileSync(efforts, (body.reasoning?.effort ?? "unset") + "\n");
       const user = body.input.findLast(({ role }) => role === "user");
       assert(user, "Expected a user message");

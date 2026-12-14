@@ -1,0 +1,13 @@
+/* Match the native result scrollbar used by CommandPaletteResults. */
+.tn-palette-results::-webkit-scrollbar-track { background: transparent; margin-block: 8px; }
+
+.tn-key-error {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--destructive);
+  font-size: .75rem;
+}

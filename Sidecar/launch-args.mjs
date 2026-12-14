@@ -16,7 +16,7 @@ function defined(object) {
 
 /**
  * Settings → Providers → Launch arguments, read by Pi's own parser and turned into the options the pi command gives
- * its session. The app has already refused the ones tncode decides: the model, its effort and the session.
+ * its session. The app has already refused the ones HiveVibe Code decides: the model, its effort and the session.
  */
 export function piLaunchOptions(args, cwd, parseArgs) {
   if (!Array.isArray(args) || args.length === 0) {
@@ -56,22 +56,6 @@ export function piLaunchOptions(args, cwd, parseArgs) {
 
 function toolNamePattern(pattern) {
   return new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`);
-}
-
-export function piMcpToolOptions(options, mcpTools) {
-  const legacyNames = mcpTools.map(({ name }) => {
-    const [, server, tool] = name.split("__");
-    const legacyServer = server === "tncode_visualize" ? "visualize" : "tncode";
-    return { name, legacy: `mcp__${legacyServer}__${tool}` };
-  });
-  // Preserve saved selectors for tncode's renamed tools. Extensions can still use the old names.
-  const expand = (selectors, allowModifiers) => selectors?.flatMap((selector) => {
-    const modifier = allowModifiers ? selector.match(/^[+-]/)?.[0] ?? "" : "";
-    const pattern = toolNamePattern(selector.slice(modifier.length));
-    return [selector, ...legacyNames.flatMap(({ name, legacy }) =>
-      pattern.test(legacy) && !pattern.test(name) ? [modifier + name] : [])];
-  });
-  return { ...options, ...defined({ tools: expand(options.tools, true), excludeTools: expand(options.excludeTools, false) }) };
 }
 
 export function piToolSearchAllowed({ tools, excludeTools, noTools }) {

@@ -210,7 +210,7 @@ async function execute(session, inboxID, textValue) {
   } else if (textValue.includes("AFTER-SHELL")) {
     await reply(session, message, "The tests passed.");
   } else if (textValue.includes("LEAVE")) {
-    // A permission and a form left open, as when tncode stopped while OpenCode asked.
+    // A permission and a form left open, as when HiveVibe Code stopped while OpenCode asked.
     session.leftover = true;
     await reply(session, message, "Left them open.");
   } else if (textValue.includes("RETRY")) {

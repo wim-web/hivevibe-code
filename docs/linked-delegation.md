@@ -6,9 +6,9 @@ Use an HTTPS address whose certificate your Mac trusts. Check the server's
 environment, use `t3_project_list` to find the ID and workspace root of an
 existing project you want to grant.
 
-Save `linked-environments.json` in the tncode data folder. The release folder
-is `~/.tncode`. Use the corresponding folder for a Dev build or a
-`--workspace` override.
+Save `linked-environments.json` in the HiveVibe Code data folder. Use
+`~/.hvc` for the release, `~/.hvc-preview` for a local preview, or the
+folder specified by `--workspace`.
 
 ```json
 [
@@ -40,23 +40,24 @@ checkouts only. Set `allowSharedCheckout` to `false` to require a worktree.
 
 The optional `repository` field matches the parent project's `owner/repo` when
 the task leaves `projectId` unset. Use an explicit remote `projectId` when more
-than one configured checkout matches. tncode checks the project ID and
+than one configured checkout matches. HiveVibe Code checks the project ID and
 workspace root on the remote server before launching.
 
 On the remote environment, create a pairing code in **Settings → Sharing &
-access**. In a local zsh terminal, pipe the code to the tncode executable.
+access**. In a local zsh terminal, pipe the code to the HiveVibe Code executable.
 Substitute the executable path and the configured environment ID. If you use
-a custom data folder, pass the same `--workspace` argument you use for tncode.
+a custom data folder, pass the same `--workspace` argument you use for HiveVibe Code.
 
-```zsh
-read -rs 'tncode_pairing_code?Pairing code: '
-printf '%s\n' "$tncode_pairing_code" |
-  /path/to/tncode.app/Contents/MacOS/tncode --pair-environment-from-stdin build-box-environment-id
-unset tncode_pairing_code
+```sh
+(
+  read -rs 'hvc_pairing_code?Pairing code: ' &&
+    printf '%s\n' "$hvc_pairing_code" |
+      "$HOME/Applications/HiveVibe Code.app/Contents/MacOS/HiveVibe Code" --pair-environment-from-stdin build-box-environment-id
+)
 ```
 
 The pairing command saves the grant in your macOS Keychain. The T3 server
-enforces its own access ceiling on every call. In tncode, use
+enforces its own access ceiling on every call. In HiveVibe Code, use
 `orchestrator_capabilities` with the environment ID to find the provider
 instance ID, model, and available runtime modes. Use those values with
 `delegate_task`. Handle remote questions and approvals in the linked T3

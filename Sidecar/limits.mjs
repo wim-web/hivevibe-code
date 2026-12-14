@@ -134,7 +134,7 @@ async function main() {
   input.close();
   const requested = request?.type === "limits" && Array.isArray(request.providers)
     ? [...new Set(request.providers.filter((id) => typeof id === "string"))] : undefined;
-  const loginDir = process.env.TNCODE_LOGIN_DIR;
+  const loginDir = process.env.HVC_LOGIN_DIR;
   const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
   if (!requested) {
     emit({ type: "done", error: "invalid_request" });

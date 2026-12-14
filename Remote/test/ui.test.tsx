@@ -25,7 +25,7 @@ import { compactAge, elapsed, workingDuration } from "../src/ui/time";
 import { untilReset } from "../src/ui/Usage";
 
 const threadID = "0F8FAD5B-D9CB-469F-A165-70867728950E";
-const session: Session = { paired: true, device: "iPhone", appName: "tncode", dev: false, japanese: true };
+const session: Session = { paired: true, device: "iPhone", appName: "HiveVibe Code", dev: false, japanese: true };
 const now = 1_700_000_000_000;
 
 /** The markup a screen starts with, inside the page's router, in Japanese unless asked otherwise. */
@@ -43,14 +43,14 @@ const english: Text = (plain) => plain;
 
 const list: ThreadList = {
   projects: [
-    { id: "p1", title: "tncode", monogram: "TN", threads: [
+    { id: "p1", title: "HiveVibe Code", monogram: "HV", threads: [
       { id: threadID, title: "リモートアクセスの段階 2", status: "working", receded: true, updatedAt: now },
       { id: "11111111-1111-4111-8111-111111111111", title: "並び順が保存されない", status: "approval" },
       { id: "22222222-2222-4222-8222-222222222222", title: "リンクを既定のアプリで開く", receded: true, updatedAt: now - 2 * 3_600_000 },
     ] },
     { id: "p2", title: "empty", monogram: "EM", threads: [] },
   ],
-  snoozed: [{ id: "33333333-3333-4333-8333-333333333333", title: "あとで見る", project: "tncode", wakesAt: now + 3_600_000 }],
+  snoozed: [{ id: "33333333-3333-4333-8333-333333333333", title: "あとで見る", project: "HiveVibe Code", wakesAt: now + 3_600_000 }],
   settled: [{ id: "44444444-4444-4444-8444-444444444444", title: "済んだ件", project: "dotfiles" }, { id: "55555555-5555-4555-8555-555555555555", title: "済んだ件 2", project: "dotfiles" }],
 };
 
@@ -64,7 +64,7 @@ const workspace: WorkspacePicker = {
 
 /** The permissions of a thread in a project that set its own mode for the provider. */
 const permission: PermissionPicker = {
-  chip: { mode: "auto", label: "自動レビュー · プロジェクトの設定" }, scope: "project", provider: "Claude", project: "tncode",
+  chip: { mode: "auto", label: "自動レビュー · プロジェクトの設定" }, scope: "project", provider: "Claude", project: "HiveVibe Code",
   modes: [
     { id: "supervised", title: "要承認", summary: "コマンドとファイルの変更の前に確認します。" },
     { id: "autoAcceptEdits", title: "編集を自動承認", summary: "ファイルの編集は自動で承認し、その他の操作の前に確認します。" },
@@ -76,7 +76,7 @@ const permission: PermissionPicker = {
 
 const wide: ThreadList = {
   projects: [
-    { id: "p1", title: "tncode", monogram: "TN", model: { provider: "claude", name: "Fable 5.2", effort: "High" },
+    { id: "p1", title: "HiveVibe Code", monogram: "HV", model: { provider: "claude", name: "Fable 5.2", effort: "High" },
       threads: [{ id: threadID, title: "リモートアクセス", status: "working" }] },
     { id: "p2", title: "dotfiles", monogram: "DF", model: { provider: "codex", name: "GPT-5.5" },
       threads: [{ id: "11111111-1111-4111-8111-111111111111", title: "fish の補完", receded: true, updatedAt: now }] },
@@ -84,7 +84,7 @@ const wide: ThreadList = {
       threads: [{ id: "22222222-2222-4222-8222-222222222222", title: "調べもの", receded: true, updatedAt: now }] },
   ],
   snoozed: [],
-  settled: [{ id: "44444444-4444-4444-8444-444444444444", title: "済んだ tncode", project: "tncode", projectID: "p1" },
+  settled: [{ id: "44444444-4444-4444-8444-444444444444", title: "済んだ HiveVibe Code", project: "HiveVibe Code", projectID: "p1" },
     { id: "55555555-5555-4555-8555-555555555555", title: "済んだ dotfiles", project: "dotfiles", projectID: "p2" }],
   groups: [{ id: "g1", name: "仕事", projects: ["p1", "p2"] }],
   scratchModel: { provider: "claude", name: "Sonnet 5.5" },
@@ -100,8 +100,8 @@ const limits: AccountLimits[] = [
 describe("the thread list", () => {
   test("lists each project's threads with their status or age, as the Mac sidebar does", async () => {
     const html = await render(<ThreadListView session={session} list={list} online now={now} />);
-    expect(html).toContain('<h1 class="wordmark">tn<span>code</span></h1>');
-    expect(html).toContain('<span class="monogram" aria-hidden="true">TN</span><span class="folder-name">tncode</span>');
+    expect(html).toContain('<h1 class="wordmark">HiveVibe Code</h1>');
+    expect(html).toContain('<span class="monogram" aria-hidden="true">HV</span><span class="folder-name">HiveVibe Code</span>');
     // A row leads to its thread; a quiet one recedes; what needs the user stays bright.
     expect(html).toMatch(new RegExp(`<a[^>]*class="row receded"[^>]*href="/t/${threadID}"|<a[^>]*href="/t/${threadID}"[^>]*class="row receded"`));
     expect(html).toMatch(/class="status-label working"><svg[^>]*>.*?<\/svg>作業中<\/span>/);
@@ -119,13 +119,13 @@ describe("the thread list", () => {
     expect.assert(typeof validateSearch === "function");
     const destination = (query: string) => validateSearch(defaultParseSearch(query));
     expect(links.map(([, label, query = ""]) => [label, destination(query)])).toEqual([
-      ["tncodeで新しいスレッドを作成", { project: "p1" }],
+      ["HiveVibe Codeで新しいスレッドを作成", { project: "p1" }],
       ["dotfilesで新しいスレッドを作成", { project: "p2" }],
       ["プロジェクトなしで新しいスレッドを作成", { project: null }],
     ]);
     expect(destination("")).toEqual({});
     const plain = await render(sidebar, false);
-    expect(plain).toContain('aria-label="New thread in tncode"');
+    expect(plain).toContain('aria-label="New thread in HiveVibe Code"');
     expect(plain).toContain('aria-label="New thread without a project"');
   });
 
@@ -148,10 +148,10 @@ describe("the thread list", () => {
 /** The Mac's sidebar grouped by project with two-line rows, a pinned thread on top, and one thread on each shelf. */
 const laidOut: ThreadList = {
   grouped: true, multiline: true, machine: { kind: "laptop", label: "MacBook Pro" },
-  pinned: [{ id: "66666666-6666-4666-8666-666666666666", title: "リリースの準備", project: "tncode", projectID: "p1", monogram: "TN",
+  pinned: [{ id: "66666666-6666-4666-8666-666666666666", title: "リリースの準備", project: "HiveVibe Code", projectID: "p1", monogram: "HV",
     pinned: true, status: "working", workingSince: now - 72_000, provider: "claude", canSnooze: true }],
   projects: [
-    { id: "p1", title: "tncode", monogram: "TN", threads: [
+    { id: "p1", title: "HiveVibe Code", monogram: "HV", threads: [
       { id: threadID, title: "並び順が保存されない", status: "done", provider: "claude", canSnooze: true,
         pullRequest: { text: "131", state: "open", checks: "passed", label: "PR #131 - オープン: 並び順を保存する · チェックは成功しています" },
         issues: { text: "+2", label: "リンクされた Issue 2 件" }, subagents: 2, terminals: 1 },
@@ -160,7 +160,7 @@ const laidOut: ThreadList = {
     ] },
     { id: "p2", title: "dotfiles", monogram: "DF", threads: [] },
   ],
-  snoozed: [{ id: "33333333-3333-4333-8333-333333333333", title: "あとで見る", project: "tncode", projectID: "p1", monogram: "TN",
+  snoozed: [{ id: "33333333-3333-4333-8333-333333333333", title: "あとで見る", project: "HiveVibe Code", projectID: "p1", monogram: "HV",
     wakesAt: now + 3_600_000 }],
   settled: [{ id: "44444444-4444-4444-8444-444444444444", title: "済んだ件", project: "dotfiles", projectID: "p2", monogram: "DF",
     updatedAt: now - 86_400_000 }],
@@ -170,7 +170,7 @@ describe("the list's layout", () => {
   test("follows the Mac's: pinned threads as cards, then folders whose rows take two lines", async () => {
     const html = await render(<ThreadListView session={session} list={laidOut} online now={now} />);
     // The card: the project's line with the pin and the status, the title, then the details.
-    expect(html).toMatch(/<ul class="cards"><li><div class="swipe of-card"><div class="swipe-slider"><a[^>]*class="card-row"[^>]*><span class="card-line"><span class="monogram" aria-hidden="true">TN<\/span><span class="pin-mark" aria-hidden="true"><svg.*?<\/svg><\/span><span class="card-project">tncode<\/span><span class="status-label working"><svg.*?<\/svg>作業中<\/span><\/span><span class="card-title"><span class="row-title">リリースの準備<\/span><\/span><span class="row-details">/);
+    expect(html).toMatch(/<ul class="cards"><li><div class="swipe of-card"><div class="swipe-slider"><a[^>]*class="card-row"[^>]*><span class="card-line"><span class="monogram" aria-hidden="true">HV<\/span><span class="pin-mark" aria-hidden="true"><svg.*?<\/svg><\/span><span class="card-project">HiveVibe Code<\/span><span class="status-label working"><svg.*?<\/svg>作業中<\/span><\/span><span class="card-title"><span class="row-title">リリースの準備<\/span><\/span><span class="row-details">/);
     expect(html.indexOf('class="cards"')).toBeLessThan(html.indexOf('class="folder"'));
     // A folder's row: the title's line, then the machine, what runs, the pull request, the issues and the provider.
     const row = /<a[^>]*class="row two-line"[^>]*>.*?<\/a>/.exec(html)?.[0] ?? "";
@@ -195,7 +195,7 @@ describe("the list's layout", () => {
 
   test("lists every thread as a card, in the Mac's order, when they are not grouped", async () => {
     const flat: ThreadList = { ...laidOut, grouped: false,
-      active: [{ id: threadID, title: "並び順が保存されない", project: "tncode", projectID: "p1", monogram: "TN", status: "done" },
+      active: [{ id: threadID, title: "並び順が保存されない", project: "HiveVibe Code", projectID: "p1", monogram: "HV", status: "done" },
         { id: "77777777-7777-4777-8777-777777777777", title: "fish の補完", project: "dotfiles", projectID: "p2", monogram: "DF", receded: true, updatedAt: now - 5 * 60_000 }],
       projects: laidOut.projects.map((project) => ({ ...project, threads: [] })) };
     const html = await render(<ThreadListView session={session} list={flat} online now={now} />);
@@ -211,7 +211,7 @@ describe("the list's layout", () => {
     const shelf = (kind: "snoozed" | "settled") => render(
       <ThreadRowView row={kind === "snoozed" ? laidOut.snoozed[0]! : laidOut.settled[0]!} kind={kind} machine={laidOut.machine} now={now} t={japanese} />);
     const snoozed = await shelf("snoozed");
-    expect(snoozed).toMatch(/<a[^>]*class="row shelf-row snoozed"[^>]*><span class="row-line"><span class="monogram dimmed" aria-hidden="true">TN<\/span><span class="row-title">あとで見る<\/span><span class="wakes"><svg.*?<\/svg>[^<]+<\/span><\/span><\/a>/);
+    expect(snoozed).toMatch(/<a[^>]*class="row shelf-row snoozed"[^>]*><span class="row-line"><span class="monogram dimmed" aria-hidden="true">HV<\/span><span class="row-title">あとで見る<\/span><span class="wakes"><svg.*?<\/svg>[^<]+<\/span><\/span><\/a>/);
     const settled = await shelf("settled");
     expect(settled).toMatch(/<span class="monogram dimmed" aria-hidden="true">DF<\/span><span class="row-title">済んだ件<\/span><span class="age">1日<\/span>/);
     expect(settled).not.toContain("row-details");
@@ -290,20 +290,20 @@ describe("the list's header and footer", () => {
     expect(html).toMatch(/<button[^>]*aria-label="プロジェクト"[^>]*aria-expanded="false"/);
     expect(html).toMatch(/<a[^>]*href="\/new"[^>]*aria-label="新しいスレッド"|<a[^>]*aria-label="新しいスレッド"[^>]*href="\/new"/);
     // Nothing chosen lists every project.
-    for (const title of ["tncode", "dotfiles", "プロジェクトなし"]) expect(html).toContain(`<span class="folder-name">${title}</span>`);
+    for (const title of ["HiveVibe Code", "dotfiles", "プロジェクトなし"]) expect(html).toContain(`<span class="folder-name">${title}</span>`);
   });
 
   test("list only the chosen projects, on the shelves too, and show whose they are", async () => {
     const html = await render(<ThreadListView session={session} list={wide} online now={now} chosen={["p2", "gone"]} />);
     expect(html).toContain('<span class="folder-name">dotfiles</span>');
-    expect(html).not.toContain('<span class="folder-name">tncode</span>');
+    expect(html).not.toContain('<span class="folder-name">HiveVibe Code</span>');
     expect(html).toContain('href="/new?project=p2"');
     expect(html).not.toContain('href="/new?project=p1"');
     expect(html).toMatch(/aria-label="プロジェクト: dotfiles"[^>]*>(<[^>]*>)*<span class="monogram" aria-hidden="true">DF<\/span>/);
     expect(html).toMatch(/<span class="shelf-title">対応済み<\/span><span class="count">1<\/span>/);
     // A project that is gone no longer narrows the list.
     expect(await render(<ThreadListView session={session} list={wide} online now={now} chosen={["gone"]} />))
-      .toContain('<span class="folder-name">tncode</span>');
+      .toContain('<span class="folder-name">HiveVibe Code</span>');
     expect(filtered(wide.projects, ["gone", "p3"]).map((project) => project.id)).toEqual(["p3"]);
   });
 
@@ -321,7 +321,7 @@ describe("the list's header and footer", () => {
     expect(html).toMatch(/aria-checked="false"[^>]*>(<svg.*?<\/svg>)<span class="option-name">すべてのプロジェクト<\/span><\/button>/);
     expect(html).toContain('<h3 class="sheet-label">グループ</h3>');
     expect(html).toMatch(/aria-checked="false"[^>]*><span class="option-name">仕事<\/span><\/button>/);
-    expect(html).toMatch(/aria-checked="true"[^>]*><span class="monogram" aria-hidden="true">TN<\/span><span class="option-name">tncode<\/span><span class="option-check">/);
+    expect(html).toMatch(/aria-checked="true"[^>]*><span class="monogram" aria-hidden="true">HV<\/span><span class="option-name">HiveVibe Code<\/span><span class="option-check">/);
     expect(html).toMatch(/aria-checked="false"[^>]*><span class="monogram" aria-hidden="true">DF<\/span><span class="option-name">dotfiles<\/span><\/button>/);
   });
 
@@ -346,14 +346,13 @@ describe("the list's header and footer", () => {
   });
 
   test("draws the providers' marks from the paths the Mac draws", () => {
-    const swift = readFileSync(new URL("../../Sources/tncode/ProviderLogo.swift", import.meta.url), "utf8");
+    const desktop = readFileSync(new URL("../../Desktop/src/providers/ProviderMark.tsx", import.meta.url), "utf8");
     for (const logo of Object.values(providerLogos)) {
-      expect(swift).toContain(`"${logo.outline}"`);
-      if (logo.inset) expect(swift).toContain(`"${logo.inset}"`);
-      const [x, y, width, height] = logo.viewBox.split(" ");
-      expect(swift).toContain(`CGRect(x: ${x}, y: ${y}, width: ${width}, height: ${height})`);
+      expect(desktop).toContain(`"${logo.outline}"`);
+      if (logo.inset) expect(desktop).toContain(`"${logo.inset}"`);
+      expect(desktop).toContain(`"${logo.viewBox}"`);
     }
-    expect(swift).toContain("0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255");
+    expect(desktop).toContain(`"${providerLogos.claude.color}"`);
     expect(providerLogos.claude.color).toBe("#d97757");
   });
 
@@ -376,7 +375,7 @@ describe("a new thread", () => {
   test("asks what to build in a project that can be chosen, and says where it starts", async () => {
     const html = await render(<NewThreadView list={wide} online start={start} project="p1" />);
     expect(html).toContain('<span class="bar-title">新しいスレッド</span>');
-    expect(html).toMatch(/<h1><button[^>]*class="project-pick"[^>]*><span class="monogram" aria-hidden="true">TN<\/span><span class="project-pick-name">tncode<\/span>.*?<\/button> で何を作りますか？<\/h1>/);
+    expect(html).toMatch(/<h1><button[^>]*class="project-pick"[^>]*><span class="monogram" aria-hidden="true">HV<\/span><span class="project-pick-name">HiveVibe Code<\/span>.*?<\/button> で何を作りますか？<\/h1>/);
     // Where it starts and the mode its tools run in are the Mac's to say: nothing stands in for them until it has.
     expect(html).not.toContain('class="strip-workspace"');
     expect(html).not.toContain('class="strip-permission"');
@@ -414,7 +413,7 @@ describe("a new thread", () => {
     const html = await render(<NewThreadView list={wide} online start={start} project="p1" permissions={async () => ({ ok: true, permission })}
       shown={{ workspace, permission, sheet: "permission" }} />);
     expect(html).toContain('<div class="sheet" role="dialog" aria-modal="true" aria-label="権限">');
-    expect(html).toContain("tncode での Claude の権限を変えます。このプロジェクトのすべてのスレッドに効きます。");
+    expect(html).toContain("HiveVibe Code での Claude の権限を変えます。このプロジェクトのすべてのスレッドに効きます。");
     // The project follows the provider's setting until it picks a mode of its own.
     expect(html).toMatch(/role="radio" aria-checked="false"><svg.*?<\/svg><span class="option-name">プロバイダーのデフォルト<small>要承認<\/small><\/span><\/button>/);
     expect(html).toMatch(/role="radio" aria-checked="true"><svg.*?<\/svg><span class="option-name">自動レビュー<small>.*?<\/small><\/span><span class="option-check">/);
@@ -544,9 +543,9 @@ describe("a message's files", () => {
   });
 
   test("are given back by the page that follows a reload, which no longer knows what they were for", async () => {
-    const noted = new Map<string, string>([["tncode.remote.uploads", JSON.stringify(["left-1", "left-2", 3])]]);
+    const noted = new Map<string, string>([["hvc.remote.uploads", JSON.stringify(["left-1", "left-2", 3])]]);
     const notes = { getItem: (key: string) => noted.get(key) ?? null, setItem: (key: string, value: string) => void noted.set(key, value) };
-    const waiting = () => JSON.parse(noted.get("tncode.remote.uploads") ?? "null") as string[];
+    const waiting = () => JSON.parse(noted.get("hvc.remote.uploads") ?? "null") as string[];
     const store = new Attachments(notes);
     const discarded: string[] = [];
     store.discard = (id) => discarded.push(id);
@@ -599,7 +598,7 @@ describe("a message's files", () => {
 
 function thread(state: Partial<ThreadState>, extra: Partial<ThreadView> = {}): ThreadView {
   return { ...emptyThread(threadID), loaded: true,
-    state: { phase: "ready", title: "リモートアクセスの段階 2", project: "tncode", monogram: "TN", ...state }, ...extra };
+    state: { phase: "ready", title: "リモートアクセスの段階 2", project: "HiveVibe Code", monogram: "HV", ...state }, ...extra };
 }
 
 const conversation = [
@@ -611,7 +610,7 @@ const conversation = [
 describe("a thread", () => {
   test("names its project and title, and draws the conversation as the Mac does", async () => {
     const html = await render(<ThreadScreenView threadID={threadID} thread={thread({}, { messages: conversation })} list={null} online />);
-    expect(html).toContain('<span class="bar-project">tncode</span><span class="bar-slash">/</span><span class="bar-title">リモートアクセスの段階 2</span>');
+    expect(html).toContain('<span class="bar-project">HiveVibe Code</span><span class="bar-slash">/</span><span class="bar-title">リモートアクセスの段階 2</span>');
     expect(html).toContain('<span class="attachment">design.png</span><div class="bubble">iPhone から送れるようにして</div>');
     // An update on the way is folded away under its own disclosure.
     expect(html).toMatch(/<details class="progress row-gap"><summary><svg.*?<\/svg>作業の経過<\/summary><div class="prose"><p>まず経路を調べます。<\/p><\/div><\/details>/);
@@ -697,10 +696,10 @@ describe("a thread", () => {
 
   test("asks for an approval above the composer", async () => {
     const html = await render(<ThreadScreenView threadID={threadID} online list={null}
-      thread={thread({ phase: "running", activity: "bash", approval: { id: "r1", title: "bash", directory: "~/src/tncode", details: "git push origin main" } })} />);
+      thread={thread({ phase: "running", activity: "bash", approval: { id: "r1", title: "bash", directory: "~/src/hvc", details: "git push origin main" } })} />);
     expect(html).toContain("承認を待っています…");
     expect(html).not.toContain('class="activity"');
-    expect(html).toMatch(/<section class="card approval"><h2><svg.*?<\/svg>bash<\/h2><p class="directory">~\/src\/tncode<\/p><pre>git push origin main<\/pre>/);
+    expect(html).toMatch(/<section class="card approval"><h2><svg.*?<\/svg>bash<\/h2><p class="directory">~\/src\/hvc<\/p><pre>git push origin main<\/pre>/);
     expect(html).toMatch(/<button type="button">拒否<\/button><button type="button" class="primary">承認<\/button>/);
   });
 

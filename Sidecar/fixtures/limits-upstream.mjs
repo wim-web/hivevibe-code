@@ -21,7 +21,7 @@ export const resets = {
 
 function install() {
   globalThis.WebSocket = undefined;
-  const log = process.env.TNCODE_LIMITS_FIXTURE_LOG;
+  const log = process.env.HVC_LIMITS_FIXTURE_LOG;
   const record = (name) => { if (log) appendFileSync(log, name + "\n"); };
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);

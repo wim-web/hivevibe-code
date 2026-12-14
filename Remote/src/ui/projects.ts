@@ -4,8 +4,8 @@ import type { ProjectFolder, ProjectGroup, ThreadList } from "../shared/protocol
 // Which projects this device lists, and where its next new thread starts. The Mac keeps its own filter; a phone's is
 // kept on the phone.
 
-const filterKey = "tncode.remote.filter";
-const newThreadKey = "tncode.remote.newThreadProject";
+const filterKey = "hvc.remote.filter";
+const newThreadKey = "hvc.remote.newThreadProject";
 
 function read(key: string): unknown {
   try {

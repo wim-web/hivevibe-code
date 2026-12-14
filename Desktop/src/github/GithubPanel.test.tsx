@@ -1,0 +1,279 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GithubPanel, type GithubPanelProps } from "./GithubPanel";
+import { GithubMarkdown } from "./GithubMarkdown";
+import {
+  githubRef, parseGithubLocation, type GithubDetail, type GithubInvoke, type GithubPermissions, type GithubRequest,
+} from "./contract";
+
+const project = "octo/widget";
+const pr = githubRef("pullRequest", project, 42);
+const issue = githubRef("issue", project, 7);
+const sha = "a".repeat(40);
+const permissions: GithubPermissions = {
+  update: true, comment: true, triage: true, close: true, reopen: false, review: true, approve: true,
+  merge: true, autoMerge: false, ready: false, draft: true, queue: false, inQueue: false, updateBranch: false, canRebaseBranch: false,
+  maintainerEdits: false, deleteBranch: false, revert: false, mergeMethods: ["squash"], defaultMergeMethod: "squash",
+};
+const detail: GithubDetail = {
+  ref: pr, title: "Improve the widget", state: "open", draft: false, author: "octocat", labels: ["bug"], assignees: [],
+  body: "**Widget** change", headSha: sha, baseBranch: "main", headBranch: "feature",
+  checks: [], checksAvailable: true, reviewers: [], changedFiles: 1,
+};
+const issueDetail = { ...detail, ref: issue, title: "Open issue", body: "Issue text", headSha: undefined };
+const activity = {
+  threads: [], events: [], comments: [{ id: "c1", kind: "issue-comment" as const, body: "A discussion comment.", author: "user",
+    canEdit: false, url: pr.url + "#issuecomment-5", createdAt: "2026-01-01T00:00:00Z" }],
+};
+
+let parent: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.clear();
+  parent = document.createElement("div");
+  document.body.append(parent);
+  root = createRoot(parent);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  parent.remove();
+});
+
+function TestPanel({invoke, ...props}: Partial<GithubPanelProps> & Pick<GithubPanelProps, "invoke">) {
+  const [location, openLocation] = useState(props.location);
+  return <GithubPanel scope={{threadId: "test"}} invoke={invoke} openExternal={() => {}} copyLink={() => {}}
+    openLocation={openLocation} {...props} location={location}/>;
+}
+
+async function render(invoke: GithubInvoke, props: Partial<GithubPanelProps> = {}) {
+  await act(async () => { root.render(<TestPanel invoke={invoke} {...props}/>); });
+}
+async function clickText(text: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === text);
+  expect(button, text).toBeTruthy();
+  await act(async () => button!.click());
+}
+async function clickLabel(label: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.getAttribute("aria-label") === label);
+  expect(button, label).toBeTruthy();
+  await act(async () => button!.click());
+}
+async function setText(selector: string, value: string) {
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function requestStub() {
+  return vi.fn<GithubInvoke>(async (request: GithubRequest) => {
+    const selected = "target" in request && request.target === issue.url ? issueDetail : detail;
+    switch (request.op) {
+      case "repository": return {type: "repository", repository: project};
+      case "link": return {type: "updated", ref: selected.ref, detail: selected};
+      case "list": return { type: "list", repository: project, items: request.kind === "issue" ? [issueDetail] : [detail] };
+      case "links": return { type: "links", links: {
+        pullRequests: [{ reference: pr.url, title: detail.title }], issues: [{ reference: issue.url, title: issueDetail.title }],
+      } };
+      case "detail": return { type: "detail", detail: selected };
+      case "overview": return { type: "overview", overview: { detail: selected, permissions, linkedPullRequests: [] } };
+      case "activity": return { type: "activity", activity };
+      case "files": return { type: "files", files: [{ path: "widget.txt", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new", digest: "f".repeat(64), legacyDigest: "b".repeat(32) }] };
+      case "review": return { type: "updated", ref: pr, detail };
+      case "merge": return { type: "updated", ref: pr, detail: { ...detail, state: "merged" } };
+      case "pendingComment": return { type: "commentReceipt" };
+      case "prepareComment": return { type: "commentBaseline", baseline: { viewer: "user", previousId: 12 } };
+      case "comment": return { type: "commentPending", ref: issue, body: request.body, baseline: { viewer: "user", previousId: 12 }, message: "Unconfirmed" };
+      case "checkComment": return { type: "commentCheck", found: true };
+      default: throw new Error("Unexpected operation: " + request.op);
+    }
+  });
+}
+
+it("uses only the conversation's linked items and never fetches repository lists", async () => {
+  const invoke = requestStub();
+  await render(invoke);
+  expect(invoke.mock.calls.map(([request]) => request.op)).toEqual(["links"]);
+  expect(parent.textContent).toContain(detail.title);
+  expect(parent.textContent).toContain(issueDetail.title);
+  expect(parent.textContent).not.toContain("Pull requests");
+  expect(parent.textContent).not.toContain("Issues");
+});
+
+function linkButton(text: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find(item => item.textContent?.trim() === text);
+  expect(button, text).toBeDefined();
+  return button!;
+}
+
+it("validates link kind and target in the dialog and cancels without requesting a link", async () => {
+  const invoke = requestStub();
+  await render(invoke);
+  await clickText("Link pull request");
+  expect(linkButton("Link").disabled).toBe(true);
+  for (const value of ["#0", "not-a-url", issue.url]) {
+    await setText('[role="dialog"] input', value);
+    expect(document.querySelector('[role="dialog"] [role=alert]')?.textContent).toContain("pull request URL");
+    expect(linkButton("Link").disabled).toBe(true);
+  }
+  await setText('[role="dialog"] input', pr.url);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("github.com/octo/widget #42");
+  expect(linkButton("Link").disabled).toBe(false);
+  await act(async () => linkButton("Cancel").click());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(invoke.mock.calls.map(([request]) => request.op)).toEqual(["links"]);
+});
+
+it("resolves a numbered pull request in this thread's repository before accepting Enter", async () => {
+  const invoke = requestStub();
+  await render(invoke);
+  await clickText("Link pull request");
+  await setText('[role="dialog"] input', " #42 ");
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  expect(linkButton("Link").disabled).toBe(false);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("github.com/octo/widget #42");
+  const enter = (isComposing: boolean) => input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, isComposing}));
+  await act(async () => { enter(true); });
+  expect(invoke.mock.calls.map(([request]) => request.op)).toEqual(["links", "repository"]);
+  await act(async () => { enter(false); });
+  expect(invoke).toHaveBeenCalledWith({op: "link", scope: {threadId: "test"}, kind: "pullRequest", target: "#42"});
+  expect(parent.querySelector(".gh-detail h2")?.textContent).toBe(detail.title);
+});
+
+it("allows an explicit issue URL even when there is no local GitHub remote", async () => {
+  const invoke = requestStub();
+  await render(invoke);
+  await clickText("Link issue");
+  invoke.mockRejectedValueOnce(new Error("Missing repository"));
+  await setText('[role="dialog"] input', "#7");
+  expect(linkButton("Link").disabled).toBe(true);
+  expect(document.querySelector('[role="dialog"] [role=alert]')?.textContent).toContain("full issue URL");
+  await setText('[role="dialog"] input', issue.url);
+  await act(async () => linkButton("Link").click());
+  expect(invoke).toHaveBeenCalledWith({op: "link", scope: {threadId: "test"}, kind: "issue", target: issue.url});
+  expect(parent.querySelector(".gh-detail h2")?.textContent).toBe(issueDetail.title);
+});
+
+it("copies a linked URL from the row menu without making a GitHub request", async () => {
+  const invoke = requestStub();
+  const copyLink = vi.fn();
+  await render(invoke, {copyLink});
+  await clickLabel("Actions for #42");
+  const copy = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(item => item.textContent === "Copy link");
+  expect(copy).toBeDefined();
+  await act(async () => copy!.click());
+  expect(copyLink).toHaveBeenCalledWith(pr.url);
+  expect(invoke.mock.calls.map(([request]) => request.op)).toEqual(["links"]);
+});
+
+it("opens a checks deep link from the selected Summary tab", async () => {
+  const invoke = requestStub();
+  await render(invoke, {location: {ref: pr, tab: "checks"}});
+  const segments = Array.from(parent.querySelectorAll("[data-slot=toggle]"));
+  expect(segments.map(item => item.textContent)).toEqual(["Summary", "Timeline", "Code"]);
+  expect(segments[0]?.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".gh-checks")?.textContent).toContain("No checks reported");
+  await clickText("Code");
+  expect(document.querySelector(".gh-checks")).toBeNull();
+});
+
+it("lets the user retry a failed request without losing the selected item", async () => {
+  const invoke = requestStub();
+  invoke.mockRejectedValueOnce(new Error("Error invoking remote method 'tn:github': Error: Host unavailable"));
+  await render(invoke, {location: {ref: pr, tab: "summary"}});
+  expect(parent.querySelector('[data-slot="empty-description"]')?.textContent).toBe("Host unavailable");
+  await clickText("Retry");
+  expect(parent.querySelector(".gh-detail h2")?.textContent).toBe(detail.title);
+});
+
+it("opens a linked pull request and submits a line review on the displayed commit", async () => {
+  const invoke = requestStub();
+  await render(invoke);
+  const row = parent.querySelector<HTMLButtonElement>(".gh-result-row")!;
+  expect(row.textContent).toContain("Improve the widget");
+  await act(async () => row.click());
+  expect(parent.querySelector(".gh-detail h2")?.textContent).toBe(detail.title);
+  await clickText("Code");
+  await clickText("widget.txt");
+  await clickLabel("Comment on new line 1");
+  await setText(".gh-inline-note textarea", "Please add a test.");
+  await clickText("Queue comment");
+  await clickText("Submit review");
+  expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "review")).toMatchObject({
+    scope: { threadId: "test" }, target: pr.url, expectedHeadSha: sha, verdict: "comment",
+    comments: [{ path: "widget.txt", line: 1, side: "new", body: "Please add a test." }],
+  });
+});
+
+it("opens a discussion anchor and confirms a merge before executing it", async () => {
+  const invoke = requestStub();
+  await render(invoke, { location: parseGithubLocation(pr.url + "#issuecomment-5") });
+  expect(parent.querySelector('[data-gh-anchor="issuecomment-5"]')?.textContent).toContain("A discussion comment.");
+  await clickLabel("Pull request actions");
+  await clickText("Merge pull request");
+  expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+  await clickText("Confirm");
+  expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({
+    target: pr.url, expectedHeadSha: sha, expectedBase: "main", method: "squash",
+  });
+});
+
+it("retains an unconfirmed comment across remount and checks it before allowing another", async () => {
+  const invoke = requestStub();
+  const location = parseGithubLocation(issue.url);
+  await render(invoke, { location });
+  await clickLabel("Write a comment");
+  await setText(".gh-comment-form textarea", "A comment to recover.");
+  await clickText("Submit");
+  const posts = () => invoke.mock.calls.map(([request]) => request).filter((request) => request.op === "comment");
+  expect(posts()).toMatchObject([{ body: "A comment to recover.", baseline: { viewer: "user", previousId: 12 } }]);
+  await act(async () => { root.unmount(); });
+  root = createRoot(parent);
+  await render(invoke, { location });
+  await clickLabel("Write a comment");
+  expect(parent.querySelector<HTMLTextAreaElement>(".gh-comment-form textarea")?.value).toBe("A comment to recover.");
+  await clickText("Check result");
+  expect(posts()).toHaveLength(1);
+  expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "checkComment")).toMatchObject({
+    target: issue.url, body: "A comment to recover.", baseline: { viewer: "user", previousId: 12 },
+  });
+});
+
+it("renders safe Markdown media, including authenticated video bytes from the host", async () => {
+  const mediaUrl = "https://github.com/user-attachments/assets/demo-clip";
+  const invoke = vi.fn<GithubInvoke>(async () => ({ type: "media", data: {
+    mimeType: "video/mp4", bytes: Uint8Array.of(1, 2, 3),
+  } }));
+  const create = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+  const revoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:fixture-asset" });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => {} });
+  try {
+    const text = "Inline <img src='img/widget.png' onclick='alert(1)' alt='Widget diagram'>.\n\n" +
+      '<script src="https://attacker.example/script.js"></script>\n\n' +
+      "<details>\n<summary>Demo</summary>\n" + "<video src='" + mediaUrl + "'></video>\n</details>";
+    await act(async () => root.render(<GithubMarkdown text={text} base={pr.url} detail={detail} invoke={invoke} scope={{ threadId: "test" }}
+      nav={{ openExternal: () => {}, openLocation: () => {} }} />));
+    const image = parent.querySelector("img");
+    expect(image?.src).toBe("https://raw.githubusercontent.com/octo/widget/" + sha + "/img/widget.png");
+    expect(image?.hasAttribute("onclick")).toBe(false);
+    expect(parent.querySelector("script")).toBeNull();
+    expect(parent.querySelector("summary")?.textContent).toBe("Demo");
+    await clickText("Preview");
+    expect(invoke).toHaveBeenCalledWith({ op: "media", scope: { threadId: "test" }, target: pr.url,
+      kind: "pullRequest", url: mediaUrl, mediaKind: "video" });
+    expect(parent.querySelector("video")?.src).toBe("blob:fixture-asset");
+    await act(async () => root.render(null));
+  } finally {
+    if (create) Object.defineProperty(URL, "createObjectURL", create);
+    else Reflect.deleteProperty(URL, "createObjectURL");
+    if (revoke) Object.defineProperty(URL, "revokeObjectURL", revoke);
+    else Reflect.deleteProperty(URL, "revokeObjectURL");
+  }
+});

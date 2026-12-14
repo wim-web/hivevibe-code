@@ -15,7 +15,14 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("bas
 // The fake app-server runs through a `codex` wrapper outside the repository, as findAgent requires.
 function fixture(t, env = {}) {
   const root = mkdtempSync(join(tmpdir(), "codex-agent-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sessions = [];
+  t.after(async () => {
+    try {
+      await Promise.all(sessions.map(agent => agent.close()));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   const bin = join(root, "bin");
   const cwd = join(root, "project");
   const home = join(root, "home");
@@ -31,7 +38,7 @@ function fixture(t, env = {}) {
   };
   const log = () => readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   return {
-    root, cwd, home, binaryPath, runtime,
+    root, cwd, home, binaryPath, runtime, sessions,
     log,
     requests: (method) => log().filter((entry) => entry.method === method),
     responses: () => log().filter((entry) => entry.id !== undefined && entry.method === undefined),
@@ -56,12 +63,12 @@ function host({ approve = () => true, ask } = {}) {
 }
 
 const mcp = [
-  { name: "tncode_threads", type: "http", url: "http://127.0.0.1:4321/mcp", headers: { Authorization: "Bearer secret" } },
-  { name: "tncode_visualize", type: "http", url: "http://127.0.0.1:4322/mcp", headers: { Authorization: "Bearer other" } },
+  { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4321/mcp", headers: { Authorization: "Bearer secret" } },
+  { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4322/mcp", headers: { Authorization: "Bearer other" } },
 ];
 const mcpConfig = {
-  "mcp_servers.tncode_threads": { url: mcp[0].url, http_headers: { Authorization: "Bearer secret" }, tool_timeout_sec: 3900 },
-  "mcp_servers.tncode_visualize": { url: mcp[1].url, http_headers: { Authorization: "Bearer other" }, tool_timeout_sec: 3900 },
+  "mcp_servers.hvc_threads": { url: mcp[0].url, http_headers: { Authorization: "Bearer secret" }, tool_timeout_sec: 3900 },
+  "mcp_servers.hvc_visualize": { url: mcp[1].url, http_headers: { Authorization: "Bearer other" }, tool_timeout_sec: 3900 },
   web_search: "live",
 };
 
@@ -73,7 +80,7 @@ function assertThreadParams(params, expected) {
 }
 
 test("Codex streams progress, then keeps it separate from the final answer", async (t) => {
-  const { agent } = await session(t, fixture(t));
+  const { agent } = await session(t);
   const updates = [];
   const result = await agent.turn({ text: "phases", onText: (value) => updates.push(value) });
   const progress = 'Checking the history.\n\n::browser-complete{title="Verified import"}';
@@ -192,12 +199,12 @@ test("the context window comes from thread/tokenUsage/updated: the last call's t
   assert.equal(codexContextUsage(null), undefined);
 });
 
-async function session(t, f, options = {}) {
+async function session(t, f = fixture(t), options = {}) {
   const fake = options.host ?? host();
   const agent = await open({
     cwd: f.cwd, model: "gpt-test", permission: "supervised", mcp, runtime: f.runtime, host: fake, ...options,
   });
-  t.after(() => agent.close());
+  f.sessions.push(agent);
   return { agent, host: fake };
 }
 
@@ -352,7 +359,7 @@ test("permission modes map to Codex's approval policy, reviewer and sandbox", ()
   assert.throws(() => turnPermissions("readFiles"), /unknown permissions/);
 });
 
-test("a new thread starts on its first turn with tncode's MCP servers, live search and the permissions", async (t) => {
+test("a new thread starts on its first turn with HiveVibe Code's MCP servers, live search and the permissions", async (t) => {
   const f = fixture(t);
   const runtime = { ...f.runtime, launchArgs: "--enable 'some feature'", home: "~/codex" };
   const { agent, host: fake } = await session(t, f, { permission: "auto", effort: "off", runtime });
@@ -365,7 +372,7 @@ test("a new thread starts on its first turn with tncode's MCP servers, live sear
   assert.equal(start.codexHome, join(f.home, "codex"));
   const [initialize] = f.requests("initialize");
   assert.deepEqual(initialize.params, {
-    clientInfo: { name: "tncode", title: "tncode", version: "1.0.0" },
+    clientInfo: { name: "hvc", title: "HiveVibe Code", version: "1.0.0" },
     capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
   });
   assert.equal(f.requests("initialized").length, 1);
@@ -379,7 +386,7 @@ test("a new thread starts on its first turn with tncode's MCP servers, live sear
   assert.deepEqual(result, { text: "Hello\n\nWorld", cursor: "turn-1" });
   assert.deepEqual(texts, ["Hel", "Hello", "Hello\n\nWorld"]);
   // A command shows its script without Codex's shell wrapper, unless arguments follow the script.
-  assert.deepEqual(activities, ["ls -la", "web search", "web search: tncode codex", "tncode_threads/read_thread",
+  assert.deepEqual(activities, ["ls -la", "web search", "web search: HiveVibe Code codex", "hvc_threads/read_thread",
     "bash -lc 'a' b", "edit src/a.txt and 1 more"]);
   assert.deepEqual(fake.calls.sessions, ["thread-new"]);
 
@@ -444,7 +451,7 @@ test("every turn carries its permission mode, and the user's search and summary 
   assert.deepEqual(turns.map(({ effort, summary }) => [effort, summary]), Array(3).fill(["xhigh", "detailed"]));
 });
 
-test("tncode's addition to the system prompt follows the user's developer_instructions, and never replaces them",
+test("HiveVibe Code's addition to the system prompt follows the user's developer_instructions, and never replaces them",
   async (t) => {
     const f = fixture(t, { CODEX_FIXTURE_DEVELOPER_INSTRUCTIONS: "Answer in Japanese." });
     const { agent } = await session(t, f);
@@ -460,7 +467,7 @@ test("tncode's addition to the system prompt follows the user's developer_instru
     assert.equal(Object.hasOwn(unread.requests("thread/start")[0].params, "developerInstructions"), false);
   });
 
-test("the thread tncode started the helper for reaches Codex's commands, as T3 Code sets it", async (t) => {
+test("the thread HiveVibe Code started the helper for reaches Codex's commands, as T3 Code sets it", async (t) => {
   const f = fixture(t, { T3CODE_THREAD_ID: "4F2C9A1E-0000-4000-8000-000000000001" });
   const { agent } = await session(t, f);
   await agent.turn({ text: "ping" });
@@ -576,9 +583,9 @@ test("command, edit and permission requests become approval cards and answer Cod
     legacy: { decision: { denied: { rejection: "This client does not approve legacy requests." } } },
   });
   assert.deepEqual(fake.calls.approvals, [
-    { tool: "bash", details: `rm -rf build\ncwd ${f.cwd}\n\nClean the build folder` },
+    { tool: "bash", reason: "Clean the build folder", details: `rm -rf build\ncwd ${f.cwd}\n\nClean the build folder` },
     { tool: "edit", details: "update a.txt\n\n@@ -1 +1 @@\n-old\n+new" },
-    { tool: "write access", details: `write ${f.cwd}/out\nnetwork\ncwd ${f.cwd}\n\nWrite the report` },
+    { tool: "write access", reason: "Write the report", details: `write ${f.cwd}/out\nnetwork\ncwd ${f.cwd}\n\nWrite the report` },
   ]);
 
   const declining = host({ approve: () => false });
@@ -627,7 +634,21 @@ test("app access such as Computer Use asks for the named app", async (t) => {
   } }), { action: "cancel" });
 });
 
-test("Codex's questions go to tncode's question card and come back by question id", async (t) => {
+test("Codex message questions survive a replay once without holding the completed turn open", async (t) => {
+  const fake = host({});
+  const { agent } = await session(t, fixture(t), { host: fake });
+  for (const text of ["async-question", "async-replay"]) {
+    const result = await agent.turn({ text });
+    assert.equal(result.text, "Choose a color.");
+    assert.deepEqual(result.asyncQuestions, [{ id: "1", header: "Question", prompt: "Which color?",
+      options: [{ label: "Ocean" }, { label: "Ember" }], multiSelect: false }]);
+  }
+  assert.equal((await agent.turn({ text: "async-failed" })).asyncQuestions, undefined);
+  assert.equal((await agent.turn({ text: "next" })).asyncQuestions, undefined);
+  assert.deepEqual(fake.calls.questions, []);
+});
+
+test("Codex's questions go to HiveVibe Code's question card and come back by question id", async (t) => {
   const f = fixture(t);
   const fake = host({ ask: () => ({ status: "answered", answers: [
     { questionID: "1", selected: ["Blue"] }, { questionID: "2", text: "Ada" },
@@ -681,7 +702,7 @@ test("steering adds input to the running turn, and is refused once the turn ends
 });
 
 test("a message still streaming when the steer lands keeps the rest of its text", async (t) => {
-  const { agent } = await session(t, fixture(t));
+  const { agent } = await session(t);
   const beforeSteer = [];
   let steered;
   const result = await agent.turn({

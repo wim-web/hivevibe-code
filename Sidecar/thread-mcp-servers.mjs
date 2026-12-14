@@ -4,19 +4,19 @@ import { visualizeServerName } from "./visualize-tools.mjs";
 
 export async function startThreadMcpServers({ threadReader, secrets, pullRequests, delegation, automations, visualize }) {
   const groups = [
-    ["tncode_threads", [threadReader.tool],
-      "Read the conversation of a tncode thread attached by the user."],
-    ["tncode_secrets", [secrets.tool],
+    ["hvc_threads", [threadReader.tool],
+      "Read the conversation of a HiveVibe Code thread attached by the user."],
+    ["hvc_secrets", [secrets.tool],
       "Ask the user for a password, token or other secret through a private input card."],
-    ["tncode_pull_requests", pullRequests.pullRequestTools,
+    ["hvc_pull_requests", pullRequests.pullRequestTools,
       "Create, read, review, update, merge or watch GitHub pull requests. Manage thread links and PR review guides."],
-    ["tncode_issues", pullRequests.issueTools,
-      "Find, read, create, comment on or change the state of GitHub issues. Manage their links to tncode threads."],
-    ["tncode_ci", pullRequests.ciTools,
+    ["hvc_issues", pullRequests.issueTools,
+      "Find, read, create, comment on or change the state of GitHub issues. Manage their links to HiveVibe Code threads."],
+    ["hvc_ci", pullRequests.ciTools,
       "Read GitHub Actions check logs and rerun failed jobs or a named check on a pull request."],
-    ["tncode_delegation", delegation.tools,
+    ["hvc_delegation", delegation.tools,
       "Delegate work to a child agent now. Discover providers, models and machines, check progress or cancel the task."],
-    ["tncode_automations", automations.tools, automations.instructions],
+    ["hvc_automations", automations.tools, automations.instructions],
     [visualizeServerName, visualize.tools, visualizationInstructions],
   ];
   const servers = [];

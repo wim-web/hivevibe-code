@@ -19,13 +19,13 @@ import { assertPublishedStatus } from "./fixtures/agent-status.mjs";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 const mcp = [
-  { name: "tncode_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
-  { name: "tncode_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
+  { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
+  { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
 const program = { path: "/opt/claude/bin/claude", folders: ["/opt/claude/bin"] };
 
 function folder(t) {
-  const path = realpathSync(mkdtempSync(join(tmpdir(), "tncode-claude-")));
+  const path = realpathSync(mkdtempSync(join(tmpdir(), "hvc-claude-")));
   t.after(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }
@@ -58,7 +58,7 @@ async function openClaude(t, sdk, options = {}) {
     runtime: {
       env: {
         HOME: home, PATH: "/usr/bin:/bin", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "parent", CLAUDE_PID: "1",
-        CLAUDE_CODE_ENTRYPOINT: "cli", TNCODE_SECRET: "x", ANTHROPIC_API_KEY: "kept",
+        CLAUDE_CODE_ENTRYPOINT: "cli", HVC_SECRET: "x", ANTHROPIC_API_KEY: "kept",
       },
       ...options.runtime,
     },
@@ -79,7 +79,7 @@ const turnOf = (session, text, extra = {}) => session.turn({ text, images: [], s
 const notFound = "Claude Code could not find this conversation to resume. Send the message again to continue in a new " +
   "Claude session with this thread's history.";
 
-test("each permission mode starts Claude Code with T3 Code's SDK options and tncode's MCP servers", async (t) => {
+test("each permission mode starts Claude Code with T3 Code's SDK options and HiveVibe Code's MCP servers", async (t) => {
   const modes = [
     ["supervised", "default"], ["autoAcceptEdits", "acceptEdits"], ["auto", "auto"], ["fullAccess", "bypassPermissions"],
   ];
@@ -96,16 +96,16 @@ test("each permission mode starts Claude Code with T3 Code's SDK options and tnc
     assert.equal(options.model, "claude-opus-5-5");
     assert.equal(options.effort, "high");
     assert.equal(options.includePartialMessages, true);
-    // Claude Code's own system prompt, then what tncode adds, as the Claude desktop app's Code tab adds its own.
+    // Claude Code's own system prompt, then what HiveVibe Code adds, as the Claude desktop app's Code tab adds its own.
     assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: chatInstructions });
     assert.deepEqual(options.tools, { type: "preset", preset: "claude_code" });
     assert.deepEqual(options.settingSources, ["user", "project", "local"]);
-    assert.deepEqual(options.allowedTools, ["mcp__tncode_threads__*", "mcp__tncode_visualize__*"]);
+    assert.deepEqual(options.allowedTools, ["mcp__hvc_threads__*", "mcp__hvc_visualize__*"]);
     // The bearer token reaches Claude Code only through setMcpServers, never in its arguments or environment.
     assert.equal(options.mcpServers, undefined);
     assert.deepEqual(servers, {
-      tncode_threads: { type: "http", url: mcp[0].url, headers: mcp[0].headers, timeout: 65 * 60_000 },
-      tncode_visualize: { type: "http", url: mcp[1].url, headers: mcp[1].headers, timeout: 65 * 60_000 },
+      hvc_threads: { type: "http", url: mcp[0].url, headers: mcp[0].headers, timeout: 65 * 60_000 },
+      hvc_visualize: { type: "http", url: mcp[1].url, headers: mcp[1].headers, timeout: 65 * 60_000 },
     });
     assert.equal(JSON.stringify(options.env).includes("secret"), false);
     assert.equal(options.sessionId, host.saved[0]);
@@ -114,7 +114,7 @@ test("each permission mode starts Claude Code with T3 Code's SDK options and tnc
     assert.equal(options.env.ANTHROPIC_API_KEY, "kept");
     assert.equal(options.env.PATH, "/usr/bin:/bin:/opt/claude/bin");
     const hidden = [
-      "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "TNCODE_SECRET", "CLAUDE_CONFIG_DIR",
+      "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "HVC_SECRET", "CLAUDE_CONFIG_DIR",
     ];
     for (const name of hidden) {
       assert.equal(name in options.env, false, name);
@@ -144,7 +144,7 @@ test("Full access runs as Auto, or Supervised, with a notice when Claude's setti
     assert.equal(sdk.queries[0].options.permissionMode, mode);
     assert.equal(sdk.queries[0].options.allowDangerouslySkipPermissions, undefined);
     assert.deepEqual(host.notices, [["warning",
-      "tncode could not confirm Claude bypass permissions here, so Full access is running with approval checks."]]);
+      "HiveVibe Code could not confirm Claude bypass permissions here, so Full access is running with approval checks."]]);
     // Claude's own review no longer stands in for the user.
     assert.deepEqual(host.approvals.map(({ details }) => details), ["ls", "ls"]);
     assert.equal(sdk.queries[0].decision.message, "User declined tool execution.");
@@ -193,7 +193,7 @@ test("efforts, Claude's home and launch arguments become SDK options", async (t)
   assert.deepEqual(parseLaunchArguments("--a=1 --b -- --c"), { flags: { a: "1", b: null }, directories: [], plugins: [] });
 });
 
-test("Claude sends remaining approval requests to tncode in every mode", async (t) => {
+test("Claude sends remaining approval requests to HiveVibe Code in every mode", async (t) => {
   const decide = (record, calls) => async (_, message) => {
     const signal = new AbortController().signal;
     const decisions = [];
@@ -265,7 +265,7 @@ test("Full access rejects commands Claude Code's removal check stops, without a 
   await session.close();
 });
 
-test("AskUserQuestion shows tncode's question card in every mode and answers with the chosen labels", async (t) => {
+test("AskUserQuestion shows HiveVibe Code's question card in every mode and answers with the chosen labels", async (t) => {
   const questions = [
     { question: "Which colors?", header: "Colors", multiSelect: true,
       options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "" }] },
@@ -318,7 +318,7 @@ test("a tool request whose signal aborts, or that comes outside a turn, is denie
     { behavior: "deny", message: "User cancelled tool execution.", interrupt: true, toolUseID: "t",
       decisionClassification: "user_reject" });
   assert.deepEqual(await sdk.queries[0].options.canUseTool("Bash", {}, { signal: new AbortController().signal, toolUseID: "late" }),
-    { behavior: "deny", message: "tncode has no active turn for this tool request.", toolUseID: "late" });
+    { behavior: "deny", message: "HiveVibe Code has no active turn for this tool request.", toolUseID: "late" });
   await session.close();
 });
 
@@ -339,7 +339,7 @@ test("top-level replies stream as text, tool calls show as activity, and errors 
       record.emit(
         ...reply(uuid, "Hello world"),
         toolUse(uuid, ["Bash", { command: "npm test\nnpm run lint" }], ["Edit", { file_path: "/w/a.js" }],
-          ["mcp__tncode_threads__read_thread", { threadId: "x" }], ["WebFetch", { url: "https://example.com" }], ["TodoWrite", {}]),
+          ["mcp__hvc_threads__read_thread", { threadId: "x" }], ["WebFetch", { url: "https://example.com" }], ["TodoWrite", {}]),
         // A subagent's words are not the reply.
         ...reply(uuid, "Subagent notes", { parent: "tool_9" }),
         // Output for another prompt, such as a background task's turn, is not this turn's.
@@ -355,7 +355,7 @@ test("top-level replies stream as text, tool calls show as activity, and errors 
   const done = await turnOf(session, "work", { onText: (text) => texts.push(text), onActivity: (label) => activity.push(label) });
   assert.deepEqual(done, { text: "Hello world\n\nDone." });
   assert.deepEqual(texts, ["Hello ", "Hello world", "Hello world\n\nDon", "Hello world\n\nDone."]);
-  assert.deepEqual(activity, ["npm test", "/w/a.js", "tncode_threads/read_thread", "https://example.com", "TodoWrite"]);
+  assert.deepEqual(activity, ["npm test", "/w/a.js", "hvc_threads/read_thread", "https://example.com", "TodoWrite"]);
 
   assert.deepEqual(await turnOf(session, "fail"), { text: "", error: "Claude API is overloaded (529). Try again shortly." });
   assert.deepEqual(host.notices, [["warning", "Claude API overloaded. Retrying (attempt 1 of 10)."]]);
@@ -864,7 +864,7 @@ test("a new thread saves its session with the first message; a saved one is resu
 
   // A loss Claude Code reports only after it started, once the worker has put the prompt together without the
   // history, fails the turn instead of going on in a conversation that knows nothing of the thread. The report may
-  // reach tncode after the turn has its query (0) or before (1).
+  // reach HiveVibe Code after the turn has its query (0) or before (1).
   for (const ticks of [0, 1]) {
     const afterStart = fakeClaudeSdk({
       onPrompt: (record, message) => (record.options.resume ? undefined : echoWords(record, message)),
@@ -1236,7 +1236,7 @@ test("status reads the account and models from a Claude Code that is never given
     binaryPath: program.path,
     env: {
       ...runtime.env,
-      TNCODE_TEST_AGENT_STATUS: join(import.meta.dirname, "fixtures/claude-fake-sdk.mjs"),
+      HVC_TEST_AGENT_STATUS: join(import.meta.dirname, "fixtures/claude-fake-sdk.mjs"),
       CLAUDE_FIXTURE_INIT: JSON.stringify({ account, models: reported }),
       CLAUDE_FIXTURE_VERSION: ready.version,
     },
@@ -1761,7 +1761,7 @@ test("a reading says how long Claude keeps the prompt cached and when the cache 
           result(message.uuid),
         );
       } else {
-        // A call tncode did not see start has no known start, so its cache's end is unknown; one that wrote nothing
+        // A call HiveVibe Code did not see start has no known start, so its cache's end is unknown; one that wrote nothing
         // to the cache has no known lifetime.
         record.emit(
           { type: "assistant", message: { id, model: "claude-opus-5-5", content: [], usage: usage({ ephemeral_5m_input_tokens: 9_000 }) }, ...echo },
@@ -1818,7 +1818,7 @@ test("a /compact turn is the compaction: no reply from its command, and the comp
   await session.close();
 });
 
-test("Claude Code's resume prompt asks in tncode's card unless Compact idle threads is Never", async (t) => {
+test("Claude Code's resume prompt asks in HiveVibe Code's card unless Compact idle threads is Never", async (t) => {
   const answers = [];
   let dialog;
   const sdk = fakeClaudeSdk({

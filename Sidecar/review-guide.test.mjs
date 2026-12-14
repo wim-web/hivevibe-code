@@ -22,7 +22,7 @@ const answer = { stops: [{
 const instructions = "Focus on compatibility.";
 
 function start(t, worker, config, runtime, input = context) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-guide-worker-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-guide-worker-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
     env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
@@ -103,7 +103,7 @@ test("the Pi worker sends only bounded PR input to the selected text model and r
 });
 
 test("the native worker asks the selected Codex model for a structured guide in read-only mode", { timeout: 15_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-guide-codex-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-guide-codex-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codex = join(root, "codex");
   writeFileSync(codex, `#!${process.execPath}

@@ -53,7 +53,7 @@ describe("the gate", () => {
     const browser = server.browser(null);
     const manifest = await browser.request("/manifest.webmanifest");
     expect(manifest.headers.get("content-type")).toBe("application/manifest+json");
-    expect((await manifest.json()).name).toBe("tncode");
+    expect((await manifest.json()).name).toBe("HiveVibe Code");
     const icon = new Uint8Array(await (await browser.request("/icon-180.png")).arrayBuffer());
     expect([...icon.slice(0, 4)]).toEqual([137, 80, 78, 71]);
 
@@ -66,7 +66,7 @@ describe("the gate", () => {
     expect(sheet.headers.get("cache-control")).toContain("immutable");
 
     const outside = await server.browser().request("/assets/..%2f..%2fpackage.json");
-    expect(await outside.text()).not.toContain("tncode-remote");
+    expect(await outside.text()).not.toContain("hvc-remote");
   });
 });
 
@@ -273,10 +273,10 @@ describe("pairing", () => {
   test("shows where to find the code, in the device's language", async () => {
     const server = await startHost();
     const browser = server.browser();
-    expect(await (await browser.request("/")).text()).toContain("Pair with tncode");
+    expect(await (await browser.request("/")).text()).toContain("Pair with HiveVibe Code");
     browser.language = "ja-JP";
     const html = await (await browser.request("/")).text();
-    expect(html).toContain("tncode とペアリング");
+    expect(html).toContain("HiveVibe Code とペアリング");
     expect(html).toContain('<html lang="ja">');
   });
 
@@ -297,7 +297,7 @@ describe("pairing", () => {
     expect(server.heard("pairingEnded")).toEqual([{ type: "pairingEnded", reason: "used" }]);
 
     expect(await server.browser().call("pairDevice", "POST", { code: "1234 5678" })).toEqual({ ok: false, error: "closed" });
-    expect(await browser.call("getSession", "GET")).toMatchObject({ paired: true, device: "iPhone", appName: "tncode" });
+    expect(await browser.call("getSession", "GET")).toMatchObject({ paired: true, device: "iPhone", appName: "HiveVibe Code" });
   });
 
   test("sets a cookie the page's scripts and other sites cannot use", async () => {
@@ -311,7 +311,7 @@ describe("pairing", () => {
     }, "me@example.com");
     await watched.call("pairDevice", "POST", { code: "12345678" });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatch(/^__Host-tncode-remote=[\w-]+; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
+    expect(seen[0]).toMatch(/^__Host-hvc-remote=[\w-]+; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
   });
 
   test("closes after five wrong codes", async () => {
@@ -347,10 +347,10 @@ describe("a paired device", () => {
   test("sees the page instead of the pairing screen", async () => {
     const server = await startHost();
     const browser = server.browser();
-    expect(await (await browser.request("/")).text()).toContain("Pair with tncode");
+    expect(await (await browser.request("/")).text()).toContain("Pair with HiveVibe Code");
     await pair(server, browser);
     const html = await (await browser.request("/")).text();
-    expect(html).not.toContain("Pair with tncode");
+    expect(html).not.toContain("Pair with HiveVibe Code");
     expect(html).toContain('class="wordmark"');
     expect(await (await browser.request(`/t/${threadID}`)).text()).toContain('class="bar thread-bar"');
   });
@@ -359,7 +359,7 @@ describe("a paired device", () => {
     const server = await startHost();
     const browser = server.browser();
     await pair(server, browser);
-    const list = { projects: [{ id: "p1", title: "tncode", monogram: "TN", threads: [{ id: threadID, title: "Stage 2", status: "working" as const }] }], snoozed: [], settled: [] };
+    const list = { projects: [{ id: "p1", title: "HiveVibe Code", monogram: "HV", threads: [{ id: threadID, title: "Stage 2", status: "working" as const }] }], snoozed: [], settled: [] };
     server.hub.handle({ type: "threads", ...list });
 
     const stream = await browser.events(threadID.toLowerCase());
@@ -565,7 +565,7 @@ describe("a paired device", () => {
   });
 
   test("holds a device to what it may keep waiting, however its files arrive", async () => {
-    const folder = mkdtempSync(join(tmpdir(), "tncode-remote-uploads-"));
+    const folder = mkdtempSync(join(tmpdir(), "hvc-remote-uploads-"));
     let time = 0;
     const uploads = createUploads({ directory: () => folder, now: () => time, maxFiles: 3, maxBytes: 1000 });
     const device = { id: "d1" } as Device;
@@ -734,7 +734,7 @@ describe("a paired device", () => {
     const projectID = "9B2C3D4E-0000-4000-8000-00000000ABCD";
     const workspace: WorkspacePicker = { choices: [{ id: "local", label: "Current checkout" }, { id: "worktree", label: "New worktree" }], selected: "local" };
     const permission: PermissionPicker = {
-      chip: { mode: "auto", label: "Automatic review · Project settings" }, scope: "project", provider: "Claude", project: "tncode",
+      chip: { mode: "auto", label: "Automatic review · Project settings" }, scope: "project", provider: "Claude", project: "HiveVibe Code",
       modes: [{ id: "supervised", title: "Supervised", summary: "Asks first." }, { id: "auto", title: "Automatic review", summary: "A checker decides." }],
       selected: "auto", base: "Supervised",
     };
@@ -849,10 +849,10 @@ describe("a paired device", () => {
     const browser = server.browser();
     await pair(server, browser);
     const list = { grouped: false, multiline: true, machine: { kind: "laptop" as const, label: "MacBook Pro" },
-      pinned: [{ id: threadID, title: "Pinned", project: "tncode", pinned: true }],
-      active: [{ id: "11111111-1111-4111-8111-111111111111", title: "Next", project: "tncode", provider: "claude" as const,
+      pinned: [{ id: threadID, title: "Pinned", project: "HiveVibe Code", pinned: true }],
+      active: [{ id: "11111111-1111-4111-8111-111111111111", title: "Next", project: "HiveVibe Code", provider: "claude" as const,
         pullRequest: { text: "131", state: "open" as const, checks: "passed" as const, label: "PR #131" } }],
-      projects: [{ id: "p1", title: "tncode", monogram: "TN", threads: [] }], snoozed: [], settled: [] };
+      projects: [{ id: "p1", title: "HiveVibe Code", monogram: "HV", threads: [] }], snoozed: [], settled: [] };
     server.hub.handle({ type: "threads", ...list });
     const stream = await browser.events();
     expect(await stream.next()).toEqual({ event: "threads", data: list });

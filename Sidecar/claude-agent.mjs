@@ -49,7 +49,7 @@ const idleCompactionModes = ["onReturn", "beforeCacheExpires", "off"];
 
 /**
  * T3 Code's claudeCompaction.ts: the answers of Claude Code's resume prompt (its `resume_return` dialog) and the
- * question tncode asks with them, in T3 Code's words.
+ * question HiveVibe Code asks with them, in T3 Code's words.
  */
 export const resumeCompaction = {
   header: "Resume session",
@@ -315,7 +315,7 @@ export async function open(options, overrides = {}) {
   // How long the thread sat idle when the user chose Compact and continue at Claude's resume prompt: the compaction
   // that follows reads as T3 Code's "Context compacted after {age} idle".
   let resumedIdleAge;
-  // Claude's own subagents (its Agent tool), each a child thread in tncode, as T3 Code's ClaudeAdapterV2 tracks them.
+  // Claude's own subagents (its Agent tool), each a child thread in hvc, as T3 Code's ClaudeAdapterV2 tracks them.
   const subagents = createClaudeSubagents(host, { parentModel: model, resolveModel: claudeModelID, activityLabel });
   // Its background shells and monitors, which the app shows while they run.
   const outputRoot = claudeTaskOutputRoot(env, cwd);
@@ -370,7 +370,7 @@ export async function open(options, overrides = {}) {
     const turn = current;
     const cancelled = { behavior: "deny", message: "User cancelled tool execution.", interrupt: true, toolUseID };
     if (!turn || turn.done || !turn.live || (turn.waitingForTasks && !canRequestApproval(turn, agentID))) {
-      return { behavior: "deny", message: "tncode has no active turn for this tool request.", toolUseID };
+      return { behavior: "deny", message: "HiveVibe Code has no active turn for this tool request.", toolUseID };
     }
     if (toolName === "AskUserQuestion") {
       const questions = claudeQuestions(input);
@@ -420,7 +420,7 @@ export async function open(options, overrides = {}) {
   /**
    * Claude Code's resume prompt (its `resume_return` dialog), which it raises when a long-idle, large conversation
    * resumes, as T3 Code's onUserDialog answers it: Never in Compact idle threads keeps the history without asking, and
-   * so does a turn that compacts anyway; otherwise the user picks in tncode's question card. Don't ask again tells
+   * so does a turn that compacts anyway; otherwise the user picks in HiveVibe Code's question card. Don't ask again tells
    * Claude Code to stop asking and the app to stop offering Compact before sending for this instance.
    */
   async function onUserDialog(request, { signal } = {}) {
@@ -489,7 +489,7 @@ export async function open(options, overrides = {}) {
       promptSuggestions: false,
       pathToClaudeCodeExecutable: program.path,
       env,
-      // The --append-system-prompt launch arguments, then what tncode adds.
+      // The --append-system-prompt launch arguments, then what HiveVibe Code adds.
       systemPrompt: { type: "preset", preset: "claude_code", append: withChatInstructions(append) },
       tools: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
@@ -530,7 +530,7 @@ export async function open(options, overrides = {}) {
     } finally {
       handle.ended = true;
       handle.input.close();
-      // Claude Code's subagents and background tasks end with its process: stopped by tncode, or lost with it.
+      // Claude Code's subagents and background tasks end with its process: stopped by hvc, or lost with it.
       if (handle.answered) subagents.settleWorking(handle.closing ? "cancelled" : "failed");
       backgroundTasks.clear();
       if (handle.stderr.includes(missingConversation)) markMissing(handle);
@@ -557,7 +557,7 @@ export async function open(options, overrides = {}) {
     try {
       await within(handle.query.setMcpServers(servers), mcpTimeout, signal);
     } catch (error) {
-      // Claude carries on without tncode's tools, as T3 Code's does.
+      // Claude carries on without HiveVibe Code's tools, as T3 Code's does.
       if (signal?.aborted) throw error;
     }
   }
@@ -942,7 +942,7 @@ export async function open(options, overrides = {}) {
         await permissionPolicy();
         if (policy.downgraded && !announcedDowngrade) {
           announcedDowngrade = true;
-          host.notice("warning", "tncode could not confirm Claude bypass permissions here, so Full access is running " +
+          host.notice("warning", "HiveVibe Code could not confirm Claude bypass permissions here, so Full access is running " +
             "with approval checks.");
         }
         if (startFailure) {
@@ -1536,7 +1536,7 @@ export function userMessage(text, images = [], { uuid, priority, skills, mention
   };
 }
 
-// Claude's AskUserQuestion input as tncode's question card, keyed by the question text for the answer.
+// Claude's AskUserQuestion input as HiveVibe Code's question card, keyed by the question text for the answer.
 function claudeQuestions(input) {
   const list = Array.isArray(input?.questions) ? input.questions : [];
   return list.flatMap((value, index) => {
@@ -1715,7 +1715,7 @@ function isDirectory(path) {
 
 /**
  * Starts Claude Code in its own process group, as T3 Code does, so whatever it leaves running ends with it, also when
- * tncode quits. `exited` settles once it is gone.
+ * HiveVibe Code quits. `exited` settles once it is gone.
  */
 export function spawnClaudeCode({ command, args, cwd, env, signal }, onStderr = () => {}) {
   const child = spawn(command, args, { cwd, env, signal, detached: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -1738,7 +1738,7 @@ export function spawnClaudeCode({ command, args, cwd, env, signal }, onStderr = 
   return child;
 }
 
-// query() warns when canUseTool meets bypass permissions or allowedTools; tncode passes both on purpose, as T3 Code does.
+// query() warns when canUseTool meets bypass permissions or allowedTools; HiveVibe Code passes both on purpose, as T3 Code does.
 function withoutShadowedWarning(run) {
   const emitWarning = process.emitWarning;
   process.emitWarning = function (warning, ...rest) {
@@ -1781,7 +1781,7 @@ function inputQueue() {
   };
 }
 
-// tncode shows one card at a time, and Claude can ask about parallel tool calls together.
+// HiveVibe Code shows one card at a time, and Claude can ask about parallel tool calls together.
 function oneAtATime() {
   let last = Promise.resolve();
   return (show) => {

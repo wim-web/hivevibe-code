@@ -1,0 +1,76 @@
+import type { Outcome } from "../../../Remote/src/shared/protocol";
+import { chatRequest } from "../chat/contract";
+import { locate } from "../domain";
+import { defaultWorktreeBranch } from "../git/worktree";
+import type { ProviderHost } from "../providers/host";
+import { sidebarLimitProviders } from "../providers/sidebarLimits";
+import { RemoteActions } from "../remote/RemoteActions";
+import type { RemoteAction } from "../remote/contract";
+import { remoteThread } from "../remote/threadRows";
+import { newThread } from "./projects";
+import { previousWorktree } from "./repositories";
+import { type WorkspaceState, errorText } from "./state";
+import type { Turns } from "./turns";
+
+type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop">;
+type RemoteProvider = Pick<ProviderHost, "cachedList" | "cachedLimits" | "invoke" | "list" | "resolveModel" | "validateDraft">;
+
+export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provider: RemoteProvider, env: NodeJS.ProcessEnv,
+  stopChild?: (id: string) => Promise<boolean>) {
+  const actions = new RemoteActions({
+    snapshot: state.snapshot, updateWorkspace: state.edit, provider, env, isBusy: state.busy,
+    limitProviders: () => sidebarLimitProviders(state.snapshot().deviceSettings?.sidebarLimits),
+  });
+
+  async function perform(request: RemoteAction): Promise<Outcome> {
+    try {
+      if (request.type === "create") {
+        const model = await actions.resolveModel(request.projectID, request.model);
+        await provider.validateDraft(model, request.text, request.attachments);
+        const picker = request.projectID ? await actions.workspacePicker(request.projectID) : undefined;
+        const choice = request.workspace ?? picker?.selected ?? "local";
+        if (choice !== "local" && !picker?.choices.some(c => c.id === choice)) throw new Error("Choose an available checkout.");
+        const id = newThread(state, request.projectID, {
+          select: false, reuse: false,
+          configure(data, thread) {
+            const project = locate(data, thread.id).project;
+            thread.modelSelection = model;
+            thread.composerText = request.text;
+            thread.composerAttachments = request.attachments;
+            if (choice === "worktree") {
+              thread.location = { newWorktree: { branch: defaultWorktreeBranch(thread.id), base: "" } };
+              thread.worktreeStartsFromRemote = data.newWorktreesStartFromRemote ?? true;
+            } else if (choice === "previous") {
+              const worktree = previousWorktree(project, thread.id);
+              if (!worktree) throw new Error("That worktree is no longer available.");
+              thread.location = { worktree };
+            } else thread.location = { project: {} };
+          },
+        });
+        await turns.chat({ action: "send", threadID: id, mode: "send", text: request.text, attachments: request.attachments });
+        return { ok: true, threadID: id };
+      }
+      if (request.type === "send" || request.type === "approval" || request.type === "stop") {
+        const entry = remoteThread(state.workspace(), request.threadID);
+        if (!entry || entry.thread.providerSubagent || entry.thread.importedPiSessionID) throw new Error("That thread is no longer available.");
+        const threadID = entry.thread.id;
+        if (request.type === "approval") {
+          const item = state.thread(threadID).toolApprovals?.find(a => a.requestID === request.approvalID);
+          if (!item) throw new Error("The approval is no longer waiting.");
+          await turns.chat({ action: "approval", threadID, turnID: item.turnID, requestID: item.requestID,
+            decision: request.approve ? "approve" : "decline" });
+        } else if (request.type === "send") {
+          const message = chatRequest.parse({ action: "send", mode: "queue", threadID, text: request.text, attachments: request.attachments });
+          if (message.action !== "send") throw new Error("Invalid message.");
+          await turns.validateMessage(threadID, message.text, message.attachments);
+          turns.enqueue(threadID, message.text, message.attachments);
+        } else if (!await stopChild?.(threadID)) turns.stop(threadID);
+        return { ok: true };
+      }
+      return await actions.perform(request);
+    } catch (error) {
+      return { ok: false, error: errorText(error) };
+    }
+  }
+  return { ...actions.feedOptions, perform };
+}

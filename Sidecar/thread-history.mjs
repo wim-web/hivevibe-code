@@ -4,7 +4,7 @@ import { agentProviderKind } from "./agent-provider.mjs";
 import { piWidget } from "./visualize-tools.mjs";
 
 // A started thread may move between an agent's own program and Pi, as it moves between agents. Each side keeps the
-// thread's history in its own form in the thread's folder: tncode's own for an agent (agent-transcript.mjs), Pi's
+// thread's history in its own form in the thread's folder: HiveVibe Code's own for an agent (agent-transcript.mjs), Pi's
 // session file for Pi. When the thread opens on one side, that side takes in what the other added since:
 //
 // - The agent's history saves Pi's messages as records of its own, marked `source: "pi"` (openAgentTranscript).
@@ -15,7 +15,7 @@ import { piWidget } from "./visualize-tools.mjs";
 // what its own session has not seen from a context handoff ahead of the next message (context-handoff.mjs).
 
 /** The marker /clear leaves at the root of a fresh context, naming the conversation before it. */
-export const freshContextType = "tncode.freshContext";
+export const freshContextType = "hvc.freshContext";
 export function freshContextPrevious(entry) {
   return entry?.type === "custom" && entry.customType === freshContextType && typeof entry.data?.previousLeaf === "string"
     ? entry.data.previousLeaf : undefined;
@@ -26,7 +26,7 @@ export function freshContextPrevious(entry) {
 // the thread came from as { fromProvider, fromModel }, or { none: true } when there was nothing to hand over).
 
 /** The custom entry of a Pi session that holds the part of the thread an agent ran, as the agent's records. */
-export const agentHistoryType = "tncode.agentHistory";
+export const agentHistoryType = "hvc.agentHistory";
 
 /** The agent records a Pi session entry holds, or undefined for any other entry. */
 export function agentHistoryRecords(entry) {
@@ -35,7 +35,7 @@ export function agentHistoryRecords(entry) {
 }
 
 const piRoute = /^(?:local|openai|anthropic|pi(?:-key)?:[a-z0-9][a-z0-9-]{0,63})$/;
-/** tncode's name for a Pi account: a saved sign-in, an API key, or the local endpoint. */
+/** HiveVibe Code's name for a Pi account: a saved sign-in, an API key, or the local endpoint. */
 export const isPiRoute = (provider) => typeof provider === "string" && piRoute.test(provider);
 /** A provider the app knows: an agent, a named Claude account, or a Pi account. */
 export const isProvider = (provider) => Boolean(agentProviderKind(provider)) || isPiRoute(provider);

@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Desktop } from "../bridge";
+import type { Conversation as Thread, Project, Snapshot } from "../domain";
+import { defaultDeviceSettings } from "../settings/contract";
+import { Conversation } from "./Conversation";
+
+vi.mock("../providers/ComposerControls", () => ({
+  ComposerModelPicker: () => null, ComposerPermissions: () => null, ModelPicker: () => null,
+}));
+vi.mock("../providers/LimitIndicators", () => ({ ComposerProviderLimits: () => null }));
+vi.mock("../git/GitWorkspacePicker", () => ({ GitWorkspacePicker: () => null }));
+vi.mock("../tasks/Tasks", () => ({ AutomationFixApproval: () => null, DelegatedChildren: () => null }));
+
+const thread: Thread = { id: "11111111-2222-3333-4444-555566667777", title: "Thread", archived: false };
+const project: Project = { id: "22222222-3333-4444-5555-666677778888", title: "Project", path: "/synthetic/project", conversations: [thread] };
+const scope = "01".repeat(32);
+
+let container: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+async function render(assistant: string, user = "", options: {
+  pullRequestLinksOpenInApp?: boolean; compact?: boolean; thread?: Partial<Thread>; files?: Desktop["files"];
+} = {}) {
+  const activeThread = { ...thread, ...options.thread };
+  const methods = {
+    chat: vi.fn<Desktop["chat"]>(async () => {}),
+    files: vi.fn<Desktop["files"]>(options.files),
+    link: vi.fn<Desktop["link"]>(async () => ({ type: "ignored" })),
+    workspace: vi.fn<Desktop["workspace"]>(async () => ({ type: "done" })),
+    browser: vi.fn<Desktop["browser"]>(async request => request.type === "newTab"
+      ? { type: "state", state: { threadID: thread.id, revision: 1, tabs: [], selectedTabID: "browser-tab" } }
+      : { type: "ok" }),
+    terminal: vi.fn<Desktop["terminal"]>(async () => ({ kind: "ok" })),
+  };
+  const show = vi.fn();
+  const openThread = vi.fn();
+  const report = vi.fn();
+  const snapshot: Snapshot = {
+    workspace: { projects: [project], model: { provider: "codex", model: "fixture", endpoint: "", contextWindow: 0 } },
+    threads: { [thread.id]: { phase: "idle", messages: [
+      { id: "prompt", role: "user", text: user },
+      { id: "answer", role: "assistant", text: assistant },
+    ] } },
+    revision: 0,
+    threadLinkScope: scope,
+  };
+  await act(async () => root.render(<Conversation bridge={methods as unknown as Desktop} {...{ snapshot, project, show, openThread, report }}
+    thread={activeThread} compact={options.compact}
+    device={{ ...defaultDeviceSettings, pullRequestLinksOpenInApp: options.pullRequestLinksOpenInApp ?? true }} settings={vi.fn()} />));
+  return { ...methods, show, openThread, report };
+}
+
+function anchor(label: string) {
+  return Array.from(container.querySelectorAll("a")).find(link => link.textContent === label);
+}
+
+async function click(label: string, options?: MouseEventInit) {
+  const element = anchor(label);
+  expect(element, label).toBeDefined();
+  await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...options })); });
+}
+
+test("assistant and user messages pass valid native and Electron links to the scoped link service", async () => {
+  const threadURL = `hvc-preview://thread/v1/${scope}/${project.id}/${thread.id}`;
+  const foreignURL = `hvc://thread/v1/${"02".repeat(32)}/${project.id}/${thread.id}`;
+  const draftURL = `hvc-preview://draft/v1/${scope}/${thread.id}`;
+  const settingsURL = "hvc-preview://settings/appearance#word-wrap";
+  const promptURL = "hvc-preview://new/v1?prompt=Inspect%20this";
+  const { link, openThread, workspace } = await render([
+    `[Thread](${threadURL}) [Draft](${draftURL}) [Preferences](${settingsURL})`,
+    "[Invalid](hvc-preview://thread/v2/anything)",
+    "[Bad](javascript:alert%281%29)",
+  ].join("\n"), `[Prompt](${promptURL}) [Other workspace](${foreignURL})`);
+  for (const label of ["Thread", "Draft", "Preferences", "Prompt", "Other workspace"]) await click(label);
+  expect(link.mock.calls.map(([request]) => request)).toEqual(
+    [threadURL, draftURL, settingsURL, promptURL, foreignURL].map(url => ({ action: "open", url })),
+  );
+  expect(workspace).not.toHaveBeenCalled();
+  expect(openThread).not.toHaveBeenCalled();
+  expect(anchor("Invalid")).toBeUndefined();
+  expect(anchor("Bad")).toBeUndefined();
+});
+
+test("normal PR clicks open its panel and Command opens the unchanged URL externally", async () => {
+  const url = "https://github.com/owner/repo/pull/42/files#diff-" + "0".repeat(64) + "R8";
+  const web = "https://github.com/owner/repo/pull/42/conflicts";
+  const { show, workspace, browser } = await render(`[Review](${url}) [Conflicts](${web})`, `See ${url}.`);
+  await click("Review");
+  expect(show).toHaveBeenCalledExactlyOnceWith({
+    kind: "github", location: expect.objectContaining({ tab: "code", diff: expect.objectContaining({ start: 8 }) }),
+  });
+  await click("Review", { altKey: true });
+  await click("Review", { shiftKey: true, metaKey: true });
+  expect(show).toHaveBeenCalledTimes(1);
+  expect(workspace).not.toHaveBeenCalled();
+  await click(url, { metaKey: true });
+  expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "external", url });
+  await click("Conflicts");
+  expect(browser.mock.calls.map(([request]) => request)).toEqual([
+    { type: "newTab", threadID: thread.id, profile: "standard" },
+    { type: "navigate", threadID: thread.id, tabID: "browser-tab", address: web },
+  ]);
+  expect(show).toHaveBeenLastCalledWith({ kind: "browser" });
+});
+
+test("PR links honor the preference to open externally even on a normal click", async () => {
+  const url = "https://github.com/owner/repo/pull/42";
+  const { show, workspace } = await render(`[Review](${url})`, "", { pullRequestLinksOpenInApp: false });
+  await click("Review");
+  expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "external", url });
+  expect(show).not.toHaveBeenCalled();
+});
+
+test("file links and inline code set the modifier on one scoped gesture request", async () => {
+  const { files, show, report } = await render("[Source](src/main.swift#L42) and `src/other.swift:8`");
+  files.mockResolvedValueOnce({ kind: "location", location: { path: "src/main.swift", line: 42 }, entryKind: "file" });
+  files.mockResolvedValueOnce({ kind: "ok" });
+  files.mockResolvedValueOnce({ kind: "error", code: "unsupportedPath" });
+  await click("Source");
+  expect(show).toHaveBeenCalledExactlyOnceWith({ kind: "files", location: { path: "src/main.swift", line: 42 } });
+  await click("src/other.swift:8", { metaKey: true });
+  await click("Source", { metaKey: true });
+  expect(files.mock.calls.map(([request]) => request)).toEqual([
+    { action: "followLink", threadID: thread.id, path: "src/main.swift#L42", external: undefined },
+    { action: "followLink", threadID: thread.id, path: "src/other.swift:8", external: true },
+    { action: "followLink", threadID: thread.id, path: "src/main.swift#L42", external: true },
+  ]);
+  expect(show).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenCalledTimes(1);
+});
+
+test("Markdown images render only returned bitmaps and linked images retain their destinations", async () => {
+  const remote = "https://example.test/chart";
+  const href = "https://example.test/full-size";
+  const { files, workspace } = await render([
+    `[![Chart](${remote})](${href}) ![](local%20chart.png)`,
+    "![No inline payload](data:image/png;base64,aaaa) ![No credentials](https://user:pass@example.test/a.png)",
+  ].join("\n"), "", { files: async () => ({
+    kind: "markdownImage", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]),
+  }) });
+  const images = Array.from(container.querySelectorAll("img.tn-chat-markdown-image"));
+  expect(images.map(image => image.getAttribute("alt"))).toEqual(["Chart", "local chart.png"]);
+  expect(images.map(image => image.getAttribute("src"))).toEqual(["data:image/png;base64,AQID", "data:image/png;base64,AQID"]);
+  expect(files.mock.calls.map(([request]) => request)).toEqual([
+    { action: "markdownImage", threadID: thread.id, href: remote },
+    { action: "markdownImage", threadID: thread.id, href: "local%20chart.png" },
+  ]);
+  await act(async () => images[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+  expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "external", url: href });
+});
+
+test("a compact thread becomes the selected thread before running code", async () => {
+  const { workspace, terminal } = await render("```sh\nprintf ready\n```", "", { compact: true });
+  const run = container.querySelector<HTMLButtonElement>('button[aria-label="Run in terminal"]');
+  await act(async () => run!.click());
+  expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "select", threadID: thread.id });
+  expect(terminal).toHaveBeenCalledExactlyOnceWith({ kind: "run", threadID: thread.id, command: "printf ready" });
+  expect(workspace.mock.invocationCallOrder[0]).toBeLessThan(terminal.mock.invocationCallOrder[0]!);
+});
+
+test("read-only and pending worktree chats do not offer Run", async () => {
+  const code = "```sh\nprintf ready\n```";
+  await render(code, "", { thread: { importedPiSessionID: "imported" } });
+  expect(container.querySelector('button[aria-label="Run in terminal"]')).toBeNull();
+  await render(code, "", { thread: { location: { newWorktree: { branch: "fixture", base: "main" } } } });
+  expect(container.querySelector('button[aria-label="Run in terminal"]')).toBeNull();
+});
+
+test("prose paths are clickable without looking up outside files before a click", async () => {
+  const { files } = await render("See **/tmp/report.txt#L5**, or [linked label](https://example.test/path).\n\n"
+    + "```text\n/tmp/code.txt\n```\n\n//server.test/note.txt", "See (~/user.md).");
+  expect(anchor("/tmp/report.txt#L5")).toBeDefined();
+  expect(anchor("~/user.md")).toBeDefined();
+  expect(anchor("~/user.md")?.querySelector("svg")).toBeNull();
+  expect(anchor("~/user.md")?.classList.contains("tn-chat-prose-path")).toBe(true);
+  expect(anchor("/tmp/code.txt")).toBeUndefined();
+  expect(anchor("//server.test/note.txt")).toBeUndefined();
+  expect(files).not.toHaveBeenCalled();
+  files.mockResolvedValue({ kind: "ok" });
+  await click("/tmp/report.txt#L5", { metaKey: true });
+  await click("~/user.md");
+  expect(files.mock.calls.map(([request]) => request)).toEqual([
+    { action: "followLink", threadID: thread.id, path: "/tmp/report.txt#L5", external: true },
+    { action: "followLink", threadID: thread.id, path: "~/user.md", external: undefined },
+  ]);
+});

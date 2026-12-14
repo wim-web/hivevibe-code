@@ -54,7 +54,7 @@ test("extension flags go to the extension that registered them", () => {
 });
 
 async function openCommands(t, launchArgs) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tncode-launch-args-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-launch-args-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const piHome = join(home, ".pi", "agent");
@@ -68,7 +68,7 @@ async function openCommands(t, launchArgs) {
   const child = spawn(process.execPath, [join(import.meta.dirname, "worker.mjs")], {
     cwd: repo,
     env: {
-      HOME: home, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: join(root, "config"), TNCODE_PI_HOME: piHome,
+      HOME: home, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: join(root, "config"), HVC_PI_HOME: piHome,
       PI_OFFLINE: "1", PI_TELEMETRY: "0",
     },
     stdio: ["pipe", "pipe", "inherit"],
