@@ -6,7 +6,7 @@ import { ProviderLogo } from "./logos";
 import { useText, type Text } from "./text";
 import { compactAge, useNow, workingDuration } from "./time";
 
-// The Mac sidebar's rows (SidebarThreadRow.swift): a card for a pinned thread and for every thread when they are not
+// The Mac sidebar's rows: a card for a pinned thread and for every thread when they are not
 // grouped, a folder's row on one line or two, and the one-line rows of the snoozed and settled shelves. Where the Mac
 // shows a row's controls under the pointer, a phone has none: swiping a row to the left uncovers Snooze and Settle
 // behind it, and pressing it for a moment asks for its menu.

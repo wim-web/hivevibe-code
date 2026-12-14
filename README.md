@@ -1,39 +1,49 @@
-# tncode
+# HiveVibe Code
 
-ローカルのプロジェクトで Pi と会話する macOS ネイティブアプリ（Swift／SwiftUI）。画面は [T3 Code](https://github.com/pingdotgg/t3code) v0.1.12 を手本にしている。
+<img src="Desktop/assets/HiveVibe-Code-logo-bold.png" alt="HiveVibe Code" width="160">
 
-tncode は T3 Code の非公式な派生プロジェクトで、T3 Tools Inc. とは関係がなく、承認も受けていない。
+HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエージェントと作業するためのアプリです。Codex、Claude Code、GitHub Copilot、OpenCode、Pi を使えます。
 
-## ビルドして開く
+プロジェクトごとに会話を整理し、エージェントが変更したファイルの差分を確認できます。内蔵ターミナルでテストを実行できます。複数の作業を並行して進めるときは、Git のワークツリーを分けられます。
 
-Xcode（Swift 6.2 以降）と Node.js 22.19 以降・npm を用意し、リポジトリの直下で実行する。
+## インストール
+
+1. [GitHub Releases](https://github.com/wim-web/tncode/releases) から `HiveVibe-Code.zip` をダウンロードします。
+2. ZIP を展開し、`HiveVibe Code.app` を「アプリケーション」フォルダに移動します。
+
+## 最初の会話を始める
+
+1. HiveVibe Code を開き、**サインイン…** から ChatGPT にサインインします。ほかのエージェントを使う場合は **設定 → プロバイダー** で設定します。
+2. **プロジェクトを追加**（⌘O）で作業するフォルダを選びます。フォルダを指定せずに試す場合は **プロジェクトなしで始める** を選びます。
+3. 入力欄でモデルを選び、依頼を書いて Return を押します。`@` を入力すると、プロジェクト内のファイルを指定できます。
+
+ワークスペースは `~/.hvc` に保存されます。詳しい使い方は[操作ガイド（英語）](docs/guide.md)をご覧ください。
+
+## 開発者向け
+
+<details>
+<summary>ソースからビルドする手順（macOS）</summary>
+
+Xcode Command Line Tools、Node.js 26、npm を用意し、リポジトリのルートで次のコマンドを順に実行します。Intel Mac では署名ツール `rcodesign` を PATH に追加してください。Apple Silicon では自動で取得します。
 
 ```sh
-./scripts/build-app.sh
-open dist/tncode.app
+npm --prefix Sidecar ci --ignore-scripts --omit=optional --omit=peer
 ```
-
-`--install` を付けると `dist` ではなく `~/Applications/tncode.app` に入れる。checkout を消しても残り、Spotlight から開ける。入れ先の tncode が起動中なら入れ替えずに止まるので、終了してから入れ直す。
-
-main に merge されると、GitHub Actions がビルドして [Releases](https://github.com/wim-web/tncode/releases) に置く。正式版はサイドバー下の右端にある更新ボタン（設定 → 情報 → バージョンも同じ）から新しい版をダウンロードし、再起動して入れ替わる。バージョンは commit の日付と短いハッシュ（例: `2026.12.07-7b22839`）。Dev 版は自分では更新しない。
-
-tncode を使いながら手元の変更を試すときは、`--dev` を付けて Dev 版を作る。Dev 版（`dist/tncode Dev.app`）は bundle ID・データフォルダ（`~/.tncode-dev`）・リンクの scheme（`tncode-dev://`）が別なので、release 版を閉じずに並べて起動できる。新しいビルドを最初に起動したとき、release 版のスレッドと設定（`~/.tncode` と外観などの設定）を写す。Dev 版で変えた内容は次のビルドまで残る。サイドバーの上部と送信ボタンには T3 Code の Dev 版と同じアートワークが出る（設定 → 外観 → インターフェース → 詳細設定 → 環境の識別で、バージョン表示やなしに変えられる）。worktree は写さないので、写したスレッドは両方の版で同じ checkout を開く（Dev 版でそこのファイルを変えると release 版にも出る）。
 
 ```sh
-./scripts/build-app.sh --dev
-open "dist/tncode Dev.app"
+npm --prefix Remote ci --ignore-scripts
 ```
 
-使い方は [docs/guide.md](docs/guide.md) にある。
+```sh
+npm --prefix Desktop ci --ignore-scripts
+```
 
-## 構成
+```sh
+npm --prefix Desktop run package:mac
+```
 
-| パス | 中身 |
-|---|---|
-| [Sources](Sources) · [Tests](Tests) | アプリのソースとテスト |
-| [Sidecar](Sidecar) | Pi を動かす補助プロセス（Node.js） |
-| [Remote](Remote) | スマートフォンから開くリモートアクセスの画面とサーバー（TypeScript・TanStack Start） |
-| [Localization](Localization) | 英語・日本語の文言 |
-| [scripts](scripts) | ビルドと検証のスクリプト |
-| [reference](reference) | 手本にした T3 Code の画面仕様 |
-| [ThirdPartyNotices](ThirdPartyNotices) | T3 Code の MIT License と Lucide の ISC License |
+プレビュー版は `dist/HiveVibe Code.app` に作成され、データは `~/.hvc-preview` に保存されます。初回ビルド時にローカル署名鍵を生成します。詳細は[ビルドと検証](docs/electron.md)をご覧ください。
+
+</details>
+
+[サードパーティライセンス](ThirdPartyNotices)

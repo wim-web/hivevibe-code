@@ -1,0 +1,486 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomInt, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { z } from "zod";
+import type { AppCommand, AppEvent, Outcome } from "../../../Remote/src/shared/protocol";
+import type { Snapshot } from "../domain";
+import { remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
+import { RemoteTailscale } from "./RemoteTailscale";
+import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
+import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
+import { device, port, serverEvent } from "./serverEvents";
+import { remoteThread } from "./threadRows";
+
+const savedDevice = device.extend({ pairedAt: z.number(), lastSeenAt: z.number().nullish().transform((value) => value ?? undefined) });
+const settingsSchema = z.object({
+  enabled: z.boolean().nullish().transform((value) => value ?? false),
+  port: port.nullish().transform((value) => value ?? undefined),
+  served: z.object({ httpsPort: port, localPort: port }).nullish().transform((value) => value ?? undefined),
+  devices: z.array(savedDevice).nullish().transform((value) => value ?? []),
+});
+type Settings = z.infer<typeof settingsSchema>;
+type RequestEvent = Extract<AppEvent, { id: string; device: string }>;
+type Result = Extract<AppCommand, { type: "result" }>;
+const fileName = "remote-access.json";
+const pairingLifetime = 300_000;
+const steadyRun = 10_000;
+const maxRestarts = 5;
+const timestamp = (milliseconds: number) => (milliseconds - Date.UTC(2001, 0, 1)) / 1000;
+const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function loadSettings(root: string): Settings {
+  try {
+    return settingsSchema.parse(JSON.parse(readFileSync(join(root, fileName), "utf8")));
+  } catch {
+    return settingsSchema.parse({});
+  }
+}
+
+function saveSettings(root: string, settings: Settings) {
+  mkdirSync(root, { mode: 0o700, recursive: true });
+  const temporary = join(root, `.${fileName}-${randomUUID()}`);
+  try {
+    writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    renameSync(temporary, join(root, fileName));
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+interface Server {
+  child: ChildProcessWithoutNullStreams;
+  input: ReturnType<typeof createInterface>;
+  uploads: string;
+  closed: Promise<void>;
+  listeningSince?: number;
+  feed?: RemoteThreadFeed;
+}
+
+export interface RemoteAccessOptions extends FeedOptions {
+  root: string;
+  nodePath: string;
+  entry: string;
+  env?: NodeJS.ProcessEnv;
+  appName?: string;
+  dev?: boolean;
+  snapshot: () => Snapshot;
+  perform: (request: RemoteAction) => Promise<Outcome>;
+  resizeImage?: ResizeImage;
+  readSentImage?: ReadSentImage;
+  onChange?: () => void;
+  findTailscale?: () => RemoteTailscale | undefined;
+  clock?: () => number;
+}
+
+export class RemoteAccess {
+  private settings: Settings;
+  private phase: RemotePhase = { kind: "off" };
+  private pairing?: RemotePairing;
+  private pairingNotice?: "attempts";
+  private pairingTimer?: NodeJS.Timeout;
+  private saveError?: string;
+  private openPages = 0;
+  private server?: Server;
+  private tailnet: Promise<void> = Promise.resolve();
+  private connecting?: Server;
+  private tailscale?: RemoteTailscale;
+  private terminated = false;
+  private portRetries = 0;
+  private restarts = 0;
+  private readonly clock: () => number;
+
+  constructor(private readonly options: RemoteAccessOptions) {
+    this.settings = loadSettings(options.root);
+    this.clock = options.clock ?? Date.now;
+  }
+
+  start(): void {
+    if (this.settings.enabled && !this.server && !this.terminated) this.startServer();
+  }
+
+  status(): RemoteResponse {
+    return {
+      enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
+      pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
+      devices: this.settings.devices.map(({ id, name, login, pairedAt, lastSeenAt }) => ({ id, name, login, pairedAt, lastSeenAt })),
+    };
+  }
+
+  async invoke(value: unknown): Promise<RemoteResponse> {
+    const request = remoteRequest.parse(value);
+    if (this.terminated) return this.status();
+    switch (request.type) {
+      case "setEnabled":
+        if (request.enabled === this.settings.enabled) break;
+        this.settings.enabled = request.enabled;
+        this.save();
+        if (request.enabled) {
+          this.resetRetries();
+          this.start();
+        } else {
+          this.closeServer();
+          this.setPhase({ kind: "off" });
+          await this.removeServe();
+        }
+        break;
+      case "retry":
+        if (!this.settings.enabled) break;
+        this.resetRetries();
+        if (this.server?.listeningSince !== undefined) this.connect(this.server);
+        else if (!this.server) this.startServer();
+        break;
+      case "startPairing":
+        if (this.phase.kind === "ready" && this.server && !this.pairing) {
+          const code = String(randomInt(100_000_000)).padStart(8, "0");
+          this.pairing = { code, expiresAt: this.clock() + pairingLifetime };
+          this.pairingNotice = undefined;
+          this.send(this.server, { type: "pairing", ...this.pairing });
+          this.pairingTimer = setTimeout(() => this.cancelPairing(), pairingLifetime);
+          this.pairingTimer.unref();
+          this.publish();
+        }
+        break;
+      case "cancelPairing":
+        this.cancelPairing();
+        break;
+      case "removeDevice":
+        this.removeDevice(request.id);
+        break;
+      case "status":
+        break;
+    }
+    return this.status();
+  }
+
+  changed(): void {
+    this.server?.feed?.changed();
+  }
+
+  async terminate(): Promise<void> {
+    if (this.terminated) return;
+    this.terminated = true;
+    const closed = this.closeServer();
+    this.setPhase({ kind: "off" });
+    await Promise.all([closed, this.removeServe()]);
+  }
+
+  private publish(): void {
+    this.options.onChange?.();
+  }
+
+  private setPhase(phase: RemotePhase): void {
+    this.phase = phase;
+    this.publish();
+  }
+
+  private save(): void {
+    try {
+      saveSettings(this.options.root, this.settings);
+      this.saveError = undefined;
+    } catch (error) {
+      this.saveError = detail(error);
+    }
+    this.publish();
+  }
+
+  private resetRetries(): void {
+    this.portRetries = 0;
+    this.restarts = 0;
+  }
+
+  private cancelPairing(): void {
+    if (!this.pairing) return;
+    this.clearPairing();
+    if (this.server) this.send(this.server, { type: "pairing", code: null, expiresAt: null });
+    this.publish();
+  }
+
+  private clearPairing(): void {
+    clearTimeout(this.pairingTimer);
+    this.pairingTimer = undefined;
+    this.pairing = undefined;
+  }
+
+  private removeDevice(id: string): void {
+    const device = this.settings.devices.find((entry) => entry.id === id);
+    if (!device) return;
+    this.settings.devices = this.settings.devices.filter((entry) => entry.id !== id);
+    if (this.server) this.send(this.server, { type: "revoke", id });
+    this.save();
+  }
+
+  private configure(server: Server, port: number, address?: string, hosts?: string[]): void {
+    this.send(server, {
+      type: "configure", port, origins: address ? [address] : [], hosts: hosts ?? [],
+      devices: address ? undefined : this.settings.devices.map(({ id, name, tokenHash, login }) => ({ id, name, tokenHash, login })),
+      appName: this.options.appName ?? "HiveVibe Code", dev: this.options.dev ?? false, uploads: server.uploads,
+    });
+  }
+
+  private send(server: Server, command: AppCommand): void {
+    if (this.server === server && !server.child.stdin.destroyed) server.child.stdin.write(JSON.stringify(command) + "\n");
+  }
+
+  private startServer(): void {
+    this.setPhase({ kind: "starting" });
+    if (this.settings.port === undefined) {
+      this.settings.port = randomInt(20_000, 45_000);
+      this.save();
+    }
+    let uploads: string | undefined;
+    try {
+      uploads = mkdtempSync(join(realpathSync(tmpdir()), "hvc-remote-uploads-"));
+      const folder = uploads;
+      const child = spawn(this.options.nodePath, [this.options.entry], {
+        cwd: folder, env: { PATH: "/usr/bin:/bin", NODE_ENV: "production" }, stdio: "pipe",
+      });
+      const input = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      const closed = new Promise<void>((resolve) => {
+        child.once("close", () => {
+          void rm(folder, { recursive: true, force: true }).catch(() => {}).finally(resolve);
+        });
+      });
+      const server: Server = { child, input, uploads, closed };
+      this.server = server;
+      const failure = (message: string) => {
+        if (this.server !== server) return;
+        this.closeServer();
+        this.setPhase({ kind: "problem", problem: { kind: "serverFailed", detail: message } });
+        void this.removeServe();
+      };
+      child.stderr.resume();
+      child.stdin.on("error", () => {});
+      child.on("error", (error) => failure(error.message));
+      child.once("close", () => {
+        if (this.server !== server) return;
+        if (server.listeningSince !== undefined && this.clock() - server.listeningSince >= steadyRun && this.restarts < maxRestarts) {
+          this.restarts++;
+          this.closeServer();
+          this.startServer();
+        } else {
+          failure("It stopped unexpectedly.");
+        }
+      });
+      input.on("line", (line: string) => {
+        if (this.server !== server || line.length > 512 * 1024) return;
+        const event = serverEvent(line);
+        if (event) this.receive(server, event);
+      });
+      input.on("error", () => failure("The server connection was interrupted."));
+      this.configure(server, this.settings.port);
+    } catch (error) {
+      if (uploads) void rm(uploads, { recursive: true, force: true }).catch(() => {});
+      this.closeServer();
+      this.setPhase({ kind: "problem", problem: { kind: "serverFailed", detail: detail(error) } });
+      void this.removeServe();
+    }
+  }
+
+  private receive(server: Server, event: AppEvent): void {
+    switch (event.type) {
+      case "listening":
+        if (server.listeningSince !== undefined) return;
+        server.listeningSince = this.clock();
+        if (this.settings.port !== event.port) {
+          this.settings.port = event.port;
+          this.save();
+        }
+        server.feed = new RemoteThreadFeed(this.options, (command) => this.send(server, command));
+        this.connect(server);
+        break;
+      case "failed":
+        this.closeServer();
+        if (event.code === "portInUse" && this.portRetries < 3) {
+          this.portRetries++;
+          this.settings.port = randomInt(20_000, 45_000);
+          this.save();
+          this.startServer();
+        } else {
+          this.setPhase({ kind: "problem", problem: { kind: "serverFailed", detail: event.message } });
+          void this.removeServe();
+        }
+        break;
+      case "paired": {
+        if (this.phase.kind !== "ready") {
+          this.send(server, { type: "revoke", id: event.device.id });
+          break;
+        }
+        const now = timestamp(this.clock());
+        this.settings.devices = this.settings.devices.filter((entry) => entry.id !== event.device.id);
+        this.settings.devices.push({ ...event.device, pairedAt: now, lastSeenAt: now });
+        this.save();
+        break;
+      }
+      case "pairingEnded":
+        if (event.reason === "attempts" && this.pairing) this.pairingNotice = "attempts";
+        this.clearPairing();
+        this.publish();
+        break;
+      case "unpaired":
+        this.removeDevice(event.id);
+        break;
+      case "seen": {
+        const known = this.settings.devices.find((entry) => entry.id === event.id);
+        if (known) {
+          known.lastSeenAt = timestamp(this.clock());
+          this.save();
+        }
+        break;
+      }
+      case "clients":
+        this.openPages = event.count;
+        server.feed?.setListening(event.count > 0);
+        this.publish();
+        break;
+      case "watch":
+        server.feed?.watch(event.threadID);
+        break;
+      case "unwatch":
+        server.feed?.unwatch(event.threadID);
+        break;
+      default:
+        void this.answer(server, event);
+    }
+  }
+
+  private available(server: Server, id: string): boolean {
+    return this.server === server && this.phase.kind === "ready" && this.settings.devices.some((entry) => entry.id === id);
+  }
+
+  private async answer(server: Server, event: RequestEvent): Promise<void> {
+    const { id, device, ...request } = event;
+    const reply = (outcome: Omit<Result, "type" | "id">) => this.send(server, { type: "result", id, ...outcome });
+    const available = () => this.available(server, device);
+    if (!available()) {
+      reply({ error: "unpaired" });
+      return;
+    }
+    try {
+      if (request.type === "image" || request.type === "preview") {
+        const source = () => server.feed?.messageSource(request.threadID, request.messageID);
+        const saved = await stageMedia({
+          root: this.options.root, folder: server.uploads, id, request, source, available, resize: this.options.resizeImage,
+          readSentImage: this.options.readSentImage,
+        });
+        reply({ error: saved ? undefined : request.type });
+        return;
+      }
+      let action: RemoteAction;
+      if (request.type === "send" || request.type === "create") {
+        const { attachments, ...message } = request;
+        const files = await loadAttachments(server.uploads, attachments ?? [], this.options.resizeImage);
+        if (!available()) {
+          reply({ error: "unpaired" });
+          return;
+        }
+        if (!message.text.trim() && !files.length) throw new Error("Type a message first.");
+        action = { ...message, text: message.text.trim(), attachments: files };
+      } else action = request;
+      const outcome = await this.options.perform(this.resolveScope(action));
+      if (outcome.ok) {
+        const { ok: _, ...result } = outcome;
+        reply(result);
+      } else reply({ error: outcome.error });
+      this.changed();
+    } catch (error) {
+      reply({ error: detail(error) });
+    }
+  }
+
+  private resolveScope(action: RemoteAction): RemoteAction {
+    const { workspace } = this.options.snapshot();
+    if ("threadID" in action) {
+      const scoped = remoteThread(workspace, action.threadID);
+      if (!scoped) throw new Error("This thread is no longer available.");
+      if (scoped.thread.providerSubagent) throw new Error("Runs on its own");
+      return { ...action, threadID: scoped.thread.id };
+    }
+    if ("projectID" in action && action.projectID !== null) {
+      const project = workspace.projects.find((entry) =>
+        entry.id.toUpperCase() === action.projectID?.toUpperCase() && !entry.detached && entry.kind !== "scratch");
+      if (!project) throw new Error("This project is no longer available.");
+      return { ...action, projectID: project.id };
+    }
+    return action;
+  }
+
+  private cli(): RemoteTailscale | undefined {
+    return this.options.findTailscale ? this.options.findTailscale() : RemoteTailscale.find(this.options.env ?? process.env);
+  }
+
+  private connect(server: Server): void {
+    const port = this.settings.port;
+    if (!port || this.connecting === server) return;
+    this.connecting = server;
+    this.setPhase({ kind: "starting" });
+    this.queueTailnet(async () => {
+      try {
+        if (this.server !== server) return;
+        const tailscale = this.cli();
+        if (!tailscale) {
+          this.setPhase({ kind: "problem", problem: { kind: "tailscaleMissing" } });
+          return;
+        }
+        this.tailscale = tailscale;
+        const outcome = await tailscale.serve(port, this.settings.served);
+        if ("problem" in outcome) {
+          if (this.server === server) this.setPhase({ kind: "problem", problem: outcome.problem });
+          return;
+        }
+        this.settings.served = outcome.served;
+        this.save();
+        if (this.server === server) {
+          this.configure(server, port, outcome.address, outcome.hosts);
+          this.setPhase({ kind: "ready", address: outcome.address });
+        }
+      } finally {
+        if (this.connecting === server) this.connecting = undefined;
+      }
+    });
+  }
+
+  private removeServe(): Promise<void> {
+    return this.queueTailnet(async () => {
+      const served = this.settings.served;
+      if (!served) return;
+      const tailscale = this.tailscale ?? this.cli();
+      if (!tailscale) return;
+      await tailscale.remove(served);
+      this.settings.served = undefined;
+      this.save();
+    });
+  }
+
+  private queueTailnet(work: () => Promise<void>): Promise<void> {
+    // An in-flight setup can still create a mount after disable. Keep setup, cleanup, and the next setup ordered.
+    this.tailnet = this.tailnet.then(work).catch((error) => {
+      if (this.settings.enabled && this.server && !this.terminated) {
+        this.setPhase({ kind: "problem", problem: { kind: "tailscaleFailed", detail: detail(error) } });
+      }
+    });
+    return this.tailnet;
+  }
+
+  private closeServer(): Promise<void> | undefined {
+    const server = this.server;
+    this.server = undefined;
+    this.clearPairing();
+    this.pairingNotice = undefined;
+    this.openPages = 0;
+    if (!server) return undefined;
+    server.feed?.stop();
+    server.input.close();
+    const { child } = server;
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const kill = setTimeout(() => child.kill("SIGKILL"), 1000);
+      kill.unref();
+      child.once("close", () => clearTimeout(kill));
+    }
+    child.stdin.end();
+    return server.closed;
+  }
+}

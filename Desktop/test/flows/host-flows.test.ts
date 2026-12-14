@@ -1,0 +1,528 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { localAccount } from "../../../scripts/fixtures/local-pi-account.mjs";
+import { selected } from "../../src/domain";
+import { sidebarRows } from "../../src/threads";
+import { bundleHost, fixture, textAttachment, waitFor } from "./fixture";
+
+async function permitsLoopback() {
+  const server = createServer();
+  return new Promise<boolean>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "EACCES" || error.code === "EPERM") resolve(false);
+      else reject(error);
+    });
+    server.listen(0, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+}
+
+const hasLoopback = await permitsLoopback();
+
+describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synthetic Codex CLI", () => {
+  let bundle: Awaited<ReturnType<typeof bundleHost>>;
+  let app: ReturnType<typeof fixture>;
+
+  beforeAll(async () => { bundle = await bundleHost(); });
+  beforeEach(() => { app = fixture(bundle); });
+  afterEach(async () => { await app?.close(); });
+  afterAll(() => { bundle?.close(); });
+
+  function threadState(owner = app.threadID) { return app.snapshot().threads[owner]; }
+  const ready = (owner = app.threadID) => waitFor(() =>
+    expect(threadState(owner)).toMatchObject({ phase: "idle", sessionReady: true }));
+  const texts = (owner = app.threadID) => app.messages(owner).map(({ text }) => text);
+  const prompts = (owner = app.threadID) => app.messages(owner).filter(({ role }) => role === "user").map(({ text }) => text);
+  const selection = () => selected(app.snapshot().workspace).thread?.id;
+
+  test("exports a text draft by id within its own thread, rejecting missing and cross-thread references", async () => {
+    const { threadID, otherID, attachment } = app;
+    const save = { action: "saveDraftFile", threadID, attachmentID: attachment.id } as const;
+    await ready();
+    await expect(app.api.workspace({ ...save, threadID: otherID })).rejects.toThrow("unavailable");
+    await expect(app.api.workspace({ ...save, sideChatID: randomUUID() })).rejects.toThrow("unavailable");
+    await app.api.workspace(save);
+    expect(app.savedFiles).toEqual([{ name: attachment.name, bytes: Buffer.from(attachment.payload!.data, "base64") }]);
+    await app.chat({ action: "draft", text: "Updated", attachments: [] });
+    await expect(app.api.workspace(save)).rejects.toThrow("unavailable");
+  });
+
+  test("submits a saved Japanese draft and exports its attachment after reopening", async () => {
+    const { threadID, otherID, draft, attachment, oldHistory } = app;
+    await ready();
+    expect(app.snapshot().draftListing).toEqual({ id: threadID, title: draft, listed: true });
+    expect(app.thread()).toMatchObject({ composerText: draft, composerAttachments: [attachment], isDraft: true });
+    await app.chat({ action: "draft", text: "更新した下書き", attachments: [attachment] });
+    await waitFor(() => expect(app.thread().composerText).toBe("更新した下書き"));
+    expect(sidebarRows(app.snapshot()).shelves.drafts[0]?.title).toBe(draft);
+
+    const text = "更新した下書き";
+    await app.send(text, { attachments: [attachment] });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle" });
+      expect(app.messages()).toHaveLength(2);
+      expect(app.messages()[1]).toMatchObject({ role: "assistant", canFork: true });
+    });
+    const [message, reply] = app.messages();
+    expect(message).toMatchObject({ role: "user", text, attachments: [{ id: attachment.id, hasText: true }] });
+    expect(message?.attachments?.[0]?.sizeBytes).toBe(Buffer.from(attachment.payload!.data, "base64").length);
+    expect(reply?.text).toContain("移行したメモ");
+    expect(app.thread()).toMatchObject({ isDraft: false, title: text, historyModel: { model: "gpt-test" } });
+    expect(app.thread().composerText).toBeUndefined();
+    expect(app.thread().composerAttachments).toBeUndefined();
+    expect(sidebarRows(app.snapshot()).shelves.active.some(row => row.thread.id === threadID)).toBe(true);
+
+    expect(await app.api.workspace({ action: "search", query: "保存済み" })).toEqual({ type: "matches", hits: [
+      { threadID: otherID, messageID: oldHistory[1]?.id, excerpt: "保存済みの返答" },
+    ] });
+    const result = { action: "attachment", threadID, messageID: message!.id, attachmentID: attachment.id } as const;
+    await app.api.workspace({ action: "select", threadID: otherID });
+    await ready(otherID);
+    expect(texts(otherID)).toEqual(oldHistory.map(({ text }) => text));
+    expect(await app.api.workspace(result)).toEqual({ type: "attachment", payload: attachment.payload });
+
+    await app.stop();
+    app.start();
+    await ready(otherID);
+    expect(selection()).toBe(otherID);
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    expect(app.messages().map(({ id }) => id)).toEqual([message!.id, reply!.id]);
+    expect(await app.api.workspace({ ...result, attachmentID: randomUUID() })).toEqual({ type: "attachment", payload: undefined });
+    expect(await app.api.workspace({ ...result, save: true })).toEqual({ type: "attachment", payload: attachment.payload });
+    expect(app.savedFiles).toEqual([{ name: "notes.txt", bytes: Buffer.from("移行したメモ\nwith a second line\n") }]);
+    expect(app.savedTranscript()).toBe(app.oldTranscript);
+  }, 30_000);
+
+  test("continues a local Pi conversation after restart and keeps the credential out of the draft and history", async () => {
+    const account = await localAccount("test-pi");
+    try {
+      await app.stop();
+      app.editWhileStopped(workspace => {
+        const { thread } = selected(workspace);
+        workspace.model = account.settings;
+        workspace.providers!.local = { enabled: true, endpoint: account.settings.endpoint, contextWindow: 8192 };
+        thread!.modelSelection = account.settings;
+        thread!.composerAttachments = undefined;
+      });
+      app.start();
+      await ready();
+      expect(await app.api.provider({ type: "saveKey", provider: "local", key: account.key })).toMatchObject({ type: "ok" });
+      await ready();
+      await expect(app.chat({ action: "draft", text: account.key, attachments: [] })).rejects.toThrow("API key");
+      await app.send("ローカルの質問");
+      await waitFor(() => expect(texts()).toEqual(["ローカルの質問", "Reply from test-pi turn 1"]));
+      await ready();
+      expect(account.turns[0]).toEqual({ model: "test-pi", prompts: ["ローカルの質問"] });
+      await app.stop();
+      app.readKey.mockClear();
+      app.start();
+      await ready();
+      const list = await app.api.provider({ type: "providers" });
+      expect(list.type === "providers" && list.list.entries.find(e => e.id === "local")?.localKeySaved).toBe(true);
+      expect(app.readKey).not.toHaveBeenCalled();
+      await app.send("もう一つ");
+      await waitFor(() => expect(texts().at(-1)).toBe("Reply from test-pi turn 2"));
+      expect(app.readKey.mock.calls).toEqual([["local:" + account.settings.endpoint]]);
+      expect(account.turns[1]?.prompts).toEqual(["ローカルの質問", "もう一つ"]);
+      expect(JSON.stringify(app.snapshot())).not.toContain(account.key);
+      expect(app.wire("turn/start")).toHaveLength(0);
+      expect(app.savedTranscript()).toBe(app.oldTranscript);
+    } finally {
+      account.server.closeAllConnections();
+      await new Promise<void>(resolve => account.server.close(() => resolve()));
+    }
+  }, 40_000);
+
+  test("routes approval decisions to the running thread and drains its queue in order after switching", async () => {
+    const { threadID, otherID } = app;
+    await ready();
+    await app.send("approve");
+    const approval = (tool: string) => waitFor(() => {
+      const card = threadState()?.toolApprovals?.find(item => item.tool === tool);
+      expect(card, `approval for ${tool}`).toBeDefined();
+      return card!;
+    });
+    const command = await approval("bash");
+    const respond = (card: typeof command, decision: "approve" | "decline", owner = threadID) =>
+      app.chat({ action: "approval", turnID: card.turnID, requestID: card.requestID, decision }, owner);
+    await app.send("queued first", { mode: "queue" });
+    await app.send("queued second", { mode: "queue" });
+    await waitFor(() => expect(app.thread().queuedMessages?.map(item => item.text)).toEqual(["queued first", "queued second"]));
+    const queuedIDs = app.thread().queuedMessages!.map(item => item.id);
+    await app.api.workspace({ action: "select", threadID: otherID });
+    await ready(otherID);
+    await expect(respond(command, "approve", otherID)).rejects.toThrow();
+    await respond(command, "approve");
+    await expect(respond(command, "approve")).rejects.toThrow();
+    await respond(await approval("edit"), "decline");
+    await respond(await approval("write access"), "decline");
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle" });
+      expect(prompts()).toEqual(["approve", "queued first", "queued second"]);
+      expect(texts().slice(-1)).toEqual(["echo queued second"]);
+    });
+    expect(JSON.parse(texts()[1]!)).toMatchObject({ command: { decision: "accept" }, edit: { decision: "decline" },
+      granted: { permissions: {}, scope: "turn" } });
+    expect(app.messages().flatMap(message => message.queuedID ?? [])).toEqual(queuedIDs);
+    expect(app.thread().queuedMessages).toBeUndefined();
+    expect(app.thread().unseenTurnEnd).toBe("done");
+    expect(selection()).toBe(otherID);
+    expect(texts(otherID)).toEqual(app.oldHistory.map(({ text }) => text));
+  }, 30_000);
+
+  test("Stop preserves the partial reply and holds the waiting queue across restart until Resume", async () => {
+    const { threadID, otherID } = app;
+    await ready();
+    await app.send("wait");
+    await waitFor(() => expect(threadState()).toMatchObject({ phase: "running", partial: "partial" }));
+    await app.send("queued after stop", { mode: "queue" });
+    await app.api.workspace({ action: "select", threadID: otherID });
+    await ready(otherID);
+    await app.chat({ action: "stop" });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle", queuePaused: true });
+      expect(app.messages().at(-1)).toMatchObject({ role: "assistant", text: "partial", incompleteReply: "interrupted" });
+      expect(app.thread().queuedMessages?.map(item => item.text)).toEqual(["queued after stop"]);
+    });
+    expect(app.wire("turn/interrupt")).toHaveLength(1);
+    expect(app.wire("turn/start")).toHaveLength(1);
+    expect(selection()).toBe(otherID);
+
+    await app.stop();
+    app.start();
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    expect(threadState()?.queuePaused).toBe(true);
+    expect(texts()).toEqual(["wait", "partial"]);
+    expect(app.thread().queuedMessages?.map(item => item.text)).toEqual(["queued after stop"]);
+    expect(app.wire("turn/start")).toHaveLength(1);
+    await app.send("manual turn while paused");
+    await waitFor(() => {
+      expect(texts()).toEqual(["wait", "partial", "manual turn while paused", "echo manual turn while paused"]);
+      expect(threadState()).toMatchObject({ phase: "idle", queuePaused: true });
+    });
+    expect(app.thread().queuedMessages?.map(item => item.text)).toEqual(["queued after stop"]);
+    expect(app.wire("turn/start")).toHaveLength(2);
+    await app.chat({ action: "resume" });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle", queuePaused: false });
+      expect(prompts()).toEqual(["wait", "manual turn while paused", "queued after stop"]);
+      expect(texts().at(-1)).toBe("echo queued after stop");
+    });
+    expect(app.thread().queuedMessages).toBeUndefined();
+    expect(app.wire("turn/start")).toHaveLength(3);
+  }, 30_000);
+
+  test("answers completed Codex questions once as messages, retaining the separate composer draft", async () => {
+    await ready();
+    await app.send("async-question");
+    const question = await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle", agentQuestions: [{ responseMode: "message" }] });
+      return threadState()!.agentQuestions![0]!;
+    });
+    const { requestID, turnID } = question.scope;
+    const action = { action: "question", turnID, requestID } as const;
+    const answer = (selected: number[]) => app.chat({ ...action, reply: {
+      decision: "answer", answers: [{ questionID: "1", kind: "options", selected }],
+    } });
+    await app.chat({ action: "draft", text: "別の下書き", attachments: [app.attachment] });
+    await expect(app.chat({ ...action, turnID: randomUUID(), reply: { decision: "decline" } })).rejects.toThrow();
+    await expect(app.chat({ ...action, reply: { decision: "save", values: ["invalid"] } })).rejects.toThrow();
+    await expect(answer([2])).rejects.toThrow();
+    await expect(answer([0, 1])).rejects.toThrow();
+    const results = await Promise.allSettled([answer([0]), answer([1])]);
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
+    await waitFor(() => expect(prompts()).toEqual(["async-question", "Which color?\nOcean"]));
+    await ready();
+    expect(threadState()?.agentQuestions).toBeUndefined();
+    expect(app.thread()).toMatchObject({ composerText: "別の下書き", composerAttachments: [app.attachment] });
+    await expect(answer([0])).rejects.toThrow();
+    expect(app.wire("turn/start")).toHaveLength(2);
+  });
+
+  test("dismissing a message question leaves the finished conversation alone", async () => {
+    await ready();
+    await app.send("async-replay");
+    const question = await waitFor(() => {
+      const card = threadState()?.agentQuestions?.[0];
+      expect(card?.responseMode).toEqual("message");
+      return card!;
+    });
+    const { requestID, turnID } = question.scope;
+    await app.chat({ action: "question", requestID, turnID, reply: { decision: "decline" } });
+    await waitFor(() => expect(threadState()?.agentQuestions).toBeUndefined());
+    expect(prompts()).toEqual(["async-replay"]);
+    expect(app.wire("turn/start")).toHaveLength(1);
+  });
+
+  test("keeps the queue on hold while editing and lets a scoped question finish the active turn", async () => {
+    const { threadID } = app;
+    await ready();
+    await app.send("ask");
+    const question = await waitFor(() => {
+      const card = threadState()?.agentQuestions?.[0];
+      expect(card?.questions.map(item => item.prompt)).toEqual(["Pick one", "Your name?"]);
+      return card!;
+    });
+    await app.send("original queued message", { mode: "queue" });
+    const queuedID = await waitFor(() => {
+      const id = app.thread().queuedMessages?.[0]?.id;
+      expect(id).toBeDefined();
+      return id!;
+    });
+    await app.chat({ action: "beginQueueEdit", queuedID });
+    await app.chat({ action: "draft", text: "Separate unsent draft", attachments: [] });
+    const { requestID, turnID } = question.scope;
+    await expect(app.chat({ action: "question", turnID, requestID: randomUUID(), reply: { decision: "decline" } })).rejects.toThrow();
+    await app.chat({ action: "question", turnID, requestID, reply: { decision: "answer", answers: [
+      { questionID: question.questions[0]!.id, kind: "options", selected: [1] },
+      { questionID: question.questions[1]!.id, kind: "text", text: "Ada" },
+    ] } }, threadID);
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle" });
+      expect(texts()).toHaveLength(2);
+    });
+    expect(JSON.parse(texts()[1]!)).toEqual({ answers: { q_color: { answers: ["Blue"] }, q_name: { answers: ["Ada"] } } });
+    expect(threadState()?.agentQuestions?.length ?? 0).toBe(0);
+    expect(app.wire("turn/start")).toHaveLength(1);
+    await app.chat({ action: "queueEdit", queuedID, text: "edited queued message", attachments: [] });
+    await waitFor(() => expect(texts().slice(-2)).toEqual(["edited queued message", "echo edited queued message"]));
+    await ready();
+    expect(app.thread().queuedMessages).toBeUndefined();
+    expect(app.thread().composerText).toBe("Separate unsent draft");
+    expect(app.messages().find(message => message.queuedID === queuedID)?.text).toBe("edited queued message");
+  }, 30_000);
+
+  test("forks at a completed reply and rewinds the parent with the original attachment restored as a draft", async () => {
+    const { threadID } = app;
+    await ready();
+    await app.send("before branch");
+    await waitFor(() => expect(texts()).toEqual(["before branch", "echo before branch"]));
+    await ready();
+    const boundary = app.messages()[1]!;
+    const attachment = textAttachment("saved rewind attachment", "rewind.txt");
+    await app.send("after branch", { attachments: [attachment] });
+    await waitFor(() => expect(texts()).toHaveLength(4));
+    await ready();
+    const sent = app.messages()[2]!;
+    await app.chat({ action: "draft", text: "Keep this parent draft", attachments: [] });
+    await expect(app.chat({ action: "rewind", messageID: sent.id, resend: false })).rejects.toThrow();
+    await app.chat({ action: "fork", messageID: boundary.id });
+    await waitFor(() => expect(selection()).not.toBe(threadID));
+    const child = selection()!;
+    await ready(child);
+    expect(app.messages(child).map(({ id }) => id)).toEqual(app.messages().slice(0, 2).map(({ id }) => id));
+    expect(app.thread(child).forkOrigin).toEqual({ threadID, messageID: boundary.id });
+    expect(app.thread().composerText).toBe("Keep this parent draft");
+    expect(app.wire("turn/start")).toHaveLength(2);
+
+    await app.send("in the child", { owner: child });
+    await waitFor(() => expect(texts(child)).toEqual(["before branch", "echo before branch", "in the child", "echo in the child"]));
+    await ready(child);
+    expect(app.wire("thread/fork")).toEqual([expect.objectContaining({ lastTurnId: "turn-1", threadId: "thread-new" })]);
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    await app.chat({ action: "draft", text: "", attachments: [] });
+    await app.chat({ action: "rewind", messageID: sent.id, resend: false });
+    await waitFor(() => expect(texts()).toEqual(["before branch", "echo before branch"]));
+    await ready();
+    expect(app.thread()).toMatchObject({ composerText: "after branch", composerAttachments: [attachment] });
+    expect(app.messages(child).map(({ text }) => text)).toContain("in the child");
+    expect(app.wire("turn/start")).toHaveLength(3);
+
+    await app.stop();
+    app.start();
+    await ready();
+    expect(selection()).toBe(threadID);
+    expect(texts()).toEqual(["before branch", "echo before branch"]);
+    expect(app.thread()).toMatchObject({ title: "before branch", composerText: "after branch", composerAttachments: [attachment] });
+    await app.api.workspace({ action: "select", threadID: child });
+    await ready(child);
+    expect(texts(child).slice(-2)).toEqual(["in the child", "echo in the child"]);
+
+    await app.chat({ action: "rewind", messageID: app.messages(child)[0]!.id, resend: false }, child);
+    await waitFor(() => {
+      expect(app.thread(child).composerText).toBe("before branch");
+      expect(threadState(child)?.error).toBeUndefined();
+      expect(threadState(child)).toMatchObject({ phase: "idle", sessionReady: true, messages: [] });
+    });
+    expect(app.thread(child).forkOrigin).toBeUndefined();
+    expect(texts()).toEqual(["before branch", "echo before branch"]);
+  }, 30_000);
+
+  test("leaves a running parent in the background when forking and steers its current turn", async () => {
+    const { threadID } = app;
+    await ready();
+    await app.send("shared context");
+    await waitFor(() => expect(texts()).toEqual(["shared context", "echo shared context"]));
+    await ready();
+    const boundary = app.messages()[1]!;
+    await app.send("steer");
+    await waitFor(() => expect(threadState()).toMatchObject({ phase: "running", inputMode: "steer", partial: "working" }));
+    await app.send("queued after steering", { mode: "queue" });
+    await app.chat({ action: "fork", messageID: boundary.id });
+    await waitFor(() => expect(selection()).not.toBe(threadID));
+    const child = selection()!;
+    await ready(child);
+    expect(texts(child)).toEqual(["shared context", "echo shared context"]);
+    expect(threadState()?.phase).toBe("running");
+    await app.send("change direction", { mode: "steer" });
+    await waitFor(() => {
+      expect(threadState()?.phase).toBe("idle");
+      expect(texts()).toEqual([
+        "shared context", "echo shared context", "steer", "working", "change direction", " + change direction",
+        "queued after steering", "echo queued after steering",
+      ]);
+    });
+    expect(app.messages()[3]).toMatchObject({ role: "assistant", isProgress: true });
+    expect(app.messages()[4]).toMatchObject({ role: "user", steered: true });
+    expect(app.messages()[6]?.steered).toBeUndefined();
+    expect(app.wire("turn/steer")).toEqual([expect.objectContaining({ input: [expect.objectContaining({ text: "change direction" })] })]);
+    expect(app.wire("turn/start")).toHaveLength(3);
+    expect(selection()).toBe(child);
+    expect(texts(child)).toEqual(["shared context", "echo shared context"]);
+    expect(app.thread().queuedMessages).toBeUndefined();
+  }, 30_000);
+
+  test("keeps side chat history and drafts separate and restores the attached side chat on restart", async () => {
+    const { threadID } = app;
+    await ready();
+    await app.send("main work");
+    await waitFor(() => expect(texts()).toEqual(["main work", "echo main work"]));
+    await ready();
+    const history = app.messages();
+    await app.chat({ action: "draft", text: "parent draft", attachments: [] });
+    const created = await app.api.workspace({ action: "newSide", threadID, text: "", attachments: [] });
+    expect(created).toMatchObject({ type: "done", sideChatID: expect.any(String) });
+    if (created.type !== "done" || !created.sideChatID) throw new Error("Expected a new side chat");
+    const sideChatID = created.sideChatID;
+    await ready(sideChatID);
+    expect(app.thread().composerText).toBe("parent draft");
+    await app.chat({ action: "send", mode: "send", text: "side question", attachments: [] }, threadID, sideChatID);
+    await waitFor(() => {
+      expect(threadState(sideChatID)?.phase).toBe("idle");
+      expect(prompts(sideChatID)).toEqual(["side question"]);
+      expect(texts(sideChatID).at(-1)).toContain("side question");
+      expect(app.thread().sideChats?.find(chat => chat.id === sideChatID)).toMatchObject({ hasStarted: true, draft: "" });
+    });
+    const sideHistory = app.messages(sideChatID);
+    expect(sideHistory[1]?.text).toContain("Main thread activity since this side chat's starting point");
+    expect(app.messages()).toEqual(history);
+    await app.api.workspace({ action: "attachSide", threadID, sideChatID });
+    await waitFor(() => expect(app.thread().composerAttachments).toEqual([expect.objectContaining({ id: sideChatID, sideChatReference: true })]));
+    const reference = app.thread().composerAttachments![0]!;
+    expect(Buffer.from(reference.payload!.data, "base64").toString()).toContain("User: side question");
+
+    await app.stop();
+    app.start();
+    await ready();
+    expect(app.thread()).toMatchObject({ composerText: "parent draft", composerAttachments: [reference] });
+    expect(app.messages()).toEqual(history);
+    await app.api.workspace({ action: "openSide", threadID, sideChatID });
+    await ready(sideChatID);
+    expect(app.messages(sideChatID)).toEqual(sideHistory);
+    expect(app.wire("turn/start")).toHaveLength(2);
+  }, 30_000);
+
+  test("routes a changed model and first send to a new worktree while preserving the project checkout", async () => {
+    const { threadID, otherID, projectPath } = app;
+    await ready();
+    expect(await app.api.provider({ type: "refreshProviders" })).toMatchObject({ type: "providers", list: { entries: expect.arrayContaining([
+      expect.objectContaining({ id: "codex", models: expect.arrayContaining([expect.objectContaining({ id: "text-only" })]) }),
+    ]) } });
+    expect(await app.api.provider({ type: "chooseModel", target: { scope: "thread", threadID }, provider: "codex",
+      model: "text-only", thinkingLevel: "ultra" })).toMatchObject({ type: "ok" });
+    await waitFor(() => expect(app.thread().modelSelection).toMatchObject({ model: "text-only", thinkingLevel: "ultra" }));
+    await ready();
+    expect(await app.api.git({ action: "setWorkspace", threadID,
+      choice: { kind: "newWorktree", branch: "fixture-worktree", base: "refs/heads/main" } })).toEqual({ action: "setWorkspace" });
+    await ready();
+    await waitFor(async () => expect(await app.api.git({ action: "branches", threadID })).toMatchObject({ choices: {
+      workspaceMode: "newWorktree", worktreeBranch: "fixture-worktree", canChangeWorkspace: true, startFromRemote: false,
+    } }));
+    expect(app.git(projectPath, "worktree", "list", "--porcelain")).not.toContain("fixture-worktree");
+    await app.send("begin in worktree");
+    await waitFor(() => expect(texts()).toEqual(["begin in worktree", "echo begin in worktree"]));
+    await ready();
+    const { location } = app.thread();
+    expect(location).toMatchObject({ worktree: { path: expect.any(String) } });
+    if (!location || !("worktree" in location)) throw new Error("Expected a prepared worktree");
+    const checkout = location.worktree.path;
+    expect(app.wire("turn/start")).toEqual([expect.objectContaining({ cwd: checkout, model: "text-only", effort: "ultra" })]);
+    expect(app.git(checkout, "branch", "--show-current")).toBe("fixture-worktree");
+    expect(app.git(projectPath, "branch", "--show-current")).toBe("main");
+    expect(readFileSync(join(checkout, "README.md"), "utf8")).toBe("# Fixture repository\n");
+    writeFileSync(join(checkout, "worktree-only.txt"), "Only in the linked checkout\n");
+    expect(await app.api.files({ action: "tree", threadID })).toMatchObject({ kind: "tree", entries: expect.arrayContaining([
+      expect.objectContaining({ path: "worktree-only.txt" }),
+    ]) });
+    const local = await app.api.files({ action: "tree", threadID: otherID });
+    expect(local.kind).toBe("tree");
+    if (local.kind === "tree") expect(local.entries.map(entry => entry.path)).not.toContain("worktree-only.txt");
+    await expect(app.api.git({ action: "setWorkspace", threadID, choice: { kind: "local" } })).rejects.toThrow();
+
+    const receipt = app.messages().find(m => m.role === "user")!;
+    expect(receipt.submissionID).toBeDefined();
+    await app.stop();
+    app.editWhileStopped(data => {
+      const thread = selected(data).thread!;
+      thread.isDraft = true;
+      thread.composerSubmission = { id: receipt.submissionID };
+      thread.composerText = receipt.text;
+      thread.worktreeLaunch = { id: receipt.submissionID, stage: "sendPrompt", prompt: receipt.text };
+    });
+    app.start();
+    await ready();
+    expect(app.thread().composerSubmission).toBeUndefined();
+    expect(app.thread().composerText).toBeUndefined();
+    expect(app.thread().worktreeLaunch).toBeUndefined();
+    expect(app.thread().isDraft).toBe(false);
+    expect(app.messages().filter(m => m.role === "user")).toHaveLength(1);
+    expect(app.wire("turn/start")).toHaveLength(1);
+  }, 30_000);
+
+  test("keeps the choice when cancelling a failed worktree and can recover locally", async () => {
+    const { threadID, projectPath, draft, attachment } = app;
+    await ready();
+    await app.api.git({ action: "setWorkspace", threadID,
+      choice: { kind: "newWorktree", branch: "claimed-branch", base: "refs/heads/main" } });
+    app.git(projectPath, "branch", "claimed-branch");
+    const branchTip = app.git(projectPath, "rev-parse", "claimed-branch");
+    await app.send(draft, { attachments: [attachment] });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "failed", error: expect.stringContaining("claimed-branch") });
+      expect(app.thread()).toMatchObject({ composerText: draft, composerAttachments: [attachment], isDraft: true,
+        worktreeLaunch: { prompt: draft } });
+    });
+    expect(app.wire("turn/start")).toEqual([]);
+    await app.stop();
+    app.start();
+    await waitFor(() => expect(threadState()).toMatchObject({ phase: "failed", error: expect.stringContaining("claimed-branch") }));
+    await app.api.workspace({ action: "worktree", threadID, choice: "cancel" });
+    await waitFor(() => {
+      expect(app.thread().worktreeLaunch).toBeUndefined();
+      expect(app.thread()).toMatchObject({ composerText: draft, composerAttachments: [attachment],
+        location: { newWorktree: { branch: "claimed-branch", base: "refs/heads/main" } } });
+    });
+    expect(app.wire("turn/start")).toEqual([]);
+    await app.send(draft, { attachments: [attachment] });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "failed", error: expect.stringContaining("claimed-branch") });
+      expect(app.thread().worktreeLaunch?.failure).toContain("claimed-branch");
+    });
+    await app.api.workspace({ action: "worktree", threadID, choice: "workLocally" });
+    await waitFor(() => {
+      expect(threadState()).toMatchObject({ phase: "idle" });
+      expect(app.messages()).toHaveLength(2);
+    });
+    expect(app.thread()).toMatchObject({ location: { project: {} }, isDraft: false });
+    expect(app.thread().worktreeLaunch).toBeUndefined();
+    expect(app.wire("turn/start")).toEqual([expect.objectContaining({ cwd: projectPath })]);
+    expect(app.messages()[0]?.attachments?.map(file => file.id)).toEqual([attachment.id]);
+    expect(app.git(projectPath, "rev-parse", "claimed-branch")).toBe(branchTip);
+    expect(app.git(projectPath, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  }, 30_000);
+});

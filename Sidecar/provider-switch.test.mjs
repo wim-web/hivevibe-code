@@ -45,7 +45,7 @@ function startWorker(t, home, script) {
     cwd: home,
     env: {
       HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: join(home, "pi"), PI_OFFLINE: "1",
-      PI_TELEMETRY: "0", TNCODE_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/fake-agent.mjs"),
+      PI_TELEMETRY: "0", HVC_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/fake-agent.mjs"),
     },
     stdio: ["pipe", "pipe", "ignore"],
   });
@@ -150,7 +150,7 @@ function thread(t, home, endpoint, threadID = randomUUID().toUpperCase()) {
 const texts = (messages) => messages.map(({ role, text }) => [role, text.split(" | ").at(-1).split("User message:\n").at(-1)]);
 
 test("a thread moves from an agent to Pi and back, and each side is handed what it has not seen", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-switch-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-switch-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { requests, endpoint } = await startModel(t);
@@ -193,7 +193,7 @@ test("a thread moves from an agent to Pi and back, and each side is handed what 
   ]);
   const third = await chat.send("four");
   const backPrompt = third.at(-1).text;
-  assert.ok(backPrompt.startsWith("gpt-test | auto | high | fake-session-1 | images=0 | tncode_threads | loopback | " +
+  assert.ok(backPrompt.startsWith("gpt-test | auto | high | fake-session-1 | images=0 | hvc_threads | loopback | " +
     `Context handoff (delta_since_target_last_seen):\nProvider context handoff. Thread: ${chat.threadID}. ` +
     "Covered app runs: 2-3."), backPrompt);
   assert.ok(backPrompt.includes("\nSource item range: 3 through 6.\n"), backPrompt);
@@ -229,7 +229,7 @@ test("a thread moves from an agent to Pi and back, and each side is handed what 
 });
 
 test("a thread that started on Pi moves to an agent, and forks carry both parts", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-switch-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-switch-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { requests, endpoint } = await startModel(t);
@@ -243,7 +243,7 @@ test("a thread that started on Pi moves to an agent, and forks carry both parts"
   const moved = await chat.open("claude");
   assert.deepEqual(moved.map(({ id, canFork }) => [id, canFork]), [[onPi[0].id, false], [onPi[1].id, true]]);
   const first = await chat.send("beta");
-  assert.ok(first.at(-1).text.includes(" | new | images=0 | tncode_threads | loopback | Context handoff (full_thread_summary):\n"),
+  assert.ok(first.at(-1).text.includes(" | new | images=0 | hvc_threads | loopback | Context handoff (full_thread_summary):\n"),
     first.at(-1).text);
   assert.ok(first.at(-1).text.includes("; item=2; status=completed]\npi: alpha\n\n"));
   assert.deepEqual(first.at(-2).handoffs, [{ provider: "claude", model: "claude-test", fromModel: model, fromProvider: "local" }]);
@@ -273,7 +273,7 @@ test("a thread that started on Pi moves to an agent, and forks carry both parts"
 });
 
 test("a side chat keeps only its own turns visible when switching from Pi to an agent and back", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-side-switch-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-side-switch-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { requests, endpoint } = await startModel(t);
@@ -311,7 +311,7 @@ test("a side chat keeps only its own turns visible when switching from Pi to an 
 
 
 test("native rewind keeps the retained receipts and starts fresh, including a pending native fork", { timeout: 20_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-rewind-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-rewind-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { endpoint } = await startModel(t);
@@ -368,7 +368,7 @@ test("native rewind keeps the retained receipts and starts fresh, including a pe
 });
 
 test("Pi rewind preserves its session ID, foreign turns and the earlier roots before a fresh context", { timeout: 20_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-rewind-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-rewind-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { endpoint, requests } = await startModel(t);
@@ -415,7 +415,7 @@ test("Pi rewind preserves its session ID, foreign turns and the earlier roots be
 });
 
 test("rewinding the first visible prompt stages an empty conversation on the same thread", { timeout: 20_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-rewind-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-rewind-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "pi"));
   const { requests, endpoint } = await startModel(t);
@@ -437,7 +437,7 @@ test("rewinding the first visible prompt stages an empty conversation on the sam
 
 
 test("native rewind copies only the exact cursor and falls back to retained context when refused", { timeout: 15_000 }, async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "tncode-rewind-"));
+  const home = mkdtempSync(join(tmpdir(), "hvc-rewind-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   for (const model of ["gpt-forks", "gpt-forks-refused"]) {
     const chat = thread(t, home);

@@ -8,7 +8,7 @@ import {
 } from "./claude-skills.mjs";
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tncode-claude-skills-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-claude-skills-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const repo = join(root, "repo");

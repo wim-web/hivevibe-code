@@ -1,0 +1,138 @@
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Workspace } from "../domain";
+import { defaultDeviceSettings, defaultSnoozeOptions, settingsRequest, type DeviceSettings } from "./contract";
+import { changedSettings } from "./defaults";
+import { createSettingsHost } from "./host";
+
+let root: string;
+const id = "367A36D6-8AFA-4D81-AD92-C0C8DE5E8F69";
+let workspace: Workspace;
+let failEdit: boolean;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "hvc-settings-"));
+  workspace = {
+    projects: [{ id, path: "/example", title: "Example", conversations: [], extraProjectKey: 42 }],
+    model: { provider: "codex", model: "fixture", contextWindow: 8192, endpoint: "http://localhost:11434/v1" },
+  };
+  failEdit = false;
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function host(overrides: Partial<Parameters<typeof createSettingsHost>[0]> = {}) {
+  return createSettingsHost({
+    root: join(root, "workspace"), workspace: () => workspace,
+    edit: change => {
+      if (failEdit) throw new Error("Workspace is read-only.");
+      const next = structuredClone(workspace);
+      change(next);
+      workspace = next;
+    },
+    ...overrides,
+  });
+}
+
+test("device preferences merge role updates, persist privately and reload independently of the index", async () => {
+  const events: DeviceSettings[] = [];
+  const settings = host({ onChange: device => events.push(device) });
+  await settings.invoke({ action: "device", patch: { typography: { sans: "Menlo" }, language: "ja" } });
+  await settings.invoke({ action: "device", patch: { typography: { codeSize: 15 }, sidebarFolderRowsMultiline: true } });
+  await settings.saveBrowserSearch({ engine: "Custom", customURL: "  https://example.com/?q=%s  " });
+  expect(events).toHaveLength(3);
+  expect(host().device()).toEqual(settings.device());
+  expect(settings.device()).toMatchObject({
+    typography: { sans: "Menlo", codeSize: 15, promptSize: 14 },
+    browserSearch: { engine: "Custom", customURL: "https://example.com/?q=%s" },
+  });
+  expect(statSync(join(root, "workspace", "device-settings.json")).mode & 0o777).toBe(0o600);
+  expect(workspace).not.toHaveProperty("language");
+});
+
+test("invalid requests stay outside persisted state and an explicit settings reset can be retried", async () => {
+  const resetRemote = vi.fn();
+  const settings = host({ resetRemote });
+  await expect(settings.saveBrowserSearch({ engine: "Custom", customURL: "https://u:p@example.com/?q=%s" })).rejects.toThrow("username");
+  expect(settingsRequest.safeParse({ action: "device", patch: { unknown: 1 } }).success).toBe(false);
+  expect(settingsRequest.safeParse({ action: "workspace", patch: {
+    threadPullRequestPreferences: { watchReactions: { passedChecks: "act" } },
+  } }).success).toBe(false);
+  expect(settingsRequest.safeParse({ action: "device", patch: { typography: { terminalSize: 7 } } }).success).toBe(false);
+  await settings.invoke({ action: "device", patch: { darkTheme: "iris", language: "ja", typography: { separate: true, codeSize: 18 } } });
+  await settings.invoke({ action: "workspace", patch: { confirmThreadArchive: true, worktreesDirectory: " /tmp/custom " } });
+  failEdit = true;
+  await expect(settings.invoke({ action: "resetDefaults" })).rejects.toThrow("read-only");
+  expect(settings.device().darkTheme).toBe("iris");
+  expect(resetRemote).not.toHaveBeenCalled();
+  failEdit = false;
+  await settings.invoke({ action: "resetDefaults" });
+  expect(settings.device()).toEqual({ ...defaultDeviceSettings, language: "ja", typography: { ...defaultDeviceSettings.typography, separate: true } });
+  expect(workspace).not.toHaveProperty("confirmThreadArchive");
+  expect(workspace.worktreesDirectory).toBe("/tmp/custom");
+  expect(changedSettings(workspace, settings.device())).toEqual([]);
+  expect(resetRemote).toHaveBeenCalledTimes(1);
+});
+
+test("scope updates preserve unrelated settings and normalize inherited settings", async () => {
+  workspace.lastPickedModel = workspace.model;
+  workspace.threadPullRequestPreferences = { extra: "future", watchReactions: { feedback: "report" } };
+  const settings = host();
+  await settings.invoke({ action: "project", projectID: id.toLowerCase(),
+    patch: { title: "Renamed", threadEnvMode: "worktree", responseStreamingMode: "turn",
+      icon: { monogram: { _0: "AB", _1: "blue" } } } });
+  expect(workspace.projects[0]).toMatchObject({
+    title: "Renamed", threadEnvMode: "worktree", responseStreamingMode: "turn", extraProjectKey: 42,
+    icon: { monogram: { _0: "AB", _1: "blue" } },
+  });
+  expect(settingsRequest.safeParse({ action: "project", projectID: id,
+    patch: { icon: { monogram: { _0: "AB", _1: "#abcdef" } } } }).success).toBe(false);
+  await settings.invoke({ action: "workspace", patch: {
+    model: { ...workspace.model, model: " alternate " },
+    snoozeOptions: defaultSnoozeOptions,
+    threadPullRequestPreferences: { watchReactions: { conflicts: "report", feedback: "ignore" }, inactivityDays: 12 },
+  } });
+  expect(workspace.model.model).toBe("alternate");
+  expect(workspace.lastPickedModel).toBeUndefined();
+  expect(workspace.snoozeOptions).toBeUndefined();
+  expect(workspace.threadPullRequestPreferences).toEqual({ extra: "future", watchReactions: { conflicts: "report" }, inactivityDays: 12 });
+  await settings.invoke({ action: "project", projectID: id, patch: { threadEnvMode: null } });
+  expect(workspace.projects[0]?.threadEnvMode).toBeUndefined();
+  const before = structuredClone(workspace);
+  await expect(settings.invoke({ action: "project", projectID: "367A36D6-8AFA-4D81-AD92-C0C8DE5E8F60", patch: { title: "Missing" } }))
+    .rejects.toThrow("no longer available");
+  expect(workspace).toEqual(before);
+});
+
+test("starts with fresh defaults even if old preferences exist beside the workspace", () => {
+  const file = join(root, "dev.tncode.app.plist");
+  writeFileSync(file, JSON.stringify({ tncodeLanguage: "ja", "appearance.colorScheme": "dark" }));
+  expect(host().device()).toEqual(defaultDeviceSettings);
+  expect(JSON.parse(readFileSync(file, "utf8")).tncodeLanguage).toBe("ja");
+});
+
+test("imports a macOS icon as a PNG and preserves it when another file fails", async () => {
+  const { Resvg } = await import("@resvg/resvg-js");
+  const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128"/></svg>',
+    { font: { loadSystemFonts: false } })
+    .render().asPng();
+  const data = Buffer.alloc(16 + png.length);
+  data.write("icns", 0);
+  data.writeUInt32BE(data.length, 4);
+  data.write("ic07", 8);
+  data.writeUInt32BE(data.length - 8, 12);
+  png.copy(data, 16);
+  const preferences = host();
+  const request = { action: "projectIcon", projectID: id, extension: "icns", bytes: new Uint8Array(data) } as const;
+  await preferences.invoke(request);
+  const icon = workspace.projects[0]!.icon;
+  if (!icon || !("image" in icon)) throw new Error("Expected a PNG.");
+  const saved = Buffer.from(icon.image.png, "base64");
+  expect(saved.readUInt32BE(16)).toBe(128);
+  expect(saved.readUInt32BE(20)).toBe(128);
+  await expect(preferences.invoke({ ...request, bytes: new Uint8Array(4) })).rejects.toThrow();
+  expect(workspace.projects[0]!.icon).toEqual(icon);
+  expect(settingsRequest.safeParse({ ...request, bytes: new Uint8Array(8 * 1024 * 1024 + 1) }).success).toBe(false);
+});

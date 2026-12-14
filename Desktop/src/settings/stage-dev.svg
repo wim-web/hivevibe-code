@@ -1,0 +1,137 @@
+<!-- Adapted from apps/web/src/components/SidebarStageBackdrop.tsx at T3 Code v0.1.12 (MIT). -->
+<svg data-stage-art="blueprint" fill="none" preserveAspectRatio="xMinYMin slice" viewBox="0 0 360 96" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="_R_0_-stage-bp-paper" x1="60" y1="0" x2="220" y2="96" gradientUnits="userSpaceOnUse" spreadMethod="reflect">
+<stop style="stop-color:var(--stage-art-bottom)">
+</stop>
+<stop offset="0.5" style="stop-color:var(--stage-art-mid)">
+</stop>
+<stop offset="1" style="stop-color:var(--stage-art-top)">
+</stop>
+</linearGradient>
+<radialGradient id="_R_0_-stage-bp-glow" cx="0" cy="0" r="1" gradientTransform="translate(216 14) rotate(137) scale(120 84)" gradientUnits="userSpaceOnUse">
+<stop style="stop-color:var(--stage-art-highlight)" stop-opacity="0.4">
+</stop>
+<stop offset="0.52" style="stop-color:var(--stage-art-secondary)" stop-opacity="0.16">
+</stop>
+<stop offset="1" style="stop-color:var(--stage-art-bottom)" stop-opacity="0">
+</stop>
+</radialGradient>
+<radialGradient id="_R_0_-stage-bp-glow-celeste" cx="0" cy="0" r="1" gradientTransform="translate(474 44) rotate(166) scale(156 92)" gradientUnits="userSpaceOnUse">
+<stop style="stop-color:var(--stage-art-celeste-highlight)" stop-opacity="0.34">
+</stop>
+<stop offset="0.5" style="stop-color:var(--stage-art-celeste-secondary)" stop-opacity="0.18">
+</stop>
+<stop offset="1" style="stop-color:var(--stage-art-bottom)" stop-opacity="0">
+</stop>
+</radialGradient>
+<radialGradient id="_R_0_-stage-bp-glow-violet" cx="0" cy="0" r="1" gradientTransform="translate(704 18) rotate(145) scale(132 88)" gradientUnits="userSpaceOnUse">
+<stop style="stop-color:var(--stage-art-violet-highlight)" stop-opacity="0.3">
+</stop>
+<stop offset="0.52" style="stop-color:var(--stage-art-tertiary)" stop-opacity="0.14">
+</stop>
+<stop offset="1" style="stop-color:var(--stage-art-bottom)" stop-opacity="0">
+</stop>
+</radialGradient>
+<pattern id="_R_0_-stage-bp-grid-minor" width="8" height="8" patternUnits="userSpaceOnUse">
+<path d="M8 0H0V8" style="stroke:var(--stage-art-grid-line)" stroke-opacity="0.14" stroke-width="0.5">
+</path>
+</pattern>
+<pattern id="_R_0_-stage-bp-grid-major" width="32" height="32" patternUnits="userSpaceOnUse">
+<path d="M32 0H0V32" style="stroke:var(--stage-art-grid-line)" stroke-opacity="0.26" stroke-width="0.6">
+</path>
+</pattern>
+<pattern id="_R_0_-stage-bp-ruler" width="32" height="6" patternUnits="userSpaceOnUse">
+<path d="M4 0V2.5M12 0V2.5M20 0V4M28 0V2.5" style="stroke:var(--stage-art-line)" stroke-opacity="0.5" stroke-width="0.5">
+</path>
+</pattern>
+<pattern id="_R_0_-stage-bp-glows" width="768" height="96" patternUnits="userSpaceOnUse">
+<rect width="768" height="96" fill="url(#_R_0_-stage-bp-glow)">
+</rect>
+<rect width="768" height="96" fill="url(#_R_0_-stage-bp-glow-celeste)">
+</rect>
+<rect width="768" height="96" fill="url(#_R_0_-stage-bp-glow-violet)">
+</rect>
+</pattern>
+<pattern id="_R_0_-stage-bp-annotations" width="768" height="96" patternUnits="userSpaceOnUse">
+<g style="stroke:var(--stage-art-line)" stroke-linecap="round" stroke-opacity="0.6" stroke-width="0.7">
+<path d="M180 64H264" stroke-dasharray="5 4">
+</path>
+<path d="M180 61V67M264 61V67">
+</path>
+<path d="M276 10V44" stroke-dasharray="4 4" stroke-opacity="0.5">
+</path>
+<path d="M273 10H279M273 44H279" stroke-opacity="0.5">
+</path>
+<path d="M348 30H428" stroke-dasharray="3.5 5" stroke-opacity="0.5">
+</path>
+<path d="M348 27V33M428 27V33" stroke-opacity="0.5">
+</path>
+<path d="M512 48V80" stroke-dasharray="5 3" stroke-opacity="0.45">
+</path>
+<path d="M509 48H515M509 80H515" stroke-opacity="0.45">
+</path>
+<path d="M590 70H724" stroke-dasharray="7 4" stroke-opacity="0.55">
+</path>
+<path d="M590 67V73M724 67V73" stroke-opacity="0.55">
+</path>
+</g>
+<g style="stroke:var(--stage-art-line)" stroke-linecap="round" stroke-opacity="0.55" stroke-width="0.6">
+<g>
+<path d="M34 60L38 64M38 60L34 64">
+</path>
+</g>
+<g>
+<path d="M228 26H234M231 23V29">
+</path>
+</g>
+<g>
+<path d="M143 51H149M146 48V54">
+</path>
+</g>
+<g>
+<path d="M316 16L322 22M322 16L316 22">
+</path>
+</g>
+<g>
+<path d="M468 70H476M472 66V74">
+</path>
+</g>
+<g>
+<path d="M558 28L564 34M564 28L558 34">
+</path>
+</g>
+<g>
+<path d="M742 44H750M746 40V48">
+</path>
+</g>
+</g>
+<g style="stroke:var(--stage-art-line)" stroke-opacity="0.35" stroke-width="0.6">
+<circle cx="196" cy="38" r="13" stroke-dasharray="3.5 4">
+</circle>
+<path d="M196 33V43M191 38H201" stroke-opacity="0.6" stroke-width="0.4">
+</path>
+<circle cx="414" cy="64" r="10" stroke-dasharray="2.5 3.5">
+</circle>
+<path d="M414 60V68M410 64H418" stroke-opacity="0.6" stroke-width="0.4">
+</path>
+<circle cx="648" cy="32" r="15" stroke-dasharray="4 5">
+</circle>
+<path d="M648 26V38M642 32H654" stroke-opacity="0.6" stroke-width="0.4">
+</path>
+</g>
+</pattern>
+</defs>
+<rect width="360" height="96" fill="url(#_R_0_-stage-bp-paper)">
+</rect>
+<rect width="100%" height="96" fill="url(#_R_0_-stage-bp-glows)">
+</rect>
+<rect width="100%" height="96" fill="url(#_R_0_-stage-bp-grid-minor)">
+</rect>
+<rect width="100%" height="96" fill="url(#_R_0_-stage-bp-grid-major)">
+</rect>
+<rect width="100%" height="6" fill="url(#_R_0_-stage-bp-ruler)">
+</rect>
+<rect width="100%" height="96" fill="url(#_R_0_-stage-bp-annotations)">
+</rect>
+</svg>

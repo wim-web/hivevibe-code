@@ -3,16 +3,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
 import { threadIDPattern, type ImageRequest, type PreviewRequest } from "../shared/protocol";
 import type { Hub } from "./hub";
-import { icon } from "./icon";
 import { previewDocument, previewPolicy } from "./preview";
 import { runInScope } from "./scope";
 import { maxUploadBytes } from "./uploads";
 
-// tncode's door for a paired phone or browser. The server listens on loopback only and is reached through
+// hvc's door for a paired phone or browser. The server listens on loopback only and is reached through
 // `tailscale serve`, which adds HTTPS and names the Tailscale user of each request. Every request passes here
 // before the page's own code (the TanStack Start app) sees it.
 
-export const cookieName = "__Host-tncode-remote";
+export const cookieName = "__Host-hvc-remote";
 /** The header `tailscale serve` sets on every request it proxies, and removes when a client sends it. */
 export const loginHeader = "tailscale-user-login";
 /** The longest a browser keeps a cookie. */
@@ -222,9 +221,6 @@ function staticFile(path: string, config: { appName: string; dev: boolean }) {
     };
     return { type: "application/manifest+json", body: Buffer.from(JSON.stringify(manifest)) };
   }
-  if (path === "/icon-180.png" || path === "/icon-512.png") {
-    return { type: "image/png", body: icon(path === "/icon-180.png" ? 180 : 512, config.dev) };
-  }
   return null;
 }
 
@@ -252,10 +248,10 @@ function json(status: number, body: unknown) {
 
 function notThroughTailscale(japanese: boolean) {
   const [title, detail] = japanese
-    ? ["Tailscale 経由で開いてください。", "tncode は、tailnet にログインしたデバイスにだけ応答します。"]
-    : ["Open this page through Tailscale.", "tncode only answers a device that is signed in to your tailnet."];
+    ? ["Tailscale 経由で開いてください。", "HiveVibe Code は、tailnet にログインしたデバイスにだけ応答します。"]
+    : ["Open this page through Tailscale.", "HiveVibe Code only answers a device that is signed in to your tailnet."];
   const page = `<!doctype html><html lang="${japanese ? "ja" : "en"}"><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width, initial-scale=1"><title>tncode</title>` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1"><title>HiveVibe Code</title>` +
     `<h1>${title}</h1><p>${detail}</p></html>`;
   return new Response(page, { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }

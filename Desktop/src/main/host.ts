@@ -1,0 +1,288 @@
+import { join } from "node:path";
+import type { DesktopCommands, Notifications } from "../bridge";
+import { changes } from "../changes";
+import { chatRequest } from "../chat/contract";
+import { workspaceRequest } from "../commands";
+import { locate, selected, workingDirectory, type Workspace } from "../domain";
+import { createFileHost, type FileHostOptions } from "../files/host";
+import { fileRequest } from "../files/contract";
+import { gitRequest } from "../git/contract";
+import { githubRequest } from "../github/contract";
+import { createKeyHost } from "../keys/host";
+import { product } from "../update/release";
+import { previewScheme } from "../links/contract";
+import { createLinkService, type ThreadReference } from "../links/service";
+import { createProviderHost } from "../providers/host";
+import type { CredentialVault } from "../providers/credentials";
+import { providerRequest } from "../providers/contract";
+import { RemoteAccess, type RemoteAccessOptions } from "../remote/RemoteAccess";
+import { startSecretFileSweep } from "../sessions";
+import { createSettingsHost } from "../settings/host";
+import { setLanguage } from "../i18n";
+import { LinkedDelegationClient } from "../tasks/linked";
+import { modelMenuFromProviders, TaskService } from "../tasks/service";
+import { terminalRequest } from "../terminal/contract";
+import { TerminalService } from "../terminal/service";
+import { createProjectService } from "../workspace/projects";
+import type { WorkspaceStore } from "../workspace/store";
+import { addFolder, createCommands, restoreSelection, type SystemActions } from "./projects";
+import { remoteCommands } from "./remote";
+import { repositories } from "./repositories";
+import { type Runtime } from "./connect";
+import { WorkspaceState, errorText } from "./state";
+import { Turns } from "./turns";
+
+export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopChild" | "worktree"> {
+  nodePath: string;
+  sidecar: string;
+  remoteEntry: string;
+  language: string;
+  release?: boolean;
+  allowTailscale?: boolean;
+  copy(text: string, reference?: ThreadReference): void | Promise<void>;
+  confirmTerminalClose?: () => Promise<boolean>;
+  env: NodeJS.ProcessEnv;
+  vault?: CredentialVault;
+  linkedVault?: CredentialVault;
+  readClipboard(): Promise<string> | string;
+  files: Omit<FileHostOptions, "workingDirectory">;
+  resizeImage?: RemoteAccessOptions["resizeImage"];
+  emit<K extends keyof Notifications>(channel: K, data: Notifications[K]): void;
+  onSelection(id?: string): void;
+  onThreadClosed(id: string): void;
+}
+
+export function createHost(store: WorkspaceStore, initial: Workspace, options: HostOptions) {
+  const state = new WorkspaceState(store, initial);
+  const { root } = store;
+  const { env, nodePath, sidecar, emit } = options;
+  const { workspace, edit, snapshot } = state;
+  const report = (error: unknown) => state.publish({ error: errorText(error) });
+  const keys = createKeyHost({
+    root, openFile: path => options.files.open?.(path),
+    emit: event => emit("keys", event),
+  });
+  const settings = createSettingsHost({
+    root, workspace, edit,
+    onChange(deviceSettings) {
+      setLanguage(deviceSettings.language === "system" ? options.language : deviceSettings.language);
+      state.publish({ deviceSettings });
+    },
+    async resetRemote() { await remote.invoke({ type: "setEnabled", enabled: false }); },
+  });
+  const device = settings.device();
+  state.publish({ deviceSettings: device });
+  setLanguage(device.language === "system" ? options.language : device.language);
+
+  function refreshThread(threadID: string) {
+    const active = selected(workspace()).thread;
+    if (active?.id === threadID && !state.busy(threadID)) {
+      void turns.connections.close(threadID).then(() => turns.open({ threadID })).catch(report);
+    }
+  }
+  const providers = createProviderHost({
+    root, env, nodePath, sidecar, workspace, edit, vault: options.vault, openExternal: options.openExternal,
+    isThreadBusy: state.busy, onModelChanged: refreshThread,
+  });
+  const runtime: Runtime = { nodePath, sidecarPath: sidecar, env, providers };
+  const turns = new Turns(state, runtime);
+  const repos = repositories(state, turns, runtime);
+  runtime.prepare = repos.prepare;
+  runtime.generateTitle = repos.generateTitle;
+
+  const tasks = new TaskService({
+    root, env, workspace, edit, snapshot, linkScheme: options.release ? "hvc" : previewScheme,
+    async send(threadID, text, turn) {
+      const result = await turns.send({ threadID }, { ...turn, text });
+      if (result === "stopped") throw new Error("The turn stopped before it finished.");
+    },
+    stop: turns.stop, approve: turns.events.requestApproval,
+    readHistory: id => turns.history(id),
+    providerMenu: async () => modelMenuFromProviders(await providers.list()),
+    validatePrompt: (model, text) => providers.validateDraft(model, text),
+    linked: new LinkedDelegationClient(root, { vault: options.linkedVault }), onError: report,
+  });
+  runtime.handleTool = (request, signal, context, onWritten) => request.type === "pullRequestTool"
+    ? repos.tool(request, signal, context.permission === "fullAccess")
+    : tasks.handleTool(request, signal, context, onWritten);
+
+  const remote = new RemoteAccess({
+    root, nodePath, env, entry: options.remoteEntry, appName: product, snapshot,
+    ...remoteCommands(state, turns, providers, env, id => tasks.stopChild(id)),
+    findTailscale: options.allowTailscale ? undefined : () => undefined,
+    resizeImage: options.resizeImage,
+    watchThread: id => turns.hydrate(id),
+    readSentImage: async request => {
+      const payload = await turns.attachment({ threadID: request.threadID }, request.messageID, request.attachmentID);
+      if (payload?.mimeType.startsWith("image/")) return Buffer.from(payload.data, "base64");
+    },
+    layout: () => ({
+      grouped: settings.device().groupThreadsByProject,
+      multiline: settings.device().sidebarFolderRowsMultiline,
+    }),
+  });
+  const links = createLinkService({
+    state, turns, env, scheme: options.release ? "hvc" : previewScheme, copy: options.copy, readClipboard: options.readClipboard, emit: event => emit("link", event),
+    canNavigate: () => turns.canNavigateLinks(), validateDraft: providers.validateDraft,
+    resolveModel: (hint, current) => providers.resolveModel(hint, current),
+  });
+  const terminal = new TerminalService({
+    resolve(id) {
+      const { project, thread } = state.writable(id);
+      if (thread.worktreeLaunch || thread.location && "newWorktree" in thread.location) {
+        throw new Error("Wait for the checkout to be ready before opening a terminal.");
+      }
+      return { cwd: workingDirectory(project, thread), env: { ...env, T3CODE_THREAD_ID: id } };
+    },
+    emit(event) {
+      if (event.kind === "activity") state.publish({ terminalJobs: terminal.runningJobsByThread() });
+      emit("terminal", event);
+    },
+    report: (id, text) => turns.enqueue(id, text, [], true),
+  });
+  const files = createFileHost({
+    ...options.files,
+    workingDirectory(id) {
+      const { project, thread } = locate(workspace(), id);
+      if (project.detached || thread.archived) throw new Error("This checkout is no longer open.");
+      return workingDirectory(project, thread);
+    },
+  });
+  const commands = createCommands(state, turns, {
+    ...options,
+    worktree: repos.worktree,
+    async closeThread(id) {
+      terminal.closeThread(id);
+      options.onThreadClosed(id);
+      await turns.connections.close(id);
+      const { thread } = locate(workspace(), id);
+      await Promise.all(thread.sideChats?.map(side => turns.connections.close(side.id)) ?? []);
+    },
+    async stopChild(id) {
+      const native = locate(workspace(), id).thread.providerSubagent;
+      if (native?.nativeID) {
+        const stopped = turns.events.children.stop(id,
+          (parentID, nativeID) => turns.connections.get(parentID)?.stopSubagent(nativeID) ?? false);
+        if (!stopped) throw new Error("The parent agent cannot stop this subagent.");
+      } else if (!await tasks.stopChild(id)) turns.stop(id);
+    },
+  });
+  const projects = createProjectService({
+    store, env, workspace, edit, chooseFolder: options.chooseFolder,
+    async addProject(path) { addFolder(state, path, !!selected(workspace()).thread?.isDraft); },
+  });
+
+  const api: Omit<DesktopCommands, "load" | "notices" | "browser"> = {
+    async workspace(value) {
+      const request = workspaceRequest.parse(value);
+      if (request.action === "link") {
+        const copied = await links.dispatch({ action: "copyThread", threadID: request.threadID });
+        if (copied.type === "copied") return { type: "link", text: copied.text };
+        throw new Error("Could not copy the thread link.");
+      }
+      return commands(request);
+    },
+    project: projects.invoke, link: links.dispatch,
+    chat: async raw => {
+      const request = chatRequest.parse(raw);
+      if (request.action === "stop" && !request.sideChatID && await tasks.stopChild(request.threadID)) return;
+      return turns.chat(request);
+    },
+    async terminal(request) { return terminal.handle(terminalRequest.parse(request)); },
+    async git(value) {
+      const request = gitRequest.parse(value);
+      const changesCheckout = ["switchBranch", "createBranch", "setWorkspace"].includes(request.action);
+      if (changesCheckout && settings.device().confirmTerminalClose &&
+        terminal.runningShells().some(shell => shell.threadID === request.threadID) &&
+        !await options.confirmTerminalClose?.()) throw new Error("The checkout was not changed.");
+      const result = await repos.git(request);
+      if (changesCheckout) {
+        terminal.closeThread(request.threadID);
+        repos.tracking.checkoutChanged(request.threadID);
+        refreshThread(request.threadID);
+      }
+      return result;
+    },
+    github: request => repos.github.handle(githubRequest.parse(request)),
+    files: async value => {
+      const request = fileRequest.parse(value);
+      if (request.action === "save") state.writable(request.threadID);
+      return files(request);
+    },
+    provider: async raw => {
+      const request = providerRequest.parse(raw);
+      const result = await providers.invoke(request);
+      if (result.type === "providerLimits") remote.changed();
+      if (result.type !== "error" && ["loginAnswer", "saveKey", "saveServerPassword"].includes(request.type)) {
+        const id = selected(workspace()).thread?.id;
+        if (id) refreshThread(id);
+      }
+      return result;
+    },
+    settings: settings.invoke, keys: keys.invoke,
+    tasks: request => tasks.invoke(request), remote: request => remote.invoke(request),
+  };
+
+  let stopped = false;
+  let delivered = snapshot();
+  let scheduled: NodeJS.Timeout | undefined;
+  let currentID: string | undefined;
+  const notify = () => {
+    scheduled = undefined;
+    if (stopped) return;
+    turns.releaseInactive(currentID);
+    const next = snapshot();
+    if (next !== delivered) {
+      const patch = changes(delivered, next);
+      delivered = next;
+      emit("changes", patch);
+      remote.changed();
+    }
+  };
+
+  function focus() {
+    const next = selected(workspace()).thread?.id;
+    if (next === currentID) return;
+    currentID = next;
+    options.onSelection(next);
+    if (next) void turns.open({ threadID: next }).catch(report);
+  }
+  const unsubscribe = state.subscribe(() => {
+    if (stopped) return;
+    scheduled ??= setTimeout(notify, 16);
+    focus();
+  });
+  let sweep: (() => void) | undefined;
+  return {
+    state, api, terminal, settings, keys, turns, links,
+    start() {
+      sweep = startSecretFileSweep(join(root, "secrets"));
+      if (!currentID) {
+        try { restoreSelection(state); }
+        catch (error) { report(error); }
+      }
+      focus();
+      repos.tracking.start(repos.github);
+      tasks.start();
+      remote.start();
+      void providers.refresh().catch(report);
+    },
+    async dispose() {
+      if (stopped) return;
+      stopped = true;
+      unsubscribe();
+      clearTimeout(scheduled);
+      sweep?.();
+      repos.tracking.dispose();
+      tasks.dispose();
+      projects.close();
+      links.dispose();
+      terminal.dispose();
+      providers.close();
+      await Promise.allSettled([remote.terminate(), turns.close()]);
+      store.close();
+    },
+  };
+}
+
+export type DesktopHost = ReturnType<typeof createHost>;

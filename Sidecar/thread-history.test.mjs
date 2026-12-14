@@ -15,7 +15,7 @@ const toolResult = (toolName, value) => text("toolResult", JSON.stringify(value)
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 
 test("Pi's saved session reads as the records an agent's history keeps", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-thread-history-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-thread-history-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const manager = SessionManager.create(root, root, { id: randomUUID() });
   const legacyWidget = randomUUID();
@@ -29,9 +29,9 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
     ...text("user", "expanded"), workspaceInput: { text: "/skill:review" }, workspaceAutomationTaskID: task,
   });
   const along = manager.appendMessage(text("assistant", "Looking", { stopReason: "toolUse", provider: "anthropic", model: "claude-test" }));
-  manager.appendMessage(toolResult("mcp__tncode__read_thread", { messages: [{ role: "user", text: "Another thread" }] }));
-  manager.appendMessage(toolResult("mcp__tncode__request_secret", { status: "saved", file: "/tmp/private-credential" }));
-  manager.appendMessage(toolResult("mcp__tncode__pull_request_update", { number: 42, state: "open" }));
+  manager.appendMessage(toolResult("mcp__hvc__read_thread", { messages: [{ role: "user", text: "Another thread" }] }));
+  manager.appendMessage(toolResult("mcp__hvc__request_secret", { status: "saved", file: "/tmp/private-credential" }));
+  manager.appendMessage(toolResult("mcp__hvc__pull_request_update", { number: 42, state: "open" }));
   const legacyShown = manager.appendMessage(toolResult("mcp__visualize__show_widget",
     { status: "shown", widget: legacyWidget, title: "Diagram" }));
   const shown = manager.appendMessage(toolResult(piShowWidget, { status: "shown", widget, title: "Chart" }));
@@ -91,7 +91,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
 });
 
 test("an agent's history takes in Pi's session once, and its session is owed what Pi added", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-thread-history-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-thread-history-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const sessionDir = join(root, randomUUID());
   mkdirSync(sessionDir);

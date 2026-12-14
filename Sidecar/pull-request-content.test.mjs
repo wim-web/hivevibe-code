@@ -39,7 +39,7 @@ test("the reply keeps a one-line title and the trimmed body", () => {
 });
 
 function start(t, worker, config, runtime, input = range) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-pr-content-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-pr-content-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
     env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
@@ -118,7 +118,7 @@ test("the Pi worker asks the text model for the title and body and refuses a ran
 });
 
 test("the native worker asks Codex for the structured title and body", { timeout: 15_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-pr-content-codex-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-pr-content-codex-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codex = join(root, "codex");
   writeFileSync(codex, `#!${process.execPath}

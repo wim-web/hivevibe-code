@@ -15,25 +15,24 @@ import { LanguageProvider } from "../src/ui/text";
 import { ThreadListView } from "../src/ui/ThreadList";
 import { ThreadScreenView } from "../src/ui/ThreadScreen";
 
-// Writes each screen as a still page with the built styles, for RemotePageSnapshotTests to draw offscreen:
-// `npm --prefix Remote run preview`, then the test with TNCODE_DESIGN_SNAPSHOTS and TNCODE_REMOTE_PREVIEW set.
+// Render static previews with the built styles. HVC_REMOTE_PREVIEW overrides the output directory.
 
-const output = resolve(process.env.TNCODE_REMOTE_PREVIEW ?? "dist/preview");
+const output = resolve(process.env.HVC_REMOTE_PREVIEW ?? "dist/preview");
 const assets = resolve("dist/client/assets");
 const styles = readdirSync(assets).filter((name) => name.endsWith(".css")).map((name) => readFileSync(join(assets, name), "utf8")).join("\n");
 
 const now = Date.UTC(2026, 11, 11, 4, 30);
 const threadID = "0F8FAD5B-D9CB-469F-A165-70867728950E";
-const session: Session = { paired: true, device: "iPhone", appName: "tncode", dev: false, japanese: true };
+const session: Session = { paired: true, device: "iPhone", appName: "HiveVibe Code", dev: false, japanese: true };
 const id = (digit: number) => `${String(digit).repeat(8)}-${String(digit).repeat(4)}-4${String(digit).repeat(3)}-8${String(digit).repeat(3)}-${String(digit).repeat(12)}`;
 
 /** The sidebar as the Mac lays it out with Group by project and two-line rows on: a pinned card, then the folders. */
 const list: ThreadList = {
   grouped: true, multiline: true, machine: { kind: "laptop", label: "MacBook Pro" },
-  pinned: [{ id: id(1), title: "リリースの準備", project: "tncode", projectID: "p1", monogram: "TN", pinned: true, provider: "claude",
+  pinned: [{ id: id(1), title: "リリースの準備", project: "HiveVibe Code", projectID: "p1", monogram: "HV", pinned: true, provider: "claude",
     canSnooze: true, updatedAt: now - 20 * 60_000, pullRequest: { text: "+2", state: "open", checks: "pending", label: "PR" } }],
   projects: [
-    { id: "p1", title: "tncode", monogram: "TN", model: { provider: "claude", name: "Fable 5.2", effort: "High" }, threads: [
+    { id: "p1", title: "HiveVibe Code", monogram: "HV", model: { provider: "claude", name: "Fable 5.2", effort: "High" }, threads: [
       { id: threadID, title: "リモートアクセスの段階 2", status: "working", receded: true, updatedAt: now, provider: "claude", subagents: 2, terminals: 1 },
       { id: id(2), title: "サイドバーの並び順が保存されない", status: "done", provider: "claude", canSnooze: true,
         pullRequest: { text: "131", state: "open", checks: "passed", label: "PR #131" }, issues: { text: "88", label: "Issue #88" } },
@@ -49,10 +48,10 @@ const list: ThreadList = {
       { id: id(6), title: "バックアップのログを日ごとに分ける", status: "input", provider: "claude" },
     ] },
   ],
-  snoozed: [{ id: id(8), title: "あとで見る", project: "tncode", projectID: "p1", monogram: "TN", wakesAt: now + 3_600_000 },
+  snoozed: [{ id: id(8), title: "あとで見る", project: "HiveVibe Code", projectID: "p1", monogram: "HV", wakesAt: now + 3_600_000 },
     { id: id(9), title: "来週の件", project: "dotfiles", projectID: "p2", monogram: "DF", wakesAt: now + 7 * 86_400_000 }],
   settled: Array.from({ length: 14 }, (_, index) => ({ id: `${id(0).slice(0, -2)}${String(index).padStart(2, "0")}`, title: `済んだ件 ${index + 1}`,
-    project: "tncode", projectID: "p1", monogram: "TN", updatedAt: now - (index + 1) * 86_400_000 })),
+    project: "HiveVibe Code", projectID: "p1", monogram: "HV", updatedAt: now - (index + 1) * 86_400_000 })),
   groups: [{ id: "g1", name: "仕事", projects: ["p1", "p3"] }],
   scratchModel: { provider: "claude", name: "Fable 5.2", effort: "High" },
 };
@@ -134,7 +133,7 @@ const workspace: WorkspacePicker = {
 };
 
 const permission: PermissionPicker = {
-  chip: { mode: "auto", label: "自動レビュー · プロジェクトの設定" }, scope: "project", provider: "Claude", project: "tncode",
+  chip: { mode: "auto", label: "自動レビュー · プロジェクトの設定" }, scope: "project", provider: "Claude", project: "HiveVibe Code",
   modes: [
     { id: "supervised", title: "要承認", summary: "コマンドとファイルの変更の前に確認します。" },
     { id: "autoAcceptEdits", title: "編集を自動承認", summary: "ファイルの編集は自動で承認し、その他の操作の前に確認します。" },
@@ -158,7 +157,7 @@ async function page(name: string, node: ReactNode, tweak: (markup: string) => st
 
 function thread(state: Partial<ThreadState>, shown = messages, partial = "") {
   return { ...emptyThread(threadID), loaded: true, messages: shown, partial,
-    state: { phase: "ready" as const, title: "リモートアクセスの段階 2", project: "tncode", monogram: "TN", model, ...state } };
+    state: { phase: "ready" as const, title: "リモートアクセスの段階 2", project: "HiveVibe Code", monogram: "HV", model, ...state } };
 }
 
 test("writes the screens", async () => {
@@ -168,10 +167,10 @@ test("writes the screens", async () => {
     thread={thread({ phase: "running", activity: "bash", workingSince: now - 72_000, queued: [{ id: "q", text: "テストも足して" }] })} />);
   await page("3-thread-approval", <ThreadScreenView threadID={threadID} list={list} online now={now}
     thread={thread({ phase: "running", workingSince: now - 72_000,
-      approval: { id: "r", title: "bash を許可しますか？", directory: "~/src/tncode", details: "git push origin remote-access-stage-2" } })} />);
+      approval: { id: "r", title: "bash を許可しますか？", directory: "~/src/hvc", details: "git push origin remote-access-stage-2" } })} />);
   await page("4-thread-idle", <ThreadScreenView threadID={threadID} list={list} online now={now}
     thread={thread({ model: picker.chip, permission: permission.chip })} />);
-  await page("5-pairing", <Pairing appName="tncode" />);
+  await page("5-pairing", <Pairing appName="HiveVibe Code" />);
   await page("6-list-filter", <ThreadListView session={session} list={list} limits={limits} online now={now} chosen={["p1"]} open="projects" />);
   await page("7-list-usage", <ThreadListView session={session} list={list} limits={limits} online now={now} open="usage" />);
   const second = list.projects[0]?.threads[1];

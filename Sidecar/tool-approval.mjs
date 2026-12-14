@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-// The permission modes the app sends, as Swift's ToolPermission names them.
+// The permission modes sent by the desktop host.
 export const toolPermissions = ["supervised", "autoAcceptEdits", "auto", "fullAccess"];
 const readTools = ["read", "find", "grep", "ls"];
 // Pi's file changes, which Auto-accept edits runs without asking.

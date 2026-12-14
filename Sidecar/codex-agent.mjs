@@ -8,10 +8,10 @@ import { JsonRpcProcess } from "./json-rpc.mjs";
 import { createCodexSubagents, isWorkingSubagent } from "./provider-subagents.mjs";
 import { mentionRange, skillMentionPattern } from "./skill-mentions.mjs";
 
-// Codex through `codex app-server`, as T3 Code's CodexAdapterV2 runs it: one app-server per tncode thread, the
-// permission mode sent with every turn, and Codex's approval, app access and question requests shown as tncode cards.
+// Codex through `codex app-server`, as T3 Code's CodexAdapterV2 runs it: one app-server per HiveVibe Code thread, the
+// permission mode sent with every turn, and Codex's approval, app access and question requests shown as HiveVibe Code cards.
 
-const clientInfo = { name: "tncode", title: "tncode", version: "1.0.0" };
+const clientInfo = { name: "hvc", title: "HiveVibe Code", version: "1.0.0" };
 const label = "Codex CLI";
 const subagentInstructions = "When your answer depends on a subagent that is still working, use wait_agent and " +
   "read its report before sending your final answer.";
@@ -25,7 +25,7 @@ const interruptGrace = 5_000;
 const maxDiff = 60_000;
 const limitWindowKinds = new Map([[5 * 60, "session"], [7 * 24 * 60, "weekly"], [30 * 24 * 60, "monthly"]]);
 
-// tncode's effort names and Codex's. Codex calls "off" none; efforts tncode has no name for are left out.
+// HiveVibe Code's effort names and Codex's. Codex calls "off" none; efforts HiveVibe Code has no name for are left out.
 const toCodexEffort = {
   off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", ultra: "ultra",
   persistent: "persistent",
@@ -48,7 +48,7 @@ export function turnPermissions(permission) {
       return { approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandboxPolicy: workspace };
     case "fullAccess":
       return {
-        // `never` also rejects browser and app access prompts before tncode sees them.
+        // `never` also rejects browser and app access prompts before HiveVibe Code sees them.
         approvalPolicy: { granular: {
           mcp_elicitations: true, request_permissions: false, rules: false, sandbox_approval: false,
           skill_approval: false,
@@ -495,9 +495,9 @@ function fieldOptions(field) {
 
 const allowOnce = /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
 
-/** Accepts the request for this time only, or cancels it when tncode cannot fill in the form. */
+/** Accepts the request for this time only, or cancels it when HiveVibe Code cannot fill in the form. */
 export function elicitationAcceptance(params) {
-  // tncode cannot answer a page, and `decline` would be saved as the user's refusal.
+  // HiveVibe Code cannot answer a page, and `decline` would be saved as the user's refusal.
   if (params.mode === "url") return { action: "cancel" };
   const form = elicitationForm(params);
   const content = {};
@@ -522,7 +522,7 @@ function elicitationApp(params) {
   ].map(text).find(Boolean) ?? "app access";
 }
 
-/** Codex's request_user_input questions as tncode question cards. */
+/** Codex's request_user_input questions as HiveVibe Code question cards. */
 function askQuestions(questions) {
   return questions.map((question) => ({
     header: text(question.header) ?? "Question",
@@ -531,6 +531,24 @@ function askQuestions(questions) {
       label: option.label, ...(text(option.description) && { description: option.description }),
     })),
   }));
+}
+
+// Newer Codex versions can include questions on the final message instead of a live tool request.
+// A later turn/completed replays item/completed, so take each item only once, after the last steer.
+function messageQuestions(run) {
+  const questions = [];
+  for (const [id, item] of run.items) {
+    if (item.type !== "agentMessage" || item.delivery !== "async" || run.beforeSteer?.has(id)) continue;
+    for (const question of list(item.questions)) {
+      const prompt = text(question?.title);
+      if (!prompt || prompt.length > 4000 || questions.length >= 12) return [];
+      const options = list(question.options).map(text);
+      if (options.length > 100 || options.some(label => !label || label.length > 4000)) return [];
+      questions.push({ id: String(questions.length + 1), header: "Question", prompt,
+        options: options.map(label => ({ label })), multiSelect: false });
+    }
+  }
+  return questions;
 }
 
 /** The card's answers in Codex's shape, by Codex's question ids. */
@@ -548,7 +566,7 @@ function codexAnswers(questions, result) {
 
 function mcpEntry(mcp) {
   // Codex splits config override keys on every dot.
-  const name = typeof mcp.name === "string" && /^[A-Za-z0-9_-]+$/.test(mcp.name) ? mcp.name : "tncode";
+  const name = typeof mcp.name === "string" && /^[A-Za-z0-9_-]+$/.test(mcp.name) ? mcp.name : "hvc";
   const authorization = mcp.headers?.Authorization;
   return [`mcp_servers.${name}`, {
     url: mcp.url,
@@ -573,7 +591,7 @@ export function codexContextUsage(tokenUsage) {
   return { usedTokens, ...(maxTokens > 0 && { maxTokens }) };
 }
 
-/** Opens a tncode thread on Codex. A saved thread resumes now; a new one starts with its first turn. */
+/** Opens a HiveVibe Code thread on Codex. A saved thread resumes now; a new one starts with its first turn. */
 /**
  * Codex's background terminals: commands its unified exec left running past their call, which the app shows as its
  * background commands. T3 Code shows none for Codex; Codex lists them in its experimental
@@ -674,7 +692,7 @@ export async function open(options) {
   };
 
   const running = () => active && !active.ended ? active : undefined;
-  // Codex's own subagents (spawnAgent), each a child thread in tncode, as T3 Code's CodexAdapterV2 tracks them.
+  // Codex's own subagents (spawnAgent), each a child thread in hvc, as T3 Code's CodexAdapterV2 tracks them.
   const subagents = createCodexSubagents(host, { activityLabel: (item) => activityLabel(item, cwd) });
   // Its background terminals, which the app shows as background commands while they run.
   const terminals = codexBackgroundTerminals({
@@ -749,8 +767,10 @@ export async function open(options) {
 
   function trackItem(run, item, completed) {
     if (!object(item) || typeof item.id !== "string") return;
-    if (item.type === "agentMessage" && item.phase == null && run.items.get(item.id)?.phase) {
-      item = { ...item, phase: run.items.get(item.id).phase };
+    const previous = run.items.get(item.id);
+    if (item.type === "agentMessage" && previous?.type === "agentMessage") {
+      item = { ...item, phase: item.phase ?? previous.phase, delivery: item.delivery ?? previous.delivery,
+        questions: item.questions ?? previous.questions };
     }
     run.items.set(item.id, item);
     if (item.type === "agentMessage") {
@@ -840,8 +860,8 @@ export async function open(options) {
     }
   }
 
-  const approve = (tool, lines) => oneCard(async () =>
-    running() ? await host.approve({ tool, details: lines.join("\n") }) === true : false);
+  const approve = (tool, lines, reason) => oneCard(async () =>
+    running() ? await host.approve({ tool, details: lines.join("\n"), ...(reason && { reason }) }) === true : false);
 
   async function onRequest(method, params = {}) {
     switch (method) {
@@ -857,7 +877,7 @@ export async function open(options) {
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
           ...(network ? [`network ${network.protocol ?? ""} ${network.host ?? ""}`.trimEnd()] : []),
           ...(text(params.reason) ? ["", params.reason.trim()] : []),
-        ]);
+        ], text(params.reason));
         return { decision: allowed ? "accept" : "decline" };
       }
       case "item/fileChange/requestApproval": {
@@ -875,7 +895,7 @@ export async function open(options) {
           ...lines,
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
           ...(text(params.reason) ? ["", params.reason.trim()] : []),
-        ]);
+        ], text(params.reason));
         return { permissions: allowed ? params.permissions : {}, scope: "turn" };
       }
       case "mcpServer/elicitation/request": {
@@ -891,7 +911,7 @@ export async function open(options) {
       }
       case "execCommandApproval":
       case "applyPatchApproval":
-        // Only Codex's v1 conversations send these, and tncode starts none.
+        // Only Codex's v1 conversations send these, and HiveVibe Code starts none.
         return { decision: { denied: { rejection: "This client does not approve legacy requests." } } };
       case "item/tool/requestUserInput": {
         const run = running();
@@ -901,7 +921,7 @@ export async function open(options) {
         return { answers: codexAnswers(questions, result) };
       }
       case "item/tool/call":
-        return { success: false, contentItems: [{ type: "inputText", text: "tncode does not provide this tool." }] };
+        return { success: false, contentItems: [{ type: "inputText", text: "HiveVibe Code does not provide this tool." }] };
     }
   }
 
@@ -969,7 +989,7 @@ export async function open(options) {
 
     const threadConfig = Object.fromEntries((mcp ?? []).filter((server) => typeof server?.url === "string" && server.url)
       .map(mcpEntry));
-    // Commands keep the thread tncode started this helper for even under a shell_environment_policy that drops
+    // Commands keep the thread HiveVibe Code started this helper for even under a shell_environment_policy that drops
     // inherited variables, as T3 Code sets it, so Thread details' Servers can find what they start.
     const appThread = (runtime?.env ?? process.env).T3CODE_THREAD_ID;
     if (typeof appThread === "string" && appThread) threadConfig["shell_environment_policy.set.T3CODE_THREAD_ID"] = appThread;
@@ -979,7 +999,7 @@ export async function open(options) {
         (!Array.isArray(allowedSearch) || allowedSearch.includes("live"))) {
       threadConfig.web_search = "live";
     }
-    // A thread's developer instructions take the place of the user's developer_instructions, so tncode's addition goes
+    // A thread's developer instructions take the place of the user's developer_instructions, so HiveVibe Code's addition goes
     // after theirs. When Codex could not read the user's config, the thread goes without it rather than drop theirs.
     threadParams = {
       cwd, model, config: threadConfig,
@@ -1049,7 +1069,9 @@ export async function open(options) {
       const result = (error) => {
         notifyText(run, true);
         const cursor = run.turnId ?? previousCursor;
+        const asyncQuestions = error || signal?.aborted ? [] : messageQuestions(run);
         return {
+          ...(asyncQuestions.length && { asyncQuestions }),
           text: run.text, ...(run.progress && { progress: run.progress }),
           // Codex's id for the turn, where a fork cuts the thread.
           ...(cursor && { cursor }), ...(error && { error }),

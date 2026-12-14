@@ -1,0 +1,303 @@
+// @vitest-environment jsdom
+
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { draftText, editPrompt } from "../prompt";
+import { editorPosition, referenceIDs } from "../../src/chat/promptDocument";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { Desktop, Notifications, Startup } from "../../src/bridge";
+import { DesktopRoot } from "../../src/renderer";
+import { bundleHost, fixture, waitFor } from "./fixture";
+
+vi.mock("../../src/terminal/TerminalPane", () => ({ TerminalPane: () => null }));
+
+let host: Awaited<ReturnType<typeof bundleHost>>;
+let app: ReturnType<typeof fixture>;
+let root: Root;
+let container: HTMLDivElement;
+let desktop: Desktop;
+let menu: (action: Notifications["menu"]) => void;
+let update: (state: Notifications["update"]) => void;
+let ready: Extract<Startup, { status: "ready" }>;
+
+beforeAll(async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  host = await bundleHost();
+});
+afterAll(() => host?.close());
+
+beforeEach(async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} });
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.scrollTo = vi.fn();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  app = fixture(host);
+  await waitFor(() => expect(app.snapshot().threads[app.threadID]?.sessionReady).toBe(true));
+  const events = new EventTarget();
+  menu = action => events.dispatchEvent(new CustomEvent("menu", { detail: action }));
+  update = detail => events.dispatchEvent(new CustomEvent("update", { detail }));
+  ready = { status: "ready", machine: "Mac", name: "HiveVibe Code", version: "test", editors: [], snapshot: app.snapshot() };
+  desktop = {
+    ...app.api, load: vi.fn(async () => ({ ...ready, snapshot: structuredClone(app.snapshot()) })),
+    browser: async request => request.type === "state"
+      ? { type: "state", state: { threadID: request.threadID, revision: 0, tabs: [] } }
+      : request.type === "servers" ? { type: "servers", servers: [] } : { type: "ok" },
+    preview: vi.fn(), releasePreview: vi.fn(), notices: vi.fn(), droppedPaths: vi.fn(),
+    ready: vi.fn(), finishClose: vi.fn(),
+    on(channel, callback) {
+      const listener = (e: Event) => callback((e as CustomEvent).detail);
+      events.addEventListener(channel, listener);
+      return () => events.removeEventListener(channel, listener);
+    },
+  };
+  app.subscribe(patch => events.dispatchEvent(new CustomEvent("changes", { detail: patch })));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  await app?.close();
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+function composer() {
+  const input = container.querySelector<TiptapEditorHTMLElement>('[role="textbox"][aria-label="Message"]');
+  if (!input) throw new Error("Composer is unavailable. " + container.textContent?.slice(0, 200));
+  return input;
+}
+
+function enterText(text: string) {
+  editPrompt(composer(), text);
+}
+
+async function clickControl(selector: string) {
+  const control = document.querySelector<HTMLElement>(selector);
+  if (!control) throw new Error("Missing control " + selector);
+  await act(async () => control.click());
+}
+
+async function setField(selector: string, text: string) {
+  const field = document.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return field;
+}
+
+test("a local preview has no update action in the sidebar", async () => {
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
+  const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
+  expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
+});
+
+test("the release sidebar follows update events through download and restart", async () => {
+  desktop.update = vi.fn(async () => {});
+  ready.update = {status: "idle"};
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
+  const version = "2026.12.14-aaaaaaa";
+  const action = () => container.querySelector<HTMLButtonElement>(".tn-sidebar-footer button:last-child")!;
+  await act(async () => update({status: "available", version, changes: ["Fix"]}));
+  expect(action().textContent).toBe("Download update");
+  await act(async () => action().click());
+  expect(desktop.update).toHaveBeenCalledWith("download");
+  await act(async () => update({status: "downloading", version, percent: 37}));
+  expect(action().disabled).toBe(true);
+  expect(action().textContent).toContain("37%");
+  await act(async () => update({status: "ready", version}));
+  await act(async () => action().click());
+  expect(desktop.update).toHaveBeenLastCalledWith("install");
+});
+
+test("the sidebar uses the actual build version and confines Dev artwork to the title bar", async () => {
+  ready.version = "0.1.0";
+  await act(async () => root.render(<DesktopRoot key="release" bridge={desktop}/>));
+  expect(container.querySelector(".tn-sidebar-chrome")).not.toBeNull();
+  expect(container.querySelector(".tn-sidebar .on-artwork, .tn-sidebar-stage")).toBeNull();
+  ready.version = "0.1.0-dev.1";
+  await act(async () => root.render(<DesktopRoot key="dev" bridge={desktop}/>));
+  expect(container.querySelector(".tn-sidebar-chrome.on-artwork")).not.toBeNull();
+  expect(container.querySelector(".tn-sidebar-stage")).toBeNull();
+});
+
+test("the timer navigates task pages above the current draft and the sidebar returns without opening Settings", async () => {
+  const snapshot = structuredClone(app.snapshot());
+  snapshot.workspace.automationTasks = [{
+    id: "EF439610-A649-4F12-AF04-F97363DFBC65", title: "Example task", prompt: "Example",
+    projectID: snapshot.workspace.selectedProject!, trigger: { interval: { seconds: 900 } },
+    enabled: false, threadMode: "continue", threadID: app.threadID,
+  }];
+  vi.mocked(desktop.load).mockResolvedValueOnce({ ...ready, snapshot });
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  const original = composer();
+  const timer = '[data-testid="sidebar-scheduled-tasks"]';
+  const page = '[data-testid="scheduled-tasks-page"]';
+  const back = '[data-testid="sidebar-back"]';
+  await clickControl(timer);
+  expect(container.querySelector(timer)?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[data-testid="model-settings"], [data-testid="sidebar-usage"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(container.querySelector(page)?.textContent).toContain("Example task");
+  await clickControl(page + " .tasks-entry");
+  expect(container.querySelector(page)?.textContent).toContain("Run history");
+  await clickControl(timer);
+  expect(container.querySelector(page)?.textContent).toContain("New task");
+  await clickControl(timer);
+  expect(container.querySelector(page)).toBeNull();
+  expect(composer()).toBe(original);
+  expect(draftText(composer())).toBe(app.draft);
+  expect(referenceIDs(composer().editor!.state.doc)).toEqual([app.attachment.id]);
+  await clickControl(timer);
+  await clickControl(back);
+  expect(container.querySelector('[data-testid="model-settings"]')).not.toBeNull();
+  await clickControl(timer);
+  await clickControl('[data-testid="thread-' + app.threadID + '"]');
+  expect(container.querySelector(page)).toBeNull();
+});
+
+test("New thread → Back → Add project and the group editor persist the added folder and its membership", async () => {
+  const base = dirname(app.projectPath);
+  const otherFolder = join(base, "Other");
+  const addedFolder = join(base, "Added");
+  mkdirSync(otherFolder);
+  mkdirSync(addedFolder);
+  await desktop.project({ op: "addFolder", path: otherFolder });
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  await clickControl('[data-testid="new-conversation"]');
+  await clickControl('[data-palette-mode="projects"] [data-slot="command-back"]');
+  const add = [...document.querySelectorAll<HTMLElement>('[data-palette-mode="default"] [role="option"]')]
+    .find(option => option.textContent?.includes("Add project"));
+  expect(add).toBeDefined();
+  await act(async () => add!.click());
+  const input = await setField('.tn-project-picker input[role="combobox"]', addedFolder);
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor(() => expect(app.snapshot().workspace.projects).toHaveLength(3));
+  });
+  const added = app.snapshot().workspace.projects.find(project => project.path === addedFolder)!;
+  expect(app.snapshot().workspace.selectedProject).toBe(added.id);
+  await clickControl('[data-testid="thread-filters"]');
+  await clickControl('[data-testid="project-filter-new"]');
+  await setField('input[aria-label="Group name"]', "My projects");
+  await clickControl('[role="checkbox"][aria-label="Added"]');
+  await clickControl('.tn-sidebar-group-editor button[aria-label="Back"]');
+  const group = app.snapshot().workspace.projectGroups![0]!;
+  expect(group).toMatchObject({ name: "My projects", projectIDs: [added.id] });
+  await clickControl('[data-testid="project-filter-group-' + group.id + '"]');
+  expect(container.querySelector('[data-testid="thread-filters"]')?.textContent).toBe("My projects");
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await app.stop();
+  app.start();
+  expect(app.snapshot().workspace.projectGroups).toEqual([group]);
+  expect(app.snapshot().workspace.projects.filter(project => project.inSidebarScope).map(project => project.path)).toEqual([addedFolder]);
+  expect(app.savedTranscript()).toBe(app.oldTranscript);
+}, 20_000);
+
+test("a saved draft reaches the Sidecar through the mounted renderer and comes back as a saved response", async () => {
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(draftText(composer())).toBe(app.draft);
+  expect(desktop.ready).toHaveBeenCalledOnce();
+  const prompt = "会話を引き継ぐ";
+  const editor = composer().editor!;
+  expect(referenceIDs(editor.state.doc)).toEqual([app.attachment.id]);
+  // Select the restored text only. Select-all also selects the attachment chip.
+  await act(async () => {
+    const {doc, tr} = editor.state;
+    editor.view.dispatch(tr.insertText(prompt, editorPosition(doc, 0), editorPosition(doc, app.draft.length)));
+  });
+  expect(draftText(composer())).toBe(prompt);
+  expect(referenceIDs(editor.state.doc)).toEqual([app.attachment.id]);
+  await act(async () => {
+    composer().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await waitFor(() => expect(app.messages().at(-1)?.role).toBe("assistant"));
+  });
+  expect(draftText(composer())).toBe("");
+  expect(app.messages()[0]).toMatchObject({
+    text: prompt, role: "user", attachments: [{id: app.attachment.id, hasText: true}],
+  });
+  const reply = app.messages().at(-1)!.text;
+  expect(reply).toContain("echo " + prompt);
+  expect(reply).toContain("移行したメモ");
+  expect(container.textContent?.replace(/\s+/g, " ")).toContain(reply.trim().replace(/\s+/g, " "));
+  await act(async () => {
+    enterText("続きの下書き");
+    menu("shutdown");
+    await waitFor(() => expect(desktop.finishClose).toHaveBeenCalledWith(true));
+  });
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await app.stop();
+  app.start();
+  expect(app.thread().composerText).toBe("続きの下書き");
+  expect(app.savedTranscript()).toBe(app.oldTranscript);
+}, 25_000);
+
+test("shows progress before the first workspace is ready, including on retry", async () => {
+  const initial = Promise.withResolvers<Startup>();
+  const retry = Promise.withResolvers<Startup>();
+  vi.spyOn(desktop, "load").mockReturnValueOnce(initial.promise).mockReturnValueOnce(retry.promise);
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(container.querySelector('[role="status"]')).toBeTruthy();
+  expect(desktop.ready).not.toHaveBeenCalled();
+  await act(async () => initial.resolve({ status: "failed", path: "/fixture", message: "Source changed", canRestore: false }));
+  expect(container.textContent).toContain("Source changed");
+  await act(async () => container.querySelector("button")!.click());
+  expect(container.querySelector('[role="status"]')).toBeTruthy();
+  expect(container.textContent).not.toContain("Source changed");
+  await act(async () => retry.resolve(ready));
+  expect(draftText(composer())).toBe(app.draft);
+});
+
+test("the recovery screen requests restoration only after confirmation and can load the existing workspace", async () => {
+  const load = vi.spyOn(desktop, "load").mockResolvedValueOnce({
+    status: "failed", path: "/fixture", message: "Invalid workspace", canRestore: true,
+  });
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(container.textContent).toContain("Invalid workspace");
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  const button = [...container.querySelectorAll("button")].find(el => el.textContent?.includes("Restore previous"));
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(async () => button!.click());
+  expect(load).toHaveBeenLastCalledWith("restore");
+  expect(draftText(composer())).toBe(app.draft);
+});
+
+test("retry and quit waits for the previously failed draft to reach disk", async () => {
+  const original = app.api.chat;
+  let canWrite = false;
+  desktop.chat = request => {
+    if (request.action === "draft" && !canWrite) return Promise.reject(new Error("Disk full"));
+    return original(request);
+  };
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  await act(async () => enterText("書きかけの文章"));
+  await act(async () => menu("shutdown"));
+  expect(desktop.finishClose).toHaveBeenCalledWith(false);
+  expect(draftText(composer())).toBe("書きかけの文章");
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Retry and Quit");
+  expect(retry).toBeDefined();
+  canWrite = true;
+  await act(async () => {
+    retry!.click();
+    await waitFor(() => expect(desktop.finishClose).toHaveBeenLastCalledWith(true));
+  });
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await app.stop();
+  app.start();
+  expect(app.thread().composerText).toBe("書きかけの文章");
+});

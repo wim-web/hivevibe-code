@@ -1,35 +1,24 @@
 ---
 name: dev-build
-description: tncode の Dev 版（dist/tncode Dev.app）をこの checkout からビルドし、開けるリンクを返信に貼る。「dev-build」「Dev 版をビルド」「Dev 版で試したい」などで使う。
+description: HiveVibe Code のプレビュー版を手元のチェックアウトからビルドして、開けるリンクを返信する。Dev 版を試したいときに使う。
 ---
 
-# Dev 版をビルドしてリンクを貼る
+# プレビュー版をビルドする
 
-この checkout の中身で `tncode Dev.app` を作り、ユーザーがクリックして開けるリンクを返信に貼る。アプリは起動しない（AGENTS.md の「実機テストは止めている」）。
+macOS と Node.js 26 を使う。依存関係が未準備なら README のインストール手順に従う。リポジトリの直下で次を実行し、署名と検証が終わるまで待つ。
 
-## 手順
-
-1. リポジトリの直下で `./scripts/build-app.sh --dev` を実行する。リリース構成なので数分かかる。コマンドの時間切れで途中で止めないように走らせ、終わるまで待つ（Claude Code なら Bash の `run_in_background` で走らせ、T3 Code の中なら `t3_background_wait` で待つ）。
-2. 失敗したら、出力の最後のエラーを読んで報告する。この checkout の変更で直せるものは直してからビルドし直す。
-3. 成功すると、出力の最後の行が作ったアプリの絶対パスになる（例: `/…/dist/tncode Dev.app`）。
-4. 起動中の Dev 版があるかを `pgrep -lf 'tncode Dev\.app/Contents/MacOS/tncode( |$)'` で調べる。Dev 版はどの checkout で作っても bundle ID が同じなので、古い Dev 版が動いたままだと新しい方を開いても古い方が前に出るだけになる。
-
-## 返信
-
-最後の返信に、3 のパスでリンクを貼る。パスにスペースがあるので、リンク先は `<` と `>` で囲む。囲まないとリンクが壊れる。
-
-```markdown
-[tncode Dev.app](</Users/…/dist/tncode Dev.app>)
+```sh
+npm --prefix Desktop run package:mac
 ```
 
-リンクのあとに、次を短く添える。
+出力は `dist/HiveVibe Code.app`、保存先は `~/.hvc-preview`。起動中のアプリを終了させない。ビルドに失敗した場合は原因を確認し、このチェックアウトで修正できる問題を直して再試行する。前の成果物を新しいビルドとして案内しない。
 
-- ビルドした branch と commit（`git log -1 --oneline`）。commit していない変更も入っていれば、そう書く
-- 4 で起動中の Dev 版が見つかったら、終了してから開くこと
-- このスレッドで変えた内容のうち、実機でしか確かめられない点があれば、その一覧
+成功したら次の形式で実際の絶対パスを返信する。
 
-## しないこと
+```markdown
+[HiveVibe Code.app](</Users/…/dist/HiveVibe Code.app>)
+```
 
-- ビルドしたアプリを `open` などで起動する
-- `dist/` を消す。ユーザーがリンクから開くので残す
-- `--install` を付ける。Dev 版は checkout の `dist/` にだけ置く
+ブランチ、コミット、未コミットの変更の有無、実機でしか確認できない項目を添える。別のプレビュー版が起動中なら、先に終了してから開くよう伝える。
+
+アプリは起動しない。成果物を削除せず、正式版のインストール先も変更しない。

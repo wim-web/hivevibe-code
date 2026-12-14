@@ -1,0 +1,466 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceInvoke } from "../commands";
+import { now, type Conversation, type Project, type Snapshot } from "../domain";
+import { setLanguage } from "../i18n";
+import { defaultDeviceSettings } from "../settings/contract";
+import { adjacentSidebarRow, Sidebar, visibleSidebarRows, type SidebarProps } from "./Sidebar";
+import { pullRequestBadge, sidebarLayout, startSidebarThread, threadRowState } from "./model";
+import { customSnoozeDate, customSnoozeDuration } from "./SnoozeDialog";
+
+const id = (n: number) => `6ED6765A-C910-4193-83B8-${n.toString(16).toUpperCase().padStart(12, "0")}`;
+const alpha = id(1), beta = id(2), a = id(10), b = id(20), pin = id(21), settled = id(23), snoozed = id(24), draft = id(25);
+const thread = (id: string, title: string, fields?: Partial<Conversation>): Conversation => ({ id, title, archived: false, ...fields });
+const project = (id: string, title: string, conversations: Conversation[], fields?: Partial<Project>): Project =>
+  ({ id, title, path: `/test/${title}`, conversations, ...fields });
+const done = { type: "done" } as const;
+const clock = now();
+function fixture(): Snapshot {
+  return {
+    workspace: { model: { model: "stub", provider: "codex", endpoint: "", contextWindow: 1024 }, selectedProject: alpha,
+      projects: [
+        project(alpha, "Alpha", [thread(a, "Implement parser", { lastActiveAt: clock - 7200 })], { selectedConversation: a }),
+        project(beta, "Beta", [thread(b, "Update docs", { lastActiveAt: clock - 360 }), thread(pin, "Pinned build", { shelf: "pinned" }),
+          thread(settled, "Finished task", { shelf: "settled" }), thread(snoozed, "Later task", { snoozedUntil: clock + 300 })]),
+      ],
+    },
+    threads: {}, revision: 1, deviceSettings: structuredClone(defaultDeviceSettings),
+  };
+}
+
+function attributes(snapshot: Snapshot, invoke = vi.fn<WorkspaceInvoke>(async () => done)): SidebarProps {
+  return { snapshot, invoke, openSettings: vi.fn(), addProject: vi.fn(), openLinkedItems: vi.fn(),
+    commandPalette: vi.fn(), toggleSidebar: vi.fn(), toggleScheduledTasks: vi.fn() };
+}
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  setLanguage("en");
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+async function render(node: ReactNode) { await act(async () => root.render(node)); }
+function element<T extends HTMLElement>(selector: string) {
+  const found = document.querySelector<T>(selector);
+  if (!found) throw new Error(`Missing ${selector}`);
+  return found;
+}
+function button(label: string, where = "button") {
+  const found = [...document.querySelectorAll<HTMLButtonElement>(where)].find(el =>
+    el.getAttribute("aria-label") === label || el.textContent?.trim() === label);
+  if (!found) throw new Error(`Missing button '${label}'`);
+  return found;
+}
+const testID = (name: string) => element<HTMLButtonElement>(`[data-testid="${name}"]`);
+async function useClick(el: HTMLElement, options: MouseEventInit = {}) {
+  await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, ...options })));
+}
+async function key(el: HTMLElement, key: string, init: KeyboardEventInit = {}) {
+  await act(async () => el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })));
+}
+async function change(el: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function context(el: HTMLElement) {
+  await act(async () => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 85 })));
+}
+async function submit(form: HTMLFormElement) {
+  await act(async () => form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true })));
+}
+
+it("keeps the current draft listing frozen until it is sent, with the same order for navigation", async () => {
+  const snapshot = fixture();
+  snapshot.workspace.projects[0]!.conversations.unshift(thread(draft, "New thread", { isDraft: true, composerText: "Current edit" }));
+  snapshot.workspace.projects[0]!.selectedConversation = draft;
+  snapshot.draftListing = { id: draft, title: "Title when opened", listed: false };
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  expect(document.querySelector(`[data-thread-row="${draft}"]`)).toBeNull();
+  expect(adjacentSidebarRow(snapshot, "next")?.thread.id).toBe(pin);
+  const submitting = structuredClone(snapshot);
+  submitting.workspace.projects[0]!.conversations[0]!.composerSubmission = { id: id(80) };
+  await render(<Sidebar {...props} snapshot={submitting} />);
+  expect(testID(`thread-${draft}`)).toBeDefined();
+  expect(adjacentSidebarRow(submitting, "next")?.thread.id).toBe(pin);
+  await render(<Sidebar {...props} />);
+  expect(document.querySelector(`[data-thread-row="${draft}"]`)).toBeNull();
+  snapshot.draftListing = { ...snapshot.draftListing, listed: true };
+  snapshot.revision++;
+  await render(<Sidebar {...props} snapshot={{ ...snapshot }} />);
+  expect(testID(`thread-${draft}`).getAttribute("aria-label")).toBe("Title when opened");
+  expect(adjacentSidebarRow(snapshot, 2)?.thread.id).toBe(pin);
+  const next = structuredClone(snapshot);
+  next.workspace.projects[0]!.conversations[0]!.isDraft = false;
+  next.workspace.projects[0]!.conversations[0]!.title = "Sent title";
+  next.draftListing = undefined;
+  await render(<Sidebar {...props} snapshot={next} />);
+  expect(testID(`thread-${draft}`).getAttribute("aria-label")).toBe("Sent title");
+});
+
+it("carries out keyboard project filtering, leaves the thread open, and restores the filter button focus", async () => {
+  const props = attributes(fixture());
+  await render(<Sidebar {...props} />);
+  await useClick(testID("thread-filters"));
+  const search = element<HTMLInputElement>("[role='combobox']");
+  expect(document.activeElement).toBe(search);
+  await change(search, "unknown");
+  expect(document.body.textContent).toContain("No matching projects.");
+  await key(search, "Enter");
+  expect(props.invoke).not.toHaveBeenCalled();
+  await change(search, "ＢＥＴＡ");
+  await key(search, "P", { code: "KeyP", metaKey: true, shiftKey: true });
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "project", projectID: beta, operation: "pin" });
+  await key(search, "Enter", { shiftKey: true });
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "scope", projectIDs: [beta] });
+  expect(document.querySelector("[role='combobox']")).toBe(search);
+  await key(search, "Enter");
+  expect(document.querySelector("[role='combobox']")).toBeNull();
+  expect(document.activeElement).toBe(testID("thread-filters"));
+  expect(testID(`thread-${a}`).getAttribute("aria-current")).toBe("true");
+});
+
+it("keeps Add project available from the project picker", async () => {
+  const props = attributes(fixture());
+  await render(<Sidebar {...props} />);
+  await useClick(testID("thread-filters"));
+  await useClick(testID("project-filter-add"));
+  expect(props.addProject).toHaveBeenCalledOnce();
+  expect(document.querySelector("[role='combobox']")).toBeNull();
+});
+
+it("offers group creation before the project list and can save a multi-project filter", async () => {
+  const snapshot = fixture();
+  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "group" ? { ...done, groupID: id(90) } : done);
+  const props = attributes(snapshot, invoke);
+  await render(<Sidebar {...props} />);
+  const filter = testID("thread-filters");
+  expect(filter.querySelector(".lucide-list-filter")).not.toBeNull();
+  await useClick(filter);
+  const search = element<HTMLInputElement>("[role=combobox]");
+  const choices = () => [...document.querySelectorAll<HTMLElement>("[data-option]")].map(row => row.dataset.option);
+  expect(choices().slice(0, 4)).toEqual(["all", "new", alpha, beta]);
+  await key(search, "ArrowDown");
+  await key(search, "Enter", { shiftKey: true });
+  expect(invoke).not.toHaveBeenCalled();
+  await key(search, "Escape");
+  const next = structuredClone(snapshot);
+  for (const project of next.workspace.projects) project.inSidebarScope = true;
+  await render(<Sidebar {...props} snapshot={next}/>);
+  await useClick(filter);
+  expect(testID("project-filter-new").textContent).toContain("Save 2 selected as a group");
+  await useClick(testID("project-filter-new"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "group", name: "New group", projectIDs: [alpha, beta], includesScratch: false });
+  expect(button("Alpha", "[role=checkbox]").getAttribute("aria-checked")).toBe("true");
+  expect(button("Beta", "[role=checkbox]").getAttribute("aria-checked")).toBe("true");
+  const name = element<HTMLInputElement>("input[aria-label='Group name']");
+  expect(document.activeElement).toBe(name);
+  await key(name, "Escape");
+  expect(document.activeElement).toBe(element("[role=combobox]"));
+  await key(element("[role=combobox]"), "Escape");
+  expect(document.activeElement).toBe(filter);
+});
+
+it("creates, renames, updates, and deletes project groups through the project picker", async () => {
+  const groupID = id(90);
+  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "group" ? { ...done, groupID } : done);
+  const props = attributes(fixture(), invoke);
+  await render(<Sidebar {...props} />);
+  await useClick(testID("thread-filters"));
+  await useClick(testID("project-filter-new"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "group", name: "New group", projectIDs: [], includesScratch: false });
+  const input = element<HTMLInputElement>("input[aria-label='Group name']");
+  await change(input, "Work projects");
+  await useClick(button("Alpha", "[role='checkbox']"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "group", id: groupID, name: "Work projects", projectIDs: [alpha], includesScratch: false });
+  expect(button("Alpha", "[role='checkbox']").getAttribute("aria-checked")).toBe("true");
+  await useClick(button("Delete group"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "deleteGroup", id: groupID });
+  expect(document.activeElement?.getAttribute("role")).toBe("combobox");
+});
+
+it("renders project folders under each group and visits a shared thread only once", async () => {
+  const snapshot = fixture();
+  snapshot.deviceSettings!.groupThreadsByProject = true;
+  snapshot.workspace.projectGroups = [{ id: id(91), name: "Both", projectIDs: [alpha] }, { id: id(92), name: "Also Alpha", projectIDs: [alpha] }];
+  snapshot.workspace.projects[1]!.sidebarFolderCollapsed = true;
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  expect(document.querySelectorAll(`[data-thread-row="${a}"]`)).toHaveLength(2);
+  expect(document.querySelector(`[data-thread-row="${b}"]`)).toBeNull();
+  expect(visibleSidebarRows(snapshot).map(row => row.thread.id)).toEqual([pin, a]);
+  await useClick(testID(`project-group-${beta}`));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "project", projectID: beta, operation: "expand" });
+  await useClick(testID(`project-group-section-${id(91)}`));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "toggleGroup", id: id(91) });
+  await useClick(testID(`project-new-thread-${alpha}`));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "new", projectID: alpha });
+  await context(testID(`project-group-${beta}`));
+  await useClick(button("Project settings", "[role='menuitem']"));
+  expect(props.openSettings).toHaveBeenLastCalledWith("project", beta);
+});
+
+it("picks a project from the header while Shift-click starts directly in the current project", async () => {
+  const snapshot = fixture();
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  const create = testID("new-conversation");
+  await useClick(create);
+  expect(props.commandPalette).toHaveBeenCalledWith("newThread");
+  expect(props.invoke).not.toHaveBeenCalled();
+  await useClick(create, { shiftKey: true });
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "new", projectID: alpha });
+  await useClick(testID("sidebar-home"));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "new", projectID: beta });
+  snapshot.workspace.projects[1]!.inSidebarScope = true;
+  await startSidebarThread(snapshot, props.invoke, props.commandPalette, { source: "mouse" });
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "new", projectID: beta });
+  const previous = vi.mocked(props.invoke).mock.calls.length;
+  await startSidebarThread(snapshot, props.invoke, props.commandPalette, { source: "shortcut" });
+  expect(vi.mocked(props.invoke).mock.calls).toHaveLength(previous);
+});
+
+it("renames inline by keyboard, cancels edited names, and validates blank names before saving", async () => {
+  const props = attributes(fixture());
+  await render(<Sidebar {...props} />);
+  const row = testID(`thread-${a}`);
+  await key(row, "F10", { shiftKey: true });
+  await useClick(button("Rename thread", "[role='menuitem']"));
+  let rename = element<HTMLInputElement>("[data-testid='sidebar-inline-rename']");
+  expect(rename.value).toBe("Implement parser");
+  expect(document.activeElement).toBe(rename);
+  await change(rename, "cancel me");
+  await key(rename, "Escape");
+  expect(props.invoke).not.toHaveBeenCalled();
+  await context(testID(`thread-${a}`));
+  await useClick(button("Rename thread", "[role='menuitem']"));
+  rename = element<HTMLInputElement>("[data-testid='sidebar-inline-rename']");
+  await change(rename, "   ");
+  await key(rename, "Enter");
+  expect(element("[role='alert']").textContent).toContain("Thread title cannot be empty");
+  await context(testID(`thread-${a}`));
+  await useClick(button("Rename thread", "[role='menuitem']"));
+  rename = element<HTMLInputElement>("[data-testid='sidebar-inline-rename']");
+  await change(rename, "  Parser complete  ");
+  await key(rename, "Enter");
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "rename", threadID: a, title: "Parser complete" });
+});
+
+it("uses Electron menus to invoke the selected submenu action and ignores dismissal", async () => {
+  const showContextMenu = vi.fn<NonNullable<Window["hvc"]["showContextMenu"]>>(async request => {
+    const copy = request.items.find(item => item.label === "Copy");
+    if (!copy || !("children" in copy)) return null;
+    return copy.children.find(item => item.label === "Path")?.action ?? null;
+  });
+  const original = window.hvc;
+  window.hvc = {...original, showContextMenu};
+  try {
+    const props = attributes(fixture());
+    await render(<Sidebar {...props} />);
+    await context(testID("thread-" + a));
+    expect(showContextMenu).toHaveBeenCalledTimes(1);
+    expect(showContextMenu).toHaveBeenCalledWith(expect.objectContaining({source: "mouse", x: 30}));
+    expect(document.querySelector(".tn-sidebar-menu")).toBeNull();
+    expect(props.invoke).toHaveBeenCalledWith({action: "copy", text: "/test/Alpha"});
+    const previous = vi.mocked(props.invoke).mock.calls.length;
+    showContextMenu.mockResolvedValueOnce(null);
+    await context(testID("thread-" + a));
+    expect(showContextMenu).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(props.invoke).mock.calls).toHaveLength(previous);
+  } finally {
+    window.hvc = original;
+  }
+});
+
+it("composes the Copy submenu and asks before archiving when configured", async () => {
+  const snapshot = fixture();
+  snapshot.workspace.confirmThreadArchive = true;
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  await context(testID(`thread-${a}`));
+  await useClick(button("Copy", "[role='menuitem']"));
+  await useClick(button("Path", "[role='menuitem']"));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "copy", text: "/test/Alpha" });
+  await context(testID(`thread-${a}`));
+  await useClick(button("Archive thread", "[role='menuitem']"));
+  expect(element('[aria-modal="true"]').textContent).toContain("Implement parser");
+  await useClick(button("Cancel"));
+  expect(vi.mocked(props.invoke).mock.calls).toHaveLength(1);
+  await context(testID(`thread-${a}`));
+  await useClick(button("Archive thread", "[role='menuitem']"));
+  await useClick(button("Archive thread", "[aria-modal='true'] button"));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "archive", threadID: a, archived: true });
+});
+
+it("orders hidden shelves correctly, reveals a selected snooze, and persists toggles", async () => {
+  const snapshot = fixture();
+  snapshot.workspace.selectedProject = beta;
+  snapshot.workspace.projects[1]!.selectedConversation = snoozed;
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  expect(visibleSidebarRows(snapshot).map(row => row.thread.id)).toEqual([pin, b, a, snoozed]);
+  await useClick(testID("snoozed-shelf"));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "snoozedShelf", expanded: true });
+  await useClick(testID("settled-shelf"));
+  expect(testID(`thread-${settled}`)).toBeDefined();
+  expect(visibleSidebarRows(snapshot).at(-1)?.thread.id).toBe(settled);
+  await useClick(testID("settled-shelf"));
+  expect(document.querySelector(`[data-thread-row="${settled}"]`)).toBeNull();
+});
+
+it("snoozes using a custom duration, reports bad input, and uses the host undo state", async () => {
+  const snapshot = fixture();
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  await useClick(testID(`snooze-thread-${a}`));
+  await useClick(button("Custom…", "[role='menuitem']"));
+  await useClick(button("Duration"));
+  const form = element<HTMLFormElement>("#tn-sidebar-custom-snooze-form");
+  const input = form.querySelector<HTMLInputElement>("input[data-slot='number-field-input']")!;
+  await change(input, "0");
+  await submit(form);
+  expect(element("form [role='alert']").textContent).toBe("Enter a positive duration.");
+  expect(props.invoke).not.toHaveBeenCalled();
+  await change(input, "2");
+  await submit(form);
+  expect(props.invoke).toHaveBeenCalledWith({ action: "snooze", threadID: a, until: expect.any(Number) });
+  expect(props.invoke).toHaveBeenCalledWith({ action: "select", threadID: pin });
+  expect(document.querySelector("[aria-modal='true']")).toBeNull();
+  await render(<Sidebar {...props} snapshot={{ ...snapshot, snoozeUndoCount: 2 }} />);
+  expect(testID("snooze-undo-notice").textContent).toContain("Snoozed 2,");
+  await useClick(button("Undo"));
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "undoSnooze" });
+});
+
+it("preserves a canceled drag and moves threads to the start of a different shelf on drop", async () => {
+  const props = attributes(fixture());
+  await render(<Sidebar {...props} />);
+  const row = element(`[data-thread-row="${b}"]`);
+  const transfer = { setData: vi.fn(), types: [], effectAllowed: "", dropEffect: "" };
+  async function drag(el: Element, type: string) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    await act(async () => el.dispatchEvent(event));
+  }
+  await drag(row, "dragstart");
+  expect(testID("sidebar-pinned-first-drop")).toBeDefined();
+  await drag(row, "dragend");
+  expect(document.querySelector("[data-testid='sidebar-pinned-first-drop']")).toBeNull();
+  expect(props.invoke).not.toHaveBeenCalled();
+  await drag(row, "dragstart");
+  const target = testID("sidebar-pinned-first-drop");
+  await drag(target, "dragover");
+  await drag(target, "drop");
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "move", threadID: b, shelf: "pinned", position: "first" });
+});
+
+it("routes dropped folders to project import and text files to a thread", async () => {
+  const props = { ...attributes(fixture()), onThreadDrop: vi.fn(), onProjectDrop: vi.fn() };
+  await render(<Sidebar {...props} />);
+  const row = element(`[data-thread-row="${b}"]`);
+  const folder = new File([], "fixtures");
+  const text = new File(["sample"], "sample.txt", { type: "text/plain" });
+  async function drop(file: File, isDirectory: boolean) {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: {
+      types: ["Files"], files: [file], items: [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory }) }],
+    } });
+    await act(async () => row.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  }
+  await drop(folder, true);
+  expect(props.onProjectDrop).toHaveBeenCalledWith([folder]);
+  expect(props.onThreadDrop).not.toHaveBeenCalled();
+  await drop(text, false);
+  expect(props.onThreadDrop).toHaveBeenCalledWith(b, [text]);
+});
+
+it("retains a failed group edit and saves it when the picker closes after retry", async () => {
+  const snapshot = fixture();
+  const groupID = id(89);
+  snapshot.workspace.projectGroups = [{ id: groupID, name: "Before", projectIDs: [alpha] }];
+  const invoke = vi.fn<WorkspaceInvoke>(async () => done).mockRejectedValueOnce(new Error("Unable to save"));
+  await render(<Sidebar {...attributes(snapshot, invoke)} />);
+  const filter = testID("thread-filters");
+  await useClick(filter);
+  await context(testID(`project-filter-group-${groupID}`));
+  const name = element<HTMLInputElement>("input[aria-label='Group name']");
+  await change(name, "After");
+  await useClick(filter);
+  expect(element("[role='alert']").textContent).toContain("Unable to save");
+  expect(name.value).toBe("After");
+  await useClick(filter);
+  expect(invoke).toHaveBeenLastCalledWith({ action: "group", id: groupID, name: "After", projectIDs: [alpha], includesScratch: false });
+  expect(document.querySelector("input[aria-label='Group name']")).toBeNull();
+});
+
+it("opens a row's pull request in the panel, with a modifier for the browser", async () => {
+  const snapshot = fixture();
+  const url = "https://github.com/example/repo/pull/4";
+  snapshot.workspace.projects[1]!.conversations[0]!.linkedPullRequests = [{ reference: url, title: "Fix docs",
+    snapshot: { title: "Fix docs", readAt: clock, state: "open", checks: "failed" } }];
+  const props = { ...attributes(snapshot), openPullRequest: vi.fn() };
+  await render(<Sidebar {...props} />);
+  const pr = testID(`thread-row-pull-request-${b}`);
+  expect(pr.title).toContain("Checks failing");
+  await useClick(pr);
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "select", threadID: b });
+  expect(props.openPullRequest).toHaveBeenLastCalledWith(b, url);
+  await useClick(pr, { metaKey: true });
+  expect(props.invoke).toHaveBeenLastCalledWith({ action: "external", url });
+});
+
+it("renders localized controls, draft state, and priority badges", async () => {
+  setLanguage("ja");
+  const snapshot = fixture();
+  snapshot.workspace.projects[0]!.conversations[0]!.unseenTurnEnd = "done";
+  snapshot.threads[a] = { messages: [], phase: "running" };
+  await render(<Sidebar {...attributes(snapshot)} />);
+  expect(button("新しいスレッド")).toBeDefined();
+  expect(element("[data-status='working']").textContent).toContain("作業中");
+  expect(element("[data-testid='settled-shelf']").textContent).toContain("対応済み");
+});
+
+describe("sidebar state projection", () => {
+  it("uses the latest open pull request, aggregates check severity, and retains expired snooze marks", () => {
+    const snapshot = fixture();
+    const current = snapshot.workspace.projects[0]!.conversations[0]!;
+    current.snoozedUntil = clock - 8;
+    expect(threadRowState(snapshot, current, clock).badge).toBe("woke");
+    const link = (number: number, state: "draft" | "open" | "merged", checks: "pending" | "failed", linkedAt: number) => ({
+      reference: `https://github.com/example/repo/pull/${number}`, title: `PR ${number}`, linkedAt,
+      snapshot: { readAt: clock, state, checks, title: `PR ${number}` },
+    });
+    expect(pullRequestBadge([link(1, "open", "failed", 1), link(2, "draft", "pending", 2), link(3, "merged", "failed", 3)]))
+      .toMatchObject({ count: 3, state: "open", number: 2, check: "failed" });
+  });
+  it("allows a fresh project's placeholder row, then hides it when the first draft sends", () => {
+    const snapshot = fixture();
+    snapshot.workspace.projects[0]!.conversations = [thread(draft, "New thread", { isDraft: true })];
+    snapshot.workspace.projects[0]!.selectedConversation = draft;
+    snapshot.draftListing = { id: draft, listed: false, title: "New thread", isFirstDraftOfAddedProject: true };
+    expect(sidebarLayout(snapshot, { clock }).emptyProject?.id).toBe(alpha);
+    snapshot.workspace.projects[0]!.conversations[0]!.isDraft = false;
+    snapshot.draftListing = undefined;
+    expect(sidebarLayout(snapshot, { clock }).emptyProject).toBeUndefined();
+  });
+  it("strictly validates snooze dates and durations before sending them", () => {
+    expect(customSnoozeDuration("2", "hours", clock)).toBe(clock + 7200);
+    expect(customSnoozeDuration("1.5", "hours", clock)).toBe(clock + 5400);
+    expect(customSnoozeDuration("-2", "hours", clock)).toBeUndefined();
+    expect(customSnoozeDuration("2e2", "hours", clock)).toBeUndefined();
+    expect(customSnoozeDate("2050-02-30", "12:05", clock)).toBeUndefined();
+    expect(customSnoozeDate("2001-12-20", "12:05", clock)).toBeUndefined();
+    expect(customSnoozeDate("2050-02-28", "12:05", clock)).toBeGreaterThan(clock);
+  });
+});

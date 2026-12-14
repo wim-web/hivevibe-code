@@ -12,7 +12,7 @@ const user = (id, extra = {}) => ({ id, at: 1, role: "user", text: `ask ${id}`, 
 const reply = (id, extra = {}) => ({ id, at: 2, role: "assistant", text: `answer ${id}`, ...extra });
 
 function sessions(t) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-transcript-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-transcript-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return {
     folder: (threadID) => join(root, threadID),

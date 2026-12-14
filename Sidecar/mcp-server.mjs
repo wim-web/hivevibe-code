@@ -2,11 +2,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 
-// tncode's own tools, served like T3 Code's t3-code MCP server: over streamable HTTP on loopback with a bearer token,
+// HiveVibe Code's own tools, served like T3 Code's t3-code MCP server: over streamable HTTP on loopback with a bearer token,
 // so every agent reaches them the same way. Pi connects through mcp-bridge.mjs; an agent with its own MCP client
 // (Codex, Claude Code) gets `config` as an MCP server entry.
 
-export const mcpServerName = "tncode";
+export const mcpServerName = "hvc";
 const protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const maxBodyBytes = 1024 * 1024;
 // A tool call answers on an event stream that comments keep alive: request_secret waits minutes for the user, longer

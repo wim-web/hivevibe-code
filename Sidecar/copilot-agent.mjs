@@ -8,8 +8,8 @@ import { JsonRpcProcess } from "./json-rpc.mjs";
 import { createCopilotSubagents } from "./provider-subagents.mjs";
 
 // GitHub Copilot through the Copilot CLI's ACP server (`copilot --acp`), as T3 Code runs its ACP Registry agent
-// "github-copilot-cli". Copilot reads, edits and runs commands itself; tncode answers its permission requests by the
-// thread's permission mode, streams its reply and hands it tncode's MCP server over HTTP.
+// "github-copilot-cli". Copilot reads, edits and runs commands itself; HiveVibe Code answers its permission requests by the
+// thread's permission mode, streams its reply and hands it HiveVibe Code's MCP server over HTTP.
 
 const programLabel = "GitHub Copilot CLI";
 const label = "GitHub Copilot";
@@ -191,13 +191,13 @@ function describeEfforts(option) {
   return { efforts: list, ...(list.includes(option.currentValue) && { defaultEffort: option.currentValue }) };
 }
 
-// Copilot CLI refuses stdio MCP servers from a client, so tncode's servers go over HTTP, as T3 Code's mcpOverHttp.
+// Copilot CLI refuses stdio MCP servers from a client, so HiveVibe Code's servers go over HTTP, as T3 Code's mcpOverHttp.
 function mcpServers(init, mcp) {
   if (init?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
   return (mcp ?? []).filter((server) => typeof server?.url === "string").map((server) => {
     const headers = Object.entries(record(server.headers) ?? {}).filter(([, value]) => typeof value === "string")
       .map(([name, value]) => ({ name, value }));
-    return { type: "http", name: server.name || "tncode", url: server.url, headers };
+    return { type: "http", name: server.name || "hvc", url: server.url, headers };
   });
 }
 
@@ -224,10 +224,10 @@ async function initialize(rpc, timeoutMs) {
       terminal: false,
       _meta: { [metaKey]: { events: sessionEvents } },
     },
-    clientInfo: { name: "tncode", version: "1.0.0" },
+    clientInfo: { name: "hvc", version: "1.0.0" },
   }, { timeoutMs });
   if (init?.protocolVersion !== 1) {
-    throw new AgentError("protocol_error", "This GitHub Copilot CLI speaks an ACP version tncode does not support.");
+    throw new AgentError("protocol_error", "This GitHub Copilot CLI speaks an ACP version HiveVibe Code does not support.");
   }
   return init;
 }
@@ -253,7 +253,7 @@ export async function open(options) {
     supportsImages: false, turn, freshSession, close, prepare,
     get lostSession() { return lost; },
   };
-  // Copilot's own subagents (its task tool), each a child thread in tncode, as T3 Code's copilotAcp.ts routes them.
+  // Copilot's own subagents (its task tool), each a child thread in hvc, as T3 Code's copilotAcp.ts routes them.
   const subagents = createCopilotSubagents(host, { activityLabel });
 
   async function connect() {
@@ -289,7 +289,7 @@ export async function open(options) {
 
   async function load(next, servers) {
     if (next.init.agentCapabilities?.loadSession !== true) return reopenFailed();
-    // Copilot replays the session's history while it loads; tncode keeps its own.
+    // Copilot replays the session's history while it loads; HiveVibe Code keeps its own.
     next.loading = true;
     next.sessionId = sessionId;
     try {
@@ -471,7 +471,7 @@ export async function open(options) {
     if (disposition === "allow") return selected(permissionOption(options, "allow_once", "allow_always"));
     if (!turn || turn.signal.aborted) return selected(undefined);
     const card = { tool: approvalTool(toolCall.kind), details: approvalDetails(toolCall) };
-    // tncode shows one card at a time; Copilot may ask for parallel tools together.
+    // HiveVibe Code shows one card at a time; Copilot may ask for parallel tools together.
     const asked = approvals.then(() => turn.signal.aborted || run !== turn ? false : host.approve(card));
     approvals = asked.then(() => {}, () => {});
     const approved = await asked.catch(() => false);
@@ -512,7 +512,7 @@ export async function open(options) {
     if (session.supportsImages) {
       for (const image of images ?? []) prompt.push({ type: "image", data: image.data, mimeType: image.mimeType });
     }
-    // ACP has no system prompt for a client to add to, so what tncode adds goes with the first prompt Copilot gets on
+    // ACP has no system prompt for a client to add to, so what HiveVibe Code adds goes with the first prompt Copilot gets on
     // this connection and the first after a compaction, as T3 Code's ACP adapter sends its runtime instructions. A
     // slash command stays as Copilot reads it.
     if (!active.instructed && !text.trimStart().startsWith("/")) {
@@ -588,7 +588,7 @@ export async function open(options) {
   try {
     await connect();
   } catch (error) {
-    // Signing in happens outside tncode; each turn starts Copilot again and says so until then.
+    // Signing in happens outside hvc; each turn starts Copilot again and says so until then.
     if (error?.code !== "unauthenticated") throw error;
   }
   return session;
@@ -664,7 +664,7 @@ export async function status({ runtime = {}, cwd } = {}) {
     return { installed: !missing, auth: "unknown", models: [], error: error?.message || `${programLabel} was not found.` };
   }
   const version = programVersion(located.path, { env: located.env });
-  const folder = mkdtempSync(join(tmpdir(), "tncode-copilot-"));
+  const folder = mkdtempSync(join(tmpdir(), "hvc-copilot-"));
   const probe = { configOptions: [] };
   let rpc;
   let init;

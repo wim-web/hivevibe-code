@@ -13,7 +13,7 @@ const maxComposerLines = 7;
 /** Says why something the page asked for did not happen. Anything the Mac app said is shown as it said it. */
 export function problem(error: string, t: Text) {
   switch (error) {
-    case "timeout": return t("Your Mac didn’t answer. Check that tncode is open.", "Mac から応答がありません。tncode が開いているか確かめてください。");
+    case "timeout": return t("Your Mac didn’t answer. Check that HiveVibe Code is open.", "Mac から応答がありません。HiveVibe Code が開いているか確かめてください。");
     case "pending": return t("Your Mac is still working on this. Send again to see how it went; it won’t be sent twice.",
       "Mac がまだ処理しています。もう一度送信すると結果を確かめられます。二重には送られません。");
     case "unpaired": return t("This device is no longer paired.", "このデバイスはペアリングされていません。");

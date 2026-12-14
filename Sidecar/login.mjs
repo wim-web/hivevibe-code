@@ -119,7 +119,7 @@ async function login({ provider: id, method, auth = "oauth" }) {
     return finish("invalid_request");
   }
   if (auth === "apiKey") return apiKeyLogin(provider);
-  const loginDir = process.env.TNCODE_LOGIN_DIR;
+  const loginDir = process.env.HVC_LOGIN_DIR;
   if (!loginDir || !isAbsolute(loginDir)) return finish("missing_login_directory");
   const authPath = join(loginDir, "auth.json");
 
@@ -171,7 +171,7 @@ async function login({ provider: id, method, auth = "oauth" }) {
         return present(prompt);
       },
       notify,
-    }, { agentName: "tncode" });
+    }, { agentName: "hvc" });
     finish();
   } catch (error) {
     const busy = error?.code === "EADDRINUSE" || /^Port \d+ is in use\b/.test(error?.message ?? "");

@@ -1,0 +1,282 @@
+import { AlarmClock, Bot, Check, CircleAlert, CircleCheck, CircleDashed, CircleDot,
+  CircleDotDashed, CircleX, Clock, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
+  GitPullRequestDraft, GitBranch, Laptop, MessageCircleQuestion, Pin, PinOff, RotateCcw, ShieldQuestion, SquarePen,
+  FolderOpen, Terminal, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type DragEventHandler, type MouseEvent } from "react";
+import { date, effectiveModel, now, type Snapshot } from "../domain";
+import { t } from "../i18n";
+import { ProviderMark } from "../providers/ProviderMark";
+import { providerName } from "../providers/model";
+import type { GitInvoke } from "../git/contract";
+import { useGitStatus } from "../git/rendererState";
+import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemDetail, MenuSeparator } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import type { Row } from "../threads";
+import { IconButton, ProjectIcon, type PopupAnchor } from "./controls";
+import { elapsedTime, issueBadge, projectTitle, pullRequestBadge, relativeTime, shouldRecedeSidebarThread,
+  snoozeDeadline, threadRowState, type RowBadge } from "./model";
+
+export type RowVariant = "card" | "folder" | "snoozed" | "settled";
+export type RowOperation = "settle" | "unsettle" | "unpin" | "wake" | "dismissWoke" | "discard" | "clearDraft";
+
+const badges = {
+  preparing: [CircleDashed, "Setting up", "セットアップ中"], working: [CircleDashed, "Working", "作業中"],
+  waiting: [CircleDotDashed, "Waiting", "待機中"], approval: [ShieldQuestion, "Approval", "承認待ち"],
+  input: [MessageCircleQuestion, "Input", "入力待ち"], failed: [CircleAlert, "Failed", "失敗"],
+  woke: [AlarmClock, "Woke", "再開"], done: [CircleCheck, "Done", "完了"],
+} as const;
+
+const prGlyphs = {
+  open: [GitPullRequestArrow, "Open", "オープン"], draft: [GitPullRequestDraft, "Draft", "下書き"],
+  merged: [GitMerge, "Merged", "マージ済み"], closed: [GitPullRequestClosed, "Closed", "クローズ済み"],
+  unknown: [GitPullRequestArrow, "Unknown status", "状態不明"],
+} as const;
+const checkGlyphs = {
+  failed: [CircleX, "Checks failing", "チェック失敗"], pending: [Clock, "Checks pending", "チェック待ち"],
+  passed: [CircleCheck, "Checks passing", "チェック成功"],
+} as const;
+
+function WorkingDuration({ since }: { since: number }) {
+  const [clock, setClock] = useState(now);
+  useEffect(() => {
+    const tick = setInterval(() => setClock(now()), 1_000);
+    return () => clearInterval(tick);
+  }, []);
+  return <span className="tn-sidebar-working-duration">{elapsedTime(clock - since)}</span>;
+}
+
+function StatusBadge({ badge, since }: { badge: RowBadge; since?: number }) {
+  const [Glyph, en, ja] = badges[badge];
+  return <span className="tn-sidebar-status" data-status={badge} title={t(en, ja)} data-testid="thread-status">
+    <Glyph aria-hidden="true" /><span>{t(en, ja)}</span>{since !== undefined && <WorkingDuration since={since} />}
+  </span>;
+}
+
+function InlineRename({ original, onCommit, onCancel }: {
+  original: string; onCommit: (title: string) => void; onCancel: () => void;
+}) {
+  const [value, setValue] = useState(original);
+  const input = useRef<HTMLInputElement>(null);
+  const finished = useRef(false);
+  useEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); }, []);
+  function commit() {
+    if (finished.current) return;
+    finished.current = true;
+    onCommit(value.trim());
+  }
+  return <input ref={input} dir="auto" aria-label={t("Thread title", "スレッドのタイトル")} data-slot="thread-title-input"
+    className="min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+    data-keybinding-modal data-testid="sidebar-inline-rename" maxLength={512} value={value} onChange={event => setValue(event.target.value)}
+    onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+    onPointerDown={event => event.stopPropagation()} onBlur={commit} onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === "Enter") commit();
+      else { finished.current = true; onCancel(); }
+    }} />;
+}
+
+// Adapted from T3 Code v0.1.16 apps/web/src/components/sidebar/SidebarThreadRow.tsx and
+// apps/web/src/components/ThreadHoverCard.tsx (MIT).
+function HoverBranch({ threadID, invoke }: { threadID: string; invoke: GitInvoke }) {
+  const branch = useGitStatus({ threadID, invoke }).value?.branch;
+  return branch ? <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
+    <span className="tn-sidebar-ellipsis">{branch}</span></div> : null;
+}
+
+function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke }: {
+  row: Row; snapshot: Snapshot; hostLabel?: string; gitInvoke?: GitInvoke;
+}) {
+  const { project, thread, title } = row;
+  const model = effectiveModel(snapshot.workspace, project, thread);
+  const branch = thread.location && "newWorktree" in thread.location
+    ? thread.location.newWorktree.branch : thread.worktreeLaunch?.checkout?.branch;
+  const worktree = thread.location && "worktree" in thread.location ? thread.location.worktree.path : undefined;
+  const terminals = snapshot.terminalJobs?.[thread.id] ?? 0;
+  return <div className="tn-sidebar-hover-card-content">
+    <div className="tn-sidebar-hover-card-title tn-sidebar-ellipsis" title={title}>{title}</div>
+    <div className="tn-sidebar-hover-card-rows">
+      <div className="tn-sidebar-hover-card-row"><ProjectIcon project={project} size={12} />
+        <span className="tn-sidebar-ellipsis">{projectTitle(project)}</span></div>
+      <div className="tn-sidebar-hover-card-row"><Laptop aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{hostLabel ?? t("This Mac", "このMac")}</span></div>
+      {branch && <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{branch}</span></div>}
+      {!branch && !project.kind && gitInvoke && <HoverBranch threadID={thread.id} invoke={gitInvoke} />}
+      {worktree && <div className="tn-sidebar-hover-card-row"><FolderOpen aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{worktree}</span></div>}
+      {terminals > 0 && <div className="tn-sidebar-hover-card-row"><Terminal aria-hidden="true" />
+        <span>{t(`${terminals} running ${terminals === 1 ? "terminal" : "terminals"}`, `実行中のターミナル ${terminals}件`)}</span></div>}
+      <div className="tn-sidebar-hover-card-row"><ProviderMark provider={model.provider} size={12} />
+        <span className="tn-sidebar-ellipsis">{model.model?.replace(/^gpt-/i, "").replace(/-/g, " ").replace(/\b[a-z]/g, c => c.toUpperCase()) || providerName(model.provider)}</span></div>
+    </div>
+  </div>;
+}
+
+export interface ThreadRowProps {
+  row: Row; snapshot: Snapshot; selected: boolean; variant: RowVariant; clock: number; childrenRunning: number;
+  hostLabel?: string; renaming: boolean; disabled?: boolean; disableTooltip?: boolean; canSnooze: boolean; canClearDraft: boolean;
+  onSelect: () => void; onRename: () => void; onCancelRename: () => void; onCommitRename: (title: string) => void;
+  onContextMenu: (anchor: PopupAnchor) => void; snoozeItems: () => { label: string; detail?: string; choose(): void }[];
+  gitInvoke?: GitInvoke;
+  onOperation: (operation: RowOperation) => void;
+  onPullRequest: (url: string, external: boolean) => void; onLinked: () => void; onTerminal?: () => void;
+  drag?: { target?: boolean; source?: boolean; start?: DragEventHandler; end?: DragEventHandler;
+    over?: DragEventHandler; leave?: DragEventHandler; drop?: DragEventHandler };
+}
+
+export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRunning, hostLabel, renaming,
+  disabled, disableTooltip, canSnooze, canClearDraft, onSelect, onRename, onCancelRename, onCommitRename, onContextMenu,
+  snoozeItems, gitInvoke, onOperation, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
+  const { project, thread, title } = row;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const draft = thread.isDraft;
+  const unsent = !selected && !draft && !thread.composerSubmission && (thread.composerText?.trim() || thread.composerAttachments?.length);
+  const state = threadRowState(snapshot, thread, clock, childrenRunning);
+  const recedes = shouldRecedeSidebarThread({ ...state, selected });
+  const multiline = variant === "card" && !draft || variant === "folder" && snapshot.deviceSettings?.sidebarFolderRowsMultiline;
+  const pr = !draft && pullRequestBadge(thread.linkedPullRequests ?? []);
+  const issue = !draft && issueBadge(thread.linkedIssues ?? []);
+  const working = state.status === "preparing" || state.status === "working";
+  const terminals = snapshot.terminalJobs?.[thread.id] ?? 0;
+  const canDiscard = draft && !thread.composerSubmission && !thread.worktreeLaunch && !thread.historyModel;
+  const provider = multiline ? effectiveModel(snapshot.workspace, project, thread).provider : undefined;
+  const pinLabel = t("Unpin thread", "スレッドのピン留めを解除");
+  const canRename = !draft && !thread.archived;
+  const titleElement = renaming ? <InlineRename original={thread.title} onCommit={onCommitRename} onCancel={onCancelRename} />
+    : <span className="tn-sidebar-thread-title tn-sidebar-ellipsis" title={title}>{title}</span>;
+  const pen = (draft || unsent) && <span className="tn-sidebar-unsent" title={unsent ? t("Unsent draft", "未送信の下書き") : undefined}>
+    <SquarePen size={12} aria-hidden="true" />
+  </span>;
+  const pin = !draft && thread.shelf === "pinned" && <IconButton label={pinLabel} disabled={disabled}
+    className="tn-sidebar-pin" onClick={() => onOperation("unpin")}><Pin className="tn-sidebar-pin-mark" /><PinOff className="tn-sidebar-unpin-mark" /></IconButton>;
+  const terminalLabel = t(`${terminals} running ${terminals === 1 ? "terminal" : "terminals"}`, `実行中のターミナル ${terminals}件`);
+  const terminal = terminals > 0 && (onTerminal ? <IconButton label={terminalLabel} onClick={onTerminal} className="tn-sidebar-terminal">
+    <Terminal size={14} /></IconButton> : <span title={terminalLabel} className="tn-sidebar-terminal"><Terminal size={14} /></span>);
+  const subagentLabel = t(`${childrenRunning} running ${childrenRunning === 1 ? "subagent" : "subagents"}`, `実行中のサブエージェント ${childrenRunning}件`);
+  const subagents = childrenRunning > 0 && <span title={subagentLabel} className="tn-sidebar-subagents" aria-label={subagentLabel}>
+    <Bot aria-hidden="true" size={14} />{childrenRunning}</span>;
+  const issues = issue && <button type="button" className="tn-sidebar-link-badge" onClick={onLinked}
+    title={t(`${issue.count} linked ${issue.count === 1 ? "issue" : "issues"}`, `リンク済みの Issue ${issue.count}件`)}
+    aria-label={t("Open linked issues", "リンク済みの Issue を開く")} data-testid={`thread-row-issues-${thread.id}`}>
+    <CircleDot aria-hidden="true" size={14} />{issue.count > 1 ? `+${issue.count}` : issue.number ?? ""}
+  </button>;
+
+  function prElement() {
+    if (!pr) return null;
+    const [Glyph, en, ja] = prGlyphs[pr.state];
+    const check = pr.check && checkGlyphs[pr.check];
+    const CheckGlyph = check?.[0];
+    const label = pr.count === 1 ? `${t("PR", "PR")} #${pr.number ?? ""} · ${t(en, ja)} · ${pr.current.snapshot?.title ?? pr.current.title}`
+      : t(`${pr.count} linked pull requests`, `リンク済みのプルリクエスト ${pr.count}件`);
+    return <button type="button" className="tn-sidebar-link-badge" data-pr-state={pr.state}
+      aria-label={label} title={check ? `${label} · ${t(check[1], check[2])}` : label}
+      data-testid={`thread-row-pull-request-${thread.id}`} onClick={event => {
+        if (pr.count === 1) onPullRequest(pr.current.reference, event.metaKey || event.ctrlKey);
+        else onLinked();
+      }}>
+      <Glyph size={14} aria-hidden="true" />{pr.count > 1 ? `+${pr.count}` : pr.number ?? ""}
+      {CheckGlyph && <CheckGlyph size={13} data-check={pr.check} aria-hidden="true" />}
+    </button>;
+  }
+
+  function actions() {
+    if (thread.archived || renaming) return null;
+    if (draft) return canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="tn-sidebar-hover-button"
+      disabled={disabled} onClick={() => onOperation("discard")} data-testid={`discard-draft-${thread.id}`}><Trash2 /></IconButton>;
+    if (variant === "snoozed") return <IconButton label={t("Wake thread now", "今すぐスレッドを起こす")}
+      className="tn-sidebar-hover-button" onClick={() => onOperation("wake")} data-testid={`wake-snoozed-thread-${thread.id}`}><AlarmClock /></IconButton>;
+    if (variant === "settled") return <IconButton label={t("Un-settle thread", "スレッドの対応済みを解除")}
+      className="tn-sidebar-hover-button" onClick={() => onOperation("unsettle")} data-testid={`unsettle-thread-${thread.id}`}><RotateCcw /></IconButton>;
+    return <>
+      {state.woke && <button type="button" className="tn-sidebar-woke" title={t("Dismiss Woke mark", "再開の通知を閉じる")}
+        aria-label={t("Dismiss Woke mark", "再開の通知を閉じる")} onClick={() => onOperation("dismissWoke")}>
+        <StatusBadge badge="woke" />
+      </button>}
+      {variant === "card" && canClearDraft && unsent && <IconButton label={t("Discard unsent draft", "未送信の下書きを破棄")}
+        className="tn-sidebar-hover-button tn-sidebar-clear-draft" onClick={() => onOperation("clearDraft")}><X /></IconButton>}
+      {variant === "card" && canSnooze && <Menu open={snoozeOpen} onOpenChange={setSnoozeOpen}>
+        <Tooltip disabled={snoozeOpen}>
+          <TooltipTrigger render={<MenuTrigger render={<button type="button" className="tn-sidebar-icon tn-sidebar-hover-button"
+            data-testid={"snooze-thread-" + thread.id} aria-label={t("Snooze thread", "スレッドをスヌーズ")}
+            onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} />} />}>
+            <Clock className="size-3" />
+          </TooltipTrigger>
+          <TooltipPopup>{t("Snooze thread", "スレッドをスヌーズ")}</TooltipPopup>
+        </Tooltip>
+        <MenuPopup side="bottom" align="end" aria-label={t("Snooze thread", "スレッドをスヌーズ")}>
+          {snoozeOpen && snoozeItems().map((item, index, items) => [
+            index > 0 && index === items.length - 1 && <MenuSeparator key="divider" />,
+            <MenuItem key={index} onClick={event => { event.stopPropagation(); item.choose(); }}>
+              {item.label}{item.detail && <MenuItemDetail>{item.detail}</MenuItemDetail>}
+            </MenuItem>,
+          ])}
+        </MenuPopup>
+      </Menu>}
+      <IconButton side="right" label={t("Settle thread", "スレッドを対応済みにする")} className="tn-sidebar-hover-button tn-sidebar-settle" disabled={disabled}
+        data-testid={`settle-thread-${thread.id}`} onClick={() => onOperation("settle")}><Check />
+        {variant === "card" && <span>{t("Settle", "対応済みにする")}</span>}</IconButton>
+    </>;
+  }
+
+  const status = variant === "snoozed" && thread.snoozedUntil !== undefined
+    ? <span className="tn-sidebar-status tn-sidebar-snooze-time"><AlarmClock aria-hidden="true" />
+      <time dateTime={date(thread.snoozedUntil).toISOString()} data-testid={`snooze-deadline-${thread.id}`}>
+        {snoozeDeadline(thread.snoozedUntil, clock)}</time></span>
+    : variant !== "settled" && state.badge && !state.woke
+      ? <StatusBadge badge={state.badge} since={variant === "card" && working ? state.workingSince : undefined} />
+      : !state.woke && <span className="tn-sidebar-relative">{relativeTime(thread.lastActiveAt, clock)}</span>;
+
+  function context(event: MouseEvent) {
+    if (renaming || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onContextMenu({ x: event.clientX, y: event.clientY, restoreFocus: trigger.current ?? undefined });
+  }
+  function startDrag(event: DragEvent) {
+    if (renaming) { event.preventDefault(); return; }
+    drag?.start?.(event);
+  }
+  return <Tooltip disabled={renaming || snoozeOpen || disableTooltip || Boolean(drag?.source)}>
+    <TooltipTrigger delay={600} closeDelay={100} render={<div className={`tn-sidebar-thread tn-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}`}
+    data-thread-row={thread.id} onContextMenu={context} data-actions-visible={snoozeOpen || undefined}
+    draggable={!!drag?.start && !renaming}
+    onDragStart={startDrag} onDragEnd={drag?.end} onDragOver={drag?.over} onDragLeave={drag?.leave} onDrop={drag?.drop}>
+    {!renaming && <button ref={trigger} type="button" className="tn-sidebar-thread-trigger" aria-label={title} aria-current={selected || undefined}
+      data-testid={`thread-${thread.id}`} disabled={disabled && !selected} onClick={onSelect}
+      onDoubleClick={canRename ? onRename : undefined} onKeyDown={event => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault(); event.stopPropagation(); onContextMenu({ element: event.currentTarget });
+        }
+      }} />}
+    <div className="tn-sidebar-thread-content">
+      {variant === "card" ? <>
+        <div className="tn-sidebar-card-top">{pen}<ProjectIcon project={project} size={16} />{pin}
+          <span className="tn-sidebar-project-title tn-sidebar-ellipsis">{projectTitle(project)}</span>
+          {!draft && <span className="tn-sidebar-row-status">{status}</span>}
+        </div>
+        <div className="tn-sidebar-card-title">{titleElement}</div>
+      </> : <div className="tn-sidebar-thread-line">
+        {variant !== "folder" && <ProjectIcon project={project} size={14} />}{pen}{titleElement}{pin}
+        {!multiline && <>{terminal}{issues}</>}
+        <div className="tn-sidebar-row-end">
+          <span className="tn-sidebar-row-status">{status}</span>
+          <div className="tn-sidebar-row-actions">{actions()}</div>
+        </div>
+      </div>}
+      {multiline && <div className="tn-sidebar-thread-details">
+        <span className="tn-sidebar-host tn-sidebar-ellipsis" title={hostLabel ?? t("This Mac", "このMac")}>
+          <Laptop aria-hidden="true" size={14} /><span className="tn-sidebar-ellipsis">{hostLabel ?? t("This Mac", "このMac")}</span>
+        </span>{terminal}{subagents}{prElement()}{issues}
+        {provider && <span className="tn-sidebar-provider" title={providerName(provider)}><ProviderMark provider={provider} size={13} /></span>}
+      </div>}
+    </div>
+    {variant === "card" && <div className="tn-sidebar-row-actions">{actions()}</div>}
+  </div>} />
+    <TooltipPopup variant="glass" side="right" align="start" sideOffset={4} className="tn-sidebar-hover-card">
+      <SidebarThreadHoverCard row={row} snapshot={snapshot} hostLabel={hostLabel} gitInvoke={gitInvoke} />
+    </TooltipPopup>
+  </Tooltip>;
+}

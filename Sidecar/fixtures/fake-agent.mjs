@@ -1,7 +1,7 @@
 // A stand-in agent adapter for agent-worker.test.mjs: it answers each prompt by its first word.
 export async function open({ model, effort, permission, session, mcp: servers, runtime, contextWindows, host }) {
   const server = (name) => servers.find((entry) => entry.name === name);
-  const threads = server("tncode_threads");
+  const threads = server("hvc_threads");
   if (!session) host.saveSession("fake-session-1");
   host.notice("info", `opened ${model}`);
   let steered = [];
@@ -35,7 +35,7 @@ export async function open({ model, effort, permission, session, mcp: servers, r
     contextWindow: model === "gpt-tiny" ? 30_000 : undefined,
     // A model named gpt-skills lists skills the way the Claude and Codex adapters return them.
     skills: model === "gpt-skills" ? [
-      { name: "review", shortDescription: "Review the diff", description: "Reviews every change.", scope: "repo",
+      { name: "review", displayName: " Review Changes ", shortDescription: "Review the diff", description: "Reviews every change.", scope: "repo",
         path: "/repo/.codex/skills/review/SKILL.md", enabled: true },
       { name: "deploy", description: "Ships it.", scope: "user", path: "/home/.claude/skills/deploy/SKILL.md" },
       { name: "off", description: "Turned off.", enabled: false },
@@ -160,7 +160,7 @@ export async function open({ model, effort, permission, session, mcp: servers, r
       // "widget" says something, shows a widget with Claude Desktop's show_widget, then answers.
       if (word === "widget" || word === "widget-file") {
         const { McpClient, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
-        const visualize = server("tncode_visualize");
+        const visualize = server("hvc_visualize");
         const client = new McpClient({ name: "fake-agent", version: "1.0.0" });
         await client.connect(new StreamableHttpTransport({ url: visualize.url, headers: visualize.headers }));
         try {
@@ -178,7 +178,7 @@ export async function open({ model, effort, permission, session, mcp: servers, r
       }
       if (word === "read-thread" || word === "read-pr") {
         const { McpClient, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
-        const mcp = word === "read-pr" ? server("tncode_pull_requests") : threads;
+        const mcp = word === "read-pr" ? server("hvc_pull_requests") : threads;
         const client = new McpClient({ name: "fake-agent", version: "1.0.0" });
         await client.connect(new StreamableHttpTransport({ url: mcp.url, headers: mcp.headers }));
         try {

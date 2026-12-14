@@ -1,0 +1,62 @@
+import { newID, now, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
+import { compareSidebarOrder } from "./remote/threadRows";
+
+export function draftListing(thread?: Conversation) {
+  if (!thread?.isDraft || thread.worktreeLaunch || thread.composerSubmission) return;
+  const line = thread.composerText?.split(/\r?\n/).map(t => t.trim()).find(Boolean);
+  const count = thread.composerAttachments?.length;
+  return {
+    id: thread.id,
+    title: line || (count ? count + " attachments" : thread.title),
+    listed: Boolean(thread.composerText || count || thread.modelSelection || thread.linkedPullRequests?.length || thread.linkedIssues?.length),
+  };
+}
+
+export function openThread(data: Workspace, project: Project, thread: Conversation) {
+  if (thread.archived || project.detached) throw new Error("The thread is unavailable.");
+  data.selectedProject = project.id;
+  if (!project.kind) data.lastUsedProject = project.id;
+  project.selectedConversation = thread.id;
+  delete thread.unseenTurnEnd;
+}
+
+export function createThread(data: Workspace, project: Project, options: { select?: boolean; reuse?: boolean; draft?: Conversation } = {}) {
+  if (project.detached) throw new Error("The project is no longer available.");
+  const reusable = !options.draft && options.reuse && project.conversations.find(t =>
+    t.isDraft && !t.archived && !t.worktreeLaunch && !t.composerSubmission && !t.composerText?.trim()
+    && !t.composerAttachments?.length && !t.linkedIssues?.length && !t.linkedPullRequests?.length);
+  const thread: Conversation = options.draft || reusable || { id: newID(), title: "New thread", archived: false, isDraft: true };
+  const useWorktree = !project.kind && (project.threadEnvMode ?? data.defaultThreadEnvMode) === "worktree";
+  if (!(thread.location && "worktree" in thread.location) && (!reusable || project.selectedConversation !== thread.id)) {
+    thread.location = useWorktree ? { newWorktree: { branch: "thread-" + thread.id.slice(0, 8).toLowerCase(), base: "" } } : undefined;
+    thread.worktreeStartsFromRemote = useWorktree ? data.newWorktreesStartFromRemote ?? true : undefined;
+  }
+  if (!reusable) project.conversations.unshift(thread);
+  if (options.select !== false) openThread(data, project, thread);
+  return thread;
+}
+
+export type Row = { project: Project; thread: Conversation; title: string };
+export type Shelf = "drafts" | "pinned" | "active" | "settled" | "snoozed";
+export function sidebarRows(snapshot: Snapshot, clock = now()) {
+  const { workspace, draftListing: listing } = snapshot;
+  const shelves: Record<Shelf, Row[]> = { drafts: [], pinned: [], active: [], settled: [], snoozed: [] };
+  const available = workspace.projects.filter(p => !p.detached);
+  const scoped = available.some(p => p.inSidebarScope) ? available.filter(p => p.inSidebarScope) : available;
+  for (const project of scoped) {
+    for (const thread of project.conversations) {
+      if (thread.archived || thread.providerSubagent?.nativeID) continue;
+      const frozen = listing?.id === thread.id && thread.isDraft && !thread.worktreeLaunch && !thread.composerSubmission;
+      const draft = frozen ? listing : draftListing(thread);
+      if (draft && !draft.listed && (frozen || !project.kind)) continue;
+      const shelf = thread.isDraft ? "drafts" : (thread.snoozedUntil ?? 0) > clock ? "snoozed" : thread.shelf ?? "active";
+      shelves[shelf].push({ project, thread, title: draft?.title ?? thread.title });
+    }
+  }
+  for (const shelf of ["pinned", "active"] as const) {
+    shelves[shelf].sort((a, b) => compareSidebarOrder(a.thread, b.thread, shelf));
+  }
+  shelves.snoozed.sort((a, b) => (a.thread.snoozedUntil ?? 0) - (b.thread.snoozedUntil ?? 0));
+  shelves.settled.sort((a, b) => (b.thread.lastActiveAt ?? 0) - (a.thread.lastActiveAt ?? 0));
+  return { shelves, scoped, available };
+}

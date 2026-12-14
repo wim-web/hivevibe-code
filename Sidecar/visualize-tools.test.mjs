@@ -12,7 +12,7 @@ const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const pngURL = `data:image/png;base64,${png.toString("base64")}`;
 
 function folder(t) {
-  const directory = mkdtempSync(join(tmpdir(), "tncode-widgets-"));
+  const directory = mkdtempSync(join(tmpdir(), "hvc-widgets-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -33,17 +33,17 @@ const saved = (sessionDir, result) => {
   return readFileSync(join(sessionDir, widgetFolder, widget + ".html"), "utf8");
 };
 
-test("tncode_visualize offers read_me and show_widget", async (t) => {
+test("hvc_visualize offers read_me and show_widget", async (t) => {
   const { server, client } = await serve(t, { sessionDir: folder(t), currentTurn: () => "turn" });
-  assert.equal(server.config.name, "tncode_visualize");
-  assert.equal(client.serverInfo.name, "tncode_visualize");
+  assert.equal(server.config.name, "hvc_visualize");
+  assert.equal(client.serverInfo.name, "hvc_visualize");
   const tools = await client.listTools();
   assert.deepEqual(tools.map(({ name, annotations }) => [name, annotations]),
     [["read_me", { readOnlyHint: true }], ["show_widget", { readOnlyHint: true }]]);
   const show = tools.find(({ name }) => name === "show_widget");
   assert.deepEqual(show.inputSchema.required, ["title"]);
   assert.deepEqual(Object.keys(show.inputSchema.properties), ["loading_messages", "title", "widget_code", "path"]);
-  assert.equal(piShowWidget, "mcp__tncode_visualize__show_widget");
+  assert.equal(piShowWidget, "mcp__hvc_visualize__show_widget");
 });
 
 test("read_me hands over the core rules and only the modules asked for", async (t) => {
@@ -251,7 +251,7 @@ test("piWidget reads the widget only from a successful show_widget result", () =
   assert.deepEqual(piWidget(result(piShowWidget, { status: "shown", widget: id, title: "flow" })),
     { id: id.toUpperCase(), title: "flow" });
   assert.equal(piWidget(result(piShowWidget, { status: "shown", widget: id, title: "flow" }, { isError: true })), undefined);
-  assert.equal(piWidget(result("mcp__tncode_threads__read_thread", { status: "shown", widget: id, title: "flow" })), undefined);
+  assert.equal(piWidget(result("mcp__hvc_threads__read_thread", { status: "shown", widget: id, title: "flow" })), undefined);
   assert.equal(piWidget(result(piShowWidget, { status: "shown", widget: "../x", title: "flow" })), undefined);
   assert.equal(piWidget(result(piShowWidget, { status: "saved", widget: id, title: "flow" })), undefined);
   assert.equal(piWidget({ role: "toolResult", toolName: piShowWidget, content: [{ type: "text", text: "not json" }] }), undefined);

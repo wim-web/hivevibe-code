@@ -40,7 +40,7 @@ globalThis.fetch = async (url, init) => {
 `;
 
 test("Claude status and usage remain separate for simultaneous account checks", (t) => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "tncode-claude-status-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "hvc-claude-status-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const npm = join(home, "node_modules", "@anthropic-ai", "claude-code");
   mkdirSync(npm, { recursive: true });

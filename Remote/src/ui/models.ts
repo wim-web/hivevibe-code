@@ -1,6 +1,6 @@
 import type { ModelChoice, ModelPicker, PickerModel, PickerProvider } from "../shared/protocol";
 
-// What the Mac's model picker (ComposerModelPicker.swift) works out from its list before it draws: which models a
+// What the Mac's model picker works out from its list before it draws: which models a
 // tab lists and in what order, what the rail shows, and where the picker opens. The Mac sends the accounts and what
 // the chosen model offers; these decide the same way the Mac's picker does.
 

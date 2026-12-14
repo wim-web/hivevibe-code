@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { PortalContainerContext } from "../ui/portal-container";
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { WorkspaceInvoke } from "../commands";
+import type { Snapshot } from "../domain";
+import { setLanguage } from "../i18n";
+import { defaultDeviceSettings, type SettingsInvoke, type SettingsPage } from "./contract";
+import { SettingsDialog } from "./SettingsDialog";
+import { stageAppearance } from "./stage";
+import { applyDeviceSettings, deviceLanguage } from "./theme";
+
+const projectID = "367A36D6-8AFA-4D81-AD92-C0C8DE5E8F69";
+const threadID = "766F951A-7F6C-4383-B2C1-0673069C74DA";
+const baseline: Snapshot = {
+  revision: 1, threads: {},
+  workspace: {
+    model: { model: "fixture", provider: "codex", endpoint: "https://example.com", contextWindow: 8192 },
+    projects: [{
+      id: projectID, path: "/tmp/fixture", title: "Example project",
+      conversations: [{ id: threadID, title: "Saved archive", archived: true }],
+    }],
+  },
+};
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  setLanguage("en");
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+function button(text: string) {
+  const element = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    candidate => candidate.textContent === text || candidate.getAttribute("aria-label") === text,
+  );
+  if (!element) throw new Error(`Button unavailable. ${text}`);
+  return element;
+}
+
+function input(label: string) {
+  const element = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  if (!element) throw new Error(`Input unavailable. ${label}`);
+  return element;
+}
+
+function install(snapshot = baseline, start: SettingsPage = "general") {
+  const onClose = vi.fn();
+  const invoke: SettingsInvoke = vi.fn(async () => ({ type: "saved" as const, device: defaultDeviceSettings }));
+  const workspace: WorkspaceInvoke = vi.fn(async () => ({ type: "done" as const }));
+  function Harness() {
+    const [selected, setSelected] = useState<{ page: SettingsPage; anchor?: string }>({ page: start });
+    return <SettingsDialog snapshot={snapshot} invoke={invoke} workspace={workspace} page={selected.page}
+      anchor={selected.anchor} onPage={(page, anchor) => setSelected({ page, anchor })} onClose={onClose}
+      about={{ name: "HiveVibe Code", version: "1.2.3" }} onWelcome={vi.fn()}/>;
+  }
+  act(() => root.render(<PortalContainerContext value={container}><Harness/></PortalContainerContext>));
+  return { onClose, invoke, workspace };
+}
+
+test("a user searches for the terminal preference and changes it through settings", async () => {
+  const { invoke } = install();
+  const search = input("Search settings");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "terminal close");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(button("Terminal close confirmationGeneral")).toBeTruthy();
+  act(() => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const toggle = container.querySelector<HTMLElement>('[role="switch"][aria-label="Confirm terminal closing"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(invoke).toHaveBeenCalledWith({ action: "device", patch: { confirmTerminalClose: false } });
+});
+
+test("Escape clears a settings query before closing and arrows move between categories without switching", async () => {
+  const {onClose} = install();
+  const search = input("Search settings");
+  const key = async (element: HTMLElement, key: string) => act(async () => {
+    element.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+  });
+  await act(async () => {
+    search.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "theme");
+    search.dispatchEvent(new Event("input", {bubbles: true}));
+  });
+  expect(search.getAttribute("aria-activedescendant")).toBe(container.querySelector('[role="option"][aria-selected=true]')?.id);
+  await key(search, "Escape");
+  expect(search.value).toBe("");
+  expect(onClose).not.toHaveBeenCalled();
+  await key(button("General"), "ArrowDown");
+  expect(document.activeElement).toBe(button("Appearance"));
+  expect(button("General").getAttribute("aria-current")).toBe("page");
+});
+
+test("project scope and icon drafts use nested menus and cancel without changing the project", async () => {
+  const {invoke, onClose} = install(baseline, "project");
+  expect(button("Project scope: All projects").dataset.slot).toBe("menu-trigger");
+  expect(button("Environment scope: This computer").dataset.slot).toBe("menu-trigger");
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="project-choice"]')!.click());
+  await act(async () => button("Choose a project icon").click());
+  expect(container.querySelectorAll('[data-slot="project-color"]')).toHaveLength(11);
+  expect(container.querySelectorAll('[data-slot="project-icon"]')).toHaveLength(21);
+  await act(async () => button("Emoji").click());
+  expect(container.querySelectorAll('[data-slot="project-icon"]')).toHaveLength(24);
+  await act(async () => button("Monogram").click());
+  const field = container.querySelector<HTMLInputElement>("#project-monogram")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "XYZ");
+    field.dispatchEvent(new Event("input", {bubbles: true}));
+  });
+  expect(button("Save icon").disabled).toBe(true);
+  await act(async () => button("Cancel").click());
+  expect(invoke).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("uses a search field for more than six projects and keeps the device menu local", () => {
+  const projects = Array.from({length: 7}, (_, index) => ({
+    ...baseline.workspace.projects[0]!, id: projectID.slice(0, -1) + index, title: "Project " + index,
+  }));
+  install({...baseline, workspace: {...baseline.workspace, projects}}, "project");
+  expect(button("Project scope: All projects").dataset.slot).toBe("combobox-trigger");
+  expect(button("Environment scope: This computer").dataset.slot).toBe("menu-trigger");
+});
+
+test("shows the same snooze options as the sidebar and saves the time in the workspace format", async () => {
+  const {invoke} = install(baseline, "threads");
+  expect(container.querySelectorAll('#snooze-options [aria-label="When"]')).toHaveLength(5);
+  expect(container.querySelectorAll('#snooze-options [aria-label="Unit"]')).toHaveLength(2);
+  const time = input("Time");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(time, "13:46");
+    time.dispatchEvent(new Event("input", {bubbles: true}));
+  });
+  expect(invoke).toHaveBeenCalledWith({action: "workspace", patch: {
+    snoozeOptions: expect.arrayContaining([{at: {day: expect.any(String), time: "13:46"}}]),
+  }});
+  await act(async () => button("Add option").click());
+  expect(container.querySelectorAll('#snooze-options [aria-label="When"]')).toHaveLength(6);
+});
+
+test("restoring defaults requires confirmation and cancel preserves the state", async () => {
+  const { invoke } = install({ ...baseline, deviceSettings: { ...defaultDeviceSettings, lightTheme: "grove" } });
+  act(() => button("Restore device defaults").click());
+  expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain("Theme");
+  act(() => button("Cancel").click());
+  expect(invoke).not.toHaveBeenCalled();
+  act(() => button("Restore device defaults").click());
+  await act(async () => button("Confirm").click());
+  expect(invoke).toHaveBeenCalledWith({ action: "resetDefaults" });
+});
+
+test("archive restore uses the archived thread identifier and About lists searchable bundled notices", async () => {
+  const { workspace } = install(baseline, "archived");
+  await act(async () => button("Unarchive Saved archive").click());
+  expect(workspace).toHaveBeenCalledWith({ action: "archive", threadID, archived: false });
+  act(() => button("About").click());
+  act(() => button("View licenses").click());
+  expect(container.textContent).toContain("T3 Code");
+  expect(container.textContent).toContain("Lucide");
+  act(() => button("Search open-source licenses").click());
+  const licenses = input("Search open-source licenses");
+  expect(document.activeElement).toBe(licenses);
+  await act(async () => { licenses.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); });
+  expect(licenses.isConnected).toBe(false);
+  expect(container.querySelector("[data-app-modal]")).not.toBeNull();
+});
+
+test("device themes follow the system scheme and apply independent font settings and widths", () => {
+  const device = {
+    ...defaultDeviceSettings, chatWidth: "wide", lightTheme: "ocean", darkTheme: "iris",
+    typography: { ...defaultDeviceSettings.typography, separate: true,
+      sans: "Inter", code: "Menlo", terminal: "Monaco", interfaceSize: 18, terminalSize: 16 },
+  } as const;
+  expect(applyDeviceSettings(container, device, true)).toBe(true);
+  expect(container.dataset).toMatchObject({ theme: "dark", themeId: "iris" });
+  expect(container.style.getPropertyValue("--chat-content-max-width")).toBe("1152px");
+  expect(container.style.getPropertyValue("--font-size")).toBe("18px");
+  expect(container.style.getPropertyValue("--mono")).toContain("Menlo");
+  expect(container.style.getPropertyValue("--terminal-font")).toContain("Monaco");
+  expect(container.style.getPropertyValue("--terminal-size")).toBe("16px");
+  expect(applyDeviceSettings(container, device, false)).toBe(false);
+  expect(container.dataset).toMatchObject({ theme: "light", themeId: "ocean" });
+  applyDeviceSettings(container, { ...device, lightTheme: "t3-code" }, false);
+  expect(container.hasAttribute("data-theme-id")).toBe(false);
+  expect(container.style.getPropertyValue("--app-theme-surface-raised")).toBe("");
+  expect(deviceLanguage(device, "ja-JP")).toBe("ja-JP");
+  expect(deviceLanguage({ ...device, language: "en" }, "ja-JP")).toBe("en");
+});
+
+test("stage identification chooses tinted artwork or a version pill for Dev builds", () => {
+  expect(stageAppearance(defaultDeviceSettings, "1.2.3")).toEqual({});
+  const dev = stageAppearance(defaultDeviceSettings, "1.2.3-dev.1", false);
+  const devDark = stageAppearance(defaultDeviceSettings, "1.2.3-dev.1", true);
+  expect(dev.artwork).toBeTruthy();
+  expect(devDark.artwork).not.toBe(dev.artwork);
+  const nightly = stageAppearance({ ...defaultDeviceSettings, environmentIdentification: "nightly-artwork" }, "1.2.3");
+  const source = decodeURIComponent(nightly.artwork ?? "");
+  expect(source).toContain('data-stage-art="nightly"');
+  expect(source).not.toContain("var(--stage-");
+  expect(stageAppearance({ ...defaultDeviceSettings, environmentIdentification: "pill" }, "1.2.3-dev.1")).toEqual({ label: "Dev" });
+});

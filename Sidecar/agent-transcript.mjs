@@ -6,7 +6,7 @@ import { rewindBoundary, rewoundRecord } from "./conversation-rewind.mjs";
 import { isProvider } from "./thread-history.mjs";
 import { copyWidgets } from "./visualize-tools.mjs";
 
-// tncode's own history for a thread that runs on an agent's program (Codex, Claude, GitHub Copilot), as T3 Code keeps
+// HiveVibe Code's own history for a thread that runs on an agent's program (Codex, Claude, GitHub Copilot), as T3 Code keeps
 // its own: what the user sent and the agent's replies, beside the id of the agent's session that continues it.
 // Pi threads keep Pi's session file instead.
 //
@@ -154,13 +154,15 @@ export function agentHistory(records) {
     };
     compactions.set(record.turn, [...(compactions.get(record.turn) ?? []), compaction]);
   }
-  const message = ({ id, role, text, queuedID, submissionID, automationTaskID, attachments,
+  const message = ({ id, role, text, queuedID, submissionID, automationTaskID, attachments, model, steered,
     incompleteReply, isProgress, idleCompaction }) => ({
     id, role, text, queuedID, submissionID, automationTaskID,
+    ...(role === "user" && (steered || (queuedID && !model && !submissionID)) && { steered: true }),
     attachments: attachments?.map((attachment) => ({
       id: attachment.id, name: attachment.name, mimeType: attachment.mimeType,
       hasImage: Boolean(sentImage(attachment)),
       hasText: attachment.mimeType === "text/plain" ? Boolean(sentText(attachment)) : undefined,
+      ...(sentText(attachment) && { sizeBytes: Buffer.byteLength(attachment.textData, "base64") }),
     })),
     canFork: isForkPoint({ role, text, incompleteReply, isProgress }),
     incompleteReply, ...(isProgress === true && { isProgress }),

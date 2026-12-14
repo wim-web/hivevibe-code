@@ -1,6 +1,6 @@
 // Subagents an agent starts on its own, as T3 Code's adapters project them (ClaudeAdapterV2, CodexAdapterV2 and the
 // ACP registry's copilotAcp.ts): Claude Code's Agent tool, Codex's spawnAgent and GitHub Copilot's task tool. Each one
-// becomes a child thread in tncode with its prompt, its own messages, its progress and its result; the parent's
+// becomes a child thread in HiveVibe Code with its prompt, its own messages, its progress and its result; the parent's
 // transcript keeps only its own reply.
 //
 // The adapters report to the host (agent-worker.mjs):

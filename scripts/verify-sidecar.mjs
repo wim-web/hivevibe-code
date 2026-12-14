@@ -12,7 +12,7 @@ const sidecar = resolve(import.meta.dirname, "../Sidecar");
 const sdkPackage = "node_modules/@earendil-works/pi-coding-agent";
 const locked = JSON.parse(readFileSync(join(sidecar, "package-lock.json"), "utf8")).packages[sdkPackage].version;
 const manifest = join(sidecar, sdkPackage, "package.json");
-const install = "Install the pinned SDK with npm --prefix tncode/Sidecar ci --ignore-scripts.";
+const install = "Install the pinned SDK with npm --prefix Sidecar ci --ignore-scripts.";
 assert(existsSync(manifest), install);
 const installed = JSON.parse(readFileSync(manifest, "utf8")).version;
 assert.equal(installed, locked, install);

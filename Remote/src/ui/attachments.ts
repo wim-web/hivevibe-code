@@ -68,7 +68,7 @@ function uploadProblem(error: string, t: Text) {
 }
 
 /** Where a page notes the files it has waiting on the server, for the page that follows it in the same tab. */
-const waitingKey = "tncode.remote.uploads";
+const waitingKey = "hvc.remote.uploads";
 type Notes = Pick<Storage, "getItem" | "setItem">;
 
 function tabNotes(): Notes | null {

@@ -95,7 +95,7 @@ async function codexText({ model, effort, modelOptions = {}, runtime, cwd, syste
   const servers = codexMcpServers(path, { cwd, env });
   const off = servers.length
     ? ["--config", `mcp_servers={${servers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`] : [];
-  const folder = mkdtempSync(join(tmpdir(), "tncode-codex-text-"));
+  const folder = mkdtempSync(join(tmpdir(), "hvc-codex-text-"));
   try {
     const schemaPath = join(folder, "schema.json");
     const outputPath = join(folder, "output.txt");

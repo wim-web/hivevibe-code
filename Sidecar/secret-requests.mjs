@@ -55,7 +55,7 @@ export function createSecretRequests({ threadID, currentTurn, emit, redact, time
   }
 
   return {
-    /** An MCP tool of tncode's server (mcp-server.mjs). */
+    /** An MCP tool of HiveVibe Code's server (mcp-server.mjs). */
     tool: {
       name: "request_secret",
       title: "Request secret",

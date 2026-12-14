@@ -49,7 +49,7 @@ const frameScript = `
         const height = Math.ceil(Math.max(body.getBoundingClientRect().height, body.scrollHeight));
         if (height === lastHeight) return;
         lastHeight = height;
-        parent.postMessage({ type: "tncode-preview-height", height }, "*");
+        parent.postMessage({ type: "hvc-preview-height", height }, "*");
       }
       new ResizeObserver(reportHeight).observe(body);
       addEventListener("load", reportHeight, true);

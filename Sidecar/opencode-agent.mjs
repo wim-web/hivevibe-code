@@ -12,8 +12,8 @@ import { mentionRange, skillMentionPattern } from "./skill-mentions.mjs";
 
 // OpenCode 2 through its HTTP server (`opencode serve`), as T3 Code's OpenCode 2 adapter runs it: each thread's worker
 // starts its own server on 127.0.0.1 with a password of its own, or attaches to the server at Settings › Providers ›
-// Server URL. OpenCode reads, edits and runs commands itself; tncode sets the session's permission rules by the
-// thread's permission mode, answers what OpenCode asks with tncode's approval and question cards, streams the reply
+// Server URL. OpenCode reads, edits and runs commands itself; HiveVibe Code sets the session's permission rules by the
+// thread's permission mode, answers what OpenCode asks with HiveVibe Code's approval and question cards, streams the reply
 // from the server's event stream and hands OpenCode the thread's MCP servers.
 //
 // options.runtime reads { binaryPath?, serverUrl?, serverPassword?, env }, T3 Code's OpenCode settings: the server is
@@ -72,7 +72,7 @@ export function compareVersions(left, right) {
 }
 
 const oldVersionMessage = (version) =>
-  `tncode needs OpenCode 2 or later, and OpenCode ${version} is installed. Update it with \`opencode upgrade\`.`;
+  `HiveVibe Code needs OpenCode 2 or later, and OpenCode ${version} is installed. Update it with \`opencode upgrade\`.`;
 
 /** T3 Code's readableProviderErrorMessage: OpenCode stores `<none>` when it cannot read the provider's answer. */
 export function readableProviderErrorMessage(message, status, body) {
@@ -117,7 +117,7 @@ export function inferDefaultVariant(providerID, variants) {
 }
 
 /**
- * A model's variants as tncode's efforts (`none` is Off), with T3 Code's inferred default. A model whose variants are
+ * A model's variants as HiveVibe Code's efforts (`none` is Off), with T3 Code's inferred default. A model whose variants are
  * not all efforts, or whose default is unknown, gets T3 Code's Reasoning option instead, whose Default choice sends no
  * variant.
  */
@@ -235,7 +235,7 @@ export const agentPaths = (rules) => (Array.isArray(rules) ? rules : []).filter(
 /**
  * T3 Code's sessionRules for a runtime mode: Full access allows everything; otherwise OpenCode asks before commands,
  * edits (allowed under Auto-accept edits) and folders outside the project. Plan denies edits, the agent's own paths
- * stay allowed, and only this thread's tncode tools (its servers `mcpNames`) are allowed among tncode's.
+ * stay allowed, and only this thread's HiveVibe Code tools (its servers `mcpNames`) are allowed among HiveVibe Code's.
  */
 export function sessionRules({ permission, agent, paths = [], mcpNames = [] }) {
   const plan = agent === "plan";
@@ -248,7 +248,7 @@ export function sessionRules({ permission, agent, paths = [], mcpNames = [] }) {
   if (plan) rules.push(rule("edit", "deny"));
   if (!full || plan) rules.push(...paths);
   if (mcpNames.length) {
-    rules.push({ action: "tncode-*", resource: "*", effect: "deny" },
+    rules.push({ action: "hvc-*", resource: "*", effect: "deny" },
       ...mcpNames.map((name) => ({ action: `${name}_*`, resource: "*", effect: "allow" })));
   }
   return rules;
@@ -263,7 +263,7 @@ const declinedNote = (action, resources) => `The user declined the ${action} req
 const optionLabel = (option) => text(option?.label) ?? text(option?.value) ?? "Option";
 
 /**
- * T3 Code's formQuestions as tncode's question card: string and multiselect fields, each with its title, description
+ * T3 Code's formQuestions as HiveVibe Code's question card: string and multiselect fields, each with its title, description
  * and choices. Links, other value types, hidden fields and fields that depend on another cannot show.
  */
 export function formQuestions(form) {
@@ -356,7 +356,7 @@ function mentionedSkills(prompt, mentions, known) {
 
 // MARK: Server
 
-const ledgerFolder = () => join(tmpdir(), "tncode-opencode-servers");
+const ledgerFolder = () => join(tmpdir(), "hvc-opencode-servers");
 const serverArgs = ["serve", "--hostname=127.0.0.1", "--port=0"];
 
 const alive = (pid) => {
@@ -655,10 +655,10 @@ export async function open(options) {
   const parsed = parseModel(model);
   if (!parsed) throw new AgentError("invalid_model", `OpenCode model '${model}' must use the provider/model format.`);
   const location = { directory: cwd };
-  // A shared OpenCode server holds every thread's tools. For example, `tncode_threads` becomes `tncode-<id>-threads`.
-  const mcpPrefix = `tncode-${randomBytes(4).toString("hex")}`;
+  // A shared OpenCode server holds every thread's tools. For example, `hvc_threads` becomes `hvc-<id>-threads`.
+  const mcpPrefix = `hvc-${randomBytes(4).toString("hex")}`;
   const servers = (mcp ?? []).filter((server) => typeof server?.url === "string")
-    .map((server) => ({ ...server, as: `${mcpPrefix}-${server.name.replace(/^tncode_/, "")}` }));
+    .map((server) => ({ ...server, as: `${mcpPrefix}-${server.name.replace(/^hvc_/, "")}` }));
   let sessionID = typeof options.session === "string" && options.session ? options.session : undefined;
   let conn;
   let connecting;
@@ -671,7 +671,7 @@ export async function open(options) {
   let paths = new Map();
   let goal = null;
   let mcpAdded;
-  // The session that has tncode's instruction entry.
+  // The session that has HiveVibe Code's instruction entry.
   let instructed;
   let rootBusy = false;
   let approvals = Promise.resolve();
@@ -769,7 +769,7 @@ export async function open(options) {
     });
   }
 
-  // A saved session reopens with its context; what it asked before tncode stopped is refused, as T3 Code does.
+  // A saved session reopens with its context; what it asked before HiveVibe Code stopped is refused, as T3 Code does.
   async function reopen(server) {
     const { client } = server;
     let existing;
@@ -1039,7 +1039,7 @@ export async function open(options) {
       tool: action === "shell" ? "bash" : action.replaceAll("_", " "),
       details: clip(resources.length ? resources.join("\n") : action, 4000),
     };
-    // tncode shows one card at a time; OpenCode may ask for parallel tools together.
+    // HiveVibe Code shows one card at a time; OpenCode may ask for parallel tools together.
     const asked = approvals.then(() => state.done || state.signal.aborted || run !== state ? false : host.approve(card));
     approvals = asked.then(() => {}, () => {});
     void asked.catch(() => false).then(async (approved) => {
@@ -1066,7 +1066,7 @@ export async function open(options) {
       void cancel();
       void interrupt();
       return finish(state, {
-        error: `OpenCode asked for ${mapped.unsupported}, which tncode can't show. The question was declined.`,
+        error: `OpenCode asked for ${mapped.unsupported}, which HiveVibe Code can't show. The question was declined.`,
       });
     }
     const asked = questions.then(() => state.done || state.signal.aborted || run !== state
@@ -1088,7 +1088,7 @@ export async function open(options) {
     const state = run;
     if (server !== conn || !state || state.done) return;
     clearTimeout(state.lostTimer);
-    state.lostTimer = setTimeout(() => finish(state, { error: "tncode lost its connection to the OpenCode server." }),
+    state.lostTimer = setTimeout(() => finish(state, { error: "HiveVibe Code lost its connection to the OpenCode server." }),
       lostStreamMs);
   }
 
@@ -1186,13 +1186,13 @@ export async function open(options) {
     await addInstructions();
   }
 
-  // What tncode adds to the system prompt, as an instruction entry of the session where T3 Code puts its own. OpenCode
+  // What HiveVibe Code adds to the system prompt, as an instruction entry of the session where T3 Code puts its own. OpenCode
   // keeps the entry with the session, so each session gets it once. An OpenCode without session instructions runs the
   // thread without it.
   async function addInstructions() {
     if (instructed === sessionID) return;
     instructed = sessionID;
-    await conn.client.experimental.session.instructions.entry.put({ sessionID, key: "tncode", value: chatInstructions },
+    await conn.client.experimental.session.instructions.entry.put({ sessionID, key: "hvc", value: chatInstructions },
       timeout(inventoryTimeoutMs)).catch(() => {});
   }
 
@@ -1209,7 +1209,7 @@ export async function open(options) {
       // OpenCode before 2.2.6 reloads an added server's tools after a moment.
       if (compareVersions(server.version, "2.2.6") < 0) await sleep(250);
     } catch {
-      host.notice?.("warning", "OpenCode could not add tncode's tools, so this thread runs without them.");
+      host.notice?.("warning", "OpenCode could not add HiveVibe Code's tools, so this thread runs without them.");
     }
   }
 
@@ -1224,7 +1224,7 @@ export async function open(options) {
     const { client } = conn;
     const trimmed = prompt.trim();
     const bare = !images.length;
-    const id = `msg_tncode_${randomUUID().replaceAll("-", "")}`;
+    const id = `msg_hvc_${randomUUID().replaceAll("-", "")}`;
     const command = bare ? commandOf(trimmed) : undefined;
     const goalAction = goalsSupported() ? goalCommand(command) : undefined;
     if (goalAction === "show") {
@@ -1352,7 +1352,7 @@ export async function open(options) {
   async function steer({ text: prompt, images = [], mentions }) {
     const state = run;
     if (!state || state.done || !state.sent || state.compacts || !conn || !sessionID) return false;
-    const id = `msg_tncode_${randomUUID().replaceAll("-", "")}`;
+    const id = `msg_hvc_${randomUUID().replaceAll("-", "")}`;
     // Delivery can arrive before the answer.
     state.steers.set(id, prompt);
     try {
@@ -1371,7 +1371,7 @@ export async function open(options) {
   }
 
   // The id of the turn's prompt, a message of the session: a fork that ends with the turn before it cuts the session
-  // there. A compaction and a command leave no message tncode can name.
+  // there. A compaction and a command leave no message HiveVibe Code can name.
   const cursorOf = (state) => (state.sent && state.promptID && !state.compacts ? { cursor: state.promptID } : {});
 
   // T3 Code's OpenCode2Adapter.forkThread: OpenCode copies the session `source` up to the prompt of the turn after
@@ -1430,7 +1430,7 @@ export async function open(options) {
     const server = conn;
     if (run) finish(run, {});
     if (!server) return;
-    // A shared server keeps running: tncode's tools go, and work this thread left running stops.
+    // A shared server keeps running: HiveVibe Code's tools go, and work this thread left running stops.
     if (mcpAdded === server) {
       for (const { as } of servers) {
         await server.client.experimental.mcp.remove({ server: as, location }, timeout(5000)).catch(() => {});
@@ -1486,7 +1486,7 @@ export async function status({ runtime = {}, cwd } = {}) {
       return { installed: true, version, auth: "unknown", models: [], error: oldVersionMessage(version) };
     }
   }
-  const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "tncode-opencode-"));
+  const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "hvc-opencode-"));
   let server;
   try {
     try {
@@ -1527,7 +1527,7 @@ const goMeters = [["rolling", "session", 300], ["weekly", "weekly", 10_080], ["m
 
 /**
  * T3 Code's OpenCode 2 usage limits: OpenCode Go's session, weekly and monthly meters, and the workspace's Console
- * budgets, as tncode's limit windows. The model names the plan or budget.
+ * budgets, as HiveVibe Code's limit windows. The model names the plan or budget.
  */
 export function usageWindows(data) {
   const go = record(data?.go);
@@ -1670,7 +1670,7 @@ export async function readLimits({ runtime = {}, cwd } = {}) {
   const env = runtime.env ?? process.env;
   const serverUrl = text(runtime.serverUrl);
   if (!serverUrl && goKeys(env).length) return goLimits(env);
-  const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "tncode-opencode-"));
+  const folder = serverUrl ? undefined : mkdtempSync(join(tmpdir(), "hvc-opencode-"));
   let server;
   try {
     server = serverUrl ? await attachServer(runtime) : await startServer(locate(runtime, cwd), folder);
@@ -1756,12 +1756,12 @@ export async function generateOpenCodeText(options) {
         variant = chosenVariant(parsed, entry, effort, modelOptions);
       } catch { /* the model's default */ }
       const session = await server.client.session.create({
-        title: "tncode text generation", location: { directory: cwd }, model: { ...parsed, ...(variant && { variant }) },
+        title: "HiveVibe Code text generation", location: { directory: cwd }, model: { ...parsed, ...(variant && { variant }) },
         permissions: [rule("*", promptOnly ? "deny" : "ask")],
       }, timeout(requestTimeoutMs));
       sessionID = session.id;
       await server.client.session.prompt({
-        sessionID, id: `msg_tncode_${randomUUID().replaceAll("-", "")}`, text: `${systemPrompt}\n\n${prompt}`,
+        sessionID, id: `msg_hvc_${randomUUID().replaceAll("-", "")}`, text: `${systemPrompt}\n\n${prompt}`,
       }, timeout(requestTimeoutMs));
     })();
     const result = await Promise.race([

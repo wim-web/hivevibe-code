@@ -26,8 +26,8 @@ test("Pi reaches the PR tools through the shared MCP server and gets a result on
       bridge.respond({ ...event, requestID: event.requestID.toUpperCase(), resultJSON: '{"title":"secret"}' });
     },
   });
-  const tools = await connectGroup(t, "tncode_pull_requests", bridge.pullRequestTools);
-  const tool = tools.find(({ name }) => name === "mcp__tncode_pull_requests__pull_request_read");
+  const tools = await connectGroup(t, "hvc_pull_requests", bridge.pullRequestTools);
+  const tool = tools.find(({ name }) => name === "mcp__hvc_pull_requests__pull_request_read");
   const reply = await tool.execute("call", { number: 42 }, new AbortController().signal);
   assert.deepEqual(JSON.parse(reply.content[0].text), { title: "[removed]" });
   assert.equal(requests.length, 1);
@@ -67,9 +67,9 @@ test("GitHub tools advertise batch caps and route expanded arguments through MCP
     },
   });
   const tools = [
-    ...await connectGroup(t, "tncode_pull_requests", bridge.pullRequestTools),
-    ...await connectGroup(t, "tncode_issues", bridge.issueTools),
-    ...await connectGroup(t, "tncode_ci", bridge.ciTools),
+    ...await connectGroup(t, "hvc_pull_requests", bridge.pullRequestTools),
+    ...await connectGroup(t, "hvc_issues", bridge.issueTools),
+    ...await connectGroup(t, "hvc_ci", bridge.ciTools),
   ];
   assert.equal(tools.length, 26);
   const execute = (name, args) => tools.find((tool) => tool.name.endsWith("__" + name))

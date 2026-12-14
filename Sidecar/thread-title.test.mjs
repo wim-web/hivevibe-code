@@ -31,7 +31,7 @@ test("the reply must be a short, single-line title", () => {
 });
 
 async function requestTitle(t, worker, config, messages, runtime) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-thread-title-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-thread-title-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
     env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
@@ -96,7 +96,7 @@ test("Pi asks only the selected model for a title and rejects credential-bearing
 });
 
 test("the native worker generates a title with an ephemeral, tool-free Codex call", { timeout: 15_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-thread-title-codex-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-thread-title-codex-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codex = join(root, "codex");
   writeFileSync(codex, `#!${process.execPath}

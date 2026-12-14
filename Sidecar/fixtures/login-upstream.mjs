@@ -38,7 +38,7 @@ function install() {
     listener = this;
     return listen.call(this, 0, "127.0.0.1", ...args);
   };
-  const callbackFile = process.env.TNCODE_LOGIN_FIXTURE_CALLBACK_FILE;
+  const callbackFile = process.env.HVC_LOGIN_FIXTURE_CALLBACK_FILE;
   if (callbackFile) {
     const write = process.stdout.write;
     process.stdout.write = function (chunk, ...args) {
@@ -53,7 +53,7 @@ function install() {
     };
   }
 
-  const log = process.env.TNCODE_OAUTH_FIXTURE_LOG;
+  const log = process.env.HVC_OAUTH_FIXTURE_LOG;
   const record = (name) => { if (log) appendFileSync(log, name + "\n"); };
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -69,10 +69,10 @@ function install() {
         assert.equal(init.body.get("grant_type"), "authorization_code");
         assert.equal(init.body.get("code"), authorizationCode);
         assert(init.body.get("code_verifier"));
-        if (process.env.TNCODE_LOGIN_FIXTURE_MODE === "reject") {
+        if (process.env.HVC_LOGIN_FIXTURE_MODE === "reject") {
           return Response.json({ error: "invalid_grant", error_description: rejection }, { status: 401 });
         }
-        if (process.env.TNCODE_LOGIN_FIXTURE_MODE === "late-token") await setTimeout(1_000);
+        if (process.env.HVC_LOGIN_FIXTURE_MODE === "late-token") await setTimeout(1_000);
         const { access, refresh } = codexCredential();
         return Response.json({ access_token: access, refresh_token: refresh, expires_in: 3600 });
       }

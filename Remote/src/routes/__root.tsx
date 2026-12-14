@@ -22,7 +22,7 @@ export const Route = createRootRoute({
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "format-detection", content: "telephone=no" },
-      { title: loaderData?.appName ?? "tncode" },
+      { title: loaderData?.appName ?? "HiveVibe Code" },
     ],
     links: [
       { rel: "stylesheet", href: styles },
@@ -33,7 +33,7 @@ export const Route = createRootRoute({
   }),
   component: Root,
   errorComponent: Unreachable,
-  notFoundComponent: () => <Shell japanese={false}><main className="center"><p className="muted">404</p><a href="/">tncode</a></main></Shell>,
+  notFoundComponent: () => <Shell japanese={false}><main className="center"><p className="muted">404</p><a href="/">HiveVibe Code</a></main></Shell>,
 });
 
 function Root() {
@@ -104,8 +104,8 @@ function Unreachable() {
       <main className="center">
         <h1>{japanese ? "Mac に接続できません。" : "Can’t reach your Mac."}</h1>
         <p className="muted">
-          {japanese ? "Mac で tncode が開いていること、両方のデバイスで Tailscale が接続されていることを確かめてください。"
-            : "Check that tncode is open on your Mac and that Tailscale is connected on both devices."}
+          {japanese ? "Mac で HiveVibe Code が開いていること、両方のデバイスで Tailscale が接続されていることを確かめてください。"
+            : "Check that HiveVibe Code is open on your Mac and that Tailscale is connected on both devices."}
         </p>
         <button type="button" className="primary" onClick={() => void router.invalidate()}>{japanese ? "再試行" : "Try again"}</button>
       </main>

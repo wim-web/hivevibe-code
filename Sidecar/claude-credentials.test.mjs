@@ -30,7 +30,7 @@ test("a saved sign-in reads as its access token, plan and scopes", () => {
 });
 
 test("the keychain comes first on macOS, then the folder's .credentials.json", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tncode-claude-credentials-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-claude-credentials-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const folder = join(root, "work");
   mkdirSync(folder);

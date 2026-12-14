@@ -12,17 +12,17 @@ import { assertPublishedStatus } from "./fixtures/agent-status.mjs";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 const mcp = [
-  { name: "tncode_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
-  { name: "tncode_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
+  { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
+  { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
 const mcpEntries = [
-  { type: "http", name: "tncode_threads", url: mcp[0].url, headers: [{ name: "Authorization", value: "Bearer secret" }] },
-  { type: "http", name: "tncode_visualize", url: mcp[1].url, headers: [{ name: "Authorization", value: "Bearer other" }] },
+  { type: "http", name: "hvc_threads", url: mcp[0].url, headers: [{ name: "Authorization", value: "Bearer secret" }] },
+  { type: "http", name: "hvc_visualize", url: mcp[1].url, headers: [{ name: "Authorization", value: "Bearer other" }] },
 ];
 
 // A fake `copilot` in a fresh folder: findAgent runs only an executable outside the project and any repository.
 function fakeCopilot(t, env = {}) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-copilot-test-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-copilot-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   const binaryPath = join(root, "bin", "copilot");
@@ -92,7 +92,7 @@ const alive = (pid) => {
   }
 };
 
-test("a new thread starts a Copilot session with tncode's MCP servers, its model and effort, and streams the reply", async (t) => {
+test("a new thread starts a Copilot session with HiveVibe Code's MCP servers, its model and effort, and streams the reply", async (t) => {
   const fake = fakeCopilot(t);
   const { seen, host } = fakeHost();
   const agent = await openCopilot(t, fake, { effort: "high", host, runtime: { ...fake.runtime, launchArgs: "--log-level 'debug'" } });
@@ -105,7 +105,7 @@ test("a new thread starts a Copilot session with tncode's MCP servers, its model
   assert.equal(started.cwd, realpathSync(fake.cwd));
   const [init] = fake.params("initialize");
   assert.equal(init.protocolVersion, 1);
-  assert.deepEqual(init.clientInfo, { name: "tncode", version: "1.0.0" });
+  assert.deepEqual(init.clientInfo, { name: "hvc", version: "1.0.0" });
   assert.deepEqual(init.clientCapabilities.fs, { readTextFile: false, writeTextFile: false });
   assert.equal(init.clientCapabilities.terminal, false);
   const events = init.clientCapabilities._meta["github.com/copilot"].events;
@@ -126,7 +126,7 @@ test("a new thread starts a Copilot session with tncode's MCP servers, its model
   assert.deepEqual(reply.texts, ["Hel", "Hello", "Hello [gpt-5.3-codex high images=image/png]"]);
   // A subagent's tool call belongs to its own thread, not the parent's activity.
   assert.deepEqual(reply.activities, ["Read README.md"]);
-  // What tncode adds to the system prompt comes after the user's message, which Copilot reads first.
+  // What HiveVibe Code adds to the system prompt comes after the user's message, which Copilot reads first.
   assert.deepEqual(fake.params("session/prompt"), [{
     sessionId: "fake-session-1",
     prompt: [
@@ -217,7 +217,7 @@ test("images go only to a Copilot that takes them", async (t) => {
     [{ type: "text", text: "hello" }, { type: "text", text: chatInstructions }]);
 });
 
-test("tncode's addition to the system prompt goes once to each connection and again after a compaction", async (t) => {
+test("HiveVibe Code's addition to the system prompt goes once to each connection and again after a compaction", async (t) => {
   const fake = fakeCopilot(t);
   const agent = await openCopilot(t, fake);
   const prompts = () => fake.params("session/prompt").map(({ prompt }) => prompt.map(({ text }) => text));
@@ -349,7 +349,7 @@ test("Stop cancels the prompt and keeps the partial reply, also while a card wai
   let shown;
   const cardShown = new Promise((resolve) => { shown = resolve; });
   const { host } = fakeHost({
-    // tncode's host answers a pending card with false when the turn stops.
+    // HiveVibe Code's host answers a pending card with false when the turn stops.
     approve: () => {
       shown();
       return new Promise((resolve) => stop.signal.addEventListener("abort", () => resolve(false), { once: true }));

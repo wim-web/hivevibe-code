@@ -1,0 +1,308 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, test, vi } from "vitest";
+import { newID, now, selected, type Workspace } from "../domain";
+import { WorkspaceState } from "./state";
+import { WorkspaceStore } from "../workspace/store";
+import { createThread, sidebarRows } from "../threads";
+import { Turns } from "./turns";
+import { sessionOptions, type Runtime } from "./connect";
+import { addFolder, newThread, restoreSelection } from "./projects";
+
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "hvc-turns-"));
+  const store = new WorkspaceStore(root);
+  const project = { id: newID(), path: root, title: "Test", conversations: [], createdAt: now() };
+  const workspace: Workspace = { projects: [project], model: { provider: "local", model: "test",
+    endpoint: "http://127.0.0.1:1234/v1", contextWindow: 8192 } };
+  const threadID = createThread(workspace, project).id;
+  const state = new WorkspaceState(store, workspace);
+  const runtime: Runtime = {
+    nodePath: process.execPath, sidecarPath: join(import.meta.dirname, "../sessions/fixtures"),
+    env: { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin" },
+    providers: {
+      runtime: async () => ({ loginDirectory: root, launchArgs: undefined }),
+      credential: async () => ({}),
+      selectableModel: async model => model,
+      validateDraft: async () => {},
+    },
+  };
+  const turns = new Turns(state, runtime);
+  return {
+    state, turns, runtime, threadID, projectID: project.id,
+    async [Symbol.asyncDispose]() {
+      await turns.close();
+      store.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("switching a typed draft to scratch and back keeps its identity and original visibility", async () => {
+  await using f = setup();
+  const { threadID, projectID, state, turns } = f;
+  await turns.chat({ threadID, action: "draft", text: "keep this draft", attachments: [] });
+  state.edit(data => { data.defaultThreadEnvMode = "worktree"; });
+  const fromDraft = { projectID, threadID };
+  expect(newThread(state, null, { fromDraft })).toBe(threadID);
+  const scratch = selected(state.workspace());
+  expect(scratch.project?.kind).toBe("scratch");
+  expect(scratch.thread?.composerText).toBe("keep this draft");
+  expect(scratch.thread?.location).toBeUndefined();
+  expect(sidebarRows(state.snapshot()).shelves.drafts).toEqual([]);
+  expect(() => newThread(state, projectID, { fromDraft })).toThrow(/no longer/);
+  expect(newThread(state, projectID, { fromDraft: { projectID: scratch.project!.id, threadID } })).toBe(threadID);
+  const restored = state.store.load();
+  expect(restored.projects).toHaveLength(1);
+  expect(selected(restored).thread).toMatchObject({ id: threadID, composerText: "keep this draft",
+    location: { newWorktree: { base: "" } } });
+  expect(sidebarRows(state.snapshot()).shelves.drafts).toEqual([]);
+});
+
+test("the draft picker never abandons scratch files or replaces a submitted thread", async () => {
+  await using f = setup();
+  const { projectID, state } = f;
+  const threadID = newThread(state, null, { prompt: "draft" });
+  const scratch = selected(state.workspace()).project!;
+  const fromDraft = { projectID: scratch.id, threadID };
+  writeFileSync(join(scratch.path, "stay.txt"), "important");
+  expect(() => newThread(state, projectID, { fromDraft })).toThrow(/scratch files/);
+  expect(readFileSync(join(scratch.path, "stay.txt"), "utf8")).toBe("important");
+  expect(selected(state.workspace()).project?.id).toBe(scratch.id);
+  state.editThread(threadID, thread => { thread.isDraft = false; });
+  expect(() => newThread(state, projectID, { fromDraft })).toThrow(/no longer/);
+});
+
+test("a hidden open draft stays hidden while editing and appears when sent", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  await turns.chat({ threadID, action: "draft", text: "First prompt", attachments: [] });
+  expect(state.store.load().projects[0]?.conversations[0]?.composerText).toBe("First prompt");
+  expect(sidebarRows(state.snapshot()).shelves.drafts).toEqual([]);
+  await turns.chat({ threadID, action: "send", text: "First prompt", attachments: [], mode: "send" });
+  await vi.waitFor(() => expect(state.thread(threadID).messages).toHaveLength(2));
+  expect(sidebarRows(state.snapshot()).shelves.active[0]?.title).toBe("First prompt");
+  expect(selected(state.store.load()).thread?.composerText).toBeUndefined();
+});
+
+test("approval is scoped to the issuing turn and queued work stays with its background thread", async () => {
+  await using f = setup();
+  const { state, threadID, turns } = f;
+  await turns.chat({ threadID, action: "send", text: "approvals", attachments: [], mode: "send" });
+  await vi.waitFor(() => expect(state.thread(threadID).toolApprovals).toHaveLength(1));
+  const { requestID, turnID } = state.thread(threadID).toolApprovals![0]!;
+  await turns.chat({ threadID, action: "send", text: "second", attachments: [], mode: "queue" });
+  expect(selected(state.store.load()).thread?.queuedMessages?.[0]?.text).toBe("second");
+  state.edit(data => { createThread(data, data.projects[0]!); });
+  await expect(turns.chat({ threadID, action: "approval", requestID, turnID: newID(), decision: "approve" })).rejects.toThrow();
+  await turns.chat({ threadID, action: "approval", requestID, turnID, decision: "approve" });
+  await vi.waitFor(() => expect(state.thread(threadID).messages).toHaveLength(4));
+  const saved = state.store.load().projects[0]!.conversations.find(t => t.id === threadID)!;
+  expect(saved.queuedMessages?.length ?? 0).toBe(0);
+  expect(saved.unseenTurnEnd).toBe("done");
+  expect(state.thread(threadID).messages.filter(m => m.role === "user").map(m => m.text)).toEqual(["approvals", "second"]);
+});
+
+test("unconfirmed submissions unlock on reopen while keeping the user's draft", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  state.editThread(threadID, thread => {
+    thread.composerSubmission = { id: newID() };
+    thread.composerText = "keep this";
+  });
+  await turns.open({ threadID });
+  const saved = selected(state.store.load()).thread;
+  expect(saved?.composerText).toBe("keep this");
+  expect(saved?.composerSubmission).toBeUndefined();
+  expect(state.thread(threadID).messages).toEqual([]);
+});
+
+test("an attachment-only prompt leaves no stray file in the composer", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  await turns.chat({ threadID, action: "send", text: "", attachments: [
+    { id: newID(), name: "memo.txt", payload: { mimeType: "text/plain", data: "bWVtbw==" } },
+  ], mode: "send" });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).messages).toHaveLength(2);
+  expect(selected(state.store.load()).thread?.composerAttachments).toBeUndefined();
+});
+
+test("terminal output and phone follow-ups cannot release a paused queue", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  state.editThread(threadID, thread => { thread.queuedMessages = [{ id: newID(), text: "waiting" }]; });
+  await turns.open({ threadID });
+  turns.enqueue(threadID, "terminal", [], true);
+  turns.enqueue(threadID, "mobile");
+  expect(state.thread(threadID).queuePaused).toBe(true);
+  expect(state.busy(threadID)).toBe(false);
+  expect(selected(state.store.load()).thread?.queuedMessages?.map(m => m.text)).toEqual(["waiting", "terminal", "mobile"]);
+  await turns.chat({ threadID, action: "resume" });
+  await vi.waitFor(() => expect(state.thread(threadID).messages.filter(m => m.role === "user").map(m => m.text))
+    .toEqual(["waiting", "terminal", "mobile"]));
+});
+
+test("removing a different row keeps the editor's lock until the edit is committed", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  await turns.chat({ action: "send", threadID, text: "approvals", mode: "send", attachments: [] });
+  await vi.waitFor(() => expect(state.thread(threadID).toolApprovals?.length).toBe(1));
+  const { requestID, turnID } = state.thread(threadID).toolApprovals![0]!;
+  for (const text of ["B", "C"]) await turns.chat({ threadID, action: "send", text, mode: "queue", attachments: [] });
+  const [b, c] = selected(state.workspace()).thread!.queuedMessages!;
+  await turns.chat({ threadID, action: "beginQueueEdit", queuedID: b!.id });
+  await turns.chat({ threadID, action: "queueRemove", queuedID: c!.id });
+  await turns.chat({ threadID, action: "approval", requestID, turnID, decision: "approve" });
+  await turns.whenStopped(threadID);
+  expect(state.busy(threadID)).toBe(false);
+  expect(state.thread(threadID).messages.map(m => m.text)).toEqual(["approvals", "approve"]);
+  await turns.chat({ threadID, action: "queueEdit", text: "edited B", attachments: [], queuedID: b!.id });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).messages.at(-2)?.text).toBe("edited B");
+});
+
+test("the last picked model is pinned before first-send worktree preparation", async () => {
+  await using f = setup();
+  const { threadID, state } = f;
+  const picked = { ...state.workspace().model, model: "picked" };
+  state.edit(w => { w.lastPickedModel = picked; });
+  state.editThread(threadID, t => { t.worktreeLaunch = { id: newID(), prompt: "note", stage: "createCheckout" }; });
+  expect(selected(state.store.load()).thread?.modelSelection).toEqual(picked);
+});
+
+test("side chats cut at a forkable response and leave prior side-chat references in the main draft", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  const reference = { id: newID(), name: "Side chat: notes", sideChatReference: true,
+    payload: { mimeType: "text/plain" as const, data: "bWVtbw==" } };
+  state.editThread(threadID, t => {
+    t.isDraft = false;
+    t.composerText = "/btw why";
+    t.composerAttachments = [reference];
+  });
+  state.update(threadID, { messages: [
+    { id: "previous", role: "assistant", text: "done", canFork: true },
+    { id: "current", role: "user", text: "next" },
+  ] });
+  const id = await turns.startSideChat(threadID, "why", []);
+  await turns.whenStopped(id);
+  const saved = selected(state.store.load()).thread!;
+  expect(saved.sideChats?.[0]?.cutoff).toBe("previous");
+  expect(saved.composerAttachments).toEqual([reference]);
+  expect(saved.composerText).toBeUndefined();
+});
+
+test("a queued user prompt consumes the pending merge once", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  const source = newID();
+  state.editThread(threadID, t => {
+    t.isDraft = false;
+    t.contextTransfers = [{
+      id: newID(), type: "merge_back", sourceThreadID: source, targetThreadID: threadID,
+      sourcePoint: { threadID: source, messageID: "fork" }, basePoint: { threadID, messageID: "base" },
+      status: "pending", createdAt: now(), updatedAt: now(), context: "summary",
+    }];
+  });
+  turns.enqueue(threadID, "resume with merged context");
+  await turns.whenStopped(threadID);
+  const transfer = selected(state.store.load()).thread?.contextTransfers?.[0];
+  expect(transfer?.status).toBe("consumed");
+  expect(transfer?.context).toBeUndefined();
+});
+
+test("rejecting a steer leaves the message waiting for user confirmation", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  await turns.chat({ action: "send", threadID, text: "reject-steer", attachments: [], mode: "send" });
+  await vi.waitFor(() => expect(state.thread(threadID).inputMode).toBe("steer"));
+  await turns.chat({ action: "send", threadID, text: "pending steer", attachments: [], mode: "steer" });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID)).toMatchObject({ queuePaused: true, phase: "idle", error: "The phase changed" });
+  expect(selected(state.store.load()).thread?.queuedMessages).toMatchObject([{ text: "pending steer" }]);
+  expect(state.thread(threadID).messages).toHaveLength(2);
+});
+
+test("skipping compaction sends the chosen row first and only once", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  await turns.chat({ action: "send", threadID, text: "compact-wait", attachments: [], mode: "send" });
+  await vi.waitFor(() => expect(state.thread(threadID).inputMode).toBe("compacting"));
+  for (const text of ["other", "inspect"]) await turns.chat({ action: "send", threadID, text, attachments: [], mode: "queue" });
+  const next = selected(state.workspace()).thread!.queuedMessages![1]!;
+  await turns.chat({ action: "queueSendNow", threadID, queuedID: next.id });
+  await vi.waitFor(() => expect(state.thread(threadID).messages.map(m => m.text)).toEqual([
+    "compact-wait", "compaction ended", "inspect", "skipped", "other", "reply other",
+  ]));
+});
+
+test("a completed background run with an older paused queue reports completion and retains the queue", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  state.editThread(threadID, t => { t.queuedMessages = [{ id: newID(), text: "waiting" }]; });
+  await turns.open({ threadID });
+  await expect(turns.send({ threadID }, { text: "scheduled", automationTaskID: newID() })).resolves.toBe("completed");
+  expect(state.thread(threadID).queuePaused).toBe(true);
+  expect(selected(state.store.load()).thread?.queuedMessages).toMatchObject([{ text: "waiting" }]);
+});
+
+test("side-chat permissions respect both the configured and already connected parent", async () => {
+  await using f = setup();
+  const { state, runtime, threadID } = f;
+  const sideChatID = newID();
+  state.edit(w => {
+    w.providers = { local: { toolPermission: "supervised" }, opencode: { enabled: true, toolPermission: "fullAccess" } };
+    selected(w).thread!.sideChats = [{ id: sideChatID, title: "Side", hasStarted: false, draft: "",
+      model: { ...w.model, provider: "opencode" } }];
+  });
+  const scope = { threadID, sideChatID };
+  expect((await sessionOptions(state, runtime, scope)).open.toolPermission).toBe("supervised");
+  state.edit(w => { w.providers!.local!.toolPermission = "fullAccess"; });
+  expect((await sessionOptions(state, runtime, scope, "autoAcceptEdits")).open.toolPermission).toBe("autoAcceptEdits");
+  expect((await sessionOptions(state, runtime, scope, "fullAccess")).open.toolPermission).toBe("fullAccess");
+});
+
+test("live context measurements reach the session options, UI and saved record", async () => {
+  await using f = setup();
+  const { state, turns, runtime, threadID } = f;
+  await turns.send({ threadID }, { text: "reading", submissionID: newID() });
+  expect((await sessionOptions(state, runtime, { threadID })).open.contextWindows).toEqual({ reading: 100000 });
+  expect(state.thread(threadID).contextUsage).toMatchObject({ usedTokens: 2410, maxTokens: 100000 });
+  await turns.close();
+  const records = JSON.parse(readFileSync(join(state.store.root, "context-usage.json"), "utf8"));
+  expect(records[threadID]).toMatchObject({ provider: "local", reading: { usage: { usedTokens: 2410 } } });
+});
+
+test("startup preserves unfinished threads and otherwise selects a draft in the most recent project", async () => {
+  await using f = setup();
+  const { state, threadID } = f;
+  state.editThread(threadID, t => { t.isDraft = false; t.composerText = "unfinished"; });
+  restoreSelection(state);
+  expect(selected(state.workspace()).thread?.id).toBe(threadID);
+  state.editThread(threadID, t => { delete t.composerText; });
+  restoreSelection(state);
+  const draft = selected(state.workspace()).thread!;
+  expect(draft.isDraft).toBe(true);
+  expect(draft.id).not.toBe(threadID);
+  restoreSelection(state);
+  expect(selected(state.workspace()).thread?.id).toBe(draft.id);
+  addFolder(state, state.store.root, true);
+  expect(selected(state.workspace()).thread?.id).toBe(threadID);
+  state.editThread(threadID, t => { t.shelf = "settled"; });
+  addFolder(state, state.store.root, true);
+  expect(selected(state.workspace()).thread?.id).toBe(draft.id);
+});
+
+test("an interrupted checkout offers recovery when no failure was previously saved", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  state.editThread(threadID, thread => {
+    thread.worktreeLaunch = { id: newID(), prompt: "note", stage: "createCheckout" };
+  });
+  await turns.open({ threadID });
+  expect(state.thread(threadID).phase).toBe("failed");
+  expect(selected(state.store.load()).thread?.worktreeLaunch?.failure).toBe(state.thread(threadID).error);
+  expect(state.thread(threadID).error).toBeTruthy();
+});

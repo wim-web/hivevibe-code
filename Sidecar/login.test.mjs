@@ -30,8 +30,8 @@ function fixture(t) {
       cwd: import.meta.dirname,
       env: {
         HOME: root, TMPDIR: root, PI_TELEMETRY: "0", PI_CODING_AGENT_DIR: agentDir,
-        TNCODE_LOGIN_DIR: loginDir, TNCODE_OAUTH_FIXTURE_LOG: requests,
-        TNCODE_LOGIN_FIXTURE_CALLBACK_FILE: callbackFile, ...env,
+        HVC_LOGIN_DIR: loginDir, HVC_OAUTH_FIXTURE_LOG: requests,
+        HVC_LOGIN_FIXTURE_CALLBACK_FILE: callbackFile, ...env,
       },
       timeout: 8_000,
       killSignal: "SIGKILL",
@@ -92,7 +92,7 @@ test("ChatGPT sign-in defaults to browser login and saves only its provider afte
   const { url } = await child.receive("browser");
   const authorize = new URL(url);
   assert.equal(authorize.origin, "https://auth.openai.com");
-  assert.equal(authorize.searchParams.get("originator"), "tncode");
+  assert.equal(authorize.searchParams.get("originator"), "hvc");
   const prompt = await child.receive("prompt");
   assert.equal(prompt.kind, "manual_code");
   child.send({ type: "answer", id: prompt.id + 1, value: "stale-response" });
@@ -166,7 +166,7 @@ test("ChatGPT cancellation during token exchange preserves the file and permits 
   const pi = fixture(t);
   const previous = { ...existing, "openai-codex": codexCredential() };
   pi.seed(previous);
-  const child = pi.start("openai-codex", { env: { TNCODE_LOGIN_FIXTURE_MODE: "late-token" } });
+  const child = pi.start("openai-codex", { env: { HVC_LOGIN_FIXTURE_MODE: "late-token" } });
   const { url } = await child.receive("browser");
   const { id } = await child.receive("prompt");
   child.send({ type: "answer", id, value: callbackURL(url).href });
@@ -197,7 +197,7 @@ test("EOF dismisses a pending prompt without creating a credential store", async
 test("Token exchange failures are sanitized and leave the existing credentials intact", async (t) => {
   const pi = fixture(t);
   pi.seed(existing);
-  const child = pi.start("openai-codex", { env: { TNCODE_LOGIN_FIXTURE_MODE: "reject" } });
+  const child = pi.start("openai-codex", { env: { HVC_LOGIN_FIXTURE_MODE: "reject" } });
   const { url } = await child.receive("browser");
   const { id } = await child.receive("prompt");
   child.send({ type: "answer", id, value: callbackURL(url).href });
@@ -212,7 +212,7 @@ test("Unknown providers and untrusted login paths fail before initiating OAuth",
   await pi.start("../openai-codex").finish("unsupported_provider");
   // OpenCode Zen has only an API key in Pi.
   await pi.start("opencode").finish("unsupported_provider");
-  await pi.start("openai-codex", { env: { TNCODE_LOGIN_DIR: "relative" } }).finish("missing_login_directory");
+  await pi.start("openai-codex", { env: { HVC_LOGIN_DIR: "relative" } }).finish("missing_login_directory");
   await pi.start("github-copilot", { method: "code" }).finish("invalid_request");
   await pi.start("opencode", { auth: "apiKey", method: "browser" }).finish("invalid_request");
   await pi.start("openai-codex", { auth: "token" }).finish("invalid_request");

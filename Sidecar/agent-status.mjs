@@ -78,7 +78,7 @@ async function check({ provider, binaryPath, launchArgs, home, serverUrl, server
     : { namedClaude: isNamedClaude(provider), binaryPath: text(binaryPath), launchArgs: text(launchArgs),
       home: text(home), env: process.env };
   requireAccountHome(provider, runtime.home);
-  const override = process.env.TNCODE_TEST_AGENT_STATUS;
+  const override = process.env.HVC_TEST_AGENT_STATUS;
   const module = await import(override ? pathToFileURL(override).href : modules[kind]);
   const options = { runtime, cwd: process.env.HOME || homedir(), provider };
   if (limits) return module.readLimits(options);

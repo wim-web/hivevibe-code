@@ -31,8 +31,8 @@ export async function startHost({ devices = [] as Device[], requestTimeoutMs = 2
   const events: AppEvent[] = [];
   const hub = createHub({ emit: (event) => events.push(event), now: () => time, unwatchDelayMs: 10, requestTimeoutMs });
   /** The folder the app would make for the files devices send. */
-  const uploads = realpathSync(mkdtempSync(join(tmpdir(), "tncode-remote-test-")));
-  hub.handle({ type: "configure", port: 4100, hosts: [host], origins: [origin], appName: "tncode", dev: false, devices, uploads });
+  const uploads = realpathSync(mkdtempSync(join(tmpdir(), "hvc-remote-test-")));
+  hub.handle({ type: "configure", port: 4100, hosts: [host], origins: [origin], appName: "HiveVibe Code", dev: false, devices, uploads });
   const respond = createGate({ hub, app: (request) => entry.fetch(request), clientDir: resolve("dist/client") });
   return {
     hub,

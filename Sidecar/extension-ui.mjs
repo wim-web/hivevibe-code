@@ -124,7 +124,7 @@ export function createExtensionUI({ threadID, currentTurn, emit, redact }) {
     getEditorComponent: () => undefined,
     getAllThemes: () => [],
     getTheme: () => undefined,
-    setTheme: () => ({ success: false, error: "Themes are not available in tncode." }),
+    setTheme: () => ({ success: false, error: "Themes are not available in HiveVibe Code." }),
     getToolsExpanded: () => false,
     setToolsExpanded() {},
   };

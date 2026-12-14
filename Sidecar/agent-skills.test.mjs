@@ -13,7 +13,7 @@ function skill(dir, name, description = `${name} skill`) {
 }
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tncode-agent-skills-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-agent-skills-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const repo = join(home, "src", "repo");

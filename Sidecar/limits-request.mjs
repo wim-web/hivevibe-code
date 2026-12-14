@@ -47,7 +47,7 @@ export function waitSeconds(header, now) {
 }
 
 export async function getJSON(url, headers, signal, {
-  directory = join(tmpdir(), "tncode-limits"), now = Date.now, fetch = globalThis.fetch,
+  directory = join(tmpdir(), "hvc-limits"), now = Date.now, fetch = globalThis.fetch,
 } = {}) {
   const file = waitFile(directory, url, headers.authorization ?? "");
   const until = savedWait(file);

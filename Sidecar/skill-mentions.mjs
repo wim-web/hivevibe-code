@@ -6,7 +6,7 @@ const source = /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?
 export const skillMentionPattern = new RegExp(`${source}(?=\\s|$)`, "gu");
 
 /**
- * The part of a prompt the user typed: tncode adds a side chat's context before it, and attached text files and `@`
+ * The part of a prompt the user typed: HiveVibe Code adds a side chat's context before it, and attached text files and `@`
  * threads after it. Skills are read only there.
  */
 export function mentionRange(range, text) {

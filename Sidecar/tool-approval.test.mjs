@@ -13,17 +13,17 @@ import { chatInstructions, visualizationInstructions } from "./chat-instructions
 const edit = { name: "edit", args: { path: "edit.txt", edits: [{ oldText: "before", newText: "after" }] } };
 const write = (path) => ({ name: "write", args: { path, content: "approved\n" } });
 const search = (query, limit = 1) => ({ name: "tool_search", args: { query, limit } });
-const showWidget = { name: "mcp__tncode_visualize__show_widget", args: { title: "launch_states", widget_code: "<p>Preparing</p>" } };
+const showWidget = { name: "mcp__hvc_visualize__show_widget", args: { title: "launch_states", widget_code: "<p>Preparing</p>" } };
 const showWidgetFile = { name: showWidget.name, args: { title: "preview", path: "preview.html" } };
 const workspaceCalls = [
-  { server: "tncode_pull_requests", name: "pull_request_read", args: { number: 42 }, event: "pullRequestTool" },
-  { server: "tncode_issues", name: "read_issue", args: { key: "#42" }, event: "pullRequestTool" },
-  { server: "tncode_ci", name: "ci_logs", args: { number: 42, check: "Build" }, event: "pullRequestTool" },
-  { server: "tncode_delegation", name: "orchestrator_capabilities", args: {}, event: "delegationTool" },
-  { server: "tncode_automations", name: "list_scheduled_tasks", args: {}, event: "automationTool" },
+  { server: "hvc_pull_requests", name: "pull_request_read", args: { number: 42 }, event: "pullRequestTool" },
+  { server: "hvc_issues", name: "read_issue", args: { key: "#42" }, event: "pullRequestTool" },
+  { server: "hvc_ci", name: "ci_logs", args: { number: 42, check: "Build" }, event: "pullRequestTool" },
+  { server: "hvc_delegation", name: "orchestrator_capabilities", args: {}, event: "delegationTool" },
+  { server: "hvc_automations", name: "list_scheduled_tasks", args: {}, event: "automationTool" },
 ];
 const workspaceToolName = ({ server, name }) => `mcp__${server}__${name}`;
-const readAutomationEvent = "mcp__tncode_automations__read_automation_event";
+const readAutomationEvent = "mcp__hvc_automations__read_automation_event";
 const calls = {
   "deny edit": [edit],
   "approve edit": [edit],
@@ -35,24 +35,24 @@ const calls = {
   "disconnect write": [write("disconnected.txt")],
   "auto edit": [edit, write("written.txt")],
   "auto command": [{ name: "bash", args: { command: "printf '%s\\n' ran >> shell.txt" } }],
-  "tncode tools": [
-    { name: "mcp__tncode_secrets__request_secret", args: { label: "Deploy token", reason: "Push the release" } },
-    { name: "mcp__tncode_threads__read_thread", args: { threadId: "00000000-0000-4000-8000-000000000000" } },
+  "HiveVibe Code tools": [
+    { name: "mcp__hvc_secrets__request_secret", args: { label: "Deploy token", reason: "Push the release" } },
+    { name: "mcp__hvc_threads__read_thread", args: { threadId: "00000000-0000-4000-8000-000000000000" } },
   ],
-  "widget": [search("mcp__tncode_visualize__read_me mcp__tncode_visualize__show_widget", 2)],
+  "widget": [search("mcp__hvc_visualize__read_me mcp__hvc_visualize__show_widget", 2)],
   "widget path fullAccess": [showWidgetFile],
   "widget path supervised": [showWidgetFile],
   "workspace tools": workspaceCalls.map((tool) => search(workspaceToolName(tool))),
   "automation event": [search(readAutomationEvent)],
-  "filtered search": [search("mcp__tncode_visualize__show_widget", 8)],
-  "legacy excluded search": [search("mcp__tncode_ci__ci_logs mcp__tncode_visualize__show_widget", 8)],
+  "filtered search": [search("mcp__hvc_visualize__show_widget", 8)],
+  "excluded server search": [search("mcp__hvc_ci__ci_logs mcp__hvc_visualize__show_widget", 8)],
   "extension search": [search("extension")],
   "inactive extension search": [showWidget],
   "extension MCP": [search("mcp__fixture__ping")],
 };
 const followUpCalls = {
   widget: [
-    { name: "mcp__tncode_visualize__read_me", args: { modules: ["mockup"] } },
+    { name: "mcp__hvc_visualize__read_me", args: { modules: ["mockup"] } },
     showWidget,
   ],
   "workspace tools": workspaceCalls.map((tool) => ({ name: workspaceToolName(tool), args: tool.args })),
@@ -282,7 +282,7 @@ test("Every mode gets Pi's own tools, local tools stay opt-in, and unknown modes
   const { server, requests, endpoint } = await fixture();
   t.after(() => { server.closeAllConnections(); server.close(); });
   // request_secret hands its value over as a file for commands, so it comes with bash.
-  const piTools = ["ask_user_questions", "bash", "edit", "mcp__tncode_secrets__request_secret", "mcp__tncode_threads__read_thread",
+  const piTools = ["ask_user_questions", "bash", "edit", "mcp__hvc_secrets__request_secret", "mcp__hvc_threads__read_thread",
     "read", "tool_search", "write"];
   const modes = [
     ["fullAccess", true, piTools],
@@ -308,7 +308,7 @@ test("Every mode gets Pi's own tools, local tools stay opt-in, and unknown modes
 });
 
 test("Thread and secret tools run in Supervised without an approval card", { timeout: 20_000 }, async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "pi-tncode-mcp-"));
+  const directory = mkdtempSync(join(tmpdir(), "pi-hvc-mcp-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { server, requests, endpoint } = await fixture();
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -317,19 +317,19 @@ test("Thread and secret tools run in Supervised without an approval card", { tim
   const file = join(directory, "token");
   writeFileSync(file, "fixture-token", { mode: 0o600 });
 
-  worker.prompt("tncode tools");
+  worker.prompt("HiveVibe Code tools");
   const card = await worker.receive("agentQuestion");
   assert.deepEqual(card.secret, { label: "Deploy token", reason: "Push the release" });
   worker.send({ type: "agentQuestionResult", scope: card.scope, decision: "save", files: [file] });
   await worker.receive("finished");
 
-  const results = requests.get("tncode tools")[1].messages.filter(({ role }) => role === "tool")
+  const results = requests.get("HiveVibe Code tools")[1].messages.filter(({ role }) => role === "tool")
     .map(({ content }) => JSON.parse(typeof content === "string" ? content : content[0].text));
   assert.deepEqual(results, [
     { status: "saved", file },
     { error: "The user has not attached a thread with this ID." },
   ]);
-  assert.doesNotMatch(JSON.stringify(requests.get("tncode tools")), /fixture-token/);
+  assert.doesNotMatch(JSON.stringify(requests.get("HiveVibe Code tools")), /fixture-token/);
   worker.child.stdin.end();
   assert.deepEqual(await worker.exit, [0, null]);
 });
@@ -351,7 +351,7 @@ test("Pi discovers a widget tool and shows its result above the reply in Supervi
   assert.match(systemPrompt, /workspace.*relative paths/);
   assert.ok(systemPrompt.includes(visualizationInstructions));
   const searchDescription = declaredTools(initial).get("tool_search").description;
-  assert.match(searchDescription, /mcp__tncode_visualize__: read_me, show_widget/);
+  assert.match(searchDescription, /mcp__hvc_visualize__: read_me, show_widget/);
   assert.ok(searchDescription.includes(visualizationInstructions));
   for (const { name } of followUpCalls.widget) {
     assert(!declaredTools(initial).has(name));
@@ -408,7 +408,7 @@ test("Pi discovers and runs the offered GitHub, delegation, and automation tools
   const home = join(directory, "home");
   mkdirSync(home);
   const worker = await openWorker(t, join(directory, "project"), endpoint, "supervised", true, {
-    env: { TNCODE_PI_HOME: home }, launchArgs: ["--no-extensions"],
+    env: { HVC_PI_HOME: home }, launchArgs: ["--no-extensions"],
     pullRequestTools: true, delegationTools: true, automationTools: true,
   });
 
@@ -424,11 +424,11 @@ test("Pi discovers and runs the offered GitHub, delegation, and automation tools
   const [initial, loaded, completed] = requests.get("workspace tools");
   const upfront = declaredTools(initial);
   const catalog = upfront.get("tool_search").description;
-  assert.match(catalog, /GitHub pull requests.*mcp__tncode_pull_requests__/);
-  assert.match(catalog, /GitHub issues.*mcp__tncode_issues__/);
-  assert.match(catalog, /GitHub Actions check logs.*mcp__tncode_ci__/);
-  assert.match(catalog, /child agent.*mcp__tncode_delegation__/);
-  assert.match(catalog, /Schedule future work.*mcp__tncode_automations__/);
+  assert.match(catalog, /GitHub pull requests.*mcp__hvc_pull_requests__/);
+  assert.match(catalog, /GitHub issues.*mcp__hvc_issues__/);
+  assert.match(catalog, /GitHub Actions check logs.*mcp__hvc_ci__/);
+  assert.match(catalog, /child agent.*mcp__hvc_delegation__/);
+  assert.match(catalog, /Schedule future work.*mcp__hvc_automations__/);
   assert.doesNotMatch(catalog, /read_automation_event/);
   for (const tool of workspaceCalls) {
     const qualified = workspaceToolName(tool);
@@ -455,7 +455,7 @@ test("Pi discovers the triggering GitHub event with scheduling disabled", { time
   await worker.receive("finished");
   const [initial, loaded, completed] = requests.get("automation event");
   const catalog = declaredTools(initial).get("tool_search").description;
-  assert.match(catalog, /GitHub event that triggered this run.*mcp__tncode_automations__: read_automation_event/);
+  assert.match(catalog, /GitHub event that triggered this run.*mcp__hvc_automations__: read_automation_event/);
   assert.doesNotMatch(catalog, /schedule_task|scheduled tasks/);
   assert(!declaredTools(initial).has(readAutomationEvent));
   assert(declaredTools(loaded).has(readAutomationEvent));
@@ -469,22 +469,22 @@ test("Pi's launch filters narrow the search declaration and catalog", { timeout:
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { server, requests, endpoint } = await fixture();
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const directWidget = ["mcp__tncode_visualize__read_me", "mcp__tncode_visualize__show_widget"];
-  const directDefault = ["ask_user_questions", "bash", "edit", "mcp__tncode_secrets__request_secret", "mcp__tncode_threads__read_thread",
+  const directWidget = ["mcp__hvc_visualize__read_me", "mcp__hvc_visualize__show_widget"];
+  const directDefault = ["ask_user_questions", "bash", "edit", "mcp__hvc_secrets__request_secret", "mcp__hvc_threads__read_thread",
     ...directWidget, "read", "write"];
-  const directCI = ["mcp__tncode_ci__ci_logs", "mcp__tncode_ci__ci_rerun"];
+  const directCI = ["mcp__hvc_ci__ci_logs", "mcp__hvc_ci__ci_rerun"];
   const cases = [
-    [["--tools", "read,tool_s*,mcp__tncode_visualize__*", "--exclude-tools", "mcp__tncode_visualize__show_widget"], ["read", "tool_search"], true],
+    [["--tools", "read,tool_s*,mcp__hvc_visualize__*", "--exclude-tools", "mcp__hvc_visualize__show_widget"], ["read", "tool_search"], true],
     [["--tools", "read"], ["read"]],
-    [["--tools", "mcp__tncode_ci__*"], directCI, true],
+    [["--tools", "mcp__hvc_ci__*"], directCI, true],
     [["--tools", "-tool_search"], directDefault],
     [["--exclude-tools", "tool_s*"], directDefault],
     [["--no-tools"], []],
-    [["--tools", "mcp__tncode__ci_*"], directCI, true],
-    [["--exclude-tools", "mcp__tncode__*,mcp__visualize__*"], ["ask_user_questions", "bash", "edit", "read", "tool_search", "write"], true],
+    [["--tools", "mcp__hvc_*__ci_*"], directCI, true],
+    [["--exclude-tools", "mcp__hvc_*"], ["ask_user_questions", "bash", "edit", "read", "tool_search", "write"], true],
   ];
   for (const [index, [launchArgs, expected, pullRequestTools]] of cases.entries()) {
-    const prompt = index === 0 ? "filtered search" : index === 7 ? "legacy excluded search" : `filter ${index}`;
+    const prompt = index === 0 ? "filtered search" : index === 7 ? "excluded server search" : `filter ${index}`;
     const worker = await openWorker(t, join(directory, String(index)), endpoint, "fullAccess", true,
       { launchArgs, pullRequestTools });
     worker.prompt(prompt);
@@ -493,21 +493,21 @@ test("Pi's launch filters narrow the search declaration and catalog", { timeout:
     const tools = declaredTools(initial);
     assert.deepEqual([...tools.keys()].sort(), expected);
     if (prompt === "filtered search") {
-      assert.match(tools.get("tool_search").description, /mcp__tncode_visualize__: read_me$/);
+      assert.match(tools.get("tool_search").description, /mcp__hvc_visualize__: read_me$/);
       assert.doesNotMatch(tools.get("tool_search").description, /show_widget|pull_request_read|interactive widgets inline/);
-      assert(!declaredTools(searched).has("mcp__tncode_visualize__show_widget"));
-      assert.doesNotMatch(toolResults(searched)[0], /mcp__tncode_visualize__show_widget/);
-    } else if (prompt === "legacy excluded search") {
-      assert.doesNotMatch(tools.get("tool_search").description, /mcp__tncode_/);
+      assert(!declaredTools(searched).has("mcp__hvc_visualize__show_widget"));
+      assert.doesNotMatch(toolResults(searched)[0], /mcp__hvc_visualize__show_widget/);
+    } else if (prompt === "excluded server search") {
+      assert.doesNotMatch(tools.get("tool_search").description, /mcp__hvc_/);
       assert.deepEqual([...declaredTools(searched).keys()].sort(), expected);
-      assert.doesNotMatch(toolResults(searched)[0], /mcp__tncode_/);
+      assert.doesNotMatch(toolResults(searched)[0], /mcp__hvc_/);
     }
     worker.child.stdin.end();
     assert.deepEqual(await worker.exit, [0, null]);
   }
 });
 
-test("An extension's tool_search keeps its approval and tncode's tools stay directly available", { timeout: 20_000 }, async (t) => {
+test("An extension's tool_search keeps its approval and HiveVibe Code's tools stay directly available", { timeout: 20_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "pi-extension-search-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { server, requests, endpoint } = await fixture();
@@ -521,7 +521,7 @@ test("An extension's tool_search keeps its approval and tncode's tools stay dire
     async execute() { return { content: [{ type: "text", text: "Extension search response" }], details: {} }; }
   });`);
   const worker = await openWorker(t, join(directory, "project"), endpoint, "supervised", true,
-    { env: { TNCODE_PI_HOME: join(directory, "home") } });
+    { env: { HVC_PI_HOME: join(directory, "home") } });
   worker.prompt("extension search");
   const approval = await worker.receive("toolApproval");
   assert.equal(approval.tool, "tool_search");
@@ -537,7 +537,7 @@ test("An extension's tool_search keeps its approval and tncode's tools stay dire
   assert.deepEqual(await worker.exit, [0, null]);
 
   const inactive = await openWorker(t, join(directory, "inactive"), endpoint, "supervised", true,
-    { env: { TNCODE_PI_HOME: join(directory, "home"), FIXTURE_INACTIVE_SEARCH: "1" } });
+    { env: { HVC_PI_HOME: join(directory, "home"), FIXTURE_INACTIVE_SEARCH: "1" } });
   inactive.prompt("inactive extension search");
   await inactive.receive("finished");
   const [inactiveInitial, inactiveCompleted] = requests.get("inactive extension search");
@@ -562,7 +562,7 @@ test("Pi searches a deferred MCP tool registered by an extension and asks before
     async execute() { return { content: [{ type: "text", text: "Extension MCP response" }], details: {} }; }
   });`);
   const worker = await openWorker(t, join(directory, "project"), endpoint, "supervised", true,
-    { env: { TNCODE_PI_HOME: join(directory, "home") } });
+    { env: { HVC_PI_HOME: join(directory, "home") } });
   worker.prompt("extension MCP");
   const approval = await worker.receive("toolApproval");
   assert.equal(approval.tool, "mcp__fixture__ping");
@@ -576,7 +576,7 @@ test("Pi searches a deferred MCP tool registered by an extension and asks before
   assert.deepEqual(await worker.exit, [0, null]);
 });
 
-test("Pi's system prompt adds tncode's addition after the user's own", { timeout: 20_000 }, async (t) => {
+test("Pi's system prompt adds HiveVibe Code's addition after the user's own", { timeout: 20_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "pi-system-prompt-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { server, requests, endpoint } = await fixture();
@@ -593,7 +593,7 @@ test("Pi's system prompt adds tncode's addition after the user's own", { timeout
   const home = join(directory, "home");
   mkdirSync(home);
   const launched = await openWorker(t, join(directory, "launched"), endpoint, "fullAccess", false,
-    { env: { TNCODE_PI_HOME: home }, launchArgs: ["--append-system-prompt", "Be brief."] });
+    { env: { HVC_PI_HOME: home }, launchArgs: ["--append-system-prompt", "Be brief."] });
   launched.prompt("launched prompt");
   await launched.receive("finished");
   assert.ok(system("launched prompt").includes(`<addendum>\nBe brief.\n\n${chatInstructions}\n</addendum>`));

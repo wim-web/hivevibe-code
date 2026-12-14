@@ -1,0 +1,158 @@
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#fff, #19191b);
+  --surface: light-dark(#f7f7f8, #232326);
+  --overlay: light-dark(#fff, #29292d);
+  --hover: light-dark(#0000000a, #ffffff0d);
+  --active: light-dark(#00000012, #ffffff18);
+  --fg: light-dark(#1e1e21, #ededf0);
+  --muted: light-dark(#72727e, #a0a0aa);
+  --accent: light-dark(#1e1e21, #fafafa);
+  --on-accent: var(--canvas);
+  --danger: light-dark(#b5272a, #ff8587);
+  --green: light-dark(#00845e, #6bdba5);
+  --font-size: 16px;
+  --code-size: 13px;
+  --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --tn-header-height: var(--workspace-topbar-height, 52px);
+  font-family: var(--sans);
+  font-size: var(--font-size);
+  background: var(--canvas);
+  color: var(--fg);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+body { font-family: var(--sans); line-height: 1.45; }
+@layer components {
+  :where(input, button, select, textarea):not(:where([data-slot])) {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+    -webkit-app-region: no-drag;
+  }
+  :where(button, [role="button"], [role="tab"]) { user-select: none; cursor: default; }
+  :where(input, button, a, [role="button"], [role="tab"], [role="menuitem"], [data-slot$="-trigger"]) { -webkit-app-region: no-drag; }
+  :where(button):not(:where([data-slot])) { display: inline-flex; gap: 6px; justify-content: center; align-items: center; padding: 5px 9px; border-radius: 7px; }
+  :where(button:disabled):not(:where([data-slot])) { opacity: .5; }
+  :where(button:not(:disabled):hover):not(:where([data-slot])) { background: var(--hover); }
+  :where(button.icon) { width: 28px; height: 28px; padding: 4px; color: var(--muted); flex-shrink: 0; }
+  :where(button.icon:not(:disabled):hover) { color: var(--fg); }
+  :where(button.primary) { background-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+  :where(button.primary:not(:disabled):hover) { background-color: color-mix(in srgb, var(--accent), var(--canvas) 10%); }
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(:where([data-slot])) {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 8px;
+    background: var(--input, var(--canvas));
+  }
+  :where(input, select, textarea) { accent-color: var(--accent); }
+  :where(button, a, input, select, textarea, [tabindex]):not(:where([data-slot])):focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+  :where(button, a, input, select, textarea) svg { flex: none; }
+  :where(code, pre, kbd):not(:where([data-slot])) { font-family: var(--mono); font-size: var(--code-size); }
+  :where(kbd):not(:where([data-slot])) { color: var(--muted); font-variant-numeric: tabular-nums; }
+  :where(a) { color: var(--link); }
+}
+[hidden] { display: none !important; }
+:where(:not([data-slot]))::placeholder { color: var(--muted); }
+/* T3 Code v0.1.16, apps/web/src/index.css. Keep scrollbars off iframe owners. */
+:where(:not(iframe))::-webkit-scrollbar {
+  width: var(--app-scrollbar-width);
+  height: var(--app-scrollbar-width);
+}
+:where(:not(iframe))::-webkit-scrollbar-track { background: transparent; }
+:where(:not(iframe))::-webkit-scrollbar-thumb { background: var(--app-scrollbar-thumb); border-radius: 3px; }
+:where(:not(iframe))::-webkit-scrollbar-thumb:hover { background: var(--app-scrollbar-thumb-hover); }
+.tn-layout { display: flex; height: 100dvh; min-width: 0; overflow: hidden; }
+.tn-left { min-width: 254px; flex: none; }
+.tn-main, .tn-right, .tn-panel-slot { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.tn-main, .tn-right { flex: 1 1 0; }
+.tn-main { position: relative; min-width: min(35vw, 360px); }
+.tn-panel-slot { flex: 0 1 auto; min-width: min(33vw, 340px); max-width: calc(100vw - 340px); }
+.tn-right { position: relative; overflow: hidden; }
+.tn-conversation-lane { display: flex; flex: 1 1 0; min-height: 0; }
+.tn-inline-details { width: 280px; flex: none; margin: 12px 12px 12px 0; overflow: auto; border-radius: 16px; }
+.tn-conversation-lane:has(> .tn-inline-details) > .tn-chat .tn-chat-width {
+  width: min(100% - 80px, var(--tn-chat-width));
+  margin-left: max(48px, (100% - var(--tn-chat-width)) / 2);
+}
+.tn-panel-scrim { position: absolute; inset: 0; z-index: 20; background: #0002; }
+@media (max-width: 980px) {
+  .tn-panel-slot { position: absolute; inset: 0 0 0 auto; z-index: 21; width: clamp(320px, 42vw, 448px) !important;
+    border-left: 1px solid var(--border); background: var(--canvas); box-shadow: -8px 0 20px #0001; }
+}
+.tn-divider {
+  width: 7px; z-index: 3; position: relative; flex: 0 0 7px;
+  margin-inline: -3px; cursor: col-resize; touch-action: none;
+}
+.tn-divider::after { content: ""; position: absolute; inset: 0 3px; background: var(--border); }
+.tn-divider:hover::after, .tn-divider:active::after { background: var(--accent); }
+.tn-chrome, .tn-tabstrip { display: flex; align-items: center; height: var(--tn-header-height); flex: none; -webkit-app-region: drag; }
+.tn-chrome { padding-left: 85px; }
+.tn-panel-slot[data-maximized=true] { flex: 1; width: auto; max-width: none; }
+.tn-tabstrip { gap: 4px; padding: 0 13px 0 8px; color: var(--contrast-muted-foreground); }
+.tn-tabstrip .tn-thread-header-tools { margin-left: auto; }
+.tn-tabstrip :is(button, [role=menuitem]) { -webkit-app-region: no-drag; }
+.tn-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; }
+.tn-tabs:empty { display: none; }
+.tn-tab { display: flex; position: relative; flex: none; align-items: center; max-width: 210px; height: 24px; border-radius: 6px; font: .75rem/1rem var(--sans); }
+.tn-tab:hover { background: var(--hover); color: var(--fg); }
+.tn-tab[data-active="true"] { background: var(--contrast-accent); color: var(--contrast-foreground); }
+.tn-tab > button:first-child { min-width: 0; height: 24px; gap: 4px; padding: 0 8px; border-radius: inherit; background: transparent; color: inherit; font: inherit; }
+.tn-tab > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-tab .icon { position: absolute; left: 6px; top: 4px; width: 16px; height: 16px; padding: 2px; border-radius: 4px; opacity: 0; }
+.tn-tab:is(:hover,:focus-within) .icon { opacity: 1; }
+.tn-tab:is(:hover,:focus-within) > button:first-child svg { visibility: hidden; }
+.tn-panel-add { flex-shrink: 0; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; }
+.tn-panel-add:hover, .tn-panel-add[aria-expanded=true] { background: var(--hover); color: var(--contrast-foreground); }
+.tn-panel-menu { width: max-content; min-width: 174px; }
+.tn-panel-menu [data-slot=menu-item] { gap: 8px; }
+.tn-outside { position: fixed; inset: 0; z-index: 40; -webkit-app-region: no-drag; }
+.tn-panel-empty, .tn-splash, .tn-welcome, .tn-home {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  flex: 1; color: var(--muted); padding: 32px; min-height: 0;
+}
+.tn-panel-empty { outline: none; overflow-y: auto; padding: 0 24px var(--tn-header-height); }
+.tn-panel-launcher { width: min(320px, 100%); padding-block: 24px; }
+.tn-panel-launcher h2 { margin: 0 0 12px; color: var(--fg); font-size: 14px; font-weight: 500; text-align: center; }
+.tn-panel-launcher-options { display: flex; flex-direction: column; gap: 2px; }
+.tn-panel-launcher-options button { display: flex; justify-content: flex-start; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border-radius: var(--control-radius, 7px); color: var(--fg); font-size: 14px; text-align: left; }
+.tn-panel-launcher-options button:hover:not(:disabled) { background: color-mix(in srgb, var(--t3-accent, var(--hover)) 60%, transparent); }
+.tn-panel-launcher-options button:disabled { color: var(--muted); opacity: .5; }
+.tn-panel-launcher-options button kbd { margin-left: auto; }
+.tn-panel-launcher-options button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-splash, .tn-welcome { height: 100vh; background: var(--canvas); -webkit-app-region: drag; }
+.tn-brand {
+  width: 60px; height: 60px; display: grid; place-items: center; margin-bottom: 12px;
+  background: var(--fg); color: var(--canvas); border-radius: 17px; box-shadow: 0 2px 4px #0002;
+}
+.tn-splash h1, .tn-welcome h1, .tn-home h1 { color: var(--fg); margin: 0; letter-spacing: -.035em; font-size: 28px; font-weight: 600; }
+.tn-welcome p, .tn-home p, .tn-recovery p { margin: 4px 0 20px; font-size: 14px; line-height: 1.55; max-width: 510px; }
+.tn-start-actions, .tn-recovery > div { display: flex; align-items: center; gap: 10px; }
+.tn-start-actions button, .tn-recovery button { font-size: 14px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 9px; }
+.tn-start-actions button:not(.primary) { color: var(--fg); }
+.tn-text-button { margin-top: 12px; font-size: 13px; }
+.tn-home > div { width: min(480px, 100%); display: flex; flex-direction: column; min-height: 0; }
+.tn-home-list { display: grid; min-height: 0; overflow-y: auto; gap: 3px; }
+.tn-home-list button { display: flex; gap: 12px; color: var(--fg); padding: 12px; text-align: left; font-size: .91rem; }
+.tn-home-list span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tn-home-list small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.tn-home-list svg:last-child { color: var(--muted); }
+.tn-recovery { max-width: 520px; overflow-wrap: anywhere; }
+.tn-recovery > svg { color: var(--danger); }
+.tn-recovery code { display: block; padding-block: 10px 22px; -webkit-app-region: no-drag; }
+.tn-recovery code svg { vertical-align: middle; }
+.tn-composer-models { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.tn-toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex;
+  gap: 10px; align-items: center; z-index: 2000; border-radius: 10px; padding: 7px 10px 7px 14px;
+  max-width: min(550px, 90%); overflow-wrap: anywhere; font-size: 14px; box-shadow: 0 8px 22px #0002;
+  border: 1px solid var(--border); background: var(--overlay); color: var(--fg);
+}
+.tn-spin { animation: tn-spin 1s linear infinite; }
+@keyframes tn-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .tn-spin { animation: none; } }

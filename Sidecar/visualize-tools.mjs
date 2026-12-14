@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { toolError, toolJSON } from "./mcp-server.mjs";
 import { maxWidgetCharacters, widgetHTML } from "./widget-html.mjs";
 
-// `tncode_visualize` serves Claude Desktop's `read_me` and `show_widget` tools to each agent. Widget HTML stays in
+// `hvc_visualize` serves Claude Desktop's `read_me` and `show_widget` tools to each agent. Widget HTML stays in
 // the thread's history folder (`visualizations/<id>.html`). The agent's transcript keeps a `visualization`
 // record for it, and Pi keeps the call's result.
 
-export const visualizeServerName = "tncode_visualize";
+export const visualizeServerName = "hvc_visualize";
 export const widgetFolder = "visualizations";
 /** The name Pi gives show_widget, through mcp-bridge.mjs. */
 export const piShowWidget = `mcp__${visualizeServerName}__show_widget`;
@@ -22,7 +22,7 @@ const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 const shownNote = "Shown to the user inline in this conversation, above your reply. Don't describe or repeat it; " +
   "reply with only what it doesn't already say.";
 
-const coreRules = `# Widgets in tncode
+const coreRules = `# Widgets in HiveVibe Code
 
 show_widget renders HTML inline in the conversation. The sandboxed frame fills the reply column. Make it fit a
 phone as well as a desktop. The frame grows up to 720px tall and scrolls inside beyond that.
@@ -82,7 +82,7 @@ export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentT
   const readMe = {
     name: "read_me",
     title: "Widget guidelines",
-    description: "Loads the rules a show_widget widget follows in tncode: its CSS variables, size, what works inside " +
+    description: "Loads the rules a show_widget widget follows in HiveVibe Code: its CSS variables, size, what works inside " +
       "its frame, and advice for each kind of widget. Call it once before your first show_widget, and again for " +
       "another module. It is setup: don't mention it to the user.",
     inputSchema: {
@@ -134,7 +134,7 @@ export function createVisualizeTools({ cwd, toolPermission, sessionDir, currentT
     },
     annotations: { readOnlyHint: true },
     async call({ title, widget_code: code, path }) {
-      if (!currentTurn()) return toolError("tncode shows a widget only while a turn runs.");
+      if (!currentTurn()) return toolError("HiveVibe Code shows a widget only while a turn runs.");
       const shown = shownTitle(title);
       if (!shown) return toolError("Give the widget a title.");
       if ((code === undefined) === (path === undefined)) return toolError("Provide exactly one of widget_code or path.");

@@ -14,13 +14,13 @@ import { assertPublishedStatus } from "./fixtures/agent-status.mjs";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 const mcp = [
-  { name: "tncode_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
-  { name: "tncode_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
+  { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
+  { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
 
 // A fake `opencode` in a fresh folder: findAgent runs only an executable outside the project and any repository.
 function fakeOpenCode(t, env = {}) {
-  const root = mkdtempSync(join(tmpdir(), "tncode-opencode-test-"));
+  const root = mkdtempSync(join(tmpdir(), "hvc-opencode-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   const binaryPath = join(root, "bin", "opencode");
@@ -108,7 +108,7 @@ async function until(check, timeoutMs = 3000) {
   }
 }
 
-test("variants become tncode's efforts with T3 Code's default, or a Reasoning option where they do not fit", () => {
+test("variants become HiveVibe Code's efforts with T3 Code's default, or a Reasoning option where they do not fit", () => {
   assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [] }), {});
   assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [{ id: "none" }, { id: "high" }] }),
     { efforts: ["off", "high"], defaultEffort: "high" });
@@ -153,11 +153,11 @@ test("models are listed by name with their provider, OpenCode's default and with
 test("permission rules follow T3 Code's runtime modes, plan mode and the thread's own MCP servers", () => {
   const paths = [{ action: "edit", resource: "/plans/*", effect: "allow" }];
   const mcpRules = [
-    { action: "tncode-*", resource: "*", effect: "deny" }, { action: "tncode-ab-threads_*", resource: "*", effect: "allow" },
-    { action: "tncode-ab-visualize_*", resource: "*", effect: "allow" },
+    { action: "hvc-*", resource: "*", effect: "deny" }, { action: "hvc-ab-threads_*", resource: "*", effect: "allow" },
+    { action: "hvc-ab-visualize_*", resource: "*", effect: "allow" },
   ];
   assert.deepEqual(sessionRules({ permission: "supervised", agent: "build", paths,
-    mcpNames: ["tncode-ab-threads", "tncode-ab-visualize"] }), [
+    mcpNames: ["hvc-ab-threads", "hvc-ab-visualize"] }), [
     { action: "shell", resource: "*", effect: "ask" }, { action: "edit", resource: "*", effect: "ask" },
     { action: "external_directory", resource: "*", effect: "ask" }, ...paths, ...mcpRules,
   ]);
@@ -238,7 +238,7 @@ test("the status check starts a server in a fresh folder, lists its models and s
   const [start] = fake.starts();
   assert.deepEqual(start.args, ["serve", "--hostname=127.0.0.1", "--port=0"]);
   assert.deepEqual(start.env, { OPENCODE_PASSWORD: true, OPENCODE_SERVER_PASSWORD: true, OPENCODE_CONFIG_CONTENT: "{}", cwd: start.env.cwd });
-  assert.match(start.env.cwd, /tncode-opencode-/);
+  assert.match(start.env.cwd, /hvc-opencode-/);
   assert.equal(existsSync(start.env.cwd), false);
   await until(() => !alive(start.pid));
   // The models are read once the location has booted and two reads agree.
@@ -305,7 +305,7 @@ test("a configured server URL is read with its password, as T3 Code's probe repo
     "The OpenCode server URL must start with http:// or https://.");
 });
 
-test("a new thread starts a session with its model, rules and tncode's MCP servers, and streams the reply", async (t) => {
+test("a new thread starts a session with its model, rules and HiveVibe Code's MCP servers, and streams the reply", async (t) => {
   const fake = fakeOpenCode(t);
   const { seen, host } = fakeHost();
   const agent = await openOpenCode(t, fake, { host, model: "opencode/hy4-flash-free", effort: "off" });
@@ -326,7 +326,7 @@ test("a new thread starts a session with its model, rules and tncode's MCP serve
   const [created] = fake.requests("POST", "/api/session");
   const added = fake.requests("PUT", /^\/api\/experimental\/mcp\//);
   const mcpNames = added.map(({ path }) => path.split("/").at(-1));
-  assert.match(mcpNames[0], /^tncode-[0-9a-f]{8}-threads$/);
+  assert.match(mcpNames[0], /^hvc-[0-9a-f]{8}-threads$/);
   assert.deepEqual(mcpNames, [mcpNames[0], mcpNames[0].replace(/-threads$/, "-visualize")]);
   assert.deepEqual(created.body, {
     location: { directory: fake.cwd }, model: { providerID: "opencode", id: "hy4-flash-free", variant: "none" }, agent: "build",
@@ -337,7 +337,7 @@ test("a new thread starts a session with its model, rules and tncode's MCP serve
     { config: { type: "remote", url: mcp[1].url, headers: { Authorization: "Bearer other" }, oauth: false } },
   ]);
   const [prompt] = fake.requests("POST", /\/prompt$/);
-  assert.match(prompt.body.id, /^msg_tncode_/);
+  assert.match(prompt.body.id, /^msg_hvc_/);
   assert.deepEqual(prompt.body.files, [{ uri: `data:image/png;base64,${png}`, name: "image-1.png" }]);
   assert.deepEqual(prompt.body.skills, [{ id: "review-code" }]);
   assert.equal(seen.saved.length, 1);
@@ -375,7 +375,7 @@ test("approvals answer OpenCode's permission requests, and a declined one tells 
   }]);
 });
 
-test("OpenCode's questions show as question cards; one tncode cannot show fails the turn", async (t) => {
+test("OpenCode's questions show as question cards; one HiveVibe Code cannot show fails the turn", async (t) => {
   const fake = fakeOpenCode(t);
   const { seen, host } = fakeHost({
     ask: async () => ({ status: "answered", answers: [{ questionID: "1", selected: ["Blue"] }, { questionID: "2", selected: ["Alpha", "Beta"] }] }),
@@ -387,7 +387,7 @@ test("OpenCode's questions show as question cards; one tncode cannot show fails 
   assert.equal(seen.questions[0][1].multiSelect, true);
 
   const unsupported = await turn(agent, "LINKFORM");
-  assert.equal(unsupported.error, "OpenCode asked for a link to open, which tncode can't show. The question was declined.");
+  assert.equal(unsupported.error, "OpenCode asked for a link to open, which HiveVibe Code can't show. The question was declined.");
   await until(() => fake.requests("DELETE", /\/form\/frm_link$/).length === 1);
 });
 
@@ -506,7 +506,7 @@ test("a saved session reopens on the same server and refuses what it asked befor
   const first = await openOpenCode(t, server, { runtime, host: firstHost.host });
   await turn(first, "LEAVE requests open");
   const [id] = firstHost.seen.saved;
-  // A loopback server gets tncode's tools.
+  // A loopback server gets HiveVibe Code's tools.
   assert.equal(server.requests("PUT", /^\/api\/experimental\/mcp\//).length, 2);
   await first.close();
   assert.equal(server.requests("DELETE", /^\/api\/experimental\/mcp\//).length, 2);
@@ -530,7 +530,7 @@ test("a saved session reopens on the same server and refuses what it asked befor
   assert.equal(seen.saved.length, 1);
 });
 
-test("each session gets tncode's addition to the system prompt once, as an instruction entry", async (t) => {
+test("each session gets HiveVibe Code's addition to the system prompt once, as an instruction entry", async (t) => {
   const fake = fakeOpenCode(t);
   const { seen, host } = fakeHost();
   const agent = await openOpenCode(t, fake, { host });
@@ -541,7 +541,7 @@ test("each session gets tncode's addition to the system prompt once, as an instr
   await agent.freshSession();
   await turn(agent, "three");
   assert.deepEqual(entries(), seen.saved.map((id) =>
-    [`/api/experimental/session/${id}/instructions/entries/tncode`, { value: chatInstructions }]));
+    [`/api/experimental/session/${id}/instructions/entries/hvc`, { value: chatInstructions }]));
   assert.equal(seen.saved.length, 2);
 
   // An OpenCode without session instructions runs the thread without them.

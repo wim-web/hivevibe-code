@@ -14,7 +14,7 @@ import { reviewGuidePrompt, reviewGuideReply } from "./review-guide.mjs";
 import { formatPullRequestContent, pullRequestContentPrompt } from "./pull-request-content.mjs";
 import { threadTitlePrompt, threadTitleReply } from "./thread-title.mjs";
 import { createExtensionUI } from "./extension-ui.mjs";
-import { applyExtensionFlags, piLaunchOptions, piMcpToolOptions, piToolSearchAllowed } from "./launch-args.mjs";
+import { applyExtensionFlags, piLaunchOptions, piToolSearchAllowed } from "./launch-args.mjs";
 import { connectMcpTools } from "./mcp-bridge.mjs";
 import { startThreadMcpServers } from "./thread-mcp-servers.mjs";
 import { copyWidgets, createVisualizeTools, piWidget } from "./visualize-tools.mjs";
@@ -28,7 +28,7 @@ import {
   piReplyStatus as forkReplyStatus, piSentImages as sentImageBlocks, visibleSessionEntries,
 } from "./thread-history.mjs";
 import { createThreadReader, promptHandoff, threadContextNote, withInlineContext } from "./thread-reader.mjs";
-import { createTncodeExtension, parseCompactCommand, sessionCommands } from "./tncode-extension.mjs";
+import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-extension.mjs";
 import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.mjs";
 import { createWorkerOutput } from "./worker-output.mjs";
 import { offeredThinkingLevels } from "./pi-models.mjs";
@@ -37,7 +37,7 @@ process.stdout.write = process.stderr.write.bind(process.stderr);
 
 // Pi's own code and extensions (its MCP support, for one) look the Pi folder up themselves. Point them at the
 // user's, as the pi command does; models and credentials still come from the app.
-if (process.env.TNCODE_PI_HOME) process.env.PI_CODING_AGENT_DIR = process.env.TNCODE_PI_HOME;
+if (process.env.HVC_PI_HOME) process.env.PI_CODING_AGENT_DIR = process.env.HVC_PI_HOME;
 
 const {
   createAgentSession,
@@ -68,7 +68,7 @@ const contextReporter = createContextUsageReporter(emit);
 let turnCompactionTokens;
 const pendingCredentials = new Map();
 const redacted = "[API key removed]";
-// tncode's routes for Pi: "pi:<id>" is a Pi provider's saved sign-in, "pi-key:<id>" its API key in the Keychain
+// HiveVibe Code's routes for Pi: "pi:<id>" is a Pi provider's saved sign-in, "pi-key:<id>" its API key in the Keychain
 // ("openai" and "anthropic" from before every Pi provider could be added), and "local" a loopback endpoint.
 const piProviderID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 function loginProviderFor(route) {
@@ -86,7 +86,7 @@ function piProviderFor(route) {
 const savedLoginError = "Your saved sign-in is unavailable. Sign in again in Settings › Providers.";
 const oauthSecrets = new Set();
 let nextRequest = 0;
-let credential;
+let turnCredential;
 let savedLogin;
 let session;
 let manager;
@@ -110,7 +110,7 @@ let mcpClients = [];
 let textRequest;
 const steeredMessages = new WeakMap();
 const validID = (id) => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
-const directMcpTools = new Set(["mcp__tncode_threads__read_thread", "mcp__tncode_secrets__request_secret"]);
+const directMcpTools = new Set(["mcp__hvc_threads__read_thread", "mcp__hvc_secrets__request_secret"]);
 const maxAttachments = 100;
 // The app shrinks images under Pi's default resize budget, strictly below 4.5 MiB of base64. Text has its own limit.
 const maxAttachmentBase64 = 4.5 * 1024 * 1024;
@@ -132,7 +132,7 @@ function requestCredential(operation) {
 
 function redact(text) {
   if (typeof text !== "string") return text;
-  if (credential) text = text.replaceAll(credential, redacted);
+  if (turnCredential?.key) text = text.replaceAll(turnCredential.key, redacted);
   for (const secret of oauthSecrets) text = text.replaceAll(secret, "[Pi login token removed]");
   return text;
 }
@@ -304,10 +304,13 @@ function history() {
     return text || attachments?.length ? [{
       id: entry.id, role, text, queuedID: workspaceQueuedID, submissionID: workspaceSubmissionID,
       automationTaskID: workspaceAutomationTaskID,
-      attachments: attachments?.map(({ id, name, mimeType, textData }) => ({
-        id, name, mimeType, hasImage: images.has(id),
-        hasText: mimeType === "text/plain" ? Boolean(sentTextFile({ mimeType, textData })) : undefined,
-      })),
+      ...(workspaceQueuedID && !entry.message.workspaceModel && !workspaceSubmissionID && { steered: true }),
+      attachments: attachments?.map(({ id, name, mimeType, textData }) => {
+        const file = sentTextFile({ mimeType, textData });
+        return { id, name, mimeType, hasImage: images.has(id),
+          hasText: mimeType === "text/plain" ? Boolean(file) : undefined,
+          ...(file && { sizeBytes: Buffer.byteLength(textData, "base64") }) };
+      }),
       canFork: forkStatus === "replayable" && current.has(entry.id),
       incompleteReply: ["interrupted", "truncated"].includes(forkStatus) ? forkStatus : undefined,
       ...(handoff && { handoffs: [handoff] }),
@@ -528,7 +531,7 @@ function hasForkHistory(manager, cutoffID) {
 }
 
 async function savedLoginStore(provider, profile) {
-  const loginDir = process.env.TNCODE_LOGIN_DIR;
+  const loginDir = process.env.HVC_LOGIN_DIR;
   const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
   // The pinned SDK does not export its file backend through the package entry point.
   const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
@@ -596,9 +599,8 @@ function storedCredential(value) {
 
 async function prepareCredential() {
   if (savedLogin) return Boolean(await savedLogin.read(savedLogin.provider));
-  const stored = storedCredential(await requestCredential("read"));
-  credential = stored?.key;
-  return Boolean(stored);
+  turnCredential = storedCredential(await requestCredential("read"));
+  return Boolean(turnCredential);
 }
 
 async function modelRuntime(config) {
@@ -610,11 +612,10 @@ async function modelRuntime(config) {
   }
   const credentials = {
     async read(provider) {
-      if (provider !== piProviderFor(config.provider)) return undefined;
-      const stored = storedCredential(await requestCredential("read"));
-      if (!stored) return undefined;
-      credential = stored.key;
-      return { type: "api_key", ...stored };
+      // Pi also calls read while registering providers. Only an explicit request
+      // should load the key, and it must be the same one we use for redaction.
+      if (provider !== piProviderFor(config.provider) || !turnCredential) return undefined;
+      return { type: "api_key", ...turnCredential };
     },
     async list() {
       return await requestCredential("exists") ? [{ providerId: piProviderFor(config.provider), type: "api_key" }] : [];
@@ -677,7 +678,7 @@ async function generateTextResponse(command) {
     systemPrompt: prompt.systemPrompt,
     messages: [{ role: "user", content: prompt.content, timestamp: Date.now() }],
   }, {
-    apiKey: credential,
+    apiKey: turnCredential?.key,
     reasoning: config.thinkingLevel ?? (guide ? "medium" : defaultCommitThinkingLevel),
     maxTokens: guide ? Math.min(8_192, model.maxTokens) : pullRequest ? Math.min(4_096, model.maxTokens) : 512,
     signal: AbortSignal.any([textRequest.signal, AbortSignal.timeout(guide || pullRequest ? 180_000 : 60_000)]),
@@ -796,7 +797,7 @@ async function open(command) {
   if (inheritedCutoff && !hasForkHistory(manager, inheritedCutoff)) {
     throw new Error("The side chat’s starting history is incomplete.");
   }
-  // The saved history shows while tncode's tools, Pi's resources and the agent session start; `ready` follows.
+  // The saved history shows while HiveVibe Code's tools, Pi's resources and the agent session start; `ready` follows.
   const saved = history();
   if (saved.length) emit({ type: "history", messages: saved });
   const appendMessage = manager.appendMessage.bind(manager);
@@ -843,16 +844,16 @@ async function open(command) {
       if (failed) throw failed.reason;
     } catch {
       closeMcp();
-      if (connected) throw new Error("tncode's tools could not start.");
+      if (connected) throw new Error("HiveVibe Code's tools could not start.");
       return;
     }
   }
   extensionUI = createExtensionUI({ threadID, currentTurn, emit, redact });
   const { settingsManager, resourceLoader } = await piResources(cwd, launch);
   const mcpTools = mcpClients.flatMap(({ tools }) => tools);
-  const toolOptions = noTools ? { tools: [] } : piMcpToolOptions(launch.tools, mcpTools);
+  const toolOptions = noTools ? { tools: [] } : launch.tools;
   const extensionHasSearch = resourceLoader.getExtensions().extensions.some(({ tools }) => tools.has("tool_search"));
-  // Keep tncode tools directly selectable when search is off or belongs to a user extension.
+  // Keep HiveVibe Code tools directly selectable when search is off or belongs to a user extension.
   const canDefer = piToolSearchAllowed(toolOptions) && !extensionHasSearch;
   const customTools = [
     ...(questions ? [questions.tool] : []),
@@ -860,7 +861,7 @@ async function open(command) {
       !canDefer || directMcpTools.has(tool.name) ? tool : { ...tool, exposure: "deferred" }),
   ];
   const deferred = new Set(customTools.filter(({ exposure }) => exposure === "deferred").map(({ name }) => name));
-  if (deferred.size > 0) addTncodeToolSearch(customTools, deferred);
+  if (deferred.size > 0) addHvcToolSearch(customTools, deferred);
   const result = await createAgentSession({
     cwd,
     agentDir: piHome(),
@@ -940,10 +941,10 @@ function reportTurnContextUsage() {
 // The user's Pi folder, where Pi keeps its extensions, skills, prompt templates, settings and folder trust.
 // Models and credentials come from modelRuntime, as before.
 function piHome() {
-  return process.env.TNCODE_PI_HOME || undefined;
+  return process.env.HVC_PI_HOME || undefined;
 }
 
-function addTncodeToolSearch(customTools, deferred) {
+function addHvcToolSearch(customTools, deferred) {
   createToolSearchExtension()({
     getActiveTools: () => session.getActiveToolNames(),
     getAllTools: () => session.getAllTools(),
@@ -963,7 +964,7 @@ function addTncodeToolSearch(customTools, deferred) {
           });
           if (!catalog.length) return;
           return { descriptions: { [definition.name]:
-            `${definition.description}\n\nSearch for tncode tools by name.\n${catalog.join("\n")}` } };
+            `${definition.description}\n\nSearch for HiveVibe Code tools by name.\n${catalog.join("\n")}` } };
         },
       });
     },
@@ -1021,9 +1022,9 @@ async function piResources(cwd, launch) {
     skillsOverride: (result) => launch.resources.noSkills ? result : withOtherAgentSkills(result, {
       cwd, projectTrusted: settingsManager.isProjectTrusted(), loadSkillsFromDir,
     }),
-    // After the --append-system-prompt launch arguments or Pi's APPEND_SYSTEM.md, what tncode adds.
+    // After the --append-system-prompt launch arguments or Pi's APPEND_SYSTEM.md, what HiveVibe Code adds.
     appendSystemPromptOverride: (base) => [...base, chatInstructions],
-    extensionFactories: [createTncodeExtension({
+    extensionFactories: [createHvcExtension({
       emit, skills: () => resourceLoader.getSkills().skills, quietUntrusted: launch.projectTrustOverride === false,
     })],
   });
@@ -1064,7 +1065,7 @@ async function prompt(command) {
       active = undefined;
       reportTurnContextUsage();
       emit({ type: "finished", turnID, messages: history(), error, handled });
-      credential = undefined;
+      turnCredential = undefined;
     }
     return;
   }
@@ -1115,7 +1116,7 @@ async function prompt(command) {
         prepared.prompt = withInlineContext(contexts.join("\n\n"), prepared.prompt);
         prepared.input ??= { text: redact(text) };
       }
-      // Threads mentioned with `@` go along as T3 Code's thread context: a note the agent follows with tncode's read_thread.
+      // Threads mentioned with `@` go along as T3 Code's thread context: a note the agent follows with HiveVibe Code's read_thread.
       const threads = Array.isArray(command.threadContexts) ? command.threadContexts.slice(0, 20) : [];
       if (threadReader && threads.length) {
         threadReader.remember(threads);
@@ -1161,7 +1162,7 @@ async function prompt(command) {
     extensionUI?.cancel();
     reportTurnContextUsage();
     emit({ type: "finished", turnID, messages: history(), error, handled });
-    credential = undefined;
+    turnCredential = undefined;
   }
 }
 

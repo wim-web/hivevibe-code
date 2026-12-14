@@ -16,14 +16,14 @@ async function asksOnlyForKey(apiKey) {
         async prompt(prompt) {
           prompts += 1;
           if (prompts > 1 || prompt.type !== "secret") throw new Error("Pi asks more than a key");
-          return "tncode-catalog-probe";
+          return "hvc-catalog-probe";
         },
         notify() { notified = true; },
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2_000).unref()),
     ]);
     return prompts === 1 && !notified && credential?.type === "api_key" &&
-      credential.key === "tncode-catalog-probe" && credential.env === undefined;
+      credential.key === "hvc-catalog-probe" && credential.env === undefined;
   } catch {
     return false;
   } finally {

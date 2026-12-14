@@ -1,0 +1,161 @@
+.browser-panel {
+  background: var(--background);
+  color: var(--contrast-foreground);
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.browser-spacer { flex: 1; }
+.browser-panel .browser-icon, .browser-mini .browser-icon { min-width: 0; }
+.browser-alt-profile {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  flex: none;
+  font-size: .78em;
+  padding: 2px 4px;
+}
+.browser-loading {
+  animation: browser-progress 1.5s ease-in-out infinite;
+  background: var(--accent);
+  bottom: -1px;
+  height: 2px;
+  left: 0;
+  position: absolute;
+  width: 34%;
+}
+@keyframes browser-progress { from { transform: translateX(-80%); } to { transform: translateX(294%); } }
+.browser-viewport { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.browser-page-message {
+  align-content: center;
+  color: var(--contrast-muted-foreground);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  min-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  text-align: center;
+}
+.browser-page-message strong { color: var(--contrast-foreground); }
+.browser-notice {
+  background: var(--background);
+  border-bottom: 1px solid var(--contrast-border);
+  color: var(--contrast-muted-foreground);
+  font-size: .89em;
+  overflow-wrap: anywhere;
+  padding: 7px 10px;
+}
+.browser-options { min-width: 236px; }
+.browser-mini {
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 35%);
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  z-index: 40;
+}
+.browser-mini .browser-viewport { border-radius: inherit; }
+.browser-mini-controls { position: absolute; top: -3px; right: -3px; width: 24px; height: 24px; z-index: 3; }
+.browser-mini-handle { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+.browser-mini-handle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--contrast-foreground) 25%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--background) 70%, transparent);
+}
+.browser-mini-toolbar {
+  display: flex;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  gap: 2px;
+  padding: 3px 2px;
+  background: color-mix(in oklab, var(--popover) 90%, transparent);
+  border: 1px solid color-mix(in oklab, var(--contrast-border) 80%, transparent);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px -4px rgb(0 0 0 / 30%);
+  opacity: 0;
+  pointer-events: none;
+  cursor: grab;
+  touch-action: none;
+  transition: opacity .14s;
+}
+.browser-mini-controls[data-open=true] .browser-mini-handle::after { opacity: 0; }
+.browser-mini-controls[data-open=true] .browser-mini-toolbar { opacity: 1; pointer-events: auto; }
+.browser-mini-edge { position: absolute; touch-action: none; z-index: 1; }
+.browser-mini-edge-n, .browser-mini-edge-s { cursor: ns-resize; height: 6px; left: 8px; right: 8px; }
+.browser-mini-edge-n { top: -4px; }
+.browser-mini-edge-s { bottom: -4px; }
+.browser-mini-edge-w, .browser-mini-edge-e { bottom: 8px; cursor: ew-resize; top: 8px; width: 6px; }
+.browser-mini-edge-w { left: -4px; }
+.browser-mini-edge-e { right: -4px; }
+.browser-mini-edge-nw, .browser-mini-edge-ne, .browser-mini-edge-sw, .browser-mini-edge-se { height: 9px; width: 9px; }
+.browser-mini-edge-nw { cursor: nwse-resize; left: -4px; top: -4px; }
+.browser-mini-edge-ne { cursor: nesw-resize; right: -4px; top: -4px; }
+.browser-mini-edge-sw { bottom: -4px; cursor: nesw-resize; left: -4px; }
+.browser-mini-edge-se { bottom: -4px; cursor: nwse-resize; right: -4px; }
+.browser-servers { display: grid; min-width: 0; }
+.browser-servers > h3 { color: var(--muted); font-size: .85em; font-weight: 600; margin: 7px 8px 5px; }
+.browser-server-row {
+  align-items: center;
+  border-radius: 5px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-right: 4px;
+}
+.browser-server-row:hover, .browser-server-row:focus-within { background: var(--hover); }
+.browser-server-open {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+}
+.browser-server-open > svg { color: var(--muted); flex: none; }
+.browser-server-open > span { display: grid; gap: 2px; min-width: 0; }
+.browser-server-open strong { font-weight: 550; }
+.browser-server-open small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-servers .browser-server-stop { color: var(--danger); opacity: 0; }
+.browser-server-row:hover .browser-server-stop, .browser-server-stop:focus-visible, .browser-server-stop[data-stopping="true"] { opacity: 1; }
+.browser-server-stop[data-stopping="true"] > svg { animation: browser-spin .8s linear infinite; }
+@keyframes browser-spin { to { transform: rotate(1turn); } }
+.browser-server-more { color: var(--muted); font-size: .9em; justify-self: start; }
+.browser-settings { min-width: 0; }
+.browser-settings > h2 { color: var(--contrast-foreground); font-size: 1rem; font-weight: 600; margin: 0 0 8px 16px; }
+.browser-settings-row {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  min-height: 67px;
+  padding: 12px 16px;
+}
+.browser-settings-row label { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
+.browser-settings-label { color: var(--contrast-foreground); font-size: 14px; font-weight: 500; line-height: 20px; }
+.browser-settings-row small { color: var(--contrast-muted-foreground); font-size: 12px; line-height: 17px; }
+.browser-settings-row .browser-search-select { flex: 0 0 160px; width: 160px; }
+.browser-settings-row [data-slot="input-control"] { flex: 0 1 auto; min-width: 120px; width: min(45%, 256px); }
+.browser-settings-status { color: var(--contrast-muted-foreground); font-size: 12px; margin: 8px 16px; }
+@media (max-width: 640px) {
+  .browser-settings-row { align-items: flex-start; flex-direction: column; }
+  .browser-settings-row .browser-search-select, .browser-settings-row [data-slot="input-control"] { width: 100%; }
+  .browser-settings-row .browser-search-select { flex-basis: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-loading, .browser-server-stop[data-stopping="true"] > svg { animation: none; }
+}
