@@ -6,11 +6,302 @@ import { minutes, retryBudgetMs } from "./agent-failure.ts";
 import { withChatInstructions } from "./chat-instructions.ts";
 import { tokenCount } from "./context-usage.ts";
 import { JsonRpcProcess } from "./json-rpc.ts";
+import type { JsonRpcError, JsonRpcOptions } from "./json-rpc.ts";
 import { createCodexSubagents, isWorkingSubagent } from "./provider-subagents.ts";
+import type { CodexItem, CodexNotificationParams, CodexTurn } from "./provider-subagents.ts";
 import { mentionRange, skillMentionPattern } from "./skill-mentions.ts";
+import type {
+  AgentOpenOptions, AgentSession, AgentSkill, BackgroundTask, ContextUsage, ForkBoundary, McpServerEntry, Mentions,
+  Question, QuestionResult, SteerInput, TurnImage, TurnInput, TurnResult
+} from "./agent-adapter.ts";
+import type { AgentRuntime } from "./agent-adapter.ts";
+import type { AgentStatusOptions, StatusInput, StatusModelInput } from "./agent-status.ts";
 
 // Codex through `codex app-server`, as T3 Code's CodexAdapterV2 runs it: one app-server per HiveVibe Code thread, the
 // permission mode sent with every turn, and Codex's approval, app access and question requests shown as HiveVibe Code cards.
+
+type Failure = Partial<JsonRpcError> | undefined;
+
+interface ReasoningEffortOption {
+  reasoningEffort?: string;
+}
+
+export interface CodexModel {
+  id?: unknown;
+  model?: unknown;
+  displayName?: unknown;
+  serviceTiers?: unknown;
+  additionalSpeedTiers?: unknown;
+  defaultServiceTier?: string;
+  availableAccessPrograms?: { cyber?: unknown };
+  supportedReasoningEfforts?: ReasoningEffortOption[];
+  defaultReasoningEffort?: string;
+  isDefault?: unknown;
+  inputModalities?: unknown;
+}
+
+interface ServiceTier {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface CodexConfig {
+  service_tier?: unknown;
+  features?: { api_key_cyber_access_programs?: unknown };
+  daybreak?: unknown;
+  model_reasoning_summary?: string;
+  developer_instructions?: unknown;
+  web_search?: unknown;
+}
+
+export interface CodexAccount {
+  type?: string;
+  planType?: string;
+}
+
+interface AccountReadResult {
+  account?: CodexAccount | null;
+  requiresOpenaiAuth?: boolean;
+}
+
+interface ModelOptionChoice {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export type CodexModelOption =
+  | { id: string; label: string; type: "select"; options: ModelOptionChoice[]; currentValue?: string }
+  | { id: string; label: string; type: "boolean"; currentValue?: boolean };
+
+interface ModelOptionContext {
+  config?: CodexConfig;
+  account?: CodexAccount | null;
+}
+
+interface RateLimitWindow {
+  usedPercent?: number;
+  windowDurationMins?: number;
+  resetsAt?: number;
+}
+
+interface RateLimitSnapshot {
+  primary?: RateLimitWindow | null;
+  secondary?: RateLimitWindow | null;
+  planType?: unknown;
+}
+
+interface RateLimitsResponse {
+  rateLimitsByLimitId?: Record<string, RateLimitSnapshot | undefined>;
+  rateLimits?: RateLimitSnapshot;
+}
+
+interface LimitSlot {
+  id: string;
+  kind: string;
+  usedPercent: number;
+  windowMinutes?: number;
+  resetsAt?: string;
+}
+
+interface InitializeResult {
+  userAgent?: string;
+}
+
+interface ConnectOptions extends Pick<JsonRpcOptions, "onNotification" | "onRequest" | "onClose"> {
+  runtime?: AgentRuntime;
+  cwd?: string;
+  found?: { path: string; folders: string[] };
+  timeoutMs?: number;
+}
+
+interface ListedSkill {
+  name?: unknown;
+  path?: string;
+  enabled?: boolean;
+  description?: string;
+  scope?: string;
+  shortDescription?: string;
+  interface?: { displayName?: string; shortDescription?: string };
+}
+
+interface SkillsResponse {
+  data?: { cwd?: string; skills?: unknown }[];
+}
+
+export interface ThreadItem extends CodexItem {
+  action?: { query?: unknown; queries?: unknown; url?: unknown; pattern?: unknown };
+  query?: unknown;
+  changes?: unknown;
+  server?: unknown;
+  namespace?: unknown;
+  delivery?: string;
+  questions?: unknown;
+}
+
+interface FileChange {
+  path?: unknown;
+  kind?: { type?: string; move_path?: unknown };
+  diff?: unknown;
+}
+
+interface FileSystemPath {
+  type?: string;
+  path?: string;
+  pattern?: string;
+  value?: { kind?: string; subpath?: unknown; path?: unknown };
+}
+
+interface PermissionProfile {
+  fileSystem?: { read?: unknown; write?: unknown; entries?: unknown };
+  network?: { enabled?: unknown };
+}
+
+interface ElicitationField {
+  oneOf?: { const?: unknown }[];
+  enum?: unknown;
+  type?: string;
+  title?: string;
+  description?: string;
+  default?: unknown;
+}
+
+interface ElicitationSchema {
+  properties?: Record<string, ElicitationField>;
+  required?: string[];
+}
+
+interface ElicitationMeta {
+  app_name?: unknown;
+  appName?: unknown;
+  app?: unknown;
+  target?: { app?: unknown; name?: unknown };
+  tool_params?: { app_name?: unknown; app?: unknown };
+  connector_name?: unknown;
+  connectorName?: unknown;
+}
+
+interface ElicitationParams {
+  mode?: string;
+  requestedSchema?: ElicitationSchema;
+  _meta?: ElicitationMeta;
+  message?: string;
+  serverName?: string;
+}
+
+export interface CodexQuestion {
+  id?: string;
+  header?: unknown;
+  question?: unknown;
+  options?: unknown;
+}
+
+interface TokenUsage {
+  last?: { inputTokens?: unknown; outputTokens?: unknown; totalTokens?: unknown };
+  modelContextWindow?: unknown;
+  [key: string]: unknown;
+}
+
+interface BackgroundTerminal {
+  processId?: unknown;
+  command?: unknown;
+}
+
+export interface BackgroundTerminalsOptions {
+  read(): Promise<BackgroundTerminal[] | undefined> | BackgroundTerminal[] | undefined;
+  report(tasks: BackgroundTask[]): void;
+  isTurnActive?(): unknown;
+  clock?(): number;
+  intervalMs?: number;
+  schedule?(callback: () => void, delay: number): NodeJS.Timeout;
+  cancel?(timer: NodeJS.Timeout): void;
+}
+
+interface CodexError {
+  additionalDetails?: unknown;
+  message?: unknown;
+  codexErrorInfo?: unknown;
+}
+
+interface TurnRecord extends CodexTurn {
+  items?: unknown;
+  error?: CodexError;
+}
+
+interface HookRun {
+  entries?: unknown;
+  eventName?: unknown;
+  source?: unknown;
+  status?: string;
+}
+
+export interface NotificationParams extends CodexNotificationParams {
+  turn?: TurnRecord;
+  item?: ThreadItem;
+  tokenUsage?: TokenUsage;
+  name?: unknown;
+  status?: string;
+  error?: CodexError;
+  review?: { rationale?: unknown; status?: string };
+  run?: HookRun;
+  toModel?: string;
+  fromModel?: string;
+  willRetry?: boolean;
+}
+
+export interface RequestParams extends ElicitationParams {
+  command?: string;
+  cwd?: string;
+  reason?: string;
+  itemId?: string;
+  grantRoot?: string;
+  networkApprovalContext?: { protocol?: unknown; host?: unknown };
+  proposedNetworkPolicyAmendments?: unknown;
+  permissions?: PermissionProfile;
+  questions?: unknown;
+}
+
+interface Run {
+  signal?: AbortSignal;
+  onText?(reply: string): void;
+  onActivity?(label: string): void;
+  text: string;
+  priorProgress: string;
+  pendingReports: Set<string>;
+  messages: Map<string, string>;
+  items: Map<string, ThreadItem>;
+  activities: Map<string, string>;
+  done: Promise<void>;
+  resolve(): void;
+  started: Promise<void>;
+  bound(): void;
+  turnId?: string;
+  ended?: boolean;
+  error?: string;
+  failure?: string;
+  failureCode?: string;
+  hookStop?: string;
+  stalled?: boolean;
+  retry?: { startedAt: number; details?: string };
+  retryTimer?: NodeJS.Timeout;
+  waitingFor?: string[];
+  interruptedChildren?: Set<string>;
+  interrupting?: boolean;
+  beforeSteer?: Map<string, string>;
+  progress?: string;
+}
+
+interface ThreadResponse {
+  thread?: { id: string };
+}
+
+interface ThreadParams {
+  cwd: string;
+  model: string;
+  config: Record<string, unknown>;
+  developerInstructions?: string;
+}
 
 const clientInfo = { name: "hvc", title: "HiveVibe Code", version: "1.0.0" };
 const label = "Codex CLI";
@@ -25,29 +316,30 @@ const statusTimeout = 28_000;
 const interruptGrace = 5_000;
 // T3 Code's CODEX_CAPACITY_MAX_RETRIES: how often a turn the model was too busy for starts again.
 const capacityRetries = 5;
-const capacityDelay = (attempt) => Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+const capacityDelay = (attempt: number) => Math.min(2_000 * 2 ** (attempt - 1), 30_000);
 const maxDiff = 60_000;
-const limitWindowKinds = new Map([[5 * 60, "session"], [7 * 24 * 60, "weekly"], [30 * 24 * 60, "monthly"]]);
+const limitWindowKinds = new Map<number, string>([[5 * 60, "session"], [7 * 24 * 60, "weekly"], [30 * 24 * 60, "monthly"]]);
 
 // HiveVibe Code's effort names and Codex's. Codex calls "off" none; efforts HiveVibe Code has no name for are left out.
-const toCodexEffort = {
+const toCodexEffort: Record<string, string> = {
   off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max", ultra: "ultra",
   persistent: "persistent",
 };
 const fromCodexEffort = Object.fromEntries(Object.entries(toCodexEffort).map(([ours, theirs]) => [theirs, ours]));
 
-const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const text = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
-const list = (value) => Array.isArray(value) ? value : [];
+const object = <T>(value: T): value is T & object =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+const list = <T = unknown>(value: unknown): T[] => Array.isArray(value) ? value : [];
 
 /** Codex's codexErrorInfo as its name: "serverOverloaded", or the key of the object that carries its details. */
-function errorCode(info) {
+function errorCode(info: unknown) {
   if (typeof info === "string") return info;
   return object(info) ? Object.keys(info)[0] : undefined;
 }
 
 /** The approval policy, reviewer and sandbox every turn carries for T3 Code's permission modes. */
-export function turnPermissions(permission) {
+export function turnPermissions(permission: string) {
   const workspace = { type: "workspaceWrite" };
   switch (permission) {
     case "supervised":
@@ -70,11 +362,11 @@ export function turnPermissions(permission) {
   throw new Error("This thread has unknown permissions.");
 }
 
-function findCodex({ binaryPath, cwd, env }) {
+function findCodex({ binaryPath, cwd, env }: { binaryPath?: string; cwd?: string; env: NodeJS.ProcessEnv }) {
   try {
     return findAgent("codex", { binaryPath, cwd, env, label });
   } catch (error) {
-    if (binaryPath || error.code !== "not_installed" || process.platform !== "darwin") throw error;
+    if (binaryPath || (error as AgentError).code !== "not_installed" || process.platform !== "darwin") throw error;
     // The Codex and ChatGPT desktop apps bundle the CLI without putting it on PATH.
     const bundled = ["/Applications", join(env.HOME || homedir(), "Applications")].flatMap((folder) => [
       join(folder, "Codex.app/Contents/Resources/codex"),
@@ -89,7 +381,9 @@ function findCodex({ binaryPath, cwd, env }) {
 }
 
 /** Starts `codex app-server` and completes the initialize handshake. */
-async function connect({ runtime = {}, cwd, found, onNotification, onRequest, onClose, timeoutMs = initializeTimeout }) {
+async function connect(
+  { runtime = {}, cwd, found, onNotification, onRequest, onClose, timeoutMs = initializeTimeout }: ConnectOptions
+) {
   const env = runtime.env ?? process.env;
   const { path, folders } = found ?? findCodex({ binaryPath: runtime.binaryPath, cwd, env });
   // T3 unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
@@ -101,14 +395,14 @@ async function connect({ runtime = {}, cwd, found, onNotification, onRequest, on
   });
   rpc.start();
   try {
-    let initialized;
+    let initialized: InitializeResult | undefined;
     try {
-      initialized = await rpc.call("initialize", {
+      initialized = await rpc.call<InitializeResult>("initialize", {
         clientInfo,
         capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
       }, { timeoutMs });
     } catch (error) {
-      if (error.rpcCode !== -32600 || !/already initialized/i.test(error.message)) throw error;
+      if ((error as JsonRpcError).rpcCode !== -32600 || !/already initialized/i.test((error as JsonRpcError).message)) throw error;
     }
     await rpc.notify("initialized");
     return { rpc, path, env: childEnv, initialized: initialized ?? {} };
@@ -118,13 +412,15 @@ async function connect({ runtime = {}, cwd, found, onNotification, onRequest, on
   }
 }
 
-async function listModels(rpc, timeoutMs) {
-  const models = [];
-  const cursors = new Set();
-  let cursor;
+type Connection = Awaited<ReturnType<typeof connect>>;
+
+async function listModels(rpc: JsonRpcProcess, timeoutMs: number) {
+  const models: CodexModel[] = [];
+  const cursors = new Set<string | undefined>();
+  let cursor: string | undefined;
   do {
-    const page = await rpc.call("model/list", cursor ? { cursor } : {}, { timeoutMs });
-    models.push(...list(page?.data).filter(object));
+    const page = await rpc.call<{ data?: unknown; nextCursor?: unknown } | undefined>("model/list", cursor ? { cursor } : {}, { timeoutMs });
+    models.push(...list<CodexModel>(page?.data).filter(object));
     cursor = text(page?.nextCursor);
     if (cursors.has(cursor)) break;
     cursors.add(cursor);
@@ -132,12 +428,12 @@ async function listModels(rpc, timeoutMs) {
   return models;
 }
 
-const modelID = (model) => text(model.model) ?? text(model.id);
+const modelID = (model: CodexModel) => text(model.model) ?? text(model.id);
 
 // T3's names: "gpt-5.5-codex" reads "GPT-5.5-Codex".
-const modelName = (name) => name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, letter) => "-" + letter.toUpperCase());
+const modelName = (name: string) => name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, letter) => "-" + letter.toUpperCase());
 
-function planLabel(planType) {
+function planLabel(planType?: string) {
   switch (planType) {
     case "free": return "ChatGPT Free Subscription";
     case "go": return "ChatGPT Go Subscription";
@@ -160,34 +456,34 @@ function planLabel(planType) {
   }
 }
 
-function accountLabel(account) {
+function accountLabel(account?: CodexAccount | null) {
   if (account?.type === "apiKey") return "OpenAI API Key";
   if (account?.type === "amazonBedrock") return "Amazon Bedrock";
   if (account?.type === "chatgpt") return planLabel(account.planType);
 }
 
-function supportsLimits(account) {
+function supportsLimits(account?: CodexAccount | null) {
   return account?.type === "chatgpt";
 }
 
-function probeFolder(cwd, env) {
+function probeFolder(cwd: string | undefined, env: NodeJS.ProcessEnv) {
   return cwd && isAbsolute(cwd) && existsSync(cwd) ? cwd : env.HOME || homedir();
 }
 
-function subscriptionLimits(response) {
+function subscriptionLimits(response?: RateLimitsResponse) {
   // rateLimits is the legacy single-bucket view. The newer map distinguishes Codex usage from other allowances.
   const snapshot = response?.rateLimitsByLimitId?.codex ?? response?.rateLimits;
   if (!object(snapshot)) return { error: "unavailable" };
-  const windows = [];
-  for (const id of ["primary", "secondary"]) {
+  const windows: LimitSlot[] = [];
+  for (const id of ["primary", "secondary"] as const) {
     const entry = snapshot[id];
     if (!Number.isFinite(entry?.usedPercent)) continue;
-    const windowMinutes = entry.windowDurationMins;
-    const kind = limitWindowKinds.get(windowMinutes) ?? "other";
-    const resetsAt = Number.isSafeInteger(entry.resetsAt) && new Date(entry.resetsAt * 1000).toJSON();
+    const windowMinutes = entry!.windowDurationMins;
+    const kind = limitWindowKinds.get(windowMinutes!) ?? "other";
+    const resetsAt = Number.isSafeInteger(entry!.resetsAt) && new Date(entry!.resetsAt! * 1000).toJSON();
     windows.push({
-      id, kind, usedPercent: Math.min(100, Math.max(0, entry.usedPercent)),
-      ...(Number.isSafeInteger(windowMinutes) && windowMinutes > 0 && { windowMinutes }),
+      id, kind, usedPercent: Math.min(100, Math.max(0, entry!.usedPercent!)),
+      ...(Number.isSafeInteger(windowMinutes) && windowMinutes! > 0 && { windowMinutes }),
       ...(resetsAt && { resetsAt }),
     });
   }
@@ -195,15 +491,15 @@ function subscriptionLimits(response) {
   return { ...(plan && { plan }), windows };
 }
 
-export async function readLimits({ runtime = {}, cwd } = {}) {
+export async function readLimits({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   const deadline = Date.now() + statusTimeout;
   const remaining = () => Math.max(1, deadline - Date.now());
   const { rpc } = await connect({ runtime, cwd: probeFolder(cwd, runtime.env ?? process.env), timeoutMs: remaining() });
   try {
-    const account = await rpc.call("account/read", { refreshToken: false }, { timeoutMs: remaining() });
+    const account = await rpc.call<AccountReadResult>("account/read", { refreshToken: false }, { timeoutMs: remaining() });
     if (!account?.account && account?.requiresOpenaiAuth) return { error: "signed_out" };
     if (!supportsLimits(account?.account)) return { error: "unavailable" };
-    return subscriptionLimits(await rpc.call("account/rateLimits/read", undefined, { timeoutMs: remaining() }));
+    return subscriptionLimits(await rpc.call<RateLimitsResponse>("account/rateLimits/read", undefined, { timeoutMs: remaining() }));
   } finally {
     await rpc.close();
   }
@@ -212,17 +508,17 @@ export async function readLimits({ runtime = {}, cwd } = {}) {
 // Codex's id for its standard speed, which turn/start takes to switch a faster tier off.
 const standardTier = "default";
 // T3 Code's SERVICE_TIER_DESCRIPTIONS: its wording replaces Codex's for these tiers.
-const tierDescriptions = { ultrafast: "Even faster, more expensive" };
+const tierDescriptions: Record<string, string> = { ultrafast: "Even faster, more expensive" };
 // T3 Code's CYBER_ACCESS_PROGRAM_LABELS.
-const cyberAccessLabels = { standard: "Standard", daybreakBlue: "Daybreak Blue", daybreakRed: "Daybreak Red" };
+const cyberAccessLabels: Record<string, string> = { standard: "Standard", daybreakBlue: "Daybreak Blue", daybreakRed: "Daybreak Red" };
 
 /** The faster speeds Codex lists for a model, as T3 Code's mapCodexModelCapabilities reads them. */
-function serviceTiers(model) {
-  const tiers = list(model.serviceTiers).filter((tier) => object(tier) && text(tier.id));
-  const listed = tiers.length
-    ? tiers.map((tier) => ({ id: text(tier.id), name: text(tier.name) ?? text(tier.id), description: text(tier.description) }))
+function serviceTiers(model: CodexModel) {
+  const tiers = list<Record<string, unknown>>(model.serviceTiers).filter((tier) => object(tier) && text(tier.id));
+  const listed: ServiceTier[] = tiers.length
+    ? tiers.map((tier) => ({ id: text(tier.id)!, name: text(tier.name) ?? text(tier.id)!, description: text(tier.description) }))
     // Codex before `serviceTiers` named only the ids.
-    : list(model.additionalSpeedTiers).map(text).filter(Boolean).map((id) => ({ id, name: id === "fast" ? "Fast" : id }));
+    : (list(model.additionalSpeedTiers).map(text).filter(Boolean) as string[]).map((id) => ({ id, name: id === "fast" ? "Fast" : id }));
   return listed.filter(({ id }) => id !== standardTier).map(({ id, name, description }) => {
     const shown = tierDescriptions[id] ?? description;
     return { id, label: name, ...(shown && { description: shown }) };
@@ -234,10 +530,10 @@ function serviceTiers(model) {
  * in the user's Codex config when the model offers it ("fast" also names Codex's "priority" tier), else the
  * catalog's default for the model, else the standard speed.
  */
-function defaultServiceTier(model, tiers, configured) {
+function defaultServiceTier(model: CodexModel, tiers: { id: string }[], configured: unknown) {
   const ids = [standardTier, ...tiers.map(({ id }) => id)];
   const fromConfig = text(configured) && ids.find((id) => id === configured || (configured === "fast" && id === "priority"));
-  return fromConfig ?? (ids.includes(model.defaultServiceTier) ? model.defaultServiceTier : standardTier);
+  return fromConfig ?? (ids.includes(model.defaultServiceTier!) ? model.defaultServiceTier : standardTier);
 }
 
 /**
@@ -245,17 +541,17 @@ function defaultServiceTier(model, tiers, configured) {
  * applyConfiguredCodexServiceTier and applyConfiguredCodexCyberAccess describe them: its speeds, and the cyber access
  * programs it lists unless an API key account has them turned off. `config` is the user's Codex config, when read.
  */
-export function codexModelOptions(model, { config, account } = {}) {
-  const options = [];
+export function codexModelOptions(model: CodexModel | undefined, { config, account }: ModelOptionContext = {}) {
+  const options: CodexModelOption[] = [];
   const tiers = serviceTiers(model ?? {});
   if (tiers.length) {
     options.push({
       id: "serviceTier", label: "Service Tier", type: "select",
       options: [{ id: standardTier, label: "Standard" }, ...tiers],
-      currentValue: defaultServiceTier(model, tiers, config?.service_tier),
+      currentValue: defaultServiceTier(model!, tiers, config?.service_tier),
     });
   }
-  const programs = [...new Set(list(model?.availableAccessPrograms?.cyber).map(text).filter(Boolean))];
+  const programs = [...new Set(list(model?.availableAccessPrograms?.cyber).map(text).filter(Boolean) as string[])];
   const turnedOff = account?.type === "apiKey" && (!config || config.features?.api_key_cyber_access_programs === false);
   if (programs.length && !turnedOff) {
     const ids = programs.includes("standard") ? programs : ["standard", ...programs];
@@ -272,19 +568,19 @@ export function codexModelOptions(model, { config, account } = {}) {
 }
 
 /** The chosen value of an option the model offers, or undefined when it offers no such option or value. */
-function offeredValue(options, chosen, id) {
+function offeredValue(options: CodexModelOption[], chosen: Record<string, unknown> | undefined, id: string) {
   const value = chosen?.[id];
   const option = options.find((entry) => entry.id === id);
   if (option?.type === "select") return option.options.some((entry) => entry.id === value) ? value : undefined;
   return option?.type === "boolean" && typeof value === "boolean" ? value : undefined;
 }
 
-function statusModel(model, context) {
+function statusModel(model: CodexModel, context: ModelOptionContext) {
   const id = modelID(model);
   if (!id) return;
-  const efforts = [...new Set(list(model.supportedReasoningEfforts)
-    .map((option) => fromCodexEffort[option?.reasoningEffort]).filter(Boolean))];
-  const defaultEffort = fromCodexEffort[model.defaultReasoningEffort];
+  const efforts = [...new Set(list<ReasoningEffortOption>(model.supportedReasoningEfforts)
+    .map((option) => fromCodexEffort[option?.reasoningEffort!]).filter(Boolean))];
+  const defaultEffort = fromCodexEffort[model.defaultReasoningEffort!];
   const options = codexModelOptions(model, context);
   return {
     id,
@@ -300,24 +596,24 @@ function statusModel(model, context) {
  * Whether Codex is installed and signed in, and its models. It reads Codex's local state and model catalog only, sends
  * no prompt, and stops the app-server before returning.
  */
-export async function status({ runtime = {}, cwd } = {}) {
+export async function status({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   const env = runtime.env ?? process.env;
   const folder = probeFolder(cwd, env);
   const deadline = Date.now() + statusTimeout;
   const remaining = () => Math.max(1, deadline - Date.now());
-  let found;
+  let found: ReturnType<typeof findCodex>;
   try {
     found = findCodex({ binaryPath: runtime.binaryPath, cwd: folder, env });
   } catch (error) {
-    return { installed: false, auth: "unknown", models: [], error: error.message };
+    return { installed: false, auth: "unknown", models: [], error: (error as Error).message };
   }
-  const version = (connection) => connection?.initialized.userAgent?.match(/\/(\d+\.\d+\.\d+[^\s]*)/)?.[1] ??
+  const version = (connection?: Connection) => connection?.initialized.userAgent?.match(/\/(\d+\.\d+\.\d+[^\s]*)/)?.[1] ??
     programVersion(found.path, { env: connection?.env ?? agentEnvironment({ env, folders: found.folders }) });
-  let connection;
+  let connection: Connection | undefined;
   try {
     connection = await connect({ runtime, cwd: folder, found, timeoutMs: remaining() });
     const { rpc } = connection;
-    const account = await rpc.call("account/read", { refreshToken: false }, { timeoutMs: remaining() });
+    const account = await rpc.call<AccountReadResult>("account/read", { refreshToken: false }, { timeoutMs: remaining() });
     const known = version(connection);
     const installed = { installed: true, ...(known && { version: known }), executablePath: found.path };
     if (!account?.account && account?.requiresOpenaiAuth) {
@@ -336,10 +632,11 @@ export async function status({ runtime = {}, cwd } = {}) {
     try {
       const [models, config] = await Promise.all([
         listModels(rpc, remaining()),
-        rpc.call("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: remaining() }).catch(() => undefined),
+        rpc.call<{ config?: CodexConfig } | undefined>("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: remaining() })
+          .catch(() => undefined),
       ]);
       const context = { config: object(config?.config) ? config.config : undefined, account: account?.account };
-      return { ...signedIn, models: models.map((model) => statusModel(model, context)).filter(Boolean) };
+      return { ...signedIn, models: models.map((model) => statusModel(model, context)).filter(Boolean) as StatusModelInput[] };
     } catch {
       return { ...signedIn, models: [], error: "Codex did not return its model catalog in time." };
     }
@@ -348,8 +645,8 @@ export async function status({ runtime = {}, cwd } = {}) {
     const known = version(connection);
     return {
       installed: true, ...(known && { version: known }), auth: "unknown", models: [],
-      error: error?.code === "timeout" ? "Timed out while checking Codex app-server provider status."
-        : `Codex app-server provider probe failed: ${String(error?.message || "unknown error").replace(/\.$/, "")}.`,
+      error: (error as Failure)?.code === "timeout" ? "Timed out while checking Codex app-server provider status."
+        : `Codex app-server provider probe failed: ${String((error as Failure)?.message || "unknown error").replace(/\.$/, "")}.`,
     };
   } finally {
     await connection?.rpc.close();
@@ -357,10 +654,10 @@ export async function status({ runtime = {}, cwd } = {}) {
 }
 
 /** T3 Code's parseCodexSkillsListResponse: the skills `skills/list` found for the thread's folder. */
-export function codexSkills(response, cwd) {
-  const data = list(response?.data);
+export function codexSkills(response: SkillsResponse | undefined, cwd: string): AgentSkill[] {
+  const data = list<NonNullable<SkillsResponse["data"]>[number]>(response?.data);
   const entry = data.find((item) => item?.cwd === cwd);
-  return (entry ? list(entry.skills) : data.flatMap((item) => list(item?.skills))).flatMap((skill) => {
+  return (entry ? list<ListedSkill>(entry.skills) : data.flatMap((item) => list<ListedSkill>(item?.skills))).flatMap((skill) => {
     if (!object(skill) || typeof skill.name !== "string" || !skill.name) return [];
     const shortDescription = skill.shortDescription ?? skill.interface?.shortDescription ?? undefined;
     return [{
@@ -379,51 +676,51 @@ export function codexSkills(response, cwd) {
  * Codex reads a skill only as `$name`, and the composer also takes other currency signs (T3 Code's
  * codexSkillMentionText). Only the part the user typed changes.
  */
-export function codexSkillMentionText(prompt, range) {
+export function codexSkillMentionText(prompt: string, range?: Mentions) {
   const { from, to } = mentionRange(range, prompt);
   return prompt.slice(0, from) + prompt.slice(from, to).replace(skillMentionPattern, "$1$$$2") + prompt.slice(to);
 }
 
-function userInput(prompt, images = []) {
+function userInput(prompt: string, images: TurnImage[] = []) {
   return [
     ...(prompt ? [{ type: "text", text: prompt, text_elements: [] }] : []),
     ...images.map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
   ];
 }
 
-function shortPath(path, cwd) {
+function shortPath(path: unknown, cwd: string) {
   if (typeof path !== "string") return "";
   const local = isAbsolute(path) ? relative(cwd, path) : path;
   return local && !local.startsWith("..") && !isAbsolute(local) ? local : path;
 }
 
-function oneLine(value, limit = 160) {
+function oneLine(value: unknown, limit = 160) {
   const line = String(value).replace(/\s+/g, " ").trim();
   return line.length > limit ? line.slice(0, limit - 1) + "…" : line;
 }
 
 // Codex runs commands as `/bin/zsh -lc '…'`; show the script, as T3 Code does, when the quoting is whole.
-function commandText(command) {
-  let tokens;
+function commandText(command: string) {
+  let tokens: string[];
   try { tokens = launchArguments(command); } catch { return command; }
   const shell = tokens.length === 3 && ["bash", "zsh", "sh", "dash", "fish"].includes(basename(tokens[0]));
   return shell && ["-c", "-lc"].includes(tokens[1]) && tokens[2].trim() ? tokens[2] : command;
 }
 
-function webSearchQuery(item) {
-  const action = object(item.action) ? item.action : {};
+function webSearchQuery(item: ThreadItem) {
+  const action: NonNullable<ThreadItem["action"]> = object(item.action) ? item.action : {};
   return text(item.query) ?? text(action.query) ?? text(list(action.queries).join(", ")) ?? text(action.url) ??
     text(action.pattern);
 }
 
 /** The short line the app shows while a tool runs. */
-function activityLabel(item, cwd) {
-  const named = (...parts) => parts.filter((part) => typeof part === "string" && part).join("/") || undefined;
+function activityLabel(item: ThreadItem | undefined, cwd: string) {
+  const named = (...parts: unknown[]) => parts.filter((part) => typeof part === "string" && part).join("/") || undefined;
   switch (item?.type) {
     case "commandExecution":
-      return text(item.command) && oneLine(commandText(item.command));
+      return text(item.command) && oneLine(commandText(item.command!));
     case "fileChange": {
-      const paths = list(item.changes).map((change) => shortPath(change?.path, cwd)).filter(Boolean);
+      const paths = list<FileChange>(item.changes).map((change) => shortPath(change?.path, cwd)).filter(Boolean);
       return paths.length ? `edit ${paths[0]}` + (paths.length > 1 ? ` and ${paths.length - 1} more` : "") : "edit";
     }
     case "mcpToolCall":
@@ -437,23 +734,23 @@ function activityLabel(item, cwd) {
   }
 }
 
-function changeDetails(changes, cwd) {
-  const lines = list(changes).map((change) => {
+function changeDetails(changes: unknown, cwd: string) {
+  const lines = list<FileChange>(changes).map((change) => {
     const kind = change?.kind?.type ?? "update";
-    const move = kind === "update" && change.kind.move_path ? ` -> ${shortPath(change.kind.move_path, cwd)}` : "";
+    const move = kind === "update" && change.kind!.move_path ? ` -> ${shortPath(change.kind!.move_path, cwd)}` : "";
     return `${kind} ${shortPath(change?.path, cwd)}${move}`;
   });
   if (!lines.length) return ["(changes not shown)"];
-  let diff = list(changes).map((change) => typeof change?.diff === "string" ? change.diff.replace(/\n?$/, "\n") : "")
+  let diff = list<FileChange>(changes).map((change) => typeof change?.diff === "string" ? change.diff.replace(/\n?$/, "\n") : "")
     .join("\n").trimEnd();
   if (diff.length > maxDiff) diff = diff.slice(0, maxDiff) + "\n… (diff shortened)";
   return [...lines, ...(diff ? ["", diff] : [])];
 }
 
-function fileSystemPath(path) {
+function fileSystemPath(path: FileSystemPath | string | undefined): string {
   if (typeof path === "string") return path;
-  if (path?.type === "path") return path.path;
-  if (path?.type === "glob_pattern") return path.pattern;
+  if (path?.type === "path") return path.path!;
+  if (path?.type === "glob_pattern") return path.pattern!;
   const special = path?.value;
   switch (special?.kind) {
     case "root": return "/ (entire filesystem)";
@@ -465,32 +762,32 @@ function fileSystemPath(path) {
   return [special?.path, special?.subpath].filter(Boolean).join("/") || "unknown path";
 }
 
-function permissionLines(permissions) {
+function permissionLines(permissions?: PermissionProfile) {
   // Codex may list a path both in the legacy read/write lists and in `entries`.
-  const lines = new Set();
-  const files = object(permissions?.fileSystem) ? permissions.fileSystem : {};
-  for (const access of ["read", "write"]) {
-    for (const path of list(files[access])) lines.add(`${access} ${fileSystemPath(path)}`);
+  const lines = new Set<string>();
+  const files: NonNullable<PermissionProfile["fileSystem"]> = object(permissions?.fileSystem) ? permissions.fileSystem : {};
+  for (const access of ["read", "write"] as const) {
+    for (const path of list<FileSystemPath | string>(files[access])) lines.add(`${access} ${fileSystemPath(path)}`);
   }
-  for (const entry of list(files.entries)) lines.add(`${entry?.access} ${fileSystemPath(entry?.path)}`);
+  for (const entry of list<{ access?: unknown; path?: FileSystemPath | string }>(files.entries)) lines.add(`${entry?.access} ${fileSystemPath(entry?.path)}`);
   if (permissions?.network?.enabled) lines.add("network");
   return [...lines];
 }
 
-function permissionTool(lines) {
+function permissionTool(lines: string[]) {
   if (lines.some((line) => line.startsWith("write "))) return "write access";
   if (lines.some((line) => line.startsWith("read "))) return "read access";
   return lines.includes("network") ? "network access" : "access";
 }
 
 // MCP elicitation answers, as T3 Code's CodexMcpElicitation.ts builds them for Computer Use and app access prompts.
-function persistence(value) {
+function persistence(value: unknown) {
   const lower = String(value).toLowerCase();
   if (lower.includes("session")) return "session";
   if (["always", "permanent", "forever", "persistent"].some((word) => lower.includes(word))) return "always";
 }
 
-function elicitationForm(params) {
+function elicitationForm(params: ElicitationParams) {
   const schema = params.requestedSchema;
   if (params.mode === "url" || !object(schema)) return;
   if (schema.properties !== undefined && !object(schema.properties)) return;
@@ -498,19 +795,19 @@ function elicitationForm(params) {
   return schema;
 }
 
-function fieldOptions(field) {
+function fieldOptions(field?: ElicitationField) {
   const values = Array.isArray(field?.oneOf) ? field.oneOf.map((option) => option?.const) : list(field?.enum);
-  return values.filter((value) => typeof value === "string");
+  return values.filter((value): value is string => typeof value === "string");
 }
 
 const allowOnce = /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
 
 /** Accepts the request for this time only, or cancels it when HiveVibe Code cannot fill in the form. */
-export function elicitationAcceptance(params) {
+export function elicitationAcceptance(params: ElicitationParams) {
   // HiveVibe Code cannot answer a page, and `decline` would be saved as the user's refusal.
   if (params.mode === "url") return { action: "cancel" };
   const form = elicitationForm(params);
-  const content = {};
+  const content: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const once = fieldOptions(field).find((value) => allowOnce.test(value.trim()) && !persistence(value));
     const remembers = persistence(key) || key.toLowerCase() === "persist" || persistence(field?.title ?? "") ||
@@ -523,8 +820,8 @@ export function elicitationAcceptance(params) {
   return { action: "accept", ...(form && { content }) };
 }
 
-function elicitationApp(params) {
-  const meta = object(params._meta) ? params._meta : {};
+function elicitationApp(params: ElicitationParams) {
+  const meta: ElicitationMeta = object(params._meta) ? params._meta : {};
   return [
     meta.app_name, meta.appName, meta.app, meta.target?.app, meta.target?.name, meta.tool_params?.app_name,
     meta.tool_params?.app, params.message?.match(/^Allow ChatGPT to use (.+?)\?$/i)?.[1], meta.connector_name,
@@ -533,26 +830,26 @@ function elicitationApp(params) {
 }
 
 /** Codex's request_user_input questions as HiveVibe Code question cards. */
-function askQuestions(questions) {
+function askQuestions(questions: CodexQuestion[]): Question[] {
   return questions.map((question) => ({
     header: text(question.header) ?? "Question",
     prompt: text(question.question) ?? text(question.header) ?? "Codex has a question.",
-    options: list(question.options).filter((option) => text(option?.label)).map((option) => ({
-      label: option.label, ...(text(option.description) && { description: option.description }),
+    options: list<{ label?: string; description?: string }>(question.options).filter((option) => text(option?.label)).map((option) => ({
+      label: option.label!, ...(text(option.description) && { description: option.description }),
     })),
   }));
 }
 
 // Newer Codex versions can include questions on the final message instead of a live tool request.
 // A later turn/completed replays item/completed, so take each item only once, after the last steer.
-function messageQuestions(run) {
-  const questions = [];
+function messageQuestions(run: Run) {
+  const questions: (Question & { id: string })[] = [];
   for (const [id, item] of run.items) {
     if (item.type !== "agentMessage" || item.delivery !== "async" || run.beforeSteer?.has(id)) continue;
-    for (const question of list(item.questions)) {
+    for (const question of list<{ title?: unknown; options?: unknown }>(item.questions)) {
       const prompt = text(question?.title);
       if (!prompt || prompt.length > 4000 || questions.length >= 12) return [];
-      const options = list(question.options).map(text);
+      const options = list(question.options).map(text) as string[];
       if (options.length > 100 || options.some(label => !label || label.length > 4000)) return [];
       questions.push({ id: String(questions.length + 1), header: "Question", prompt,
         options: options.map(label => ({ label })), multiSelect: false });
@@ -562,10 +859,10 @@ function messageQuestions(run) {
 }
 
 /** The card's answers in Codex's shape, by Codex's question ids. */
-function codexAnswers(questions, result) {
+function codexAnswers(questions: CodexQuestion[], result: QuestionResult | undefined) {
   if (result?.status !== "answered") return {};
-  const answers = {};
-  for (const answer of list(result.answers)) {
+  const answers: Record<string, { answers: string[] }> = {};
+  for (const answer of list<NonNullable<QuestionResult["answers"]>[number]>(result.answers)) {
     const question = questions[Number(answer?.questionID) - 1];
     if (typeof question?.id !== "string") continue;
     const values = typeof answer.text === "string" ? [answer.text] : list(answer.selected);
@@ -574,7 +871,7 @@ function codexAnswers(questions, result) {
   return answers;
 }
 
-function mcpEntry(mcp) {
+function mcpEntry(mcp: McpServerEntry): [string, Record<string, unknown>] {
   // Codex splits config override keys on every dot.
   const name = typeof mcp.name === "string" && /^[A-Za-z0-9_-]+$/.test(mcp.name) ? mcp.name : "hvc";
   const authorization = mcp.headers?.Authorization;
@@ -589,7 +886,7 @@ function mcpEntry(mcp) {
  * How full Codex's context is, from thread/tokenUsage/updated as T3 Code reads it: the last model call's total tokens
  * (its whole input and output) against the model's context window, when Codex reports one.
  */
-export function codexContextUsage(tokenUsage) {
+export function codexContextUsage(tokenUsage?: TokenUsage | null): ContextUsage | undefined {
   if (!object(tokenUsage) || !object(tokenUsage.last)) return undefined;
   const { last } = tokenUsage;
   const input = tokenCount(last.inputTokens);
@@ -598,7 +895,7 @@ export function codexContextUsage(tokenUsage) {
     (input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0));
   if (usedTokens === undefined) return undefined;
   const maxTokens = tokenCount(tokenUsage.modelContextWindow);
-  return { usedTokens, ...(maxTokens > 0 && { maxTokens }) };
+  return { usedTokens, ...(maxTokens! > 0 && { maxTokens }) };
 }
 
 /** Opens a HiveVibe Code thread on Codex. A saved thread resumes now; a new one starts with its first turn. */
@@ -610,24 +907,24 @@ export function codexContextUsage(tokenUsage) {
  * A Codex without the API reads as having none.
  */
 export function codexBackgroundTerminals({ read, report, isTurnActive = () => false, clock = Date.now, intervalMs = 3000,
-  schedule = setTimeout, cancel = clearTimeout }) {
-  const firstSeen = new Map();
+  schedule = setTimeout, cancel = clearTimeout }: BackgroundTerminalsOptions) {
+  const firstSeen = new Map<string, number>();
   let reported = "[]";
-  let timer;
-  let reading;
+  let timer: NodeJS.Timeout | undefined;
+  let reading: Promise<void> | undefined;
   let unsupported = false;
   let stopped = false;
 
-  function publish(terminals) {
+  function publish(terminals: BackgroundTerminal[]) {
     if (stopped) return;
-    const seen = new Map();
-    const tasks = [];
+    const seen = new Map<string, number>();
+    const tasks: BackgroundTask[] = [];
     for (const terminal of terminals.slice(0, 50)) {
       const id = terminal?.processId;
       if (typeof id !== "string" || !id || seen.has(id)) continue;
       const command = typeof terminal.command === "string" ? terminal.command.trim() : "";
       seen.set(id, firstSeen.get(id) ?? clock());
-      tasks.push({ id, kind: "command", label: command.slice(0, 500), startedAt: seen.get(id), ...(command && { command }) });
+      tasks.push({ id, kind: "command", label: command.slice(0, 500), startedAt: seen.get(id)!, ...(command && { command }) });
     }
     firstSeen.clear();
     for (const [id, at] of seen) firstSeen.set(id, at);
@@ -653,7 +950,7 @@ export function codexBackgroundTerminals({ read, report, isTurnActive = () => fa
       try {
         publish(await read() ?? []);
       } catch (error) {
-        if (error?.rpcCode === -32601 || /method not found|unknown variant|experimental/i.test(error?.message ?? "")) {
+        if ((error as Failure)?.rpcCode === -32601 || /method not found|unknown variant|experimental/i.test((error as Failure)?.message ?? "")) {
           unsupported = true;
           publish([]);
         }
@@ -677,27 +974,27 @@ export function codexBackgroundTerminals({ read, report, isTurnActive = () => fa
   };
 }
 
-export async function open(options, overrides = {}) {
+export async function open(options: AgentOpenOptions, overrides: Record<string, unknown> = {}): Promise<AgentSession> {
   const { cwd, model, effort, modelOptions, permission, interactionMode, mcp, runtime, host } = options;
-  const retryBudget = overrides.retryBudgetMs ?? retryBudgetMs;
-  const retryDelay = overrides.capacityDelay ?? capacityDelay;
+  const retryBudget = (overrides.retryBudgetMs as number | undefined) ?? retryBudgetMs;
+  const retryDelay = (overrides.capacityDelay as ((attempt: number) => number) | undefined) ?? capacityDelay;
   const policy = turnPermissions(permission);
-  let codexEffort = toCodexEffort[effort];
+  let codexEffort: string | undefined = toCodexEffort[effort!];
   // The chosen speed and cyber access program, sent with every turn once the catalog shows the model offers them.
-  const chosenOptions = {};
+  const chosenOptions: Record<string, unknown> = {};
   const fullAccess = permission === "fullAccess";
-  let threadId = typeof options.session === "string" && options.session ? options.session : undefined;
+  let threadId: string | undefined = typeof options.session === "string" && options.session ? options.session : undefined;
   // T3 Code's resume fallback: Codex could not resume the saved thread, so the first turn starts a new one, which the
   // worker gives the thread's history.
   let lost = false;
-  let starting;
-  let active;
+  let starting: Promise<void> | undefined;
+  let active: Run | undefined;
   let closed = false;
   // Late notifications from a turn that already ended must not bind to the next one.
   const endedTurns = new Set();
   // The app shows one card at a time, and Codex can ask about parallel tool calls at once.
-  let cards = Promise.resolve();
-  const oneCard = (show) => {
+  let cards: Promise<unknown> = Promise.resolve();
+  const oneCard = <T>(show: () => T | Promise<T>) => {
     const shown = cards.then(show);
     cards = shown.catch(() => {});
     return shown;
@@ -711,7 +1008,8 @@ export async function open(options, overrides = {}) {
     isTurnActive: () => active?.turnId && !active.ended && !active.waitingFor,
     read: async () => {
       if (!threadId) return [];
-      const response = await rpc.call("thread/backgroundTerminals/list", { threadId, limit: 50 }, { timeoutMs: requestTimeout });
+      const response = await rpc.call<{ data?: BackgroundTerminal[] } | undefined>("thread/backgroundTerminals/list", { threadId, limit: 50 },
+        { timeoutMs: requestTimeout });
       // Codex runs them as `/bin/zsh -lc '…'`: they show as the script, as commands do.
       return (Array.isArray(response?.data) ? response.data : [])
         .map((terminal) => typeof terminal?.command === "string" ? { ...terminal, command: commandText(terminal.command) } : terminal);
@@ -721,7 +1019,7 @@ export async function open(options, overrides = {}) {
 
   // Codex retries a dropped stream itself and reports each attempt. As in T3 Code, the whole episode gets ten
   // minutes: only new model output ends it, and a turn still retrying by then fails with what Codex last said.
-  function watchRetry(run, details) {
+  function watchRetry(run: Run, details?: string) {
     run.retry ??= { startedAt: Date.now() };
     if (details) run.retry.details = details;
     if (run.retryTimer || run.ended) return;
@@ -738,7 +1036,7 @@ export async function open(options, overrides = {}) {
     run.retryTimer.unref?.();
   }
 
-  function recovered(run) {
+  function recovered(run: Run) {
     if (!run.retry) return;
     clearTimeout(run.retryTimer);
     run.retryTimer = undefined;
@@ -758,7 +1056,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function finish(run, error) {
+  function finish(run: Run, error?: string) {
     if (run.ended) return;
     run.ended = true;
     clearTimeout(run.retryTimer);
@@ -768,8 +1066,8 @@ export async function open(options, overrides = {}) {
     run.resolve();
   }
 
-  function remainingMessages(run) {
-    const messages = [];
+  function remainingMessages(run: Run) {
+    const messages: [string, string][] = [];
     for (const [id, value] of run.messages) {
       // Codex deltas extend an item, and item/completed or turn/completed can repeat the whole item.
       const saved = run.beforeSteer?.get(id);
@@ -779,17 +1077,17 @@ export async function open(options, overrides = {}) {
     return messages;
   }
 
-  function progressSoFar(run) {
+  function progressSoFar(run: Run) {
     return [run.priorProgress, ...remainingMessages(run).map(([, value]) => value)].filter(Boolean).join("\n\n");
   }
 
-  function notifyText(run, ended = false) {
+  function notifyText(run: Run, ended = false) {
     const messages = remainingMessages(run);
     const hasAnswer = messages.some(([id]) => {
       const phase = run.items.get(id)?.phase;
       return phase === "final_answer" || (ended && phase === "partial_answer");
     });
-    const answer = [], progress = [];
+    const answer: string[] = [], progress: string[] = [];
     for (const [id, value] of messages) {
       if (hasAnswer && run.items.get(id)?.phase === "commentary") progress.push(value);
       else answer.push(value);
@@ -801,7 +1099,7 @@ export async function open(options, overrides = {}) {
     run.onText?.(reply);
   }
 
-  function bind(run, turnId) {
+  function bind(run: Run, turnId: string) {
     run.turnId = turnId;
     terminals.schedulePoll();
     run.bound();
@@ -810,7 +1108,7 @@ export async function open(options, overrides = {}) {
   }
 
   // The running turn a notification belongs to; the first one names the turn when turn/start has not answered yet.
-  function runFor(params) {
+  function runFor(params: NotificationParams) {
     const run = running();
     if (!run || !object(params) || params.threadId !== threadId) return;
     const turnId = params.turnId ?? params.turn?.id;
@@ -819,36 +1117,36 @@ export async function open(options, overrides = {}) {
     return run.turnId === turnId ? run : undefined;
   }
 
-  function trackItem(run, item, completed) {
+  function trackItem(run: Run, item: ThreadItem | undefined, completed: boolean) {
     if (!object(item) || typeof item.id !== "string") return;
     const previous = run.items.get(item.id);
     if (item.type === "agentMessage" && previous?.type === "agentMessage") {
       item = { ...item, phase: item.phase ?? previous.phase, delivery: item.delivery ?? previous.delivery,
         questions: item.questions ?? previous.questions };
     }
-    run.items.set(item.id, item);
+    run.items.set(item.id!, item);
     // Plan mode's proposed plan is an item of its own, which Codex leaves out of the message around it.
     if (item.type === "agentMessage" || item.type === "plan") {
       // A finished plan without text keeps what its deltas brought.
       if (completed && typeof item.text === "string" && (item.text || item.type === "agentMessage")) {
-        run.messages.set(item.id, item.text);
-      } else if (!run.messages.has(item.id)) {
-        run.messages.set(item.id, typeof item.text === "string" ? item.text : "");
+        run.messages.set(item.id!, item.text);
+      } else if (!run.messages.has(item.id!)) {
+        run.messages.set(item.id!, typeof item.text === "string" ? item.text : "");
       }
       notifyText(run);
       return;
     }
     const activity = activityLabel(item, cwd);
-    if (activity && activity !== run.activities.get(item.id)) {
-      run.activities.set(item.id, activity);
+    if (activity && activity !== run.activities.get(item.id!)) {
+      run.activities.set(item.id!, activity);
       run.onActivity?.(activity);
     }
   }
 
-  function endTurn(run, turn) {
+  function endTurn(run: Run, turn: TurnRecord | undefined) {
     if (run.ended || run.waitingFor) return;
     void terminals.refresh();
-    for (const item of list(turn?.items)) trackItem(run, item, true);
+    for (const item of list<ThreadItem>(turn?.items)) trackItem(run, item, true);
     if (turn?.status === "failed") {
       const error = text(turn.error?.additionalDetails) ?? text(turn.error?.message);
       run.failureCode = errorCode(turn.error?.codexErrorInfo) ?? run.failureCode;
@@ -871,7 +1169,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function onNotification(method, params) {
+  function onNotification(method: string, params: NotificationParams) {
     if (closed) return;
     // T3 Code reads the thread's token usage as its running turn's, and drops what comes for no running turn.
     if (method === "thread/tokenUsage/updated") {
@@ -894,13 +1192,13 @@ export async function open(options, overrides = {}) {
     }
     // A subagent's file change is approved here too, so its diff is kept for the card.
     if ((method === "item/started" || method === "item/completed") && params?.item?.type === "fileChange") {
-      running()?.items.set(params.item.id, params.item);
+      running()?.items.set(params.item.id!, params.item);
     }
     // A subagent's own thread goes to its child thread, never into the parent's reply.
     const child = subagents.notification(method, params, threadId);
     const waiting = running();
     if (waiting?.interruptedChildren && method === "turn/started") interruptChildren(waiting);
-    if (waiting?.waitingFor?.every((id) => !isWorkingSubagent(subagents.get(id).status))) finish(waiting);
+    if (waiting?.waitingFor?.every((id) => !isWorkingSubagent(subagents.get(id)!.status))) finish(waiting);
     if (child) return;
     const run = runFor(params);
     if (!run) return;
@@ -927,8 +1225,8 @@ export async function open(options, overrides = {}) {
         return;
       }
       case "hook/completed": {
-        const hook = object(params.run) ? params.run : {};
-        const entries = (kind) => list(hook.entries).filter((entry) => entry?.kind === kind)
+        const hook: HookRun = object(params.run) ? params.run : {};
+        const entries = (kind: string) => list<{ kind?: string; text?: unknown }>(hook.entries).filter((entry) => entry?.kind === kind)
           .map((entry) => text(entry.text)).filter(Boolean).join("\n");
         const name = `${text(hook.eventName) ?? "Codex"} hook${text(hook.source) ? ` (${hook.source})` : ""}`;
         const warning = entries("warning");
@@ -948,9 +1246,9 @@ export async function open(options, overrides = {}) {
         // Only new model output proves a retry recovered; a local item can complete while Codex still retries.
         if (method === "item/started" && params.item?.type !== "subAgentActivity") recovered(run);
         if (params.item?.type === "subAgentActivity" && params.item.kind === "completed") {
-          if (subagents.get(params.item.agentThreadId)) run.pendingReports.add(params.item.agentThreadId);
+          if (subagents.get(params.item.agentThreadId)) run.pendingReports.add(params.item.agentThreadId!);
         } else if (method === "item/completed" && ["collabAgentToolCall", "commandExecution", "fileChange",
-          "mcpToolCall", "dynamicToolCall", "webSearch"].includes(params.item?.type)) {
+          "mcpToolCall", "dynamicToolCall", "webSearch"].includes(params.item?.type!)) {
           run.pendingReports.clear();
         }
         trackItem(run, params.item, method === "item/completed");
@@ -974,10 +1272,10 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  const approve = (tool, lines, reason) => oneCard(async () =>
+  const approve = (tool: string, lines: string[], reason?: string) => oneCard(async () =>
     running() ? await host.approve({ tool, details: lines.join("\n"), ...(reason && { reason }) }) === true : false);
 
-  async function onRequest(method, params = {}) {
+  async function onRequest(method: string, params: RequestParams = {}) {
     switch (method) {
       case "item/commandExecution/requestApproval": {
         // Full access is granular, so Codex still asks before commands it deems dangerous; those run. Managed-network
@@ -990,16 +1288,16 @@ export async function open(options, overrides = {}) {
           text(params.command) ?? "(command not shown)",
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
           ...(network ? [`network ${network.protocol ?? ""} ${network.host ?? ""}`.trimEnd()] : []),
-          ...(text(params.reason) ? ["", params.reason.trim()] : []),
+          ...(text(params.reason) ? ["", params.reason!.trim()] : []),
         ], text(params.reason));
         return { decision: allowed ? "accept" : "decline" };
       }
       case "item/fileChange/requestApproval": {
         // The request names the fileChange item Codex announced just before it.
         const allowed = await approve("edit", [
-          ...(text(params.reason) ? [params.reason.trim(), ""] : []),
+          ...(text(params.reason) ? [params.reason!.trim(), ""] : []),
           ...(text(params.grantRoot) ? [`write ${params.grantRoot}`] : []),
-          ...changeDetails(active?.items.get(params.itemId)?.changes, cwd),
+          ...changeDetails(active?.items.get(params.itemId!)?.changes, cwd),
         ]);
         return { decision: allowed ? "accept" : "decline" };
       }
@@ -1008,7 +1306,7 @@ export async function open(options, overrides = {}) {
         const allowed = lines.length > 0 && await approve(permissionTool(lines), [
           ...lines,
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
-          ...(text(params.reason) ? ["", params.reason.trim()] : []),
+          ...(text(params.reason) ? ["", params.reason!.trim()] : []),
         ], text(params.reason));
         return { permissions: allowed ? params.permissions : {}, scope: "turn" };
       }
@@ -1029,7 +1327,7 @@ export async function open(options, overrides = {}) {
         return { decision: { denied: { rejection: "This client does not approve legacy requests." } } };
       case "item/tool/requestUserInput": {
         const run = running();
-        const questions = list(params.questions).filter(object);
+        const questions = list<CodexQuestion>(params.questions).filter(object);
         if (!run || !questions.length) return { answers: {} };
         const result = await oneCard(() => running() === run ? host.ask(askQuestions(questions), run.signal) : undefined);
         return { answers: codexAnswers(questions, result) };
@@ -1039,22 +1337,22 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function onClose(error) {
+  function onClose(error?: AgentError) {
     terminals.stop();
     if (active) finish(active, error?.message || "Codex app-server disconnected.");
     // The subagents end with Codex's app-server.
     subagents.settleWorking(closed ? "cancelled" : "failed");
   }
 
-  function interruptChildren(run) {
+  function interruptChildren(run: Run) {
     for (const target of subagents.workingFor(run.turnId)) {
-      if (!target.turnId || run.interruptedChildren.has(target.turnId)) continue;
-      run.interruptedChildren.add(target.turnId);
+      if (!target.turnId || run.interruptedChildren!.has(target.turnId)) continue;
+      run.interruptedChildren!.add(target.turnId);
       void rpc.call("turn/interrupt", target, { timeoutMs: interruptGrace }).catch(() => {});
     }
   }
 
-  async function interrupt(run) {
+  async function interrupt(run: Run) {
     if (!run.turnId || run.interrupting || run.ended) return;
     run.interrupting = true;
     // Wait briefly for Codex to confirm, so the next turn does not race the old one.
@@ -1075,23 +1373,25 @@ export async function open(options, overrides = {}) {
   const { rpc } = await connect({ runtime, cwd, onNotification, onRequest, onClose });
   let summary = "auto";
   let supportsImages = true;
-  let skills = [];
-  let threadParams;
+  let skills: AgentSkill[] = [];
+  let threadParams: ThreadParams | undefined;
   try {
     const [config, requirements, models, skillList] = await Promise.all([
-      rpc.call("config/read", { cwd, includeLayers: false }, { timeoutMs: 10_000 }).catch(() => undefined),
-      rpc.call("configRequirements/read", undefined, { timeoutMs: 10_000 }).catch(() => undefined),
+      rpc.call<{ config?: CodexConfig } | undefined>("config/read", { cwd, includeLayers: false }, { timeoutMs: 10_000 })
+        .catch(() => undefined),
+      rpc.call<{ requirements?: { allowedWebSearchModes?: unknown } } | undefined>("configRequirements/read", undefined,
+        { timeoutMs: 10_000 }).catch(() => undefined),
       listModels(rpc, 10_000).catch(() => []),
       // The composer's `$` and `/` menus list these, as T3 Code lists Codex's skills for a folder.
-      rpc.call("skills/list", { cwds: [cwd] }, { timeoutMs: 10_000 }).catch(() => undefined),
+      rpc.call<SkillsResponse | undefined>("skills/list", { cwds: [cwd] }, { timeoutMs: 10_000 }).catch(() => undefined),
     ]);
     skills = codexSkills(skillList, cwd);
     const userConfig = object(config?.config) ? config.config : undefined;
     // Catalogues can default summaries to "none", and turn/start overrides the user's config, so pass theirs through.
-    if (text(userConfig?.model_reasoning_summary)) summary = userConfig.model_reasoning_summary;
+    if (text(userConfig?.model_reasoning_summary)) summary = userConfig!.model_reasoning_summary!;
     const listed = models.find((entry) => modelID(entry) === model || entry.id === model);
     if (codexEffort === "persistent" &&
-        !list(listed?.supportedReasoningEfforts).some((option) => option?.reasoningEffort === codexEffort)) {
+        !list<ReasoningEffortOption>(listed?.supportedReasoningEfforts).some((option) => option?.reasoningEffort === codexEffort)) {
       codexEffort = undefined;
     }
     if (Array.isArray(listed?.inputModalities) && !listed.inputModalities.includes("image")) supportsImages = false;
@@ -1101,7 +1401,7 @@ export async function open(options, overrides = {}) {
       if (value !== undefined) chosenOptions[id] = value;
     }
 
-    const threadConfig = Object.fromEntries((mcp ?? []).filter((server) => typeof server?.url === "string" && server.url)
+    const threadConfig: Record<string, unknown> = Object.fromEntries((mcp ?? []).filter((server) => typeof server?.url === "string" && server.url)
       .map(mcpEntry));
     // Commands keep the thread HiveVibe Code started this helper for even under a shell_environment_policy that drops
     // inherited variables, as T3 Code sets it, so Thread details' Servers can find what they start.
@@ -1126,14 +1426,14 @@ export async function open(options, overrides = {}) {
         await resumeThread();
       } catch (error) {
         // As T3 Code does, only a thread another client is writing, or a Codex that did not answer, stops the thread.
-        if (/already has an active writer/i.test(error.message ?? "") || error?.code === "timeout") throw error;
+        if (/already has an active writer/i.test((error as JsonRpcError).message ?? "") || (error as JsonRpcError)?.code === "timeout") throw error;
         threadId = undefined;
         lost = true;
       }
     }
   } catch (error) {
     await rpc.close();
-    if (/already has an active writer/i.test(error.message ?? "")) {
+    if (/already has an active writer/i.test((error as JsonRpcError).message ?? "")) {
       throw new AgentError("thread_in_use", "This conversation is open in another Codex client, such as the Codex app, " +
         "the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that " +
         "client, then send your message again.");
@@ -1147,7 +1447,7 @@ export async function open(options, overrides = {}) {
       await rpc.call("thread/resume", params, { timeoutMs: requestTimeout });
     } catch (error) {
       // Codex refuses to resume a session archived elsewhere until it is unarchived.
-      if (!/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(error.message ?? "")) throw error;
+      if (!/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test((error as JsonRpcError).message ?? "")) throw error;
       await rpc.call("thread/unarchive", { threadId }, { timeoutMs: requestTimeout });
       await rpc.call("thread/resume", params, { timeoutMs: requestTimeout });
     }
@@ -1155,9 +1455,9 @@ export async function open(options, overrides = {}) {
 
   // Starting with the first turn leaves nothing in Codex for a thread that never gets a message.
   async function startThread() {
-    const response = await rpc.call("thread/start", threadParams, { timeoutMs: requestTimeout });
+    const response = await rpc.call<ThreadResponse | undefined>("thread/start", threadParams, { timeoutMs: requestTimeout });
     if (!text(response?.thread?.id)) throw new AgentError("protocol_error", "Codex did not start the thread.");
-    threadId = response.thread.id;
+    threadId = response!.thread!.id;
     lost = false;
     host.saveSession(threadId);
   }
@@ -1167,21 +1467,21 @@ export async function open(options, overrides = {}) {
     skills,
     get lostSession() { return lost; },
 
-    async turn({ text: prompt, images = [], mentions, onText, onActivity, signal }) {
+    async turn({ text: prompt, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
       if (closed) throw new AgentError("closed", "The Codex connection was closed.");
       if (active) throw new AgentError("busy", "Codex is still working on the previous message.");
       function begin(priorProgress = "") {
-        const run = { signal, onText, onActivity, text: "", priorProgress, pendingReports: new Set(),
-          messages: new Map(), items: new Map(), activities: new Map() };
-        run.done = new Promise((resolve) => { run.resolve = resolve; });
-        run.started = new Promise((resolve) => { run.bound = resolve; });
+        const run = { signal, onText, onActivity, text: "", priorProgress, pendingReports: new Set<string>(),
+          messages: new Map<string, string>(), items: new Map<string, ThreadItem>(), activities: new Map<string, string>() } as Run;
+        run.done = new Promise<void>((resolve) => { run.resolve = resolve; });
+        run.started = new Promise<void>((resolve) => { run.bound = resolve; });
         active = run;
         return run;
       }
       let run = begin();
-      let previousCursor;
+      let previousCursor: string | undefined;
       let capacityAttempts = 0;
-      const result = (error) => {
+      const result = (error?: string): TurnResult => {
         notifyText(run, true);
         const cursor = run.turnId ?? previousCursor;
         const asyncQuestions = error || signal?.aborted ? [] : messageQuestions(run);
@@ -1212,12 +1512,12 @@ export async function open(options, overrides = {}) {
           summary,
           ...policy,
         };
-        let input = { input: userInput(codexSkillMentionText(prompt, mentions), images) };
+        let input: { input: unknown[]; toolOutput?: unknown } = { input: userInput(codexSkillMentionText(prompt, mentions), images) };
         for (;;) {
-          const response = await rpc.call("turn/start", { ...params, ...input }, { timeoutMs: requestTimeout });
+          const response = await rpc.call<{ turn?: TurnRecord } | undefined>("turn/start", { ...params, ...input }, { timeoutMs: requestTimeout });
           const turn = response?.turn;
           if (typeof turn?.id === "string" && !run.turnId && !run.ended) bind(run, turn.id);
-          if (["completed", "failed", "interrupted"].includes(turn?.status)) endTurn(run, turn);
+          if (["completed", "failed", "interrupted"].includes(turn?.status!)) endTurn(run, turn);
           await run.done;
           // T3 Code's capacity retry: a turn the model was too busy for starts again, up to five times and within
           // the retry budget. Codex kept the message, so the turn goes on from its thread with no new input.
@@ -1229,7 +1529,7 @@ export async function open(options, overrides = {}) {
             if (attempt <= capacityRetries && startedAt + retryBudget - Date.now() > delay) {
               capacityAttempts = attempt;
               onActivity?.(`The model is at capacity. Retrying (attempt ${attempt} of ${capacityRetries}).`);
-              await new Promise((resolve) => {
+              await new Promise<void>((resolve) => {
                 const timer = setTimeout(resolve, delay);
                 signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
               });
@@ -1246,7 +1546,7 @@ export async function open(options, overrides = {}) {
           }
           if (!run.waitingFor || run.error || closed || signal?.aborted) return result(run.error);
           const reports = run.waitingFor.map((id) => {
-            const { nativeId, title, status, result } = subagents.get(id);
+            const { nativeId, title, status, result } = subagents.get(id)!;
             return { nativeId, title, status, result };
           });
           input = { input: [], toolOutput: { name: "subagent_results", namespace: null,
@@ -1256,7 +1556,7 @@ export async function open(options, overrides = {}) {
         }
       } catch (error) {
         if (signal?.aborted) return result();
-        if (run.text || previousCursor) return result(error.message);
+        if (run.text || previousCursor) return result((error as Error).message);
         throw error;
       } finally {
         finish(run);
@@ -1266,7 +1566,7 @@ export async function open(options, overrides = {}) {
       }
     },
 
-    async steer({ text: prompt, images = [], mentions, onAccepted }) {
+    async steer({ text: prompt, images = [], mentions, onAccepted }: SteerInput) {
       const run = running();
       if (!run) return false;
       await run.started;
@@ -1278,7 +1578,7 @@ export async function open(options, overrides = {}) {
           timeoutMs: 30_000,
           onResult: () => {
             if (!onAccepted || run.ended) return;
-            accepted = onAccepted(progressSoFar(run));
+            accepted = onAccepted(progressSoFar(run)) as boolean;
             if (!accepted) return;
             run.beforeSteer = new Map(run.messages);
             run.priorProgress = "";
@@ -1294,20 +1594,20 @@ export async function open(options, overrides = {}) {
 
     // T3 Code's CodexAdapterV2.forkThread: Codex copies the thread `session` from disk into a new one that ends with
     // the turn `cursor` (thread/fork's inclusive lastTurnId), or holds all of it while that turn is still its latest.
-    async fork({ session, cursor, latest }) {
+    async fork({ session, cursor, latest }: ForkBoundary) {
       if (running() || closed || threadId || (!cursor && !latest)) return false;
       const params = { threadId: session, excludeTurns: true, ...(cursor && { lastTurnId: cursor }), ...threadParams };
-      let response;
+      let response: ThreadResponse | undefined;
       try {
-        response = await rpc.call("thread/fork", params, { timeoutMs: requestTimeout });
+        response = await rpc.call<ThreadResponse | undefined>("thread/fork", params, { timeoutMs: requestTimeout });
       } catch (error) {
         // Codex refuses to read a session archived elsewhere until it is unarchived.
-        if (!/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(error.message ?? "")) throw error;
+        if (!/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test((error as JsonRpcError).message ?? "")) throw error;
         await rpc.call("thread/unarchive", { threadId: session }, { timeoutMs: requestTimeout });
-        response = await rpc.call("thread/fork", params, { timeoutMs: requestTimeout });
+        response = await rpc.call<ThreadResponse | undefined>("thread/fork", params, { timeoutMs: requestTimeout });
       }
       if (!text(response?.thread?.id) || closed) return false;
-      threadId = response.thread.id;
+      threadId = response!.thread!.id;
       lost = false;
       host.saveSession(threadId);
       return true;

@@ -5,7 +5,15 @@ import { AgentError, agentEnvironment, findAgent, launchArguments, programVersio
 import { chatInstructions } from "./chat-instructions.ts";
 import { tokenCount } from "./context-usage.ts";
 import { JsonRpcProcess } from "./json-rpc.ts";
+import type { JsonRpcError } from "./json-rpc.ts";
 import { createCopilotSubagents } from "./provider-subagents.ts";
+import type { CopilotSessionEvent, CopilotToolCall } from "./provider-subagents.ts";
+import type {
+  AgentHost, AgentOpenOptions, AgentRuntime, AgentSession, ApprovalRequest, ContextUsage, McpServerEntry, Permission,
+  TurnInput, TurnResult
+} from "./agent-adapter.ts";
+import type { AgentStatusOptions, StatusInput } from "./agent-status.ts";
+import type { LimitWindow } from "./limit-windows.ts";
 
 // GitHub Copilot through the Copilot CLI's ACP server (`copilot --acp`), as T3 Code runs its ACP Registry agent
 // "github-copilot-cli". Copilot reads, edits and runs commands itself; HiveVibe Code answers its permission requests by the
@@ -40,19 +48,179 @@ const quotaTimeoutMs = 10_000;
 export const signInMessage = "Sign in to GitHub Copilot: run `copilot` in a terminal and use /login.";
 const lostSessionMessage = "GitHub Copilot lost this session. Send the message again to restart it.";
 
-const record = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+type RpcFailure = Partial<JsonRpcError> | undefined;
 
-function clip(text, length) {
+interface ConfigChoice {
+  value?: unknown;
+  name?: unknown;
+  description?: unknown;
+  options?: ConfigChoice[];
+}
+
+interface Choice extends ConfigChoice {
+  value: string;
+}
+
+export interface ConfigOption {
+  id?: string;
+  name?: unknown;
+  description?: unknown;
+  type?: string;
+  category?: string;
+  currentValue?: unknown;
+  options?: ConfigChoice[];
+}
+
+export type SessionOption = {
+  id: string;
+  label: string;
+  description?: string;
+} & (
+  | { type: "boolean"; currentValue?: boolean }
+  | { type: "select"; options: { id: string; label: string; description?: string }[]; currentValue?: string }
+);
+
+interface ToolLocation {
+  path?: unknown;
+}
+
+interface ToolCall extends CopilotToolCall {
+  title?: unknown;
+  kind?: unknown;
+  locations?: ToolLocation[];
+}
+
+interface UpdateContent {
+  type?: string;
+  text?: unknown;
+}
+
+interface SessionUpdate extends ToolCall {
+  sessionUpdate?: string;
+  configOptions?: ConfigOption[];
+  content?: unknown;
+  _meta?: unknown;
+  used?: unknown;
+  size?: unknown;
+}
+
+interface SessionEvent extends CopilotSessionEvent {
+  sessionId?: string;
+}
+
+interface PermissionOption {
+  kind?: string;
+  optionId?: string;
+}
+
+interface AcpParams {
+  sessionId?: string;
+  update?: unknown;
+  options?: PermissionOption[];
+  toolCall?: unknown;
+}
+
+interface AcpHandlers {
+  onNotification(method: string, params: AcpParams | undefined): void;
+  onRequest(method: string, params: AcpParams | undefined): unknown;
+}
+
+interface ModelState {
+  availableModels?: { modelId?: unknown; name?: unknown }[];
+  currentModelId?: unknown;
+}
+
+interface SessionSetup {
+  sessionId?: unknown;
+  configOptions?: ConfigOption[];
+  models?: unknown;
+}
+
+interface InitializeResult {
+  protocolVersion?: number;
+  agentInfo?: { version?: string };
+  agentCapabilities?: {
+    mcpCapabilities?: { http?: boolean };
+    promptCapabilities?: { image?: boolean };
+    loadSession?: boolean;
+    sessionCapabilities?: { delete?: unknown };
+  };
+}
+
+interface MessageDelta {
+  text: string;
+  subagent: boolean;
+  task?: string;
+}
+
+interface Connection {
+  rpc: JsonRpcProcess;
+  init: InitializeResult;
+  configOptions: ConfigOption[];
+  loading: boolean;
+  sessionId?: string;
+  models?: ModelState;
+  delta?: MessageDelta;
+  instructed?: boolean;
+}
+
+type TurnEnd = { cancelled: true } | { closed: true };
+
+type PromptOutcome = { result: unknown; error?: undefined } | { error: JsonRpcError; result?: undefined };
+
+interface Turn {
+  reply: string;
+  tools: Map<string, ToolCall>;
+  onText?(reply: string): void;
+  onActivity?(label: string): void;
+  signal: AbortSignal;
+  end(outcome: TurnEnd): void;
+  compacted?: boolean;
+}
+
+interface Probe {
+  configOptions: ConfigOption[];
+  sessionId?: string;
+}
+
+interface ProbedModel {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  options?: SessionOption[];
+  efforts?: string[];
+  defaultEffort?: string;
+}
+
+interface QuotaSnapshot {
+  remainingPercentage?: number;
+  isUnlimitedEntitlement?: boolean;
+  entitlementRequests?: number;
+  resetDate?: unknown;
+}
+
+interface QuotaResult {
+  quotaSnapshots?: Record<string, QuotaSnapshot | undefined>;
+}
+
+export interface CopilotOverrides {
+  cancelWaitMs?: number;
+}
+
+const record = <T extends object = Record<string, unknown>>(value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as T : undefined;
+
+function clip(text: string, length: number) {
   return text.length > length ? text.slice(0, length - 1) + "…" : text;
 }
 
-function firstLine(value) {
+function firstLine(value: unknown) {
   if (typeof value !== "string") return;
   const line = value.split("\n").map((part) => part.trim()).find(Boolean);
   return line && clip(line, 120);
 }
 
-function commandText(input) {
+function commandText(input: unknown) {
   const command = record(input)?.command;
   if (typeof command === "string" && command.trim()) return command.trim();
   if (Array.isArray(command) && command.length && command.every((part) => typeof part === "string")) {
@@ -60,17 +228,18 @@ function commandText(input) {
   }
 }
 
-function isAuthError(error) {
-  return error?.rpcCode === -32000 || (error?.code === "rpc_error" && signInPattern.test(error.message ?? ""));
+function isAuthError(error: unknown) {
+  return (error as RpcFailure)?.rpcCode === -32000 ||
+    ((error as RpcFailure)?.code === "rpc_error" && signInPattern.test((error as RpcFailure)!.message ?? ""));
 }
 
-function isLostSession(error) {
+function isLostSession(error: JsonRpcError) {
   return error?.rpcCode === -32603 && [error.message, record(error.data)?.details].some((text) =>
     typeof text === "string" && lostSessionMarkers.some((marker) => text.includes(marker)));
 }
 
 /** ACP's stop reasons for a turn the agent ended without finishing, in T3 Code's words. */
-function unfinishedMessage(stopReason) {
+function unfinishedMessage(stopReason: unknown) {
   switch (stopReason) {
     case "refusal": return "GitHub Copilot refused this request.";
     case "max_tokens": return "GitHub Copilot stopped because its reply reached the output token limit.";
@@ -78,31 +247,31 @@ function unfinishedMessage(stopReason) {
   }
 }
 
-export function permissionDisposition(permission, kind) {
+export function permissionDisposition(permission: string, kind: string) {
   if (permission === "auto") return "ask";
   if (permission === "fullAccess" || readKinds.includes(kind)) return "allow";
   if (permission === "autoAcceptEdits" && editKinds.includes(kind)) return "allow";
   return "ask";
 }
 
-const selected = (optionId) => optionId === undefined
+const selected = (optionId?: string) => optionId === undefined
   ? { outcome: { outcome: "cancelled" } }
   : { outcome: { outcome: "selected", optionId } };
 
-function permissionOption(options, ...kinds) {
+function permissionOption(options: PermissionOption[], ...kinds: string[]) {
   for (const kind of kinds) {
     const option = options.find((entry) => entry?.kind === kind && typeof entry.optionId === "string");
     if (option) return option.optionId;
   }
 }
 
-function approvalTool(kind) {
+function approvalTool(kind: unknown) {
   if (kind === "execute") return "bash";
-  if (editKinds.includes(kind)) return "edit";
+  if (editKinds.includes(kind as string)) return "edit";
   return typeof kind === "string" && kind && kind !== "other" ? kind : "tool";
 }
 
-function approvalDetails(toolCall) {
+function approvalDetails(toolCall: ToolCall) {
   const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
   let detail = commandText(toolCall.rawInput);
   if (detail === undefined && toolCall.rawInput !== undefined) {
@@ -115,55 +284,56 @@ function approvalDetails(toolCall) {
   return clip(parts.join("\n"), 4000);
 }
 
-function activityLabel(update) {
+function activityLabel(update: ToolCall) {
   return firstLine(update.title) ?? firstLine(commandText(update.rawInput));
 }
 
 // A tool call's fields as they arrive over tool_call and tool_call_update; a permission request may name only its id.
-function mergeToolCall(known = {}, update = {}) {
-  const next = { ...known };
-  for (const key of ["toolCallId", "title", "kind", "rawInput", "locations"]) {
+function mergeToolCall(known: ToolCall = {}, update: ToolCall = {}) {
+  const next: Record<string, unknown> = { ...known };
+  for (const key of ["toolCallId", "title", "kind", "rawInput", "locations"] as const) {
     if (update[key] !== undefined && update[key] !== null) next[key] = update[key];
   }
-  return next;
+  return next as ToolCall;
 }
 
-const choices = (option) => (Array.isArray(option?.options) ? option.options : [])
+const choices = (option?: ConfigOption) => (Array.isArray(option?.options) ? option.options : [])
   .flatMap((entry) => Array.isArray(entry?.options) ? entry.options : [entry])
-  .filter((entry) => typeof entry?.value === "string");
+  .filter((entry): entry is Choice => typeof entry?.value === "string");
 
-const modelOption = (options) => (Array.isArray(options) ? options : []).find((option) =>
+const modelOption = (options?: ConfigOption[]) => (Array.isArray(options) ? options : []).find((option) =>
   option?.type === "select" && option.category === "model" && typeof option.id === "string" && option.id.trim());
 
 // Copilot names its reasoning option reasoning_effort, in the thought_level category.
-const effortOption = (options) => (Array.isArray(options) ? options : []).find((option) =>
+const effortOption = (options?: ConfigOption[]) => (Array.isArray(options) ? options : []).find((option) =>
   option?.type === "select" && (option.category === "thought_level" || option.category === "thinking"));
 
 // T3 Code's ACP_EMPTY_OPTION_VALUE: the id an option's empty value takes, mapped back before it is set.
 const emptyChoice = "_t3/empty";
-const choiceID = (value) => value === "" ? emptyChoice : value;
-const trimmed = (value, fallback) => typeof value === "string" && value.trim() ? value.trim() : fallback;
+const choiceID = (value: string) => value === "" ? emptyChoice : value;
+const trimmed = <F extends string | undefined = undefined>(value: unknown, fallback?: F): string | F =>
+  typeof value === "string" && value.trim() ? value.trim() : fallback as F;
 
 /**
  * An ACP usage_update as T3 Code's ACP adapters read it: `used` tokens in the context, and `size`, the window, when
  * the agent gives one.
  */
-export function copilotContextUsage(update) {
+export function copilotContextUsage(update?: SessionUpdate | null): ContextUsage | undefined {
   const usedTokens = tokenCount(update?.used);
   if (usedTokens === undefined) return undefined;
-  const maxTokens = tokenCount(update.size);
-  return { usedTokens, ...(maxTokens > 0 && { maxTokens }) };
+  const maxTokens = tokenCount(update!.size);
+  return { usedTokens, ...(maxTokens! > 0 && { maxTokens }) };
 }
 
 /**
  * Copilot's model picker options. The thread's Permissions control owns the ACP permissions option.
  */
-export function sessionOptions(configOptions) {
-  const seen = new Set();
-  return (Array.isArray(configOptions) ? configOptions : []).flatMap((option) => {
+export function sessionOptions(configOptions?: ConfigOption[]) {
+  const seen = new Set<string>();
+  return (Array.isArray(configOptions) ? configOptions : []).flatMap((option): SessionOption[] => {
     const id = typeof option?.id === "string" && option.id === option.id.trim() ? option.id : "";
     if (!id || id === permissionConfigId || seen.has(id) ||
-        ["model", "collaboration_mode"].includes(option.category) || effortOption([option])) return [];
+        ["model", "collaboration_mode"].includes(option.category!) || effortOption([option])) return [];
     const description = trimmed(option.description);
     const base = { id, label: trimmed(option.name, id), ...(description && { description }) };
     if (option.type === "boolean") {
@@ -171,7 +341,7 @@ export function sessionOptions(configOptions) {
       return [{ ...base, type: "boolean", ...(typeof option.currentValue === "boolean" && { currentValue: option.currentValue }) }];
     }
     if (option.type !== "select") return [];
-    const listed = [];
+    const listed: { id: string; label: string; description?: string }[] = [];
     for (const { value, name, description: detail } of choices(option)) {
       const choice = choiceID(value);
       if (listed.some((entry) => entry.id === choice)) continue;
@@ -184,15 +354,15 @@ export function sessionOptions(configOptions) {
   });
 }
 
-function describeEfforts(option) {
+function describeEfforts(option?: ConfigOption) {
   const offered = choices(option).map(({ value }) => value);
   const list = efforts.filter((effort) => offered.includes(effort));
   if (!list.length) return;
-  return { efforts: list, ...(list.includes(option.currentValue) && { defaultEffort: option.currentValue }) };
+  return { efforts: list, ...(list.includes(option!.currentValue as string) && { defaultEffort: option!.currentValue }) };
 }
 
 // Copilot CLI refuses stdio MCP servers from a client, so HiveVibe Code's servers go over HTTP, as T3 Code's mcpOverHttp.
-function mcpServers(init, mcp) {
+function mcpServers(init: InitializeResult | undefined, mcp?: McpServerEntry[]) {
   if (init?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
   return (mcp ?? []).filter((server) => typeof server?.url === "string").map((server) => {
     const headers = Object.entries(record(server.headers) ?? {}).filter(([, value]) => typeof value === "string")
@@ -201,7 +371,9 @@ function mcpServers(init, mcp) {
   });
 }
 
-function locate(runtime, project) {
+type Located = ReturnType<typeof locate>;
+
+function locate(runtime: AgentRuntime, project?: string) {
   const env = runtime.env ?? process.env;
   const { binaryPath } = runtime;
   const { path, folders } = findAgent("copilot", { binaryPath, cwd: project, env, label: programLabel });
@@ -209,14 +381,14 @@ function locate(runtime, project) {
   return { path, env: agentEnvironment({ env, folders, extra }), args: launchArguments(runtime.launchArgs) };
 }
 
-function startCopilot({ path, env, args }, cwd, { onNotification, onRequest }) {
+function startCopilot({ path, env, args }: Located, cwd: string, { onNotification, onRequest }: AcpHandlers) {
   const rpc = new JsonRpcProcess({ path, args: ["--acp", ...args], cwd, env, label, jsonrpc: true, onNotification, onRequest });
   rpc.start();
   return rpc;
 }
 
-async function initialize(rpc, timeoutMs) {
-  const init = await rpc.call("initialize", {
+async function initialize(rpc: JsonRpcProcess, timeoutMs: number) {
+  const init = await rpc.call<InitializeResult | undefined>("initialize", {
     protocolVersion: 1,
     // No file system or terminal: Copilot reads, edits and runs commands itself.
     clientCapabilities: {
@@ -233,14 +405,14 @@ async function initialize(rpc, timeoutMs) {
 }
 
 /** Runs one thread on GitHub Copilot. */
-export async function open(options, overrides = {}) {
+export async function open(options: AgentOpenOptions, overrides: Record<string, unknown> = {}): Promise<AgentSession> {
   const { cwd, model, effort, modelOptions = {}, permission, mcp, runtime = {}, host } = options;
-  const cancelWait = overrides.cancelWaitMs ?? cancelWaitMs;
+  const cancelWait = (overrides.cancelWaitMs as number | undefined) ?? cancelWaitMs;
   let sessionId = typeof options.session === "string" && options.session ? options.session : undefined;
-  let conn;
+  let conn: Connection | undefined;
   let restart = false;
   let closed = false;
-  let run;
+  let run: Turn | undefined;
   let approvals = Promise.resolve();
   let warnedModel = false;
   let warnedManual = false;
@@ -248,9 +420,9 @@ export async function open(options, overrides = {}) {
   // from the worker with its first prompt.
   let lost = false;
   // A start that failed while the worker prepared the turn, which the turn then reports.
-  let startFailure;
+  let startFailure: RpcFailure;
 
-  const session = {
+  const session: AgentSession = {
     supportsImages: false, turn, freshSession, close, prepare,
     get lostSession() { return lost; },
   };
@@ -262,7 +434,7 @@ export async function open(options, overrides = {}) {
     conn = undefined;
     await previous?.rpc.close();
     const located = locate(runtime, cwd);
-    const next = { configOptions: [], loading: false };
+    const next = { configOptions: [], loading: false } as Partial<Connection> as Connection;
     next.rpc = startCopilot(located, cwd, {
       onNotification: (method, params) => notified(next, method, params),
       onRequest: (method, params) => method === "session/request_permission" ? requestPermission(next, params) : undefined,
@@ -273,7 +445,7 @@ export async function open(options, overrides = {}) {
       const servers = mcpServers(next.init, mcp);
       const setup = (sessionId && await load(next, servers)) || await create(next, servers);
       if (Array.isArray(setup.configOptions)) next.configOptions = setup.configOptions;
-      next.models = record(setup.models);
+      next.models = record<ModelState>(setup.models);
       await configure(next);
       await configurePermissions(next);
     } catch (error) {
@@ -288,7 +460,7 @@ export async function open(options, overrides = {}) {
     restart = false;
   }
 
-  async function load(next, servers) {
+  async function load(next: Connection, servers: unknown[]) {
     if (next.init.agentCapabilities?.loadSession !== true) return reopenFailed();
     // Copilot replays the session's history while it loads; HiveVibe Code keeps its own.
     next.loading = true;
@@ -296,7 +468,7 @@ export async function open(options, overrides = {}) {
     try {
       const params = { sessionId, cwd, mcpServers: servers };
       const loaded = await next.rpc.call("session/load", params, { timeoutMs: loadTimeoutMs });
-      return record(loaded) ?? {};
+      return record<SessionSetup>(loaded) ?? {};
     } catch (error) {
       if (next.rpc.stopped || isAuthError(error)) throw error;
       next.sessionId = undefined;
@@ -306,13 +478,13 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function reopenFailed() {
+  function reopenFailed(): undefined {
     lost = true;
   }
 
-  async function create(next, servers) {
+  async function create(next: Connection, servers: unknown[]) {
     const params = { cwd, mcpServers: servers };
-    const created = record(await next.rpc.call("session/new", params, { timeoutMs: startupTimeoutMs }));
+    const created = record<SessionSetup>(await next.rpc.call("session/new", params, { timeoutMs: startupTimeoutMs }));
     if (typeof created?.sessionId !== "string" || !created.sessionId) {
       throw new AgentError("protocol_error", "GitHub Copilot did not start a session.");
     }
@@ -321,27 +493,27 @@ export async function open(options, overrides = {}) {
     return created;
   }
 
-  async function setOption(next, configId, value) {
-    const result = await next.rpc.call("session/set_config_option", { sessionId: next.sessionId, configId, value },
+  async function setOption(next: Connection, configId: string | undefined, value: unknown) {
+    const result = await next.rpc.call<SessionSetup | undefined>("session/set_config_option", { sessionId: next.sessionId, configId, value },
       { timeoutMs: configTimeoutMs });
     if (Array.isArray(result?.configOptions)) next.configOptions = result.configOptions;
   }
 
-  const permissionConfig = (next) => next.configOptions.find((option) => option?.id === permissionConfigId);
+  const permissionConfig = (next: Connection) => next.configOptions.find((option) => option?.id === permissionConfigId);
 
-  async function setPermissionConfig(next, value) {
+  async function setPermissionConfig(next: Connection, value: string) {
     try {
       await setOption(next, permissionConfigId, value);
     } catch (error) {
-      if (error?.rpcCode !== -32601 && error?.rpcCode !== -32602) throw error;
+      if ((error as RpcFailure)?.rpcCode !== -32601 && (error as RpcFailure)?.rpcCode !== -32602) throw error;
     }
     return permissionConfig(next)?.currentValue === value;
   }
 
-  async function configurePermissions(next) {
+  async function configurePermissions(next: Connection) {
     const option = permissionConfig(next);
     if (permission === "auto" && choices(option).some(({ value }) => value === "auto") &&
-        (option.currentValue === "auto" || await setPermissionConfig(next, "auto"))) return;
+        (option!.currentValue === "auto" || await setPermissionConfig(next, "auto"))) return;
     if (option && permissionConfig(next)?.currentValue !== "off" && !await setPermissionConfig(next, "off")) {
       throw new AgentError("permission_mode_unavailable", "GitHub Copilot could not switch this session to Manual permissions.");
     }
@@ -353,7 +525,7 @@ export async function open(options, overrides = {}) {
 
   // The model is set even when it looks current: session/new reports a built-in default, not the model Copilot runs
   // (github/copilot-cli#5363). Copilot's own mode stays at its default, Agent.
-  async function configure(next) {
+  async function configure(next: Connection) {
     const option = modelOption(next.configOptions);
     if (option) {
       if (choices(option).some(({ value }) => value === model)) await setOption(next, option.id, model);
@@ -370,9 +542,9 @@ export async function open(options, overrides = {}) {
     const level = effortOption(next.configOptions);
     if (effort && choices(level).some(({ value }) => value === effort)) {
       try {
-        await setOption(next, level.id, effort);
+        await setOption(next, level!.id, effort);
       } catch (error) {
-        if (error?.rpcCode !== -32602) throw error;
+        if ((error as RpcFailure)?.rpcCode !== -32602) throw error;
       }
     }
     // The other options chosen in the picker; one the session no longer offers keeps Copilot's value.
@@ -384,7 +556,7 @@ export async function open(options, overrides = {}) {
       try {
         await setOption(next, offered.id, value === emptyChoice ? "" : value);
       } catch (error) {
-        if (error?.rpcCode !== -32602) throw error;
+        if ((error as RpcFailure)?.rpcCode !== -32602) throw error;
       }
     }
   }
@@ -395,10 +567,10 @@ export async function open(options, overrides = {}) {
     host.notice?.("warning", `GitHub Copilot does not offer ${model}, so it uses its default model.`);
   }
 
-  function notified(next, method, params) {
-    if (sessionEventMethods.includes(method)) return sessionEvent(next, record(params));
+  function notified(next: Connection, method: string, params: AcpParams | undefined) {
+    if (sessionEventMethods.includes(method)) return sessionEvent(next, record<SessionEvent>(params));
     if (method !== "session/update" || !next.sessionId || params?.sessionId !== next.sessionId) return;
-    const update = record(params.update);
+    const update = record<SessionUpdate>(params.update);
     if (!update) return;
     if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
       next.configOptions = update.configOptions;
@@ -445,7 +617,7 @@ export async function open(options, overrides = {}) {
     }
   }
 
-  function sessionEvent(next, event) {
+  function sessionEvent(next: Connection, event: SessionEvent | undefined) {
     if (!event || !next.sessionId || event.sessionId !== next.sessionId) return;
     const data = record(event.data) ?? {};
     const subagent = event.agentId != null;
@@ -470,16 +642,16 @@ export async function open(options, overrides = {}) {
     if (conn === next) subagents.sessionEvent(event);
   }
 
-  async function requestPermission(next, params) {
+  async function requestPermission(next: Connection, params: AcpParams | undefined) {
     const turn = conn === next ? run : undefined;
     const options = Array.isArray(params?.options) ? params.options : [];
-    const request = record(params?.toolCall) ?? {};
+    const request = record<ToolCall>(params?.toolCall) ?? {};
     if (params?.sessionId !== next.sessionId) return selected(undefined);
-    const toolCall = mergeToolCall(turn?.tools.get(request.toolCallId), request);
+    const toolCall = mergeToolCall(turn?.tools.get(request.toolCallId!), request);
     const disposition = permissionDisposition(permission, typeof toolCall.kind === "string" ? toolCall.kind : "other");
     if (disposition === "allow") return selected(permissionOption(options, "allow_once", "allow_always"));
     if (!turn || turn.signal.aborted) return selected(undefined);
-    const card = { tool: approvalTool(toolCall.kind), details: approvalDetails(toolCall) };
+    const card: ApprovalRequest = { tool: approvalTool(toolCall.kind), details: approvalDetails(toolCall) };
     // HiveVibe Code shows one card at a time; Copilot may ask for parallel tools together.
     const asked = approvals.then(() => turn.signal.aborted || run !== turn ? false : host.approve(card));
     approvals = asked.then(() => {}, () => {});
@@ -497,11 +669,11 @@ export async function open(options, overrides = {}) {
     return connect().catch((error) => { startFailure = error; });
   }
 
-  async function turn({ text, images = [], onText, onActivity, signal }) {
+  async function turn({ text, images = [], onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
     if (run) return { text: "", error: "GitHub Copilot is still answering." };
     const state = {
       reply: "", tools: new Map(), onText, onActivity, signal: signal ?? new AbortController().signal,
-    };
+    } as Turn;
     if (startFailure) {
       const error = startFailure;
       startFailure = undefined;
@@ -511,13 +683,13 @@ export async function open(options, overrides = {}) {
       try {
         await connect();
       } catch (error) {
-        return { text: "", error: error?.message || "GitHub Copilot could not start." };
+        return { text: "", error: (error as RpcFailure)?.message || "GitHub Copilot could not start." };
       }
     }
     if (state.signal.aborted || !conn) return { text: "" };
     const active = conn;
-    const ended = new Promise((resolve) => { state.end = resolve; });
-    const prompt = [{ type: "text", text }];
+    const ended = new Promise<TurnEnd>((resolve) => { state.end = resolve; });
+    const prompt: Record<string, unknown>[] = [{ type: "text", text }];
     if (session.supportsImages) {
       for (const image of images ?? []) prompt.push({ type: "image", data: image.data, mimeType: image.mimeType });
     }
@@ -531,9 +703,9 @@ export async function open(options, overrides = {}) {
     run = state;
     // Foreground idle can precede a shell's completion and Copilot's follow-up (github/copilot-cli#5293).
     const answered = active.rpc.call("session/prompt", { sessionId: active.sessionId, prompt })
-      .then((result) => ({ result }), (error) => ({ error }));
+      .then((result): PromptOutcome => ({ result }), (error: JsonRpcError): PromptOutcome => ({ error }));
     lost = false;
-    let cancelTimer;
+    let cancelTimer: NodeJS.Timeout | undefined;
     const cancel = () => {
       void active.rpc.notify("session/cancel", { sessionId: active.sessionId }).catch(() => {});
       // Copilot ends the prompt as "cancelled"; T3 Code stops waiting for it after 15 seconds. A Copilot that never
@@ -547,7 +719,7 @@ export async function open(options, overrides = {}) {
       }, cancelWait);
     };
     state.signal.addEventListener("abort", cancel, { once: true });
-    let outcome;
+    let outcome: PromptOutcome | TurnEnd;
     try {
       outcome = await Promise.race([answered, ended]);
     } finally {
@@ -605,34 +777,34 @@ export async function open(options, overrides = {}) {
     await connect();
   } catch (error) {
     // Signing in happens outside hvc; each turn starts Copilot again and says so until then.
-    if (error?.code !== "unauthenticated") throw error;
+    if ((error as RpcFailure)?.code !== "unauthenticated") throw error;
   }
   return session;
 }
 
-function quotaWindows(result) {
+function quotaWindows(result?: QuotaResult) {
   if (!record(result?.quotaSnapshots)) return { error: "unavailable" };
-  const windows = [];
-  for (const [key, id] of [["premium_interactions", "premium"], ["chat", "chat"]]) {
+  const windows: LimitWindow[] = [];
+  for (const [key, id] of [["premium_interactions", "premium"], ["chat", "chat"]] as const) {
     const snapshot = result?.quotaSnapshots?.[key];
     const remaining = snapshot?.remainingPercentage;
     if (!snapshot || snapshot.isUnlimitedEntitlement === true || snapshot.entitlementRequests === -1 ||
-        !Number.isFinite(remaining) || remaining < 0 || remaining > 100) continue;
+        !Number.isFinite(remaining) || remaining! < 0 || remaining! > 100) continue;
     const reset = typeof snapshot.resetDate === "string" && Date.parse(snapshot.resetDate);
     windows.push({
-      id, kind: "monthly", usedPercent: 100 - remaining,
-      ...(reset > Date.now() && { resetsAt: new Date(reset).toISOString() }),
+      id, kind: "monthly", usedPercent: 100 - remaining!,
+      ...((reset as number) > Date.now() && { resetsAt: new Date(reset as number).toISOString() }),
     });
   }
   return { windows };
 }
 
-function canReadQuota({ env, args }) {
+function canReadQuota({ env, args }: Located) {
   const customProvider = env.COPILOT_PROVIDER_BASE_URL && !env.COPILOT_PROVIDERS_CONFIG;
   return !customProvider && !args.some((arg) => /^(?:--(?:prompt|interactive)(?:=|$)|-[pi])/.test(arg));
 }
 
-async function probeQuota({ path, env, args }, cwd, timeoutMs) {
+async function probeQuota({ path, env, args }: Located, cwd: string | undefined, timeoutMs: number) {
   const rpc = new JsonRpcProcess({
     path, args: [...args, "--headless", "--no-auto-update", "--stdio"], env, cwd: cwd || env.HOME || tmpdir(),
     label: programLabel, jsonrpc: true, contentLength: true,
@@ -641,12 +813,12 @@ async function probeQuota({ path, env, args }, cwd, timeoutMs) {
   const options = () => ({ timeoutMs: Math.max(1, deadline - Date.now()) });
   rpc.start();
   try {
-    const connected = await rpc.call("connect", {}, options());
+    const connected = await rpc.call<{ ok?: boolean } | undefined>("connect", {}, options());
     if (connected?.ok !== true) return { error: "unavailable" };
-    return quotaWindows(await rpc.call("account.getQuota", {}, options()));
+    return quotaWindows(await rpc.call<QuotaResult>("account.getQuota", {}, options()));
   } catch (error) {
-    if (/\bnot authenticated\b/i.test(error.message)) return { error: "signed_out" };
-    if (/\bbad credentials\b|\b(?:token|credentials?) (?:has |have )?expired\b/i.test(error.message)) {
+    if (/\bnot authenticated\b/i.test((error as Error).message)) return { error: "signed_out" };
+    if (/\bbad credentials\b|\b(?:token|credentials?) (?:has |have )?expired\b/i.test((error as Error).message)) {
       return { error: "sign_in_again" };
     }
     return { error: "unavailable" };
@@ -655,7 +827,7 @@ async function probeQuota({ path, env, args }, cwd, timeoutMs) {
   }
 }
 
-export async function readLimits({ runtime = {}, cwd } = {}) {
+export async function readLimits({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   try {
     const located = locate(runtime, cwd);
     if (!canReadQuota(located)) return { error: "unavailable" };
@@ -669,26 +841,26 @@ export async function readLimits({ runtime = {}, cwd } = {}) {
  * Whether Copilot is installed and signed in, and the models it offers with each model's efforts. Starts a session in
  * a fresh folder without sending a prompt, so it uses no quota.
  */
-export async function status({ runtime = {}, cwd } = {}) {
+export async function status({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {
   const deadline = Date.now() + statusBudgetMs;
-  const remaining = (cap) => Math.max(1, Math.min(cap, deadline - Date.now()));
-  let located;
+  const remaining = (cap: number) => Math.max(1, Math.min(cap, deadline - Date.now()));
+  let located: Located;
   try {
     located = locate(runtime, cwd);
   } catch (error) {
-    const missing = error?.code === "not_installed" || error?.code === "invalid_executable";
-    return { installed: !missing, auth: "unknown", models: [], error: error?.message || `${programLabel} was not found.` };
+    const missing = (error as RpcFailure)?.code === "not_installed" || (error as RpcFailure)?.code === "invalid_executable";
+    return { installed: !missing, auth: "unknown", models: [], error: (error as RpcFailure)?.message || `${programLabel} was not found.` };
   }
   const version = programVersion(located.path, { env: located.env });
   const folder = mkdtempSync(join(tmpdir(), "hvc-copilot-"));
-  const probe = { configOptions: [] };
-  let rpc;
-  let init;
+  const probe: Probe = { configOptions: [] };
+  let rpc: JsonRpcProcess | undefined;
+  let init: InitializeResult | undefined;
   try {
     rpc = startCopilot(located, folder, {
       onNotification(method, params) {
-        const update = record(params?.update);
-        if (method === "session/update" && probe.sessionId && params.sessionId === probe.sessionId &&
+        const update = record<SessionUpdate>(params?.update);
+        if (method === "session/update" && probe.sessionId && params!.sessionId === probe.sessionId &&
             update?.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
           probe.configOptions = update.configOptions;
         }
@@ -696,10 +868,10 @@ export async function status({ runtime = {}, cwd } = {}) {
       onRequest: (method) => method === "session/request_permission" ? selected(undefined) : undefined,
     });
     init = await initialize(rpc, remaining(startupTimeoutMs));
-    let created;
+    let created: SessionSetup | undefined;
     try {
       const params = { cwd: folder, mcpServers: [] };
-      created = record(await rpc.call("session/new", params, { timeoutMs: remaining(startupTimeoutMs) }));
+      created = record<SessionSetup>(await rpc.call("session/new", params, { timeoutMs: remaining(startupTimeoutMs) }));
     } catch (error) {
       if (!isAuthError(error)) throw error;
       return { installed: true, version, auth: "unauthenticated", models: [], error: signInMessage };
@@ -709,7 +881,7 @@ export async function status({ runtime = {}, cwd } = {}) {
     }
     probe.sessionId = created.sessionId;
     if (Array.isArray(created.configOptions)) probe.configOptions = created.configOptions;
-    const models = await probeModels(rpc, probe, record(created.models), deadline);
+    const models = await probeModels(rpc, probe, record<ModelState>(created.models), deadline);
     return {
       installed: true, version: version ?? init.agentInfo?.version, auth: "authenticated",
       supportsLimits: canReadQuota(located), models,
@@ -717,21 +889,21 @@ export async function status({ runtime = {}, cwd } = {}) {
   } catch (error) {
     return { installed: true, version, auth: "unknown", models: [], error: statusError(error) };
   } finally {
-    if (probe.sessionId && init?.agentCapabilities?.sessionCapabilities?.delete != null && !rpc.stopped) {
-      await rpc.call("session/delete", { sessionId: probe.sessionId }, { timeoutMs: 5000 }).catch(() => {});
+    if (probe.sessionId && init?.agentCapabilities?.sessionCapabilities?.delete != null && !rpc!.stopped) {
+      await rpc!.call("session/delete", { sessionId: probe.sessionId }, { timeoutMs: 5000 }).catch(() => {});
     }
     await rpc?.close();
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-function statusError(error) {
-  if (error?.code === "timeout") return "GitHub Copilot did not answer in time.";
-  if (error?.code === "rpc_error") return `GitHub Copilot could not start a session: ${clip(error.message, 200)}`;
-  return error?.message || "GitHub Copilot could not start.";
+function statusError(error: unknown) {
+  if ((error as RpcFailure)?.code === "timeout") return "GitHub Copilot did not answer in time.";
+  if ((error as RpcFailure)?.code === "rpc_error") return `GitHub Copilot could not start a session: ${clip((error as Error).message, 200)}`;
+  return (error as RpcFailure)?.message || "GitHub Copilot could not start.";
 }
 
-async function probeModels(rpc, probe, models, deadline) {
+async function probeModels(rpc: JsonRpcProcess, probe: Probe, models: ModelState | undefined, deadline: number) {
   const option = modelOption(probe.configOptions);
   const listed = option
     ? choices(option).map(({ value, name }) => ({ id: value, name }))
@@ -740,7 +912,7 @@ async function probeModels(rpc, probe, models, deadline) {
   const current = option ? option.currentValue : models?.currentModelId;
   // Every model offers the session's options, as T3 Code lists them for each of an ACP agent's models.
   const shared = sessionOptions(probe.configOptions);
-  const result = [];
+  const result: ProbedModel[] = [];
   for (const { id, name } of listed) {
     // Copilot lists Auto twice.
     if (typeof id !== "string" || !id || result.some((entry) => entry.id === id)) continue;
@@ -755,7 +927,7 @@ async function probeModels(rpc, probe, models, deadline) {
   }
   // Copilot lists efforts only for the session's current model, so the probe switches to each model, the current one
   // first, as a thread sets its model on a session that starts there.
-  const order = [...result].sort((a, b) => (b.isDefault === true) - (a.isDefault === true));
+  const order = [...result].sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
   let switched = false;
   try {
     for (const entry of order) {
@@ -763,7 +935,7 @@ async function probeModels(rpc, probe, models, deadline) {
       try {
         const params = { sessionId: probe.sessionId, configId: option.id, value: entry.id };
         const timeoutMs = Math.min(5000, deadline - Date.now());
-        const answer = await rpc.call("session/set_config_option", params, { timeoutMs });
+        const answer = await rpc.call<SessionSetup | undefined>("session/set_config_option", params, { timeoutMs });
         if (entry.id !== current) switched = true;
         const options = Array.isArray(answer?.configOptions) ? answer.configOptions : probe.configOptions;
         const level = describeEfforts(effortOption(options));
@@ -772,7 +944,7 @@ async function probeModels(rpc, probe, models, deadline) {
         if (own.length) entry.options = own;
       } catch (error) {
         // A model Copilot refuses keeps no efforts; a Copilot that stopped answering ends the probe.
-        if (rpc.stopped || error?.code === "timeout") break;
+        if (rpc.stopped || (error as RpcFailure)?.code === "timeout") break;
       }
     }
   } finally {

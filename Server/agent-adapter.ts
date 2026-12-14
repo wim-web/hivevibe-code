@@ -30,6 +30,7 @@ export interface ApprovalRequest {
   tool: string;
   details: string;
   title?: string;
+  reason?: string;
 }
 
 export interface QuestionOption {
