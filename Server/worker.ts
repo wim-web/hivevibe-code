@@ -40,6 +40,7 @@ import { createThreadReader, promptHandoff, threadContextNote, withInlineContext
 import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
 import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
+import { createPiActivity, piActivityLabel } from "./pi-activity.ts";
 import { offeredThinkingLevels } from "./pi-models.ts";
 import type { PiAttachment, PiEntry, PiMessage } from "./thread-history.ts";
 import type { AgentHistoryMessage, AgentRecord } from "./agent-transcript.ts";
@@ -1085,13 +1086,14 @@ async function open(command: OpenCommand) {
         ...customTools.map(({ name }) => name),
         ...(toolPermission === "autoAcceptEdits" ? fileChangeTools : []),
       ],
-      requestApproval: (request, args) => emit({
-        type: "toolApproval",
-        ...request,
-        details: JSON.stringify(redactValue(args), null, 2),
-      }),
+      requestApproval: (request, args) => {
+        // The row beside the approval card names the call alone, as the card asks about it.
+        emit({ type: "activity", text: redact(piActivityLabel(request.tool, args)) });
+        emit({ type: "toolApproval", ...request, details: JSON.stringify(redactValue(args), null, 2) });
+      },
     });
   }
+  const activity = createPiActivity();
   session.subscribe((event) => {
     if (active) {
       if (event.type === "agent_start") {
@@ -1115,7 +1117,8 @@ async function open(command: OpenCommand) {
       turnCompactionTokens = compaction.afterTokens;
       contextReporter.compaction(compaction.afterTokens);
     }
-    if (event.type === "tool_execution_start") emit({ type: "activity", text: event.toolName });
+    const label = activity.label(event);
+    if (label) emit({ type: "activity", text: redact(label) });
   });
   ready = true;
   emit({ type: "ready", messages: history(), supportsImages: supportsImages(), commands: sessionCommands(session) });
