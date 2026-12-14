@@ -3,14 +3,20 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { AlertDialog, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuSeparator, MenuTrigger,
+} from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  ArrowLeft, ArrowUpDown, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleAlert, CircleDot, ExternalLink, FileCode2, FileDiff, GitCommitHorizontal, GitMerge,
-  GitPullRequestArrow, GitPullRequestClosed, History, Link2, MessageSquare, Pencil, Plus, SmilePlus, Tag, Users, X,
+  ArrowLeft, ArrowUpDown, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleAlert, CircleDot, Ellipsis, ExternalLink, FileCode2, FileDiff, GitBranch,
+  GitCommitHorizontal, GitMerge, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, History, Layers, Link2, ListMinus, ListPlus, MessageSquare, Pencil,
+  Play, Plus, RefreshCw, RotateCcw, SmilePlus, Tag, Trash2, UserCheck, UserX, Users, X, type LucideIcon,
 } from "lucide-react";
 import { z } from "zod";
 import { t } from "../i18n";
@@ -375,105 +381,161 @@ function Members({ detail, overview, scope, invoke, refresh, field }: DetailProp
   </div>;
 }
 
+// The primary button and the overflow menu follow T3 Code v0.1.16's PullRequestDetailActions and PullRequestActionsMenu.
 function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailProps & { overview: GithubOverview }) {
   const { permissions, stack } = overview;
-  const [method, setMethod] = useState(permissions.defaultMergeMethod ?? "squash");
-  const [showActions, setShowActions] = useState(false);
-  const [confirm, setConfirm] = useState<{ label: string; request: GithubRequest }>();
-  const [base, setBase] = useState(detail.baseBranch ?? "");
+  const [picked, setPicked] = useState(permissions.defaultMergeMethod ?? "squash");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirm, setConfirm] = useState<{ label: string; request?: GithubRequest; base?: string; destructive?: boolean }>();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const baseField = useRef<HTMLInputElement>(null);
   const action = useAction(refresh);
   const revision = expectedRevision(detail);
   const common = { scope, target: detail.ref.url, ...revision };
-  const doAction = (request: GithubRequest, label: string) => setConfirm({ request, label });
-  const lifecycle = (action: Extract<GithubRequest, { op: "lifecycle" }>["action"], label: string) =>
-    doAction({ op: "lifecycle", ...common, action }, label);
-  const update = (change: Pick<Extract<GithubRequest, { op: "updatePullRequest" }>, "state" | "ready" | "base">, label: string) =>
-    doAction({ op: "updatePullRequest", ...common, ...change }, label);
-  const rebase = () => void action.run(async () => {
-    const result = await githubResult(invoke, { op: "previewStackRebase", ...common }, "stackRebasePreview");
-    doAction({ op: "rebaseStack", ...common, expected: result.preview }, t("Rebase stack", "スタックをリベース"));
-  }, false);
-  const merging = (auto = false) => doAction({ op: "merge", ...common,
-    method: permissions.mergeMethods.includes(method) ? method : permissions.defaultMergeMethod, auto, stack: Boolean(stack),
-    expectedStack: layers.length && layers.every((layer) => layer.headSha) ? layers.map((layer) => ({ number: layer.ref.number, head: layer.headSha! })) : undefined },
-    auto ? t("Enable auto-merge", "自動マージを有効にする") : stack ? t("Merge through this layer", "このレイヤーまでマージ") : t("Merge pull request", "プルリクエストをマージ"));
+  const method = permissions.mergeMethods.includes(picked) ? picked : permissions.defaultMergeMethod;
   const methodLabel = { merge: t("Merge commit", "マージコミット"), squash: t("Squash and merge", "スカッシュしてマージ"),
     rebase: t("Rebase and merge", "リベースしてマージ") };
+  const ask = (request: GithubRequest, label: string, destructive = false) => setConfirm({ request, label, destructive });
+  const lifecycle = (name: Extract<GithubRequest, { op: "lifecycle" }>["action"], label: string, destructive = false) =>
+    ask({ op: "lifecycle", ...common, action: name }, label, destructive);
+  const update = (change: Pick<Extract<GithubRequest, { op: "updatePullRequest" }>, "state" | "ready">, label: string, destructive = false) =>
+    ask({ op: "updatePullRequest", ...common, ...change }, label, destructive);
+  const rebase = () => {
+    const label = t("Rebase stack", "スタックをリベース");
+    setConfirm({ label });
+    void action.run(async () => {
+      const result = await githubResult(invoke, { op: "previewStackRebase", ...common }, "stackRebasePreview");
+      setConfirm({ label, request: { op: "rebaseStack", ...common, expected: result.preview } });
+    }, false);
+  };
   const selectedLayer = stack?.layers.findIndex((layer) => layer.ref.number === detail.ref.number) ?? -1;
   const layers = stack?.layers.slice(0, selectedLayer + 1).filter((layer) => layer.state !== "merged") ?? [];
   const canMerge = stack ? permissions.stackMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.merge;
   const canAutoMerge = stack ? permissions.stackAutoMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.autoMerge;
-  const label = t("Pull request actions", "プルリクエストの操作");
-  return <Popover open={showActions} onOpenChange={open => {
+  const merging = (auto = false) => ask({ op: "merge", ...common, method, auto, stack: Boolean(stack),
+    expectedStack: layers.length && layers.every((layer) => layer.headSha) ? layers.map((layer) => ({ number: layer.ref.number, head: layer.headSha! })) : undefined },
+    auto ? t("Enable auto-merge", "自動マージを有効にする") : stack ? t("Merge through this layer", "このレイヤーまでマージ") : t("Merge pull request", "プルリクエストをマージ"));
+
+  type Entry = { key: string; Icon: LucideIcon; label: string; run: () => void; destructive?: boolean };
+  const entries = (...items: (Entry | false | undefined | "")[]) => items.filter((item): item is Entry => Boolean(item));
+  const readyLabel = t("Mark ready for review", "レビュー可能にする");
+  const [primary, ...secondary] = entries(
+    permissions.ready && { key: "ready", Icon: GitPullRequestArrow, label: readyLabel, run: () => update({ ready: true }, readyLabel) },
+    canMerge && { key: "merge", Icon: GitMerge, run: () => merging(),
+      label: stack ? t("Merge through this layer", "このレイヤーまでマージ") : method ? methodLabel[method] : t("Merge pull request", "プルリクエストをマージ") },
+    canAutoMerge && !detail.autoMerge && { key: "autoMerge", Icon: GitMerge, label: t("Enable auto-merge", "自動マージを有効にする"), run: () => merging(true) },
+    permissions.queue && !permissions.inQueue && { key: "enqueue", Icon: ListPlus, label: t("Add to merge queue", "マージキューに追加"),
+      run: () => lifecycle("enqueue", t("Add to merge queue", "マージキューに追加")) },
+  );
+  const entry = (key: string, Icon: LucideIcon, label: string, run: (label: string) => void, destructive = false): Entry =>
+    ({ key, Icon, label, run: () => run(label), destructive });
+  const groups = [
+    entries(
+      ...secondary,
+      permissions.disableAutoMerge && detail.autoMerge && entry("disableAutoMerge", GitMerge, t("Disable auto-merge", "自動マージを無効にする"),
+        label => lifecycle("disableAutoMerge", label)),
+      permissions.queue && permissions.inQueue && entry("dequeue", ListMinus, t("Remove from merge queue", "マージキューから外す"), label => lifecycle("dequeue", label)),
+      permissions.draft && entry("draft", GitPullRequestDraft, t("Convert to draft", "下書きに戻す"), label => update({ ready: false }, label)),
+      permissions.workflowApproval && detail.checks.some((check) => check.phase === "actionRequired") &&
+        entry("approveWorkflows", Play, t("Approve workflow runs", "ワークフローの実行を承認"), label => lifecycle("approveWorkflows", label)),
+    ),
+    entries(
+      permissions.updateBranch && entry("updateBranch", RefreshCw, t("Update branch", "ブランチを更新"), label => lifecycle("updateBranch", label)),
+      permissions.canRebaseBranch && entry("rebaseBranch", RefreshCw, t("Update with rebase", "リベースで更新"), label => lifecycle("rebaseBranch", label)),
+      stack && permissions.stackRebase && entry("rebaseStack", Layers, t("Rebase stack", "スタックをリベース"), rebase),
+      permissions.maintainerEdits && (detail.maintainerCanModify
+        ? entry("maintainerEdits", UserX, t("Disallow maintainer edits", "メンテナーの編集を禁止"), label => lifecycle("disallowMaintainerEdits", label))
+        : entry("maintainerEdits", UserCheck, t("Allow maintainer edits", "メンテナーの編集を許可"), label => lifecycle("allowMaintainerEdits", label))),
+      permissions.update && detail.state === "open" && { key: "base", Icon: GitBranch, label: t("Change base branch…", "ベースブランチを変更…"),
+        run: () => setConfirm({ label: t("Change base branch", "ベースブランチを変更"), base: detail.baseBranch ?? "" }) },
+    ),
+    entries(
+      permissions.close && entry("close", GitPullRequestClosed, t("Close pull request", "プルリクエストを閉じる"), label => update({ state: "closed" }, label, true), true),
+      permissions.reopen && entry("reopen", GitPullRequestArrow, t("Reopen pull request", "プルリクエストを再開"), label => update({ state: "open" }, label)),
+      permissions.revert && entry("revert", RotateCcw, t("Create revert pull request", "取り消しのプルリクエストを作成"), label => lifecycle("revert", label)),
+      permissions.deleteBranch && entry("deleteBranch", Trash2, t("Delete branch", "ブランチを削除"), label => lifecycle("deleteBranch", label, true), true),
+    ),
+  ].map((group) => group.map((item) => <MenuItem key={item.key} variant={item.destructive ? "destructive" : "default"} disabled={action.busy} onClick={item.run}>
+    <item.Icon className="size-3.5"/>{item.label}
+  </MenuItem>));
+  if ((canMerge || canAutoMerge) && permissions.mergeMethods.length > 1) groups.splice(1, 0, [<MenuGroup key="mergeMethod">
+    <MenuGroupLabel>{t("Merge method", "マージ方式")}</MenuGroupLabel>
+    <MenuRadioGroup value={method} onValueChange={(choice: typeof picked) => setPicked(choice)}>
+      {permissions.mergeMethods.map((choice) => <MenuRadioItem value={choice} key={choice} closeOnClick>
+        <span className="flex min-w-0 items-center gap-2">
+          <GitMerge className="size-3.5"/><span className="min-w-0 flex-1 truncate">{methodLabel[choice]}</span><MenuRadioItemIndicator/>
+        </span>
+      </MenuRadioItem>)}
+    </MenuRadioGroup>
+  </MenuGroup>]);
+  const sections = groups.filter((group) => group.length > 0);
+
+  const base = confirm?.base?.trim();
+  const request: GithubRequest | undefined = confirm?.base === undefined ? confirm?.request
+    : base && base !== detail.baseBranch ? { op: "updatePullRequest", ...common, base } : undefined;
+  const dismiss = () => {
     if (action.busy) return;
-    setShowActions(open);
-    if (!open) { setConfirm(undefined); action.setError(undefined); }
-  }}>
-    <PopoverTrigger render={<Button size="xs" variant="outline" aria-label={label}/>}>
-      <GitMerge className="size-3.5"/><span className="@max-[35rem]/pr-header:hidden">{label}</span>
-      <ChevronDown className="size-3.5 text-muted-foreground"/>
-    </PopoverTrigger>
-    <PopoverPopup align="end" padding="none" className="max-w-[min(22rem,calc(100vw-2rem))]" data-keybinding-modal="">
-    <div className="gh-action-menu">
-      {(canMerge || canAutoMerge) && permissions.mergeMethods.length > 0 && <>
-        <label>{t("Merge method", "マージ方式")}<FieldSelect value={permissions.mergeMethods.includes(method) ? method : permissions.defaultMergeMethod ?? permissions.mergeMethods[0] ?? ""}
-          onValueChange={picked => setMethod(picked as typeof method)}>
-          {permissions.mergeMethods.map((choice) => <SelectItem value={choice} key={choice}>{methodLabel[choice]}</SelectItem>)}
-        </FieldSelect></label>
-        {canMerge && <Button size="sm" variant="ghost" className="justify-start" onClick={() => merging()}>{stack ? t("Merge through this layer", "このレイヤーまでマージ") : t("Merge pull request", "プルリクエストをマージ")}</Button>}
-        {canAutoMerge && !detail.autoMerge && <Button size="sm" variant="ghost" className="justify-start" onClick={() => merging(true)}>{t("Enable auto-merge", "自動マージを有効にする")}</Button>}
-      </>}
-      {permissions.disableAutoMerge && detail.autoMerge && <Button size="sm" variant="ghost" className="justify-start" onClick={() => lifecycle("disableAutoMerge", t("Disable auto-merge", "自動マージを無効にする"))}>{t("Disable auto-merge", "自動マージを無効にする")}</Button>}
-      {permissions.queue && <Button size="sm" variant="ghost" className="justify-start" onClick={() => permissions.inQueue ? lifecycle("dequeue", t("Remove from merge queue", "マージキューから外す"))
-        : lifecycle("enqueue", t("Add to merge queue", "マージキューに追加"))}>
-        {permissions.inQueue ? t("Remove from merge queue", "マージキューから外す") : t("Add to merge queue", "マージキューに追加")}
-      </Button>}
-      {stack && permissions.stackRebase && <Button size="sm" variant="ghost" className="justify-start" disabled={action.busy} onClick={rebase}>{t("Rebase stack", "スタックをリベース")}</Button>}
-      {permissions.ready && <Button size="sm" variant="ghost" className="justify-start" onClick={() => update({ ready: true }, t("Mark ready for review", "レビュー可能にする"))}>{t("Mark ready for review", "レビュー可能にする")}</Button>}
-      {permissions.draft && <Button size="sm" variant="ghost" className="justify-start" onClick={() => update({ ready: false }, t("Convert to draft", "下書きに戻す"))}>{t("Convert to draft", "下書きに戻す")}</Button>}
-      {permissions.close && <Button size="sm" variant="ghost" className="justify-start" onClick={() => update({ state: "closed" }, t("Close pull request", "プルリクエストを閉じる"))}>{t("Close pull request", "プルリクエストを閉じる")}</Button>}
-      {permissions.reopen && <Button size="sm" variant="ghost" className="justify-start" onClick={() => update({ state: "open" }, t("Reopen pull request", "プルリクエストを再開"))}>{t("Reopen pull request", "プルリクエストを再開")}</Button>}
-      {permissions.updateBranch && <Button size="sm" variant="ghost" className="justify-start" onClick={() => lifecycle("updateBranch", t("Update branch", "ブランチを更新"))}>{t("Update branch", "ブランチを更新")}</Button>}
-      {permissions.canRebaseBranch && <Button size="sm" variant="ghost" className="justify-start" onClick={() => lifecycle("rebaseBranch", t("Update with rebase", "リベースで更新"))}>{t("Update with rebase", "リベースで更新")}</Button>}
-      {permissions.maintainerEdits && <Button size="sm" variant="ghost" className="justify-start" onClick={() => detail.maintainerCanModify
-        ? lifecycle("disallowMaintainerEdits", t("Disallow maintainer edits", "メンテナーの編集を禁止"))
-        : lifecycle("allowMaintainerEdits", t("Allow maintainer edits", "メンテナーの編集を許可"))}>
-        {detail.maintainerCanModify ? t("Disallow maintainer edits", "メンテナーの編集を禁止") : t("Allow maintainer edits", "メンテナーの編集を許可")}
-      </Button>}
-      {permissions.deleteBranch && <Button size="xs" variant="destructive" onClick={() => lifecycle("deleteBranch", t("Delete branch", "ブランチを削除"))}>{t("Delete branch", "ブランチを削除")}</Button>}
-      {permissions.revert && <Button size="sm" variant="ghost" className="justify-start" onClick={() => lifecycle("revert", t("Create revert pull request", "取り消しのプルリクエストを作成"))}>{t("Create revert pull request", "取り消しのプルリクエストを作成")}</Button>}
-      {permissions.workflowApproval && detail.checks.some((check) => check.phase === "actionRequired") &&
-        <Button size="sm" variant="ghost" className="justify-start" onClick={() => lifecycle("approveWorkflows", t("Approve workflow runs", "ワークフローの実行を承認"))}>{t("Approve workflow runs", "ワークフローの実行を承認")}</Button>}
-      {permissions.update && detail.state === "open" && <form className="gh-inline-form" onSubmit={(event) => {
-        event.preventDefault();
-        update({ base: base.trim() }, t("Change base branch", "ベースブランチを変更"));
-      }}>
-        <Input nativeInput size="sm" value={base} maxLength={256} onChange={(event) => setBase(event.target.value)} aria-label={t("Base branch", "ベースブランチ")} />
-        <Button size="sm" variant="outline" type="submit" disabled={!base.trim() || base.trim() === detail.baseBranch}>{t("Change base", "ベースを変更")}</Button>
-      </form>}
-      {confirm && <div className="gh-confirm">
-        <strong>{confirm.label}</strong><span>#{detail.ref.number} · <code>{detail.headSha?.slice(0, 12)}</code> · <code>{detail.baseBranch}</code></span>
-        {confirm.request.op === "merge" && confirm.request.auto && <span>{t("GitHub may merge later pushes when requirements are met.", "条件を満たすと GitHub は後からプッシュされたコミットもマージできます。")}</span>}
-        {confirm.request.op === "rebaseStack" && <>
-          <span>{t("Base revision", "ベースのリビジョン")} · <code>{confirm.request.expected.base.branch}@{confirm.request.expected.base.head.slice(0, 12)}</code></span>
-          {confirm.request.expected.layers.map((layer) => <span key={layer.number}>#{layer.number} · <code>{layer.repository}:{layer.branch}@{layer.head.slice(0, 12)}</code></span>)}
-          <span>{t("Rebase rewrites the listed branches. Each push checks the head shown here.", "リベースは表示したブランチを書き換えます。各プッシュは表示中の先端コミットを確認します。")}</span>
-        </>}
-        {confirm.request.op === "merge" && layers.map((layer) => <span key={layer.ref.url}>#{layer.ref.number} · <code>{layer.headSha?.slice(0, 12)}</code> · {layer.title}</span>)}
-        <div className="gh-actions">
-          <Button size="xs" variant="outline" disabled={action.busy} onClick={() => setConfirm(undefined)}>{t("Cancel", "キャンセル")}</Button>
-          <Button size="sm" disabled={action.busy} onClick={() => void action.run(async () => {
-            const result = await githubResult(invoke, confirm.request, "updated");
-            setConfirm(undefined);
-            setShowActions(false);
-            if (result.ref.url !== detail.ref.url) nav.openLocation({ ref: result.ref, tab: "summary" });
-          })}>{action.busy ? t("Applying…", "実行中…") : t("Confirm", "確認")}</Button>
-        </div>
-      </div>}
-      {action.error && <Notice error={action.error} />}
-    </div>
-    </PopoverPopup>
-  </Popover>;
+    setConfirm(undefined);
+    action.setError(undefined);
+  };
+  const apply = () => {
+    if (!request) return;
+    void action.run(async () => {
+      const result = await githubResult(invoke, request, "updated");
+      setConfirm(undefined);
+      if (result.ref.url !== detail.ref.url) nav.openLocation({ ref: result.ref, tab: "summary" });
+    });
+  };
+  const more = t("More pull request actions", "その他のプルリクエスト操作");
+  return <>
+    {primary && <Tooltip>
+      <TooltipTrigger render={<Button size="xs" disabled={action.busy} aria-label={primary.label} onClick={primary.run}/>}>
+        <primary.Icon className="size-3.5"/><span className="@max-[30rem]/pr-header:hidden">{primary.label}</span>
+      </TooltipTrigger>
+      <TooltipPopup>{primary.label}</TooltipPopup>
+    </Tooltip>}
+    {sections.length > 0 && <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+      <Tooltip disabled={menuOpen}>
+        <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={more}/>}/>}>
+          <Ellipsis className="size-4"/>
+        </TooltipTrigger>
+        <TooltipPopup>{more}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="end" side="bottom" data-keybinding-modal="">
+        {sections.map((section, index) => <Fragment key={index}>{index > 0 && <MenuSeparator/>}{section}</Fragment>)}
+      </MenuPopup>
+    </Menu>}
+    {confirm && <AlertDialog open onOpenChange={(open) => { if (!open) dismiss(); }}>
+      <AlertDialogPopup initialFocus={confirm.base === undefined ? cancel : baseField}>
+        <form className="contents" onSubmit={(event) => { event.preventDefault(); apply(); }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirm.label}</AlertDialogTitle>
+            <AlertDialogDescription render={<div/>} className="grid gap-1">
+              <span>#{detail.ref.number} · <code>{detail.headSha?.slice(0, 12)}</code> · <code>{detail.baseBranch}</code></span>
+              {confirm.request?.op === "merge" && confirm.request.method && <span>{t("Merge method", "マージ方式")} · {methodLabel[confirm.request.method]}</span>}
+              {confirm.request?.op === "merge" && confirm.request.auto && <span>{t("GitHub may merge later pushes when requirements are met.", "条件を満たすと GitHub は後からプッシュされたコミットもマージできます。")}</span>}
+              {confirm.request?.op === "rebaseStack" && <>
+                <span>{t("Base revision", "ベースのリビジョン")} · <code>{confirm.request.expected.base.branch}@{confirm.request.expected.base.head.slice(0, 12)}</code></span>
+                {confirm.request.expected.layers.map((layer) => <span key={layer.number}>#{layer.number} · <code>{layer.repository}:{layer.branch}@{layer.head.slice(0, 12)}</code></span>)}
+                <span>{t("Rebase rewrites the listed branches. Each push checks the head shown here.", "リベースは表示したブランチを書き換えます。各プッシュは表示中の先端コミットを確認します。")}</span>
+              </>}
+              {confirm.request?.op === "merge" && layers.map((layer) => <span key={layer.ref.url}>#{layer.ref.number} · <code>{layer.headSha?.slice(0, 12)}</code> · {layer.title}</span>)}
+              {!confirm.request && confirm.base === undefined && action.busy && <span role="status">{t("Checking the stack…", "スタックを確認中…")}</span>}
+            </AlertDialogDescription>
+            {confirm.base !== undefined && <Input ref={baseField} nativeInput value={confirm.base} maxLength={256} readOnly={action.busy}
+              onChange={(event) => setConfirm({ ...confirm, base: event.target.value })} aria-label={t("Base branch", "ベースブランチ")} />}
+            {action.error && <Notice error={action.error} />}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button ref={cancel} type="button" variant="outline" disabled={action.busy} onClick={dismiss}>{t("Cancel", "キャンセル")}</Button>
+            <Button type="submit" variant={confirm.destructive ? "destructive" : "default"} disabled={action.busy || !request}>
+              {action.busy && request ? t("Applying…", "実行中…") : confirm.base === undefined ? t("Confirm", "確認") : t("Change base", "ベースを変更")}
+            </Button>
+          </AlertDialogFooter>
+        </form>
+      </AlertDialogPopup>
+    </AlertDialog>}
+  </>;
 }
 
 // The rail, the opening row and the folded comment groups follow the Swift pull request timeline.

@@ -1,10 +1,12 @@
-import { updateControl } from "../update/view";
+import { SidebarUpdateButton } from "../update/SidebarUpdateButton";
+import type { UpdateAction } from "../update/updater";
+import { updateControl, updateFailure } from "../update/view";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { actionError } from "../ui/actionError";
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { PanelLeftOpen, X } from "lucide-react";
 import type { Desktop, MenuCommand, Startup } from "../bridge";
 import { Button } from "../ui/button";
-import { RefreshIcon } from "../ui/refresh-icon";
 import { ChatDialog } from "../chat/ChatDialog";
 import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
@@ -26,7 +28,6 @@ import type { DeviceSettings, SettingsPage } from "../settings/contract";
 import { settingsSearchRows } from "../settings/navigation";
 import { WordWrapDefault } from "../settings/wordWrap";
 import { stageAppearance } from "../settings/stage";
-import { IconButton } from "../sidebar/controls";
 import { adjacentSidebarRow, Sidebar, sidebarProjects, startSidebarThread } from "../sidebar/Sidebar";
 import ScheduledTasks from "../tasks/Tasks";
 import { TerminalCloseDialog, TerminalDrawer } from "../terminal/TerminalDrawer";
@@ -94,14 +95,31 @@ export function App({ bridge: raw, startup, device }: Props) {
   const maximized = !!(panels.maximized && showRight && !overlay);
   const chatWidth = workspaceWidth - (showRight && !overlay ? right.width : 0);
   const inlineDetails = details && chatWidth >= 1012 && viewport.height >= 236;
-  const blocked = !!(closingTerminal || quitError || adding || link.review || link.error || settings || palette || welcome);
+  const [installing, setInstalling] = useState(false);
+  const blocked = !!(installing || closingTerminal || quitError || adding || link.review || link.error || settings || palette || welcome);
   const report = useCallback((reason: unknown) => {
     setError(actionError(reason));
   }, []);
 
   const [update, setUpdate] = useState(startup.update);
-  useEffect(() => raw.update ? raw.on("update", setUpdate) : undefined, [raw]);
-  const control = update && raw.update ? updateControl(update, action => { void raw.update!(action).catch(report); }) : undefined;
+  // Only a step the user started reports its failure; the background check stays quiet.
+  const updateStep = useRef({ status: startup.update?.status, manual: false });
+  useEffect(() => raw.update ? raw.on("update", next => {
+    const { status, manual } = updateStep.current;
+    updateStep.current = { status: next.status, manual: manual && (next.status === "checking" || next.status === "downloading") };
+    setUpdate(next);
+    const failure = manual && updateFailure(status, next);
+    if (failure) setError(failure);
+  }) : undefined, [raw]);
+  const startUpdate = (action: UpdateAction) => {
+    updateStep.current.manual = true;
+    void raw.update?.(action).catch(report);
+  };
+  const control = update && raw.update ? updateControl(update) : undefined;
+  const runUpdate = (action: UpdateAction) => {
+    if (action === "install") setInstalling(true);
+    else startUpdate(action);
+  };
 
   const bridge = useMemo<Desktop>(() => ({
     ...raw,
@@ -438,12 +456,8 @@ export function App({ bridge: raw, startup, device }: Props) {
           <Sidebar snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
             openLinkedItems={actions.linkedItems} openPullRequest={actions.openPullRequest}
-            update={control && (update?.version ? <Button size="sm" variant="outline" disabled={control.disabled}
-              className="min-w-0 truncate" title={control.description} onClick={control.check}>{control.label}</Button>
-              : <IconButton side="top" label={control.label} title={update?.error ? control.label + ": " + update.error : undefined}
-                data-testid="sidebar-update" disabled={control.disabled} onClick={control.check}>
-                <RefreshIcon refreshing={update?.status === "checking"} />
-              </IconButton>)}
+            update={update && raw.update && <SidebarUpdateButton state={update} invoke={runUpdate}
+              openExternal={url => { void raw.workspace({ action: "external", url }).catch(report); }} />}
             hostLabel={machine} stage={stageAppearance(device, startup.version)}
             accountRings={<SidebarProviderLimits invoke={bridge.provider} preferences={snapshot.workspace.providers} sidebarLimits={device.sidebarLimits}
               onChooseLimits={() => actions.settings("appearance", undefined, "sidebar-limits")}
@@ -502,8 +516,12 @@ export function App({ bridge: raw, startup, device }: Props) {
             title={t("Show sidebar", "サイドバーを表示")}><PanelLeftOpen size={16} /></button>}</div>
           <Home projects={projects} add={actions.add} create={actions.create} />
         </div>}
-      {settings && <Suspense fallback={null}><Preferences update={control} startup={startup} desktop={bridge} device={device} destination={settings}
+      {settings && <Suspense fallback={null}><Preferences update={control && { ...control.about, disabled: control.disabled, check: () => runUpdate(control.action) }} startup={startup} desktop={bridge} device={device} destination={settings}
         keys={keys} onNavigate={setSettings} close={() => setSettings(undefined)} welcome={actions.welcome} openThread={actions.openThread} /></Suspense>}
+      {installing && control && <ConfirmDialog destructive={false} title={control.confirm}
+        description={t("Any running tasks will be interrupted. Make sure you're ready before continuing.",
+          "実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。")}
+        cancel={() => setInstalling(false)} confirm={() => { setInstalling(false); startUpdate("install"); }} />}
       {closingTerminal && closingTerminal.threadID === threadID && <TerminalCloseDialog
         cancel={() => setClosingTerminal(undefined)}
         close={() => { setClosingTerminal(undefined); actions.closeTab(closingTerminal.panel, true); }} />}
