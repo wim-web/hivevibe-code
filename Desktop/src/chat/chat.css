@@ -152,14 +152,7 @@ html[data-theme-id]:not([data-theme-id="t3-code"]) .tn-chat-code-block { border-
 .tn-chat-thread-item small { margin-left: auto; }
 .tn-chat-notice.is-warning { color: var(--warning, #c28c38); }
 .tn-chat-notice.is-error, .tn-chat-action-error { color: var(--danger); }
-.tn-chat-background { color: var(--muted); font-size: 12px; padding: 3px 0; }
-.tn-chat-background summary { display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; padding: 4px 0; }
-.tn-chat-background summary::-webkit-details-marker { display: none; }
 .tn-chat-message.is-assistant:has(> .tn-chat-progress) { padding: 0; margin-bottom: 6px; }
-.tn-chat-background { margin: 4px; }
-.tn-chat-background ul { padding: 0 0 0 14px; list-style: none; }
-.tn-chat-background li { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-.tn-chat-background li svg { color: var(--green); flex: none; }
 .tn-chat-worktree { display: flex; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); margin: 10px 0; }
 .tn-chat-worktree button { margin-right: 5px; }
 .tn-chat-worktree p { margin-block: 6px; }
@@ -232,3 +225,9 @@ html[data-theme-id]:not([data-theme-id="t3-code"]) .tn-chat-code-block { border-
 .tn-chat-token-comment { color: var(--muted); }
 .tn-chat-token-added { color: var(--green); }
 .tn-chat-token-removed { color: var(--danger); }
+
+.tn-thread-background-output { max-height: min(55vh, 480px); overflow: auto; font: .85em var(--mono); }
+.tn-thread-background-task + .tn-thread-background-task { margin-block-start: 16px; }
+.tn-thread-background-task h3 { display: flex; align-items: center; gap: 8px; font-size: .9em; overflow-wrap: anywhere; }
+.tn-thread-background-task h3 small { white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-start: auto; font-weight: 400; color: var(--muted); }
+.tn-thread-background-task pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }

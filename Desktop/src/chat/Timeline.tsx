@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, Circle, CircleStop, GitFork, History, Info,
+  AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, CircleStop, GitFork, History, Info,
   Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, Terminal, TriangleAlert, Workflow,
 } from "lucide-react";
 import { date, type ChatMessage, type Conversation, type ThreadState } from "../domain";
@@ -11,6 +11,8 @@ import type { LucideIcon } from "lucide-react";
 import type { AttachmentPreviewItem } from "./AttachmentPreview";
 import { SentFileCards, SentFileChip, SentImages } from "./SentAttachments";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useElapsed } from "./useElapsed";
+import { threadRunning } from "../details/model";
 import type { ChatProps } from "./Chat";
 import { compactTokens, displayAssistant, sharedPromptURL } from "./logic";
 import { CopyButton, MessageMarkdown, UserMessageText, Visualization, type MarkdownActions } from "./Markdown";
@@ -20,6 +22,7 @@ import { MessageList, virtualizeAfter, type TimelineScroll } from "./MessageList
 interface TimelineProps {
   scroll: TimelineScroll;
   chat: ChatProps;
+  background?: ReactNode;
   actions: MarkdownActions;
   query: string;
   activeMessage?: string;
@@ -232,24 +235,9 @@ function WorkLogRow({ icon: Icon, label, reason, loading }: {
   </div>;
 }
 
-function WorkStatus({ state, stopBackground }: { state: ThreadState; stopBackground?: ChatProps["onStopBackgroundWork"] }) {
-  const running = ["starting", "running", "stopping"].includes(state.phase);
-  const [seconds, setSeconds] = useState(0);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!running || state.workingSince === undefined) return;
-    const start = date(state.workingSince).getTime();
-    const tick = () => setSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000)));
-    tick();
-    const timer = setInterval(tick, 1_000);
-    return () => clearInterval(timer);
-  }, [running, state.workingSince]);
-  const elapsed = seconds < 60 ? t(`${seconds}s`, `${seconds}秒`)
-    : seconds < 3_600
-      ? t(`${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`,
-        `${Math.floor(seconds / 60)}分 ${String(seconds % 60).padStart(2, "0")}秒`)
-      : t(`${Math.floor(seconds / 3_600)}h ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}m`,
-        `${Math.floor(seconds / 3_600)}時間 ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}分`);
+function WorkStatus({ state, background }: { state: ThreadState; background?: ReactNode }) {
+  const running = threadRunning(state);
+  const elapsed = useElapsed(running && state.workingSince !== undefined ? date(state.workingSince).getTime() : undefined);
   const waiting = !!state.agentQuestions?.length;
   const command = state.toolApprovals?.[0]?.tool === "bash" && state.activity
     ? state.activity.replace(/^(?:\/[^\s/]+)+\//, "") : undefined;
@@ -263,13 +251,13 @@ function WorkStatus({ state, stopBackground }: { state: ThreadState; stopBackgro
   const activity = state.activity || (waiting ? status
     : state.phase === "running" && state.inputMode !== "compacting" ? t("Thinking", "思考中") : "");
   const ActivityIcon = command ? Terminal : state.activity ? LoaderCircle : waiting ? MessageSquare : Brain;
-  const activeTasks = state.backgroundTasks ?? [];
   const interrupted = state.interruptedAfter && state.messages.at(-1)?.id === state.interruptedAfter;
   return <>
     {running && <div className={state.toolApprovals?.length ? undefined : "pb-3"}>
-      <div className="border-b border-border/60 pt-1 pb-2" role="status" aria-live="polite">
-        <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-          <span className="truncate">{workLabel}</span>
+      <div className="border-b border-border/60 pt-1 pb-2">
+        <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+          <span className="truncate" role="status" aria-live="polite">{workLabel}</span>
+          {background}
         </div>
       </div>
       {activity && <div className="pt-1.5"><WorkLogRow icon={ActivityIcon} loading={!command && !!state.activity}
@@ -278,21 +266,10 @@ function WorkStatus({ state, stopBackground }: { state: ThreadState; stopBackgro
     {interrupted && !running && <div className="pb-2" role="status">
       <WorkLogRow icon={CircleStop} label={t("Run interrupted", "実行が中断されました")} reason={t("Stopped by user", "ユーザーが停止しました")} />
     </div>}
-    {activeTasks.length > 0 && <details className="tn-chat-background">
-      <summary><Terminal size={14} />{t("Background work", "バックグラウンド作業")} <small>{activeTasks.length}</small></summary>
-      <ul>{activeTasks.map((task) => <li key={task.id}><Circle size={7} />
-        <span>{task.label || task.command || t("Command", "コマンド")}</span></li>)}</ul>
-      {stopBackground && <button onClick={async () => {
-        setError("");
-        try { await stopBackground(); }
-        catch (failure) { setError(failure instanceof Error ? failure.message : t("Could not stop background work.", "バックグラウンド作業を停止できませんでした。")); }
-      }}>{t("Stop background work", "バックグラウンド作業を停止")}</button>}
-      {error && <p role="alert">{error}</p>}
-    </details>}
   </>;
 }
 
-export function Timeline({ chat, actions, scroll, query, activeMessage, onAttachment, onFork, onRewind, canRewind, hideComposer }: TimelineProps) {
+export function Timeline({ chat, background, actions, scroll, query, activeMessage, onAttachment, onFork, onRewind, canRewind, hideComposer }: TimelineProps) {
   const { state, thread, project, workspace, sideChatID, onThreadLink, onWorktreeAction } = chat;
   const running = state.phase === "running" || state.phase === "stopping";
   const messages = state.messages;
@@ -409,7 +386,7 @@ export function Timeline({ chat, actions, scroll, query, activeMessage, onAttach
       <MessageMarkdown text={state.partial} actions={actions} query={query} />
     </article>}
     {noticeRows.map((notice, index) => <Notice key={index} entry={notice} />)}
-    <WorkStatus state={state} stopBackground={chat.onStopBackgroundWork} />
+    <WorkStatus state={state} background={background} />
   </>;
 }
 

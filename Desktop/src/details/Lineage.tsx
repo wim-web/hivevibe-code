@@ -1,8 +1,7 @@
-import { Bot, ChevronDown, CornerLeftUp, GitFork, GitMerge, MessagesSquare, Radio, Square, Terminal } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Button } from "../ui/button";
-import { ChatDialog } from "../chat/ChatDialog";
-import type { WorkspaceRequest, WorkspaceResponse } from "../commands";
+import { Bot, ChevronDown, CornerLeftUp, GitFork, GitMerge, MessagesSquare, Square, Terminal } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { useBackgroundWork, type ReadBackgroundOutput } from "../chat/BackgroundWork";
+import type { WorkspaceRequest } from "../commands";
 import type { Conversation } from "../domain";
 import { t } from "../i18n";
 import { ProviderMark } from "../providers/ProviderMark";
@@ -154,73 +153,28 @@ export function SideChatRows({ snapshot, thread, onOpenSideChat, invoke }: Threa
 }
 
 export function BackgroundWork({ snapshot, thread, invoke, readOutput, onOpenChildThread }: Pick<ThreadDetailsProps, "snapshot" | "thread" | "onOpenChildThread"> & {
-  invoke: Invoke; readOutput: (taskID: string) => Promise<WorkspaceResponse>;
+  invoke: Invoke; readOutput: ReadBackgroundOutput;
 }) {
-  const [stopping, setStopping] = useState(false);
-  const [open, setOpen] = useState(false);
   const tasks = snapshot.threads[thread.id]?.backgroundTasks ?? [];
   const children = threadRelations(snapshot, thread).nativeChildren.filter(child => nativeActive(child.providerSubagent?.status));
+  const { showDetails, stop, stopping, stopLabel, dialog } = useBackgroundWork({
+    tasks, readOutput, subagents: children,
+    onStop: async () => { await invoke({ action: "stopBackground", threadID: thread.id }); },
+    onOpenSubagent: id => {
+      if (onOpenChildThread) onOpenChildThread(id, false);
+      else void invoke({ action: "select", threadID: id });
+    },
+  });
   if (!tasks.length && !children.length) return null;
-  async function stop() {
-    if (stopping) return;
-    setStopping(true);
-    try { await invoke({ action: "stopBackground", threadID: thread.id }); }
-    finally { setStopping(false); }
-  }
-  const stopLabel = t("Stop background work", "バックグラウンド作業を停止");
   return <section className="tn-thread-detail-section" aria-label={t("Background work", "バックグラウンド作業")}>
     <div className="tn-thread-section-heading"><h3>{t("Background work", "バックグラウンド作業")}</h3>
       <button type="button" className="icon tn-thread-detail-split-action" disabled={stopping}
         title={stopLabel} aria-label={stopLabel} onClick={() => { void stop(); }}><Square size={11} fill="currentColor" /></button>
     </div>
     <DetailRow icon={<Terminal size={14} />} label={t("Show background work details", "バックグラウンド作業の詳細を表示")}
-      open={() => setOpen(true)} detail={<span className="tn-thread-detail-meta">{tasks.length + children.length}</span>}>
+      open={showDetails} detail={<span className="tn-thread-detail-meta">{tasks.length + children.length}</span>}>
       {t("Details", "詳細")}
     </DetailRow>
-    {open && <ChatDialog title={t("Background work", "バックグラウンド作業")} onClose={() => setOpen(false)}
-      actions={<Button type="button" variant="outline" onClick={() => { void stop(); }} disabled={stopping}>{stopLabel}</Button>}>
-      {children.map(child => <section className="tn-thread-background-task" key={child.id}>
-        <h3><Bot size={14} />{child.title}<small>{t("Waiting", "待機中")}</small></h3>
-        {child.providerSubagent?.progress && <p>{child.providerSubagent.progress}</p>}
-        <Button type="button" variant="outline" onClick={() => {
-          setOpen(false);
-          if (onOpenChildThread) onOpenChildThread(child.id, false);
-          else void invoke({ action: "select", threadID: child.id });
-        }}>{t("Open subagent", "サブエージェントを開く")}</Button>
-      </section>)}
-      {tasks.map(task => <section className="tn-thread-background-task" key={task.id}>
-        <h3>{task.kind === "monitor" ? <Radio size={14} /> : <Terminal size={14} />}
-          {task.label && task.label !== task.command ? task.label : task.kind === "monitor" ? t("Monitor", "監視") : t("Command", "コマンド")}
-          <small>{t("Running", "実行中")}</small></h3>
-        {task.command && <pre>{task.command}</pre>}
-        {task.outputFile && <TaskOutput taskID={task.id} readOutput={readOutput} />}
-      </section>)}
-    </ChatDialog>}
+    {dialog}
   </section>;
-}
-
-function TaskOutput({ taskID, readOutput }: { taskID: string; readOutput: (taskID: string) => Promise<WorkspaceResponse> }) {
-  const [text, setText] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
-  const output = useRef<HTMLPreElement>(null);
-  useEffect(() => {
-    let active = true;
-    let loading = false;
-    const read = () => {
-      if (loading) return;
-      loading = true;
-      void readOutput(taskID).then(response => {
-        if (active && response.type === "output") {
-          setText(response.text);
-          setUnavailable(false);
-        }
-      }).catch(() => { if (active) setUnavailable(true); }).finally(() => { loading = false; });
-    };
-    read();
-    const interval = window.setInterval(read, 500);
-    return () => { active = false; window.clearInterval(interval); };
-  }, [taskID, readOutput]);
-  useEffect(() => { if (output.current) output.current.scrollTop = output.current.scrollHeight; }, [text]);
-  return text ? <pre className="tn-thread-background-output" ref={output}>{text}</pre>
-    : unavailable ? <p>{t("Task output is unavailable.", "作業の出力を取得できません。")}</p> : null;
 }

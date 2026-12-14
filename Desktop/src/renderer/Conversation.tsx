@@ -45,7 +45,10 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const { workspace } = snapshot;
   const threadID = thread.id;
   const side = thread.sideChats?.find(s => s.id === sideChatID);
-  const state = snapshot.threads[sideChatID ?? threadID] ?? { phase: "idle", messages: [] };
+  const sessionID = sideChatID ?? threadID;
+  const onReadBackgroundOutput = useCallback((taskID: string) =>
+    bridge.workspace({ action: "backgroundOutput", threadID: sessionID, taskID }), [bridge, sessionID]);
+  const state = snapshot.threads[sessionID] ?? { phase: "idle", messages: [] };
   const busy = state.phase === "starting" || state.phase === "running" || state.phase === "stopping";
   const model = side?.model ?? effectiveModel(workspace, project, thread);
   const [providerEntries, setProviderEntries] = useState<ProviderEntry[]>();
@@ -139,7 +142,8 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
       onSaveAttachment={async (messageID, attachmentID) => {
         await bridge.workspace({ action: "attachment", ...scope, messageID, attachmentID, save: true });
       }}
-      onStopBackgroundWork={async () => { await bridge.workspace({ action: "stopBackground", threadID }); }}
+      onReadBackgroundOutput={onReadBackgroundOutput}
+      onStopBackgroundWork={async () => { await bridge.workspace({ action: "stopBackground", threadID: sessionID }); }}
       onSideChat={compact ? undefined : async (text, attachments) => {
         const result = await bridge.workspace({ action: "newSide", threadID, text, attachments });
         if (result.type === "done" && result.sideChatID) show({ kind: "side", id: result.sideChatID });
