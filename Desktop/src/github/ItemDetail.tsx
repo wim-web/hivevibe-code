@@ -80,6 +80,7 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
     <ArrowUpDown className="size-3"/>{newestFirst ? t("Newest first", "新しい順") : t("Oldest first", "古い順")}
   </Button>;
   const link = useAction(refresh);
+  const merge = useAction(refresh);
   useEffect(() => {
     if (detail) setReady(detail);
   }, [detail]);
@@ -141,7 +142,7 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
         {threadScope && <GithubIconButton aria-label={t("Link to thread", "スレッドにリンク")} title={linkState} disabled={link.busy} onClick={linkItem}>
           {linkState ? <Check className="size-3.5"/> : <Link2 className="size-3.5"/>}
         </GithubIconButton>}
-        {pr && overview && <PullActions {...props} overview={overview} />}
+        {pr && overview && <PullActions {...props} overview={overview} merge={merge} visible={visible} />}
       </div>
       <div className="col-span-2 mt-1 min-w-0 px-4 pb-3">
         <h2>{detail.title}</h2>
@@ -163,6 +164,7 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
           </span>}
         </div>}
         {link.error && <Notice error={link.error} />}
+        {merge.error && <Notice error={merge.error} />}
       </div>
     </header>
     <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2">
@@ -386,8 +388,68 @@ function Members({ detail, overview, scope, invoke, refresh, field }: DetailProp
   </div>;
 }
 
+function InlineMergeButton({ label, disabled, merging, onMerge }: {
+  label: string; disabled: boolean; merging: boolean; onMerge: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [deadline, setDeadline] = useState<number>();
+  const armed = deadline !== undefined;
+  const title = merging ? t("Merging...", "マージ中…") : armed ? t("Confirm merge?", "マージしますか？") : label;
+
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const cancel = () => setDeadline(undefined);
+    const outside = (event: PointerEvent) => {
+      if (!button.current || !event.composedPath().includes(button.current)) cancel();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      } else if (event.key === "Tab") cancel();
+    };
+    const timer = window.setTimeout(cancel, Math.ceil(deadline - performance.now()));
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", cancel);
+    };
+  }, [deadline]);
+
+  const activate = () => {
+    const now = performance.now();
+    if (deadline === undefined || now >= deadline) {
+      setDeadline(now + 3000);
+      return;
+    }
+    setDeadline(undefined);
+    onMerge();
+  };
+  const Icon = armed ? Check : GitMerge;
+  return <Tooltip>
+    <TooltipTrigger render={<Button ref={button} size="xs" disabled={disabled} aria-label={title} onClick={activate}
+      onBlur={() => setDeadline(undefined)} onKeyDown={event => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}/>}>
+      <Icon className="size-3.5"/>
+      <span className="grid place-items-center @max-[30rem]/pr-header:hidden">
+        {title !== label && <span aria-hidden className="invisible col-start-1 row-start-1">{label}</span>}
+        <span className="col-start-1 row-start-1">{title}</span>
+      </span>
+    </TooltipTrigger>
+    <TooltipPopup>{title}</TooltipPopup>
+  </Tooltip>;
+}
+
 // The primary button and the overflow menu follow T3 Code v0.1.16's PullRequestDetailActions and PullRequestActionsMenu.
-function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailProps & { overview: GithubOverview }) {
+function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, visible }: DetailProps & {
+  overview: GithubOverview; merge: ReturnType<typeof useAction>; visible: boolean;
+}) {
   const { permissions, stack } = overview;
   const [picked, setPicked] = useState(permissions.defaultMergeMethod ?? "squash");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -417,8 +479,9 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailPr
   const layers = stack?.layers.slice(0, selectedLayer + 1).filter((layer) => layer.state !== "merged") ?? [];
   const canMerge = stack ? permissions.stackMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.merge;
   const canAutoMerge = stack ? permissions.stackAutoMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.autoMerge;
-  const merging = (auto = false) => ask({ op: "merge", ...common, method, auto, stack: Boolean(stack),
-    expectedStack: layers.length && layers.every((layer) => layer.headSha) ? layers.map((layer) => ({ number: layer.ref.number, head: layer.headSha! })) : undefined },
+  const mergeRequest = (auto = false): GithubRequest => ({ op: "merge", ...common, method, auto, stack: Boolean(stack),
+    expectedStack: layers.length && layers.every((layer) => layer.headSha) ? layers.map((layer) => ({ number: layer.ref.number, head: layer.headSha! })) : undefined });
+  const merging = (auto = false) => ask(mergeRequest(auto),
     auto ? t("Enable auto-merge", "自動マージを有効にする") : stack ? t("Merge through this layer", "このレイヤーまでマージ") : t("Merge pull request", "プルリクエストをマージ"));
 
   type Entry = { key: string; Icon: LucideIcon; label: string; run: () => void; destructive?: boolean };
@@ -492,16 +555,21 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailPr
     });
   };
   const more = t("More pull request actions", "その他のプルリクエスト操作");
+  const inline = primary?.key === "merge" && !stack ? mergeRequest() : undefined;
+  const busy = action.busy || merge.busy;
   return <>
-    {primary && <Tooltip>
-      <TooltipTrigger render={<Button size="xs" disabled={action.busy} aria-label={primary.label} onClick={primary.run}/>}>
+    {primary && (inline ? <InlineMergeButton key={JSON.stringify([inline, visible, action.busy])}
+      label={primary.label} disabled={busy} merging={merge.busy}
+      onMerge={() => void merge.run(async () => { await githubResult(invoke, inline, "updated"); })}/>
+    : <Tooltip>
+      <TooltipTrigger render={<Button size="xs" disabled={busy} aria-label={primary.label} onClick={primary.run}/>}>
         <primary.Icon className="size-3.5"/><span className="@max-[30rem]/pr-header:hidden">{primary.label}</span>
       </TooltipTrigger>
       <TooltipPopup>{primary.label}</TooltipPopup>
-    </Tooltip>}
+    </Tooltip>)}
     {sections.length > 0 && <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       <Tooltip disabled={menuOpen}>
-        <TooltipTrigger render={<MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={more}/>}/>}>
+        <TooltipTrigger render={<MenuTrigger disabled={merge.busy} render={<Button size="icon-xs" variant="ghost-muted" aria-label={more}/>}/>}>
           <Ellipsis className="size-4"/>
         </TooltipTrigger>
         <TooltipPopup>{more}</TooltipPopup>

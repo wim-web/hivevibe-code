@@ -7,7 +7,7 @@ import { GithubPanel, type GithubPanelProps } from "./GithubPanel";
 import { pullRequestSnapshot } from "./checks";
 import { GithubMarkdown } from "./GithubMarkdown";
 import {
-  githubRef, parseGithubLocation, type GithubDetail, type GithubInvoke, type GithubPermissions, type GithubRequest,
+  githubRef, parseGithubLocation, type GithubDetail, type GithubInvoke, type GithubOverview, type GithubPermissions, type GithubRequest,
 } from "./contract";
 
 const project = "octo/widget";
@@ -77,7 +77,7 @@ async function clickMenu(role: string, text: string) {
   expect(item, text).toBeTruthy();
   await act(async () => item!.click());
 }
-function requestStub(granted: Partial<GithubPermissions> = {}) {
+function requestStub(granted: Partial<GithubPermissions> = {}, stack?: GithubOverview["stack"]) {
   return vi.fn<GithubInvoke>(async (request: GithubRequest) => {
     const selected = "target" in request && request.target === issue.url ? issueDetail : detail;
     switch (request.op) {
@@ -89,7 +89,7 @@ function requestStub(granted: Partial<GithubPermissions> = {}) {
         pullRequests: [{ reference: pr.url, title: detail.title }], issues: [{ reference: issue.url, title: issueDetail.title }],
       } };
       case "detail": return { type: "detail", detail: selected };
-      case "overview": return { type: "overview", overview: { detail: selected, permissions: { ...permissions, ...granted }, linkedPullRequests: [] } };
+      case "overview": return { type: "overview", overview: { detail: selected, permissions: { ...permissions, ...granted }, linkedPullRequests: [], stack } };
       case "activity": return { type: "activity", activity };
       case "files": return { type: "files", files: [{ path: "widget.txt", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new", digest: "f".repeat(64), legacyDigest: "b".repeat(32) }] };
       case "review": return { type: "updated", ref: pr, detail };
@@ -279,18 +279,100 @@ it("opens a linked pull request and submits a line review on the displayed commi
   });
 });
 
-it("opens a discussion anchor and confirms a merge before executing it", async () => {
+it("opens a discussion anchor and confirms a merge on the same button", async () => {
   const invoke = requestStub();
   await render(invoke, { location: parseGithubLocation(pr.url + "#issuecomment-5") });
   expect(parent.querySelector('[data-gh-anchor="issuecomment-5"]')?.textContent).toContain("A discussion comment.");
-  await clickLabel("Squash and merge");
+  const button = parent.querySelector<HTMLButtonElement>('[aria-label="Squash and merge"]')!;
+  await act(async () => button.click());
   expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
-  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merge pull request");
-  await clickText("Confirm");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(button.getAttribute("aria-label")).toBe("Confirm merge?");
+  expect(button.querySelector(".lucide-check")).toBeTruthy();
+  await act(async () => button.click());
   expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({
     target: pr.url, expectedHeadSha: sha, expectedBase: "main", method: "squash",
   });
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+it("expires inline merge confirmation after three seconds and requires a fresh confirmation", async () => {
+  const invoke = requestStub();
+  setLanguage("ja");
+  vi.useFakeTimers();
+  try {
+    await render(invoke, { location: { ref: pr, tab: "summary" } });
+    await clickLabel("スカッシュしてマージ");
+    await act(async () => { vi.advanceTimersByTime(2999); });
+    expect(parent.querySelector('[aria-label="マージしますか？"]')).toBeTruthy();
+    await act(async () => { vi.advanceTimersByTime(1); });
+    await clickLabel("スカッシュしてマージ");
+    expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+    await clickLabel("マージしますか？");
+    expect(invoke.mock.calls.filter(([request]) => request.op === "merge")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    setLanguage(navigator.language);
+  }
+});
+
+it("cancels inline confirmation on escape, tab, outside press, loss of focus or a new revision", async () => {
+  const invoke = requestStub();
+  const location = { ref: pr, tab: "summary" as const };
+  await render(invoke, { location });
+  const button = parent.querySelector<HTMLButtonElement>('[aria-label="Squash and merge"]')!;
+  for (const cancel of [
+    () => button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    () => button.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })),
+    () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
+    () => button.blur(),
+    () => window.dispatchEvent(new Event("blur")),
+  ]) {
+    await act(async () => { button.focus(); button.click(); });
+    expect(button.getAttribute("aria-label")).toBe("Confirm merge?");
+    await act(async () => { cancel(); });
+    expect(button.getAttribute("aria-label")).toBe("Squash and merge");
+  }
+  await clickLabel("Squash and merge");
+  const changed = { ...detail, headSha: "b".repeat(40) };
+  await render(invoke, { location, observation: { detail: changed, snapshot: pullRequestSnapshot(changed, 2) } });
+  await clickLabel("Squash and merge");
+  expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+});
+
+it("disables the merge button while writing and shows failures in the panel", async () => {
+  const invoke = requestStub();
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  const pending = Promise.withResolvers<never>();
+  invoke.mockReturnValueOnce(pending.promise);
+  await clickLabel("Squash and merge");
+  await clickLabel("Confirm merge?");
+  expect(parent.querySelector<HTMLButtonElement>('[aria-label="Merging..."]')?.disabled).toBe(true);
+  await act(async () => pending.reject(new Error("Head changed")));
+  expect(parent.querySelector('[role="alert"]')?.textContent).toContain("Head changed");
+  await clickLabel("Squash and merge");
+  expect(invoke.mock.calls.filter(([request]) => request.op === "merge")).toHaveLength(1);
+});
+
+it("keeps the list of affected pull requests in the stack merge dialog", async () => {
+  const invoke = requestStub({ stackMerge: true }, { number: 1, layers: [
+    { ref: githubRef("pullRequest", project, 41), title: "First layer", headSha: "b".repeat(40), state: "open" },
+    { ref: pr, title: detail.title, headSha: sha, state: "open" },
+  ] });
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  await clickLabel("Merge through this layer");
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("First layer");
+  expect(dialog?.textContent).toContain(detail.title);
+  expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+});
+
+it("keeps the warning about future pushes in the auto-merge dialog", async () => {
+  const invoke = requestStub({ merge: false, autoMerge: true });
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  await clickLabel("Enable auto-merge");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("GitHub may merge later pushes");
+  expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
 });
 
 it("keeps secondary pull request actions in the overflow menu and confirms each in a dialog", async () => {
@@ -304,8 +386,7 @@ it("keeps secondary pull request actions in the overflow menu and confirms each 
   ]);
   await clickMenu("menuitemradio", "Merge commit");
   await clickLabel("Merge commit");
-  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merge method · Merge commit");
-  await clickText("Confirm");
+  await clickLabel("Confirm merge?");
   expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({ method: "merge" });
 
   await clickLabel("More pull request actions");
