@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { usageColor } from "./UsageProviderChart";
 import { normalizeProviderAccentColor } from "./providerColor";
-import type { ProviderLimit } from "./contract";
+import { limitRetryAt, type ProviderLimit } from "./contract";
 
 type LimitWindow = ProviderLimit["windows"][number];
 
@@ -127,12 +127,33 @@ export function limitTitle(limit: ProviderLimit) {
   return limit.name + (limit.plan ? " · " + limit.plan.charAt(0).toUpperCase() + limit.plan.slice(1) : "");
 }
 
-export function limitErrorMessage(error: NonNullable<ProviderLimit["error"]>) {
-  return error === "rate_limited"
-    ? t("The provider is limiting how often limits are read.", "プロバイダーが制限情報の取得頻度を制限しています。")
-    : error === "signed_out" || error === "sign_in_again"
-      ? t("Sign in again to see limits.", "制限を確認するには再サインインしてください。")
-      : t("Could not read limits. Refresh to try again.", "制限を取得できませんでした。更新して再試行してください。");
+function RetryCountdown({retryAt}: {retryAt: number}) {
+  const [seconds, setSeconds] = useState(() => Math.ceil((retryAt - Date.now()) / 1000));
+  useEffect(() => {
+    let timer: number | undefined;
+    function tick() {
+      const left = retryAt - Date.now();
+      setSeconds(Math.ceil(left / 1000));
+      if (left > 0) timer = window.setTimeout(tick, left % 1000 || 1000);
+    }
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+  return seconds > 0
+    ? t(`Too many requests. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
+        `取得回数が上限に達しました。あと${seconds}秒で再試行できます。`)
+    : t("You can refresh limits now.", "利用制限を再取得できます。");
+}
+
+export function LimitError({limit}: {limit: ProviderLimit}) {
+  if (!limit.error) return null;
+  const retryAt = limit.retryAt ?? limitRetryAt(limit.checkedAt, limit.retryAfter);
+  return <p className="text-xs text-muted-foreground tabular-nums">
+    {limit.error === "rate_limited" ? <RetryCountdown key={retryAt} retryAt={retryAt} />
+      : limit.error === "signed_out" || limit.error === "sign_in_again"
+        ? t("Sign in again to see limits.", "制限を確認するには再サインインしてください。")
+        : t("Could not read limits. Refresh to try again.", "制限を取得できませんでした。更新して再試行してください。")}
+  </p>;
 }
 
 export function ProviderLimitsCard({limit, accentColor, compact = false}: {
@@ -143,7 +164,7 @@ export function ProviderLimitsCard({limit, accentColor, compact = false}: {
     <h3 className={compact ? "truncate text-xs text-muted-foreground" : "truncate text-sm font-medium text-foreground"}>
       {limitTitle(limit)}
     </h3>
-    {limit.error && <p className="text-xs text-muted-foreground">{limitErrorMessage(limit.error)}</p>}
+    <LimitError limit={limit} />
     {!!limit.windows.length && <LimitWindows windows={limit.windows} compact={compact} color={color} />}
   </section>;
 }

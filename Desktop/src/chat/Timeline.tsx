@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, Circle, CircleStop, GitFork, History, Info,
+  AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, Circle, CircleStop, GitFork, History, Info,
   Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, Terminal, TriangleAlert, Workflow,
 } from "lucide-react";
 import { date, type ChatMessage, type Conversation, type ThreadState } from "../domain";
 import { t } from "../i18n";
+import { accountName, providerName } from "../providers/model";
+import { ProviderMark } from "../providers/ProviderMark";
 import type { LucideIcon } from "lucide-react";
 import type { AttachmentPreviewItem } from "./AttachmentPreview";
 import { SentFileCards, SentFileChip, SentImages } from "./SentAttachments";
@@ -40,6 +42,36 @@ interface RowProps {
   canRewind: boolean;
   isWorking: boolean;
   endsTurn: boolean;
+}
+
+function ContextHandoff({ handoff, chat }: {
+  handoff: NonNullable<ChatMessage["handoffs"]>[number];
+  chat: Pick<ChatProps, "workspace" | "providerEntries">;
+}) {
+  function endpoint(id: string, model?: string) {
+    const entry = chat.providerEntries?.find(provider => provider.id === id);
+    const name = accountName({ id, name: entry?.name ?? providerName(id), preferences: chat.workspace.providers?.[id] ?? {} });
+    const label = model ? entry?.models.find(item => item.id === model)?.name || model : name;
+    return { id, name, label };
+  }
+  const from = endpoint(handoff.fromProvider ?? handoff.provider, handoff.fromModel);
+  const to = endpoint(handoff.provider, handoff.model);
+  const showAccounts = from.id !== to.id && from.label === to.label;
+  function modelLabel({ id, name, label }: typeof from) {
+    const title = name === label ? label : `${name} · ${label}`;
+    return <span className="inline-flex min-w-0 items-center gap-1.5 font-medium [&>svg]:shrink-0" title={title}>
+      <ProviderMark provider={id} size={12} />
+      <span className="truncate">{showAccounts ? title : label}</span>
+    </span>;
+  }
+  return <TimelineSystemDivider icon={ArrowRightLeft} label={t("Context handoff", "コンテキストの引き継ぎ")}
+    showDetailSeparator={false} detail={<>
+      <span className="sr-only">{t(", ", "、")}</span>
+      {modelLabel(from)}
+      <ArrowRight className="mx-1.5 size-3 shrink-0" aria-hidden />
+      <span className="sr-only"> → </span>
+      {modelLabel(to)}
+    </>} />;
 }
 
 function Divider({ children, kind = "compaction" }: {
@@ -89,9 +121,6 @@ const TimelineRow = memo(function TimelineRow({
   const files = attachments.filter(item => !item.attachment.hasImage);
   return <article className={`tn-chat-message ${user ? "is-user" : "is-assistant"} ${endsTurn ? "ends-turn" : ""} ${chosen ? "is-found" : ""}`}
     data-message-id={message.id} aria-label={user ? t("You", "あなた") : t("Assistant", "アシスタント")}>
-    {message.handoffs?.map((handoff, index) => <Divider key={index} kind="handoff">
-      {t(`Context carried to ${handoff.model || handoff.provider}`, `コンテキストを ${handoff.model || handoff.provider} に引き継ぎ`)}
-    </Divider>)}
     {currentCompaction ? null : message.widget
       ? <Visualization title={message.widget.title} reference={message.widget.id} load={onLoadWidget} />
       : user ? <>
@@ -333,6 +362,7 @@ export function Timeline({ chat, actions, scroll, query, activeMessage, onAttach
     return <div className="tn-chat-empty">{t("Send a message to start the conversation.", "メッセージを送信して会話を始めましょう。")}</div>;
   }
   const renderRow = (message: ChatMessage, index: number) => <div className="tn-chat-timeline-entry" key={message.id}>
+    {message.handoffs?.map((handoff, index) => <ContextHandoff key={index} handoff={handoff} chat={chat} />)}
     <TimelineRow message={message} actions={actions} chat={attachmentActions} query={query}
       chosen={message.id === activeMessage} onAttachment={onAttachment}
       onFork={hideComposer || sideChatID || chat.canFork === false ? undefined : onFork}

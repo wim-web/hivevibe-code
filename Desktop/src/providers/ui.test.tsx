@@ -75,7 +75,9 @@ async function input(element: HTMLInputElement, value: string) {
 it("searches, chooses and stars models and changes the current model's effort", async () => {
   const invoke = vi.fn<ProviderInvoke>(async (request) => request.type === "providers"
     ? {type: "providers", list: providers} : {type: "ok"});
-  await render(<ComposerModelPicker workspace={fixtureWorkspace} threadID={threadID} invoke={invoke}/>);
+  const onProviders = vi.fn();
+  await render(<ComposerModelPicker workspace={fixtureWorkspace} threadID={threadID} invoke={invoke} onProviders={onProviders}/>);
+  expect(onProviders).toHaveBeenCalledWith(providers.entries);
   const trigger = container.querySelector("button")!;
   expect(trigger.textContent).toContain("Fixture Default");
   await click(trigger);
@@ -386,6 +388,37 @@ it("shows current limits in the sidebar and composer and keeps their disclosure 
   await render(<ComposerProviderLimits provider="codex" invoke={invoke}/>);
   expect(container.textContent).toContain("8% left");
   localStorage.clear();
+});
+
+it("counts down the cached retry deadline without sending more requests", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    const limit = {provider: "codex", name: "Codex", error: "rate_limited" as const, windows: [],
+      checkedAt: Date.now() - 1500, retryAfter: 4};
+    const invoke = vi.fn<ProviderInvoke>(async () => ({type: "providerLimits", limits: [limit]}));
+    setLanguage("ja");
+    await render(<ComposerProviderLimits provider="codex" invoke={invoke}/>);
+    await click(button("利用制限"));
+    expect(container.textContent).toContain("あと3秒で再試行できます。");
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(container.textContent).toContain("あと2秒で再試行できます。");
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(container.textContent).toContain("利用制限を再取得できます。");
+    expect(invoke).toHaveBeenCalledOnce();
+
+    setLanguage("en");
+    invoke.mockResolvedValue({type: "providerLimits", limits: [{...limit, retryAt: Date.now() + 2000}]});
+    await render(<SidebarProviderLimits invoke={invoke} sidebarLimits=""/>);
+    await click(button("Provider limits"));
+    expect(container.textContent).toContain("Try again in 2 seconds.");
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(container.textContent).toContain("Try again in 1 second.");
+  } finally {
+    vi.useRealTimers();
+    localStorage.clear();
+    setLanguage("en");
+  }
 });
 
 it("separates the provider mark and the two remaining-limit arcs, including missing and exhausted windows", async () => {

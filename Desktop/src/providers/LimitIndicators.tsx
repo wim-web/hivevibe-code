@@ -8,7 +8,7 @@ import type { ProviderInvoke, ProviderLimit } from "./contract";
 import { agentFamily } from "./model";
 import { ProviderMark } from "./ProviderMark";
 import { sidebarLimitProviders } from "./sidebarLimits";
-import { limitColor, limitErrorMessage, limitTitle, ProviderLimitsCard, shortWindowName, untilReset } from "./UsageLimits";
+import { limitColor, LimitError, limitTitle, ProviderLimitsCard, shortWindowName, untilReset } from "./UsageLimits";
 import { type MenuEntry, type PopupAnchor, SidebarMenu } from "../sidebar/controls";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { Workspace } from "../domain";
@@ -154,7 +154,7 @@ function SidebarLimitsDetails({limits, error, preferences}: {limits: ProviderLim
         <h3 className="flex min-w-0 items-center gap-1.5 font-semibold">
           <ProviderMark provider={limit.provider} size={12} /><span className="truncate">{limitTitle(limit)}</span>
         </h3>
-        {limit.error && <p className="text-muted-foreground">{limitErrorMessage(limit.error)}</p>}
+        <LimitError limit={limit} />
         {limit.windows.map(window => {
           const remaining = Math.round(100 - window.usedPercent);
           const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;

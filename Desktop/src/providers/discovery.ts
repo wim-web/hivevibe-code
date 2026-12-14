@@ -3,7 +3,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ModelSettings, Workspace } from "../domain";
-import { agentStatus, catalogProvider, nativeProviders, providerID, providerLimit, type AgentStatus,
+import { agentStatus, catalogProvider, limitRetryAt, nativeProviders, providerID, providerLimit, type AgentStatus,
   type AgentRuntime, type CatalogProvider, type ProviderEntry, type ProviderLimit, type ProviderList, type ProviderModel } from "./contract";
 import { readJSON, savedLogins, serverPasswordAccount, type CredentialVault } from "./credentials";
 import { accountName, agentFamily, authKind, defaultModelID, enabled, legacyPiProviders, localModel, modelSettings,
@@ -266,7 +266,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
           limits.set(entry.id, {provider: entry.id, name: accountName(entry), checkedAt,
             windows: reading?.windows ?? [], plan: reading?.plan,
             error: reading ? reading.error : "unavailable", retryAfter: reading?.retryAfter,
-            retryAt: reading?.error === "rate_limited" ? checkedAt + (reading.retryAfter ?? 120) * 1000 : undefined});
+            retryAt: reading?.error === "rate_limited" ? limitRetryAt(checkedAt, reading.retryAfter) : undefined});
         }
       };
       await Promise.all([

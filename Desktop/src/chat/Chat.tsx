@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ComposerAttachment, Conversation, Project, ThreadState, Workspace } from "../domain";
+import type { ProviderEntry } from "../providers/contract";
 import type { ChatAction, ChatRequest } from "./contract";
 import { ChatPane } from "./ChatPane";
 import type { FollowUp, SendShortcut } from "./logic";
@@ -24,6 +25,7 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   readOnlyFooter?: ReactNode;
   draftHeading?: ReactNode;
   modelPicker?: ReactNode;
+  providerEntries?: Pick<ProviderEntry, "id" | "name" | "models">[];
   permissionPicker?: ReactNode;
   workspacePicker?: ReactNode;
   limits?: ReactNode;
