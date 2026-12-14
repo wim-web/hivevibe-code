@@ -64,7 +64,7 @@ let closed;
 let events;
 let stderr;
 function open(threadID, forkMessageID, requireHistory = false) {
-  child = spawn(process.execPath, [join(serverDir, "worker.mjs")], {
+  child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",

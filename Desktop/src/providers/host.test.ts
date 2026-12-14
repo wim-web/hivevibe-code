@@ -54,12 +54,12 @@ async function fixture() {
   });
   cleanups.push(() => host.close());
   await Promise.all([
-    writeFile(join(server, "pi-catalog.mjs"), `
+    writeFile(join(server, "pi-catalog.ts"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', () => {console.log(JSON.stringify({type:'catalog',providers:${JSON.stringify(catalog)}})); input.close()});
     `),
-    writeFile(join(server, "agent-status.mjs"), `
+    writeFile(join(server, "agent-status.ts"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', line => {
@@ -76,7 +76,7 @@ async function fixture() {
         input.close();
       });
     `),
-    writeFile(join(server, "limits.mjs"), `
+    writeFile(join(server, "limits.ts"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       input.once('line', line => {
@@ -85,7 +85,7 @@ async function fixture() {
         console.log('{"type":"done"}'); input.close();
       });
     `),
-    writeFile(join(server, "login.mjs"), `
+    writeFile(join(server, "login.ts"), `
       import {createInterface} from 'node:readline';
       const input = createInterface({input:process.stdin});
       const emit = (step, rest={}) => console.log(JSON.stringify({type:'login',step,...rest}));

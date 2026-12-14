@@ -51,7 +51,7 @@ describe("thread port discovery", () => {
     const argc = Buffer.alloc(4);
     argc.writeInt32LE(3);
     const launch = parseDarwinLaunch(Buffer.concat([argc, Buffer.from(
-      "/bin/node\0\0\0node\0/path/agent-worker.mjs\0--remote-debugging-port=9222\0OTHER=hidden\0T3CODE_THREAD_ID=first\0T3CODE_THREAD_ID=other\0\0",
+      "/bin/node\0\0\0node\0/path/agent-worker.ts\0--remote-debugging-port=9222\0OTHER=hidden\0T3CODE_THREAD_ID=first\0T3CODE_THREAD_ID=other\0\0",
     )]));
     expect(launch).toEqual({ threadID: "first", helper: true, devTools: true });
     expect(parseDarwinLaunch(Buffer.from([0, 0, 0]))).toEqual({});

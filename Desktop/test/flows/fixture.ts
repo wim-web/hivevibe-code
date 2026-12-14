@@ -149,7 +149,7 @@ export function fixture(bundle: HostBundle) {
 
   try {
     for (const directory of [home, bin, projectPath, savedHistory]) mkdirSync(directory, { recursive: true });
-    const fakeCodex = join(server, "fixtures/codex-app-server.mjs");
+    const fakeCodex = join(server, "fixtures/codex-app-server.ts");
     writeFileSync(binaryPath, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fakeCodex)} "$@"\n`, { mode: 0o700 });
     writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
     writeFileSync(logPath, "");

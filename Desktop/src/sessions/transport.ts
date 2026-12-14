@@ -49,7 +49,7 @@ export class WorkerTransport {
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.T3CODE_THREAD_ID;
     if (threadID) env.T3CODE_THREAD_ID = threadID;
-    const script = nativeAgent(model?.provider) ? "agent-worker.mjs" : "worker.mjs";
+    const script = nativeAgent(model?.provider) ? "agent-worker.ts" : "worker.ts";
     const child = spawn(options.nodePath, [join(options.serverPath, script)], {
       cwd, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
     });

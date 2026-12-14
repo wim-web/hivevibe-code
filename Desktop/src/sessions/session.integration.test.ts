@@ -30,7 +30,7 @@ function environment() {
     HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin",
     PI_CODING_AGENT_DIR: join(root, "pi"), HVC_PI_HOME: join(root, "pi-home"),
     PI_OFFLINE: "1", PI_TELEMETRY: "0",
-    HVC_TEST_AGENT_ADAPTER: join(serverPath, "fixtures/fake-agent.mjs"),
+    HVC_TEST_AGENT_ADAPTER: join(serverPath, "fixtures/fake-agent.ts"),
   };
 }
 
