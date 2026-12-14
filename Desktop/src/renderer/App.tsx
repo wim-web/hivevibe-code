@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef
 import { PanelLeftOpen, X } from "lucide-react";
 import type { Desktop, MenuCommand, Startup } from "../bridge";
 import { Button } from "../ui/button";
+import { RefreshIcon } from "../ui/refresh-icon";
 import { ChatDialog } from "../chat/ChatDialog";
 import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
@@ -25,6 +26,7 @@ import type { DeviceSettings, SettingsPage } from "../settings/contract";
 import { settingsSearchRows } from "../settings/navigation";
 import { WordWrapDefault } from "../settings/wordWrap";
 import { stageAppearance } from "../settings/stage";
+import { IconButton } from "../sidebar/controls";
 import { adjacentSidebarRow, Sidebar, sidebarProjects, startSidebarThread } from "../sidebar/Sidebar";
 import ScheduledTasks from "../tasks/Tasks";
 import { TerminalCloseDialog, TerminalDrawer } from "../terminal/TerminalDrawer";
@@ -436,8 +438,12 @@ export function App({ bridge: raw, startup, device }: Props) {
           <Sidebar snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
             openLinkedItems={actions.linkedItems} openPullRequest={actions.openPullRequest}
-            update={control && update?.version && <Button size="sm" variant="outline" disabled={control.disabled}
-              className="min-w-0 truncate" title={control.description} onClick={control.check}>{control.label}</Button>}
+            update={control && (update?.version ? <Button size="sm" variant="outline" disabled={control.disabled}
+              className="min-w-0 truncate" title={control.description} onClick={control.check}>{control.label}</Button>
+              : <IconButton side="top" label={control.label} title={update?.error ? control.label + ": " + update.error : undefined}
+                data-testid="sidebar-update" disabled={control.disabled} onClick={control.check}>
+                <RefreshIcon refreshing={update?.status === "checking"} />
+              </IconButton>)}
             hostLabel={machine} stage={stageAppearance(device, startup.version)}
             accountRings={<SidebarProviderLimits invoke={bridge.provider} preferences={snapshot.workspace.providers} sidebarLimits={device.sidebarLimits}
               onSidebarLimitsChange={sidebarLimits => { void bridge.settings({ action: "device", patch: { sidebarLimits } }).catch(report); }}
