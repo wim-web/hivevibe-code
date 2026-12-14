@@ -144,6 +144,28 @@ test("claude.ai plugins synced for the signed-in account count as the user's", (
   assert.deepEqual(discover(paths), []);
 });
 
+test("skills made on claude.ai and synced for the signed-in account are listed under Claude's own prefix", (t) => {
+  const paths = fixture(t);
+  const { home } = paths;
+  const organization = "11111111-2222-3333-4444-555555555555";
+  const account = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+  json(join(home, ".claude.json"), { oauthAccount: { organizationUuid: organization, accountUuid: account } });
+  const synced = join(home, ".claude", "skills", "synced");
+  skill(join(synced, `${organization}_${account}`), "brand-voice", "description: Write in our voice");
+  skill(join(synced, `${organization}_${account}`), "muted");
+  // Another account's skills, and a local skill that claims the synced names, are not this account's.
+  skill(join(synced, "other_bucket"), "theirs");
+  skill(join(home, ".claude", "skills"), "local", "name: anthropic-skills:local\ndescription: Local");
+  const names = () => discover(paths).map(({ name, scope, enabled }) => [name, scope, enabled]);
+  // Claude Code marks the folder it synced for the account; without the mark nothing in it counts.
+  assert.deepEqual(names(), []);
+  write(join(synced, `.bucket-${organization}_${account}`), "");
+  json(join(home, ".claude", "settings.json"), { skillOverrides: { muted: "off" } });
+  assert.deepEqual(names(), [["anthropic-skills:brand-voice", "user", true], ["anthropic-skills:muted", "user", false]]);
+  json(join(home, ".claude", "settings.json"), { syncClaudeAiSkills: false });
+  assert.deepEqual(names(), []);
+});
+
 test("the last skill the user typed runs as /name; earlier ones become /name in the text", () => {
   const skills = new Map([
     ["review", { name: "review", path: "/s/review/SKILL.md" }],

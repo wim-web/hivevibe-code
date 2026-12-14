@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { AgentError, agentEnvironment, expandHome, findAgent, launchArguments, programVersion } from "./agent-exec.mjs";
+import { minutes, retryBudgetMs } from "./agent-failure.mjs";
 import { withChatInstructions } from "./chat-instructions.mjs";
 import { tokenCount } from "./context-usage.mjs";
 import { JsonRpcProcess } from "./json-rpc.mjs";
@@ -22,6 +23,9 @@ const requestTimeout = 120_000;
 const mcpToolTimeout = 65 * 60;
 const statusTimeout = 28_000;
 const interruptGrace = 5_000;
+// T3 Code's CODEX_CAPACITY_MAX_RETRIES: how often a turn the model was too busy for starts again.
+const capacityRetries = 5;
+const capacityDelay = (attempt) => Math.min(2_000 * 2 ** (attempt - 1), 30_000);
 const maxDiff = 60_000;
 const limitWindowKinds = new Map([[5 * 60, "session"], [7 * 24 * 60, "weekly"], [30 * 24 * 60, "monthly"]]);
 
@@ -35,6 +39,12 @@ const fromCodexEffort = Object.fromEntries(Object.entries(toCodexEffort).map(([o
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 const list = (value) => Array.isArray(value) ? value : [];
+
+/** Codex's codexErrorInfo as its name: "serverOverloaded", or the key of the object that carries its details. */
+function errorCode(info) {
+  if (typeof info === "string") return info;
+  return object(info) ? Object.keys(info)[0] : undefined;
+}
 
 /** The approval policy, reviewer and sandbox every turn carries for T3 Code's permission modes. */
 export function turnPermissions(permission) {
@@ -667,8 +677,10 @@ export function codexBackgroundTerminals({ read, report, isTurnActive = () => fa
   };
 }
 
-export async function open(options) {
+export async function open(options, overrides = {}) {
   const { cwd, model, effort, modelOptions, permission, interactionMode, mcp, runtime, host } = options;
+  const retryBudget = overrides.retryBudgetMs ?? retryBudgetMs;
+  const retryDelay = overrides.capacityDelay ?? capacityDelay;
   const policy = turnPermissions(permission);
   let codexEffort = toCodexEffort[effort];
   // The chosen speed and cyber access program, sent with every turn once the catalog shows the model offers them.
@@ -707,9 +719,50 @@ export async function open(options) {
     report: (tasks) => host.backgroundTasks?.(tasks),
   });
 
+  // Codex retries a dropped stream itself and reports each attempt. As in T3 Code, the whole episode gets ten
+  // minutes: only new model output ends it, and a turn still retrying by then fails with what Codex last said.
+  function watchRetry(run, details) {
+    run.retry ??= { startedAt: Date.now() };
+    if (details) run.retry.details = details;
+    if (run.retryTimer || run.ended) return;
+    run.retryTimer = setTimeout(() => {
+      run.retryTimer = undefined;
+      if (run.ended) return;
+      run.stalled = true;
+      if (run.turnId) {
+        void rpc.call("turn/interrupt", { threadId, turnId: run.turnId }, { timeoutMs: interruptGrace }).catch(() => {});
+      }
+      finish(run, `Codex kept retrying for ${minutes(retryBudget)} without an answer` +
+        (run.retry?.details ? `: ${run.retry.details}` : "."));
+    }, Math.max(0, run.retry.startedAt + retryBudget - Date.now()));
+    run.retryTimer.unref?.();
+  }
+
+  function recovered(run) {
+    if (!run.retry) return;
+    clearTimeout(run.retryTimer);
+    run.retryTimer = undefined;
+    run.retry = undefined;
+  }
+
+  // The user's MCP servers that failed to start, by name, until a turn shows them (T3 Code's MCP startup notice).
+  const mcpFailures = new Map();
+  const shownMcpFailures = new Map();
+  function showMcpFailures() {
+    if (!running()) return;
+    for (const [name, reason] of mcpFailures) {
+      mcpFailures.delete(name);
+      if (shownMcpFailures.get(name) === reason) continue;
+      shownMcpFailures.set(name, reason);
+      host.notice?.("warning", `MCP server ${name} failed to start${reason ? `: ${reason}` : "."}`);
+    }
+  }
+
   function finish(run, error) {
     if (run.ended) return;
     run.ended = true;
+    clearTimeout(run.retryTimer);
+    run.retryTimer = undefined;
     if (run.turnId) endedTurns.add(run.turnId);
     if (error && !run.error) run.error = error;
     run.resolve();
@@ -752,6 +805,7 @@ export async function open(options) {
     run.turnId = turnId;
     terminals.schedulePoll();
     run.bound();
+    showMcpFailures();
     if (run.signal?.aborted) void interrupt(run);
   }
 
@@ -773,9 +827,14 @@ export async function open(options) {
         questions: item.questions ?? previous.questions };
     }
     run.items.set(item.id, item);
-    if (item.type === "agentMessage") {
-      if (completed && typeof item.text === "string") run.messages.set(item.id, item.text);
-      else if (!run.messages.has(item.id)) run.messages.set(item.id, typeof item.text === "string" ? item.text : "");
+    // Plan mode's proposed plan is an item of its own, which Codex leaves out of the message around it.
+    if (item.type === "agentMessage" || item.type === "plan") {
+      // A finished plan without text keeps what its deltas brought.
+      if (completed && typeof item.text === "string" && (item.text || item.type === "agentMessage")) {
+        run.messages.set(item.id, item.text);
+      } else if (!run.messages.has(item.id)) {
+        run.messages.set(item.id, typeof item.text === "string" ? item.text : "");
+      }
       notifyText(run);
       return;
     }
@@ -792,9 +851,10 @@ export async function open(options) {
     for (const item of list(turn?.items)) trackItem(run, item, true);
     if (turn?.status === "failed") {
       const error = text(turn.error?.additionalDetails) ?? text(turn.error?.message);
+      run.failureCode = errorCode(turn.error?.codexErrorInfo) ?? run.failureCode;
       finish(run, error ?? run.failure ?? "The Codex turn failed.");
     } else if (turn?.status === "interrupted" && !run.signal?.aborted) {
-      finish(run, run.failure ?? "Codex stopped the turn.");
+      finish(run, run.failure ?? run.hookStop ?? "Codex stopped the turn.");
     } else {
       if (turn?.status === "completed" && !run.signal?.aborted) {
         const children = subagents.workingFor(run.turnId);
@@ -819,6 +879,19 @@ export async function open(options) {
       if (usage) host.contextUsage?.(usage);
       return;
     }
+    if (method === "mcpServer/startupStatus/updated") {
+      const name = text(params?.name);
+      // A subagent's thread starts the same servers again.
+      if (!name || (threadId && params.threadId != null && params.threadId !== threadId)) return;
+      if (params.status === "failed") {
+        mcpFailures.set(name, text(params.error) ? oneLine(params.error, 500) : "");
+        showMcpFailures();
+      } else {
+        mcpFailures.delete(name);
+        if (params.status === "ready") shownMcpFailures.delete(name);
+      }
+      return;
+    }
     // A subagent's file change is approved here too, so its diff is kept for the card.
     if ((method === "item/started" || method === "item/completed") && params?.item?.type === "fileChange") {
       running()?.items.set(params.item.id, params.item);
@@ -833,12 +906,47 @@ export async function open(options) {
     if (!run) return;
     switch (method) {
       case "item/agentMessage/delta":
+      case "item/plan/delta":
+        recovered(run);
         if (typeof params.itemId !== "string" || typeof params.delta !== "string") return;
         run.messages.set(params.itemId, (run.messages.get(params.itemId) ?? "") + params.delta);
         notifyText(run);
         return;
+      case "item/reasoning/summaryTextDelta":
+      case "item/reasoning/textDelta":
+      case "turn/plan/updated":
+        recovered(run);
+        return;
+      // T3 Code shows these with the turn: a command Codex's reviewer refused, a hook's warning or the reason it
+      // stopped the turn, and a model Codex switched to on its own.
+      case "item/autoApprovalReview/completed": {
+        const rationale = text(params.review?.rationale);
+        if (params.review?.status === "denied" && rationale) {
+          host.notice?.("warning", `Auto-review denied a command: ${oneLine(rationale, 500)}`);
+        }
+        return;
+      }
+      case "hook/completed": {
+        const hook = object(params.run) ? params.run : {};
+        const entries = (kind) => list(hook.entries).filter((entry) => entry?.kind === kind)
+          .map((entry) => text(entry.text)).filter(Boolean).join("\n");
+        const name = `${text(hook.eventName) ?? "Codex"} hook${text(hook.source) ? ` (${hook.source})` : ""}`;
+        const warning = entries("warning");
+        if (warning) host.notice?.("warning", `${name}: ${warning.slice(0, 2000)}`);
+        const stop = hook.status === "stopped" && entries("stop");
+        if (stop) run.hookStop = `${name}: ${stop.slice(0, 2000)}`;
+        return;
+      }
+      case "model/rerouted":
+        if (text(params.toModel) && params.toModel !== params.fromModel) {
+          host.notice?.("info", `Codex answered this turn with ${params.toModel}` +
+            (text(params.fromModel) ? ` instead of ${params.fromModel}.` : "."));
+        }
+        return;
       case "item/started":
       case "item/completed":
+        // Only new model output proves a retry recovered; a local item can complete while Codex still retries.
+        if (method === "item/started" && params.item?.type !== "subAgentActivity") recovered(run);
         if (params.item?.type === "subAgentActivity" && params.item.kind === "completed") {
           if (subagents.get(params.item.agentThreadId)) run.pendingReports.add(params.item.agentThreadId);
         } else if (method === "item/completed" && ["collabAgentToolCall", "commandExecution", "fileChange",
@@ -849,12 +957,18 @@ export async function open(options) {
         // A finished compaction: Codex does not count what it left, so the context is unknown until the next usage.
         if (method === "item/completed" && params.item?.type === "contextCompaction") host.contextCompaction?.();
         return;
-      case "error":
+      case "error": {
         // Codex retries dropped streams itself and reports each attempt here.
+        const details = text(params.error?.additionalDetails) ?? text(params.error?.message);
         if (params.willRetry === false) {
-          run.failure = text(params.error?.additionalDetails) ?? text(params.error?.message) ?? run.failure;
+          run.failure = details ?? run.failure;
+          run.failureCode = errorCode(params.error?.codexErrorInfo) ?? run.failureCode;
+        } else if (params.willRetry === true) {
+          watchRetry(run, details && oneLine(details, 500));
+          run.onActivity?.(oneLine(`Codex is retrying${details ? `: ${details}` : ""}`));
         }
         return;
+      }
       case "turn/completed":
         endTurn(run, params.turn);
     }
@@ -1066,6 +1180,7 @@ export async function open(options) {
       }
       let run = begin();
       let previousCursor;
+      let capacityAttempts = 0;
       const result = (error) => {
         notifyText(run, true);
         const cursor = run.turnId ?? previousCursor;
@@ -1104,6 +1219,31 @@ export async function open(options) {
           if (typeof turn?.id === "string" && !run.turnId && !run.ended) bind(run, turn.id);
           if (["completed", "failed", "interrupted"].includes(turn?.status)) endTurn(run, turn);
           await run.done;
+          // T3 Code's capacity retry: a turn the model was too busy for starts again, up to five times and within
+          // the retry budget. Codex kept the message, so the turn goes on from its thread with no new input.
+          if (run.error && run.failureCode === "serverOverloaded" && !run.stalled && !closed && !signal?.aborted &&
+              prompt.trim().toLowerCase() !== "/compact") {
+            const attempt = capacityAttempts + 1;
+            const delay = retryDelay(attempt);
+            const startedAt = run.retry?.startedAt ?? Date.now();
+            if (attempt <= capacityRetries && startedAt + retryBudget - Date.now() > delay) {
+              capacityAttempts = attempt;
+              onActivity?.(`The model is at capacity. Retrying (attempt ${attempt} of ${capacityRetries}).`);
+              await new Promise((resolve) => {
+                const timer = setTimeout(resolve, delay);
+                signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+              });
+              if (signal?.aborted) return result();
+              if (closed) return result(run.error);
+              const details = run.error;
+              previousCursor = run.turnId ?? previousCursor;
+              run = begin(progressSoFar(run));
+              run.retry = { startedAt };
+              watchRetry(run, details);
+              input = { input: [] };
+              continue;
+            }
+          }
           if (!run.waitingFor || run.error || closed || signal?.aborted) return result(run.error);
           const reports = run.waitingFor.map((id) => {
             const { nativeId, title, status, result } = subagents.get(id);

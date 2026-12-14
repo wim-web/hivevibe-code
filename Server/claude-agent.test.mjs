@@ -12,7 +12,7 @@ import {
   activityLabel, claudeAutoCompactThreshold, claudeAutoCompactWindow, claudeBackgroundTasks, claudeContextTokens,
   claudeLocalSettingsDirectory, claudePromptCacheTtlMs, claudeTaskOutputRoot, forkClaudeSession, isCompactionCommand,
   locateClaudeTaskOutput, modelList, open, parseLaunchArguments, readLimits, resultError, resumeCompaction, spawnClaudeCode,
-  status,
+  status, usageLimitError,
 } from "./claude-agent.mjs";
 import { fakeClaudeSdk, reply, result, toolUse } from "./fixtures/claude-fake-sdk.mjs";
 import { assertPublishedStatus } from "./fixtures/agent-status.mjs";
@@ -65,7 +65,8 @@ async function openClaude(t, sdk, options = {}) {
     host,
   }, { query: sdk.query, resolveSettings: sdk.resolveSettings, findAgent: () => program,
     ...(options.clock && { now: options.clock }), ...(options.locateTaskOutput && { locateTaskOutput: options.locateTaskOutput }),
-    ...(options.forkSession && { forkSession: options.forkSession }) });
+    ...(options.forkSession && { forkSession: options.forkSession }),
+    ...(options.retryBudgetMs && { retryBudgetMs: options.retryBudgetMs }) });
   return { session, host, home };
 }
 
@@ -1092,6 +1093,74 @@ test("a Claude Code that cannot start fails the turn with what it reported", asy
   const { session: gone } = await openClaude(t, exits);
   assert.deepEqual(await turnOf(gone, "hi"), { text: "", error: "Claude Code could not start." });
   await gone.close();
+});
+
+test("a turn the account's usage limit refused says which limit and when it resets", async (t) => {
+  const now = 1_800_000_000_000;
+  const limit = (info) => ({ type: "rate_limit_event", rate_limit_info: info });
+  const refused = { status: "rejected", rateLimitType: "five_hour", resetsAt: now / 1000 + 2 * 3600 + 14 * 60 };
+  const sdk = fakeClaudeSdk({
+    onPrompt: (record, message) => {
+      const events = {
+        limited: [limit(refused)],
+        // Extra usage pays for the request, and a limit that allows it again lifts the refusal.
+        paid: [limit({ ...refused, overageStatus: "allowed" })],
+        lifted: [limit(refused), limit({ status: "allowed", rateLimitType: "five_hour" })],
+      }[message.message.content];
+      record.emit(...events, result(message.uuid, { is_error: true, api_error_status: 429 }));
+    },
+  });
+  const { session } = await openClaude(t, sdk, { clock: () => now });
+  assert.equal((await turnOf(session, "limited")).error,
+    "Claude usage limit reached. The 5-hour limit resets in 2h 14m.");
+  assert.equal((await turnOf(session, "paid")).error, "Claude API rate limit reached. Try again later.");
+  assert.equal((await turnOf(session, "lifted")).error, "Claude API rate limit reached. Try again later.");
+  await session.close();
+  assert.equal(usageLimitError({ status: "rejected", resetsAt: now / 1000 + 60 * 86_400 }, now),
+    "Claude usage limit reached. Wait for the limit to reset.");
+});
+
+test("a request Claude Code gets no answer to stops the turn and fails it, as does a retry that gets none", async (t) => {
+  const requesting = { type: "system", subtype: "status", status: "requesting" };
+  const sdk = fakeClaudeSdk({
+    onPrompt: (record, message) => {
+      const text = message.message.content;
+      if (text === "hang") return record.emit(requesting);
+      if (text === "retry") {
+        return record.emit(requesting, { type: "system", subtype: "api_retry", error: "overloaded_error", attempt: 1, max_retries: 10 });
+      }
+      // An answer that starts in time is no silence, however long the turn then takes.
+      record.emit(requesting, ...reply(message.uuid, "Slow"));
+      setTimeout(() => record.emit(result(message.uuid)), 150);
+    },
+  });
+  const { session } = await openClaude(t, sdk, { retryBudgetMs: 50 });
+  assert.deepEqual(await turnOf(session, "hang"), {
+    text: "", error: "Claude sent nothing for 1 minute. The API or a gateway in front of it is not responding.",
+  });
+  // The hung query was interrupted and closed, so the next turn resumes in a new one.
+  assert.deepEqual([sdk.queries[0].interrupts, sdk.queries[0].closed], [1, true]);
+  assert.equal((await turnOf(session, "retry")).error, "Claude kept retrying after an API overloaded error and got " +
+    "nothing for 1 minute. The API or a gateway in front of it is not responding.");
+  assert.deepEqual(await turnOf(session, "slow"), { text: "Slow" });
+  assert.equal(sdk.queries.length, 3);
+});
+
+test("the user reading a card is not Claude's silence", async (t) => {
+  let answer;
+  const sdk = fakeClaudeSdk({
+    onPrompt: async (record, message) => {
+      record.emit({ type: "command_lifecycle", command_uuid: message.uuid, state: "started" });
+      const outcome = await record.options.onUserDialog({ dialogKind: "resume_return", payload: { sessionAgeMinutes: 90 } }, {});
+      record.emit(...reply(message.uuid, outcome.result), result(message.uuid));
+    },
+  });
+  const host = fakeHost({ ask: () => new Promise((resolve) => { answer = resolve; }) });
+  const { session } = await openClaude(t, sdk, { host, retryBudgetMs: 40 });
+  const turn = turnOf(session, "hello");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  answer({ status: "answered", answers: [{ questionID: "1", selected: [resumeCompaction.keep] }] });
+  assert.deepEqual(await turn, { text: "continue" });
 });
 
 test("Stop interrupts Claude, keeps the reply so far and resumes the conversation in the next turn", async (t) => {

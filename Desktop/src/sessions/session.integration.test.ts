@@ -62,6 +62,13 @@ async function loopbackAvailable(): Promise<boolean> {
 
 const hasLoopback = await loopbackAvailable();
 
+test("a thread whose folder is gone says so instead of blaming the helper", async () => {
+  const cwd = join(root, "deleted-project");
+  const { session } = makeSession({ cwd });
+  await expect(session.open()).rejects.toThrow(
+    `This thread’s folder is missing: ${cwd}. Restore it or move it back, or start a new thread in another folder.`);
+});
+
 test("opens a read-only Pi JSONL transcript with the unchanged worker", async () => {
   const { session, open } = makeSession({ config: undefined, requireHistory: true });
   await mkdir(open.sessionDir, { recursive: true });

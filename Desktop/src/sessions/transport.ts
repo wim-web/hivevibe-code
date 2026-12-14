@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
@@ -58,7 +59,10 @@ export class WorkerTransport {
       this.#ended = true;
       if (!this.#stopping) onDisconnect(new Error(message));
     };
-    child.on("error", () => disconnect("Could not start the server."));
+    // A folder that was deleted or moved fails the start the same way a missing program does.
+    child.on("error", () => disconnect(existsSync(cwd)
+      ? "Could not start the server."
+      : `This thread’s folder is missing: ${cwd}. Restore it or move it back, or start a new thread in another folder.`));
     child.stdin.on("error", () => disconnect("The server disconnected while receiving a request."));
     child.stdout.on("error", () => disconnect("The server disconnected while sending a response."));
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });

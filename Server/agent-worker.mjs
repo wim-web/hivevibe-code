@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createAgentQuestions } from "./agent-questions.mjs";
 import { isSlashCommand, recoveryContext } from "./context-handoff.mjs";
 import { createContextUsageReporter } from "./context-usage.mjs";
+import { turnFailure } from "./agent-failure.mjs";
 import { generateText } from "./agent-text.mjs";
 import { agentProviderKind, isNamedClaude, requireAccountHome } from "./agent-provider.mjs";
 import { forkBoundary, forkPoint, openAgentTranscript, prepareAgentRewind, writeFork } from "./agent-transcript.mjs";
@@ -757,7 +758,8 @@ async function prompt(command) {
   } finally {
     setInputMode("waiting");
     const reply = run.reply;
-    if (reply.trim()) {
+    if (reply.trim() && !run.saved) {
+      run.saved = true;
       transcript.append({
         role: "assistant", text: reply, incompleteReply: run.cancelled || error ? "interrupted" : undefined,
         // Where the agent holds the turn, for a fork from this reply.
@@ -776,7 +778,7 @@ async function prompt(command) {
     delegation?.cancelAll();
     automations?.cancelAll();
     settleApproval();
-    emit({ type: "finished", turnID, messages: transcript.history(), error, handled: false,
+    emit({ type: "finished", turnID, messages: transcript.history(), error: turnFailure(error), handled: false,
       ...(!run.cancelled && !error && run.asyncQuestions && { asyncQuestions: run.asyncQuestions }) });
   }
 }
@@ -913,6 +915,22 @@ input.on("line", (line) => {
 });
 input.on("error", () => input.close());
 process.stdout.on("error", () => input.close());
+// The app ends a worker that is slow to close with SIGTERM. A signal's own ending would skip the adapters' exit
+// cleanup and leave the agent's process group running, with everything it started.
+for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(name, () => process.exit(0));
+// A worker that ends while its agent still holds the turn keeps the reply the user was reading. The turn's own ending
+// saves it otherwise.
+process.once("exit", () => {
+  const run = active;
+  if (!run || run.saved || !run.reply?.trim() || !transcript) return;
+  run.saved = true;
+  try {
+    transcript.append({
+      role: "assistant", text: run.reply, incompleteReply: "interrupted",
+      provider: agentConfig?.provider, session: transcript.session, cursor: run.cursor,
+    });
+  } catch { /* the thread's folder is gone */ }
+});
 input.on("close", () => {
   connected = false;
   closeOutput();

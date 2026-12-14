@@ -199,11 +199,11 @@ test("the context window comes from thread/tokenUsage/updated: the last call's t
   assert.equal(codexContextUsage(null), undefined);
 });
 
-async function session(t, f = fixture(t), options = {}) {
+async function session(t, f = fixture(t), options = {}, overrides = {}) {
   const fake = options.host ?? host();
   const agent = await open({
     cwd: f.cwd, model: "gpt-test", permission: "supervised", mcp, runtime: f.runtime, host: fake, ...options,
-  });
+  }, overrides);
   f.sessions.push(agent);
   return { agent, host: fake };
 }
@@ -722,6 +722,80 @@ test("a failed turn reports Codex's error with the reply so far", async (t) => {
   const f = fixture(t);
   const { agent } = await session(t, f);
   assert.deepEqual(await agent.turn({ text: "fail" }), { text: "Partly done", cursor: "turn-1", error: "Quota exceeded" });
+});
+
+test("a turn the model was too busy for starts again from Codex's thread", async (t) => {
+  const f = fixture(t);
+  const { agent } = await session(t, f, {}, { capacityDelay: () => 10 });
+  const activities = [];
+  const result = await agent.turn({ text: "overloaded now", onActivity: (label) => activities.push(label) });
+  // The first attempt's words stay as progress, and the retry sends no input: Codex kept the message.
+  assert.deepEqual(result, { text: "echo ", progress: "Starting", cursor: "turn-2" });
+  assert.deepEqual(activities, ["The model is at capacity. Retrying (attempt 1 of 5)."]);
+  assert.deepEqual(f.requests("turn/start").map(({ params }) => params.input.length), [1, 0]);
+});
+
+test("a model that stays busy fails the turn after five retries, and Stop ends the wait", async (t) => {
+  const f = fixture(t, { CODEX_FIXTURE_OVERLOADED: "1" });
+  const { agent } = await session(t, f, {}, { capacityDelay: () => 10 });
+  const result = await agent.turn({ text: "busy" });
+  assert.equal(result.error, "Selected model is at capacity.");
+  assert.equal(f.requests("turn/start").length, 6);
+
+  const waiting = await session(t, fixture(t, { CODEX_FIXTURE_OVERLOADED: "1" }), {}, { capacityDelay: () => 60_000 });
+  const stop = new AbortController();
+  const stopped = waiting.agent.turn({
+    text: "busy", signal: stop.signal, onActivity: () => stop.abort(),
+  });
+  assert.equal((await stopped).error, undefined);
+});
+
+test("a turn Codex keeps retrying fails once the retry budget runs out, unless the model answers", async (t) => {
+  const f = fixture(t);
+  const { agent } = await session(t, f, {}, { retryBudgetMs: 200 });
+  const activities = [];
+  const result = await agent.turn({ text: "stall", onActivity: (label) => activities.push(label) });
+  assert.equal(result.error, "Codex kept retrying for 1 minute without an answer: stream disconnected before completion");
+  assert.deepEqual(activities, ["Codex is retrying: stream disconnected before completion"]);
+  // New model output ends the episode, so a turn that takes longer than the budget afterwards still finishes.
+  assert.deepEqual(await agent.turn({ text: "recover" }), { text: "Back again", cursor: "turn-2" });
+  // The turn that ran out was interrupted, so Codex does not go on with it under the next one.
+  assert.deepEqual(f.requests("turn/interrupt").map(({ params }) => params.turnId), ["turn-1"]);
+});
+
+test("Plan mode's proposed plan is part of the reply", async (t) => {
+  const { agent } = await session(t);
+  const updates = [];
+  const result = await agent.turn({ text: "plan", onText: (value) => updates.push(value) });
+  assert.deepEqual(result, { text: "Here is the plan.\n\n1. Read\n2. Write", cursor: "turn-1" });
+  assert.ok(updates.includes("Here is the plan.\n\n1. Read"));
+});
+
+test("failed MCP servers, refused commands, hooks and model switches show as notices", async (t) => {
+  const f = fixture(t, { CODEX_FIXTURE_MCP_FAILED: "sentry" });
+  const fake = host();
+  const notices = [];
+  fake.notice = (level, text) => notices.push([level, text]);
+  const { agent } = await session(t, f, { host: fake });
+  const result = await agent.turn({ text: "notices" });
+  assert.deepEqual(notices, [
+    ["warning", "MCP server sentry failed to start."],
+    ["warning", "MCP server linear failed to start: connection refused"],
+    ["warning", "Auto-review denied a command: It deletes the build folder."],
+    ["warning", "Stop hook (user): Lint is slow."],
+    ["info", "Codex answered this turn with gpt-safe instead of gpt-test."],
+  ]);
+  // The hook's reason is why the turn stopped.
+  assert.deepEqual(result, { text: "Done", cursor: "turn-1", error: "Stop hook (user): Tests must pass first." });
+});
+
+test("a Codex that exits says what it last wrote, and what to do when macOS denied it a file", async (t) => {
+  const { agent } = await session(t);
+  const result = await agent.turn({ text: "crash" });
+  assert.equal(result.error, "Codex app-server disconnected. Its last output: Error: EPERM: operation not permitted, " +
+    "open '/Users/me/Documents/project' macOS denied it access to a file or folder. Allow HiveVibe Code under System " +
+    "Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents or Downloads, " +
+    "then send the message again.");
 });
 
 test("status reports the version, account and models without starting a turn", async (t) => {

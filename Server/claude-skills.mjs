@@ -186,6 +186,7 @@ function readSkillSettings(configDir, cwd, managed) {
   const managedPaths = new Set(managedSettingsPaths(managed));
   const projectSettings = cwd === undefined ? undefined : join(cwd, ".claude", "settings.json");
   let syncedPluginsHidden = false;
+  let syncedSkillsHidden = false;
   const repositoryRoot = cwd === undefined ? undefined : findRepositoryRoot(cwd);
   for (const path of settingsPaths(configDir, cwd, repositoryRoot, managed)) {
     const settings = decodeSkillSettings(readLenientJSON(path));
@@ -200,8 +201,9 @@ function readSkillSettings(configDir, cwd, managed) {
       }
     }
     if (settings.syncClaudeAiPlugins === false && path !== projectSettings) syncedPluginsHidden = true;
+    if (settings.syncClaudeAiSkills === false && path !== projectSettings) syncedSkillsHidden = true;
   }
-  return { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden };
+  return { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden, syncedSkillsHidden };
 }
 
 function readPluginManifest(pluginPath) {
@@ -399,6 +401,10 @@ function syncedPluginDirectoryName(name) {
   return replaced.slice(0, end);
 }
 
+const syncedSkillPrefix = "anthropic-skills";
+const claimsSyncedName = (name) => typeof name === "string" &&
+  (name.toLowerCase() === syncedSkillPrefix || name.toLowerCase().startsWith(`${syncedSkillPrefix}:`));
+
 /** The folder Claude Code keeps its settings in: the instance's Claude home, CLAUDE_CONFIG_DIR, or ~/.claude. */
 export function claudeConfigDirectory({ home: customHome, cwd, env, userHome }) {
   if (customHome?.trim()) return resolve(expandHome(customHome.trim(), userHome));
@@ -430,10 +436,18 @@ export function discoverClaudeSkills({
   managed = managedFolder,
 } = {}) {
   const configDir = claudeConfigDirectory({ home, cwd, env, userHome });
-  const { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden } = readSkillSettings(configDir, cwd, managed);
-  const syncedBucket = !syncedPluginsHidden && existsSync(join(configDir, "plugins", "synced"))
+  const { overrides, enabledPlugins, managedPluginNames, syncedPluginsHidden, syncedSkillsHidden } =
+    readSkillSettings(configDir, cwd, managed);
+  // Most installs have no synced folder, and `.claude.json` is read only for one that has.
+  const bucketOf = (folder) => existsSync(join(configDir, folder, "synced"))
     ? syncedPluginBucket({ customConfig: Boolean(home?.trim() || env.CLAUDE_CONFIG_DIR?.trim()), configDir, env, home: userHome })
     : undefined;
+  const syncedBucket = syncedPluginsHidden ? undefined : bucketOf("plugins");
+  // The skills the signed-in account made on claude.ai, which Claude Code syncs into a folder of the account's.
+  const skillBucket = syncedSkillsHidden ? undefined : bucketOf("skills");
+  const syncedSkills = skillBucket !== undefined && existsSync(join(configDir, "skills", "synced", `.bucket-${skillBucket}`))
+    ? [{ directory: join(configDir, "skills", "synced", skillBucket), scope: "user", prefix: syncedSkillPrefix, synced: true }]
+    : [];
   const inline = inlinePluginSkillRoots({
     pluginDirectories,
     environmentDirectories: settingsPluginDirectories(configDir, managed) ?? env.CLAUDE_CODE_PLUGIN_DIRS,
@@ -445,6 +459,8 @@ export function discoverClaudeSkills({
     ...(cwd ? [{ directory: join(cwd, ".claude", "skills"), scope: "project" }] : []),
     ...addDirectories.filter((directory) => directory && (cwd || isAbsolute(directory)))
       .map((directory) => ({ directory: join(resolve(cwd ?? ".", directory), ".claude", "skills"), scope: "project" })),
+    // Ahead of plugins: Claude Code keeps `anthropic-skills:` names for synced skills.
+    ...syncedSkills,
     ...inline.roots,
     ...pluginRoots({ configDir, cwd, home: userHome, env, enabledPlugins, inlineNames: inline.names, syncedBucket }),
   ];
@@ -459,16 +475,22 @@ export function discoverClaudeSkills({
       const frontmatter = parseSkillFrontmatter(contents);
       if (frontmatter.kind === "malformed") continue;
       if (!entry.trim()) continue;
-      let name = entry.trim();
+      const folder = entry.trim();
+      let name = folder;
       if (root.prefix) {
         const declared = single && frontmatter.kind === "parsed" ? frontmatter.name : "";
         const unprefixed = declared?.startsWith(`${root.prefix}:`) ? declared.slice(root.prefix.length + 1) : declared;
-        name = `${root.prefix}:${(unprefixed || entry).replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+        name = `${root.prefix}:${root.synced ? entry : (unprefixed || entry).replace(/[^a-zA-Z0-9_-]/g, "-")}`;
         const [mention] = `$${name}`.matchAll(skillMentionPattern);
         if (mention?.[2] !== name) continue;
+      } else if ([folder, frontmatter.kind === "parsed" ? frontmatter.name : undefined].some(claimsSyncedName)) {
+        // Claude Code refuses a local skill that claims the synced names by its folder or its name.
+        continue;
       }
       if (skills.has(name)) continue;
-      const override = root.prefix ? undefined : overrides.get(name);
+      // Plugin skills ignore skillOverrides; a synced skill follows one under its full or its bare name.
+      const override = !root.prefix ? overrides.get(name)
+        : root.synced ? overrides.get(name) ?? overrides.get(folder) : undefined;
       const userInvocationOnly = (frontmatter.kind === "parsed" && frontmatter.userInvocationOnly === true) ||
         override?.userInvocationOnly === true;
       skills.set(name, {

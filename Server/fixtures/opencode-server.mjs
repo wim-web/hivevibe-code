@@ -96,8 +96,31 @@ function sessionInfo(session) {
   };
 }
 
+// What the session saved, which GET message lists: the prompts, each assistant message's text blocks and how every
+// execution ended.
+function save(session, id, type, fields) {
+  const saved = (session.messages ??= []);
+  const existing = saved.find((message) => message.id === id);
+  if (existing) Object.assign(existing, fields);
+  else saved.push({ id, type, time: { created: Date.now() }, ...fields });
+  return existing ?? saved.at(-1);
+}
+
+function saveText(session, message, textValue, ordinal) {
+  const content = save(session, message, "assistant", {}).content ??= [];
+  content[ordinal] = { type: "text", text: textValue };
+}
+
+// The event stream ends for every client, as when a proxy or a sleeping Mac cuts it; what is emitted until a client
+// subscribes again reaches nobody.
+function dropStream() {
+  for (const response of clients) response.end();
+  clients.clear();
+}
+
 async function reply(session, message, textValue, ordinal = 0) {
   const base = { sessionID: session.id, assistantMessageID: message, ordinal };
+  saveText(session, message, textValue, ordinal);
   emit("session.text.started", base);
   const half = Math.ceil(textValue.length / 2);
   emit("session.text.delta", { ...base, delta: textValue.slice(0, half) });
@@ -124,9 +147,30 @@ async function execute(session, inboxID, textValue) {
   emit("session.step.started", { sessionID, assistantMessageID: message, model: session.model, agent: session.agent });
   const end = (type, data = {}) => {
     session.running = false;
+    save(session, `msg_idle_${++counter}`, "idle", { outcome: type.split(".").at(-1), ...(data.error && { error: data.error }) });
     emit(type, { sessionID, ...data });
   };
-  if (textValue.includes("PERMISSION")) {
+  if (textValue.includes("DROP-FAIL")) {
+    // The reply's end and the execution's failure happen while nobody listens.
+    emit("session.text.started", { sessionID, assistantMessageID: message, ordinal: 0 });
+    emit("session.text.delta", { sessionID, assistantMessageID: message, ordinal: 0, delta: "Half" });
+    await tick();
+    dropStream();
+    saveText(session, message, "Half done", 0);
+    return end("session.execution.failed", { error: { type: "provider.http", message: "Upstream unavailable", status: 503 } });
+  } else if (textValue.includes("DROP-ASK")) {
+    dropStream();
+    session.asking = { id: "per_drop", sessionID, action: "shell", resources: ["ls -la"] };
+    emit("permission.asked", session.asking);
+    const decision = await waitFor("permission:per_drop");
+    session.asking = undefined;
+    await reply(session, message, decision === "once" ? "Ran ls." : "Skipped ls.");
+  } else if (textValue.includes("RESIZE")) {
+    // The catalog changes while the server runs, as it does after a sign-in.
+    for (const listed of models) listed.limit = { ...listed.limit, input: 100_000 };
+    emit("model.updated", {});
+    await reply(session, message, "Resized.");
+  } else if (textValue.includes("PERMISSION")) {
     emit("session.tool.input.started", { sessionID, assistantMessageID: message, id: "tool_shell", name: "shell" });
     emit("session.tool.called", { sessionID, assistantMessageID: message, id: "tool_shell", input: { command: "ls -la" }, executed: false });
     emit("permission.asked", { id: "per_1", sessionID, action: "shell", resources: ["ls -la"], source: { type: "tool", messageID: message, id: "tool_shell" } });
@@ -327,7 +371,12 @@ const server = createServer(async (request, response) => {
     session.model = { ...input.model, variant: input.model?.variant ?? "default" };
     return send(response, 204);
   }
-  if (request.method === "GET" && rest === "permission") return send(response, 200, { data: session.leftover ? [{ id: "per_old" }] : [] });
+  if (request.method === "GET" && rest === "message") {
+    return send(response, 200, { data: (session.messages ?? []).toReversed(), cursor: {} });
+  }
+  if (request.method === "GET" && rest === "permission") {
+    return send(response, 200, { data: session.leftover ? [{ id: "per_old" }] : session.asking ? [session.asking] : [] });
+  }
   if (request.method === "GET" && rest === "form") return send(response, 200, { data: session.leftover ? [{ id: "frm_old" }] : [] });
   const permission = /^permission\/([^/]+)\/reply$/.exec(rest);
   if (request.method === "POST" && permission) {
@@ -391,6 +440,7 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST" && rest === "prompt") {
     const inboxID = input.id;
     (session.prompts ??= []).push(inboxID);
+    save(session, inboxID, "user", { text: input.text });
     send(response, 200, { data: { id: inboxID } });
     emit("session.inbox.enqueued", { sessionID: session.id, inboxID, item: { type: "user", delivery: input.delivery ?? "queue",
       payload: { text: input.text } } });

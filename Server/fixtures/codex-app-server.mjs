@@ -296,7 +296,44 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
       notify("error", { ...at, willRetry: false, error: { message: "stream disconnected" } });
       say("m1", "Partly done");
       return complete("failed", { message: "Quota exceeded" });
+    case "overloaded":
+      say("m1", "Starting");
+      return complete("failed", { message: "Selected model is at capacity.", codexErrorInfo: "serverOverloaded" });
+    case "stall":
+      notify("error", { ...at, willRetry: true, error: {
+        message: "Reconnecting... 1/5", additionalDetails: "stream disconnected before completion",
+      } });
+      await waitFor("turn/interrupt");
+      return complete("interrupted");
+    case "recover":
+      notify("error", { ...at, willRetry: true, error: { message: "Reconnecting... 1/5" } });
+      say("m1", "Back again");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return complete();
+    case "plan":
+      say("m1", "Here is the plan.");
+      notify("item/started", { ...at, item: { type: "plan", id: "p1", text: "" } });
+      notify("item/plan/delta", { ...at, itemId: "p1", delta: "1. Read" });
+      notify("item/completed", { ...at, item: { type: "plan", id: "p1", text: "1. Read\n2. Write" } });
+      return complete();
+    case "notices":
+      notify("mcpServer/startupStatus/updated", { threadId, name: "linear", status: "failed", error: "connection refused" });
+      notify("mcpServer/startupStatus/updated", { threadId: "thread-child", name: "child", status: "failed", error: "x" });
+      notify("item/autoApprovalReview/completed", { ...at, targetItemId: "cmd-1",
+        review: { status: "denied", rationale: "It deletes the build folder." } });
+      notify("hook/completed", { ...at, run: { id: "h1", eventName: "Stop", source: "user", status: "stopped", entries: [
+        { kind: "warning", text: "Lint is slow." }, { kind: "stop", text: "Tests must pass first." },
+      ] } });
+      notify("model/rerouted", { ...at, fromModel: "gpt-test", toModel: "gpt-safe", reason: "highRiskCyberActivity" });
+      say("m1", "Done");
+      return complete("interrupted");
+    case "crash":
+      process.stderr.write("Error: EPERM: operation not permitted, open '/Users/me/Documents/project'\n");
+      return process.exit(1);
     default:
+      if (process.env.CODEX_FIXTURE_OVERLOADED === "1") {
+        return complete("failed", { message: "Selected model is at capacity.", codexErrorInfo: "serverOverloaded" });
+      }
       say("m1", `echo ${prompt}`);
       return complete();
   }
@@ -355,6 +392,10 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
           enabled: false },
       ] })) });
     case "thread/start":
+      // A server that fails while the thread starts is reported before any turn runs.
+      if (process.env.CODEX_FIXTURE_MCP_FAILED) {
+        notify("mcpServer/startupStatus/updated", { name: process.env.CODEX_FIXTURE_MCP_FAILED, status: "failed", error: null });
+      }
       return reply({ thread: { id: "thread-new" }, model: params.model });
     case "thread/unarchive":
       archived = false;

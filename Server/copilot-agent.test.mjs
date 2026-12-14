@@ -61,10 +61,10 @@ function fakeHost({ approve = async () => true } = {}) {
   };
 }
 
-async function openCopilot(t, fake, { host = fakeHost().host, ...options } = {}) {
+async function openCopilot(t, fake, { host = fakeHost().host, ...options } = {}, overrides = {}) {
   const agent = await open({
     cwd: fake.cwd, model: "gpt-5.3-codex", permission: "supervised", mcp, runtime: fake.runtime, host, ...options,
-  });
+  }, overrides);
   t.after(() => agent.close());
   return agent;
 }
@@ -367,6 +367,30 @@ test("Stop cancels the prompt and keeps the partial reply, also while a card wai
   const stopped = await card;
   assert.deepEqual([stopped.text, stopped.error], ["outcome=cancelled", undefined]);
   assert.deepEqual(fake.messages().find((message) => message.id === "perm-1")?.result, { outcome: { outcome: "cancelled" } });
+});
+
+test("a Copilot that never confirms Stop is ended, and the next turn loads the session in a new one", async (t) => {
+  const fake = fakeCopilot(t);
+  const agent = await openCopilot(t, fake, {}, { cancelWaitMs: 50 });
+  const stop = new AbortController();
+  const stopped = await turn(agent, "stuck forever", { signal: stop.signal, onText: () => stop.abort() });
+  assert.deepEqual([stopped.text, stopped.error], ["partial", undefined]);
+  const [first] = fake.pids();
+  const next = await turn(agent, "say more");
+  assert.deepEqual([next.text, next.error], ["ok", undefined]);
+  assert.equal(alive(first), false);
+  assert.equal(fake.params("session/load").length, 1);
+});
+
+test("a compaction Copilot applied on its own is reported once", async (t) => {
+  const fake = fakeCopilot(t);
+  const { host } = fakeHost();
+  let compactions = 0;
+  host.contextCompaction = () => { compactions += 1; };
+  const agent = await openCopilot(t, fake, { host });
+  // A subagent's compaction and one that failed are not the session's.
+  await turn(agent, "compacted");
+  assert.equal(compactions, 1);
 });
 
 test("Copilot can finish the build after the foreground goes idle", async (t) => {

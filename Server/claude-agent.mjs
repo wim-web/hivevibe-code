@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { query as sdkQuery, resolveSettings as sdkResolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { AgentError, claudeEnvironment, findAgent, launchArguments, programVersion } from "./agent-exec.mjs";
+import { deniedAccessHelp, exitDetail, minutes, retryBudgetMs } from "./agent-failure.mjs";
 import { withChatInstructions } from "./chat-instructions.mjs";
 import { readClaudeCredential } from "./claude-credentials.mjs";
 import { claudeCatalogContextWindow, claudeModelID, compileClaudeSelection, modelList } from "./claude-models.mjs";
@@ -305,7 +306,14 @@ export async function open(options, overrides = {}) {
   let closing = Promise.resolve();
   let current;
   let closed = false;
-  const askHost = oneAtATime();
+  const oneCard = oneAtATime();
+  // How many cards wait for the user, whose reading is not Claude's silence.
+  let asking = 0;
+  const askHost = (show) => {
+    asking += 1;
+    return oneCard(show).finally(() => { asking -= 1; });
+  };
+  const requestBudget = overrides.retryBudgetMs ?? retryBudgetMs;
   // How full the context is, as T3 Code's ClaudeAdapterV2 reads it: the root model call's usage while it streams, the
   // count Claude reports after compacting, and the model's window: the catalog's (claudeContextWindow), else the one a
   // result's modelUsage reported for the model this thread sends, here or in an earlier thread (`contextWindows`).
@@ -711,14 +719,55 @@ export async function open(options, overrides = {}) {
     });
   }
 
+  // Partial messages are on, so a request Claude Code sent streams within seconds, and a gateway can hold one open
+  // without ever letting Claude Code time out and retry. As in T3 Code, a turn whose request gets nothing back for
+  // ten minutes stops and fails, and so does one whose latest retry does.
+  function watchRequest(turn, error) {
+    clearTimeout(turn.requestWatch);
+    turn.requestWatch = setTimeout(() => {
+      if (asking) return watchRequest(turn, error);
+      void stopTurn(turn, { error });
+    }, requestBudget);
+    turn.requestWatch.unref?.();
+  }
+
+  function watchSilence(turn, message) {
+    const system = message.type === "system" ? String(message.subtype ?? "") : undefined;
+    const started = message.type === "command_lifecycle" && message.state === "started" &&
+      message.command_uuid === turn.uuid;
+    if (started || (system === "status" && message.status === "requesting")) {
+      watchRequest(turn, `Claude sent nothing for ${minutes(requestBudget)}. The API or a gateway in front of it is ` +
+        "not responding.");
+    } else if (system === "api_retry") {
+      const name = String(message.error ?? "error").replaceAll("_", " ");
+      watchRequest(turn, `Claude kept retrying after an API ${name} and got nothing for ${minutes(requestBudget)}. ` +
+        "The API or a gateway in front of it is not responding.");
+    } else if (message.parent_tool_use_id == null && message.type !== "rate_limit_event" &&
+               // Background tasks from earlier turns keep reporting while the root's request hangs.
+               !(system?.startsWith("task_") && !(system === "task_started" && (message.spawn_depth ?? 1) <= 1))) {
+      clearTimeout(turn.requestWatch);
+    }
+  }
+
   function receive(turn, message) {
     if (!message || typeof message !== "object" || turn.done || turn.stopping) return;
+    watchSilence(turn, message);
     const echoed = echoedPrompts(message);
     acceptSteers(turn, message, echoed);
     // Output Claude started for another prompt, such as a finished background task, is not this turn's.
     if (echoed.length && !echoed.some((uuid) => turn.prompts.has(uuid))) return;
     if (message.type === "system") return receiveSystem(turn, message);
     if (message.type === "result") return receiveResult(turn, message, echoed);
+    if (message.type === "rate_limit_event") {
+      // Claude Code reports each of the account's limits as it changes: refused, or allowed again.
+      const info = message.rate_limit_info;
+      const refused = info && usageLimitError(info, clock());
+      if (!info) return;
+      turn.usageLimits ??= new Map();
+      turn.usageLimits.delete(info.rateLimitType);
+      if (refused) turn.usageLimits.set(info.rateLimitType, refused);
+      return;
+    }
     if (message.parent_tool_use_id) return;
     if (message.type === "assistant") {
       // T3 Code's nativeMessageCursor: the turn ends at Claude's last message, where a fork cuts the session.
@@ -817,7 +866,10 @@ export async function open(options, overrides = {}) {
       if (turn.waitingForTasks && !hasBackgroundTasks(turn) && !turn.steers.size) turn.finish({});
       return;
     }
-    const error = turn.live?.missing && turn.live.resumed ? conversationNotFound : resultError(message, turn.failureHint);
+    const failure = resultError(message, turn.failureHint);
+    const usageLimit = Array.from(turn.usageLimits?.values() ?? []).at(-1);
+    const error = turn.live?.missing && turn.live.resumed ? conversationNotFound
+      : failure === rateLimited && usageLimit ? usageLimit : failure;
     const pendingTasks = hasBackgroundTasks(turn);
     // The result identifies the task Claude answered. Earlier unlabelled text may belong to other tasks.
     const hasReply = turn.segments.some((segment) => segment.trim());
@@ -889,9 +941,11 @@ export async function open(options, overrides = {}) {
     turn.emitText();
   }
 
-  async function stopTurn(turn) {
+  /** Stops the turn; `outcome` carries the error of one HiveVibe Code stopped on its own. */
+  async function stopTurn(turn, outcome = {}) {
     if (turn.stopping || turn.done) return;
     turn.stopping = true;
+    clearTimeout(turn.requestWatch);
     const unread = [...turn.steers.values()];
     turn.steers.clear();
     const handle = turn.live;
@@ -905,7 +959,7 @@ export async function open(options, overrides = {}) {
         `Resend it if needed: "${text}"`);
     }
     // A turn still starting Claude Code has no prompt out yet; its own abort handling ends it.
-    turn.finish?.({});
+    turn.finish?.(outcome);
   }
 
   async function turn({ text, images = [], mentions, onText, onActivity, signal }) {
@@ -962,6 +1016,7 @@ export async function open(options, overrides = {}) {
         run.finish = (outcome) => {
           if (run.done) return;
           run.done = true;
+          clearTimeout(run.requestWatch);
           signal?.removeEventListener("abort", abort);
           resolveTurn({ text: run.reply(), ...(run.cursor && { cursor: run.cursor }), ...(outcome.error && { error: outcome.error }) });
         };
@@ -1609,6 +1664,30 @@ function terminalError(reason, hint) {
   }
 }
 
+const rateLimited = "Claude API rate limit reached. Try again later.";
+const usageLimitWindows = {
+  five_hour: "5-hour", seven_day: "7-day", seven_day_opus: "7-day Opus", seven_day_sonnet: "7-day Sonnet",
+  seven_day_overage_included: "7-day model", overage: "overage",
+};
+
+/**
+ * What a refused request says when Claude Code reported the account's usage limit: which limit, and how long until it
+ * resets. Undefined when the limit allows the request, or extra usage pays for it.
+ */
+export function usageLimitError(info, now) {
+  const paid = ["allowed", "allowed_warning"].includes(info.overageStatus) || info.isUsingOverage === true ||
+    info.overageInUse === true;
+  if (info.status !== "rejected" || paid) return undefined;
+  const label = usageLimitWindows[info.rateLimitType];
+  const wait = typeof info.resetsAt === "number" ? info.resetsAt * 1000 - now : NaN;
+  // A reset further off than any of Claude's limits is a bad clock or a bad number.
+  const minutesLeft = wait > 0 && wait <= 30 * 24 * 60 * 60_000 ? Math.ceil(wait / 60_000) : undefined;
+  const [hours, rest] = [Math.floor((minutesLeft ?? 0) / 60), (minutesLeft ?? 0) % 60];
+  const time = minutesLeft === undefined ? "" : hours === 0 ? `${rest}m` : rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+  const limit = `${label ? `${label} ` : ""}limit`;
+  return "Claude usage limit reached. " + (time ? `The ${limit} resets in ${time}.` : `Wait for the ${limit} to reset.`);
+}
+
 /** The error a turn's result reports, in T3 Code's words, or undefined when it succeeded. */
 export function resultError(message, hint) {
   const listed = (Array.isArray(message.errors) ? message.errors : [])
@@ -1619,7 +1698,7 @@ export function resultError(message, hint) {
   const structured = message.subtype === "success" && message.api_error_status === 529
     ? "Claude API is overloaded (529). Try again shortly."
     : message.subtype === "success" && message.api_error_status === 429
-      ? "Claude API rate limit reached. Try again later."
+      ? rateLimited
       : terminalError(message.terminal_reason, hint ?? apiError);
   if (message.subtype !== "success") {
     return listed ?? structured ?? (message.errors?.join("\n") || "Claude could not complete the request.");
@@ -1633,15 +1712,18 @@ function startError(error) {
   if (error?.code === "timeout") return error.message || "Claude Code did not start in time.";
   const reported = /^Claude Code returned an error result: ([\s\S]+)$/.exec(error?.message ?? "")?.[1];
   if (reported) return `Claude Code could not start: ${reported.trim().slice(0, 500)}`;
-  const line = error?.handle?.stderr.trim().split("\n").at(-1)?.trim();
-  return line
-    ? `Claude Code could not start: ${stripVTControlCharacters(line).slice(0, 300)}` : "Claude Code could not start.";
+  const output = error?.handle?.stderr;
+  const line = output?.trim().split("\n").at(-1)?.trim();
+  const help = deniedAccessHelp(output);
+  return (line ? `Claude Code could not start: ${stripVTControlCharacters(line).slice(0, 300)}`
+    : "Claude Code could not start.") + (help && " " + help);
 }
 
 function endedError(handle) {
   if (handle.missing && handle.resumed) return conversationNotFound;
   if (!handle.answered) return startError(Object.assign(handle.error ?? {}, { handle }));
-  return "Claude Code stopped before the turn finished.";
+  const detail = exitDetail(handle.stderr);
+  return "Claude Code stopped before the turn finished." + (detail && " " + detail);
 }
 
 // T3 Code's reading of Claude's account: only tokenSource "none" with no key, email or plan means signed out.

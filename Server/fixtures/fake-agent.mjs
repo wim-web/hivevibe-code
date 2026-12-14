@@ -1,5 +1,8 @@
 // A stand-in agent adapter for agent-worker.test.mjs: it answers each prompt by its first word.
-export async function open({ model, effort, permission, session, mcp: servers, runtime, contextWindows, host }) {
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export async function open({ cwd, model, effort, permission, session, mcp: servers, runtime, contextWindows, host }) {
   const server = (name) => servers.find((entry) => entry.name === name);
   const threads = server("hvc_threads");
   if (!session) host.saveSession("fake-session-1");
@@ -102,12 +105,19 @@ export async function open({ model, effort, permission, session, mcp: servers, r
         await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
         return { text: "partial reply" };
       }
+      if (word === "deaf") {
+        // An agent that answers neither Stop nor the close that follows it.
+        onText("half a reply");
+        return new Promise(() => {});
+      }
       if (word === "steer") {
         await new Promise((resolve) => setTimeout(resolve, 300));
         return { text: "steered: " + steered.join(",") };
       }
       // Also when the thread's history leads the prompt: the user's own words still open with it.
       if (word === "fail" || typed?.split(/\s/, 1)[0] === "fail") return { text: "", error: "The agent failed on purpose." };
+      // A gateway's answer to a request that grew too large.
+      if (word === "413") return { text: "", error: "API Error: 413 Request Entity Too Large" };
       if (word === "subagents") {
         // The worker passes on what the app reads of each report and drops the rest.
         host.subagent({ nativeId: "task-1", status: "running", title: "Explore", prompt: "Map the repo", model: "m",
@@ -216,8 +226,12 @@ export async function open({ model, effort, permission, session, mcp: servers, r
       lost = false;
       host.saveSession(current);
     },
-    async close() {},
+    // A model named gpt-slow-close never finishes closing, and leaves a file when the worker's exit cleanup ran.
+    async close() {
+      if (model === "gpt-slow-close") await new Promise(() => setInterval(() => {}, 1000));
+    },
   };
+  if (model === "gpt-slow-close") process.once("exit", () => writeFileSync(join(cwd, "cleanup-ran"), ""));
   // A model named gpt-forks… marks each turn and copies a session for a fork, as Codex, Claude Code and OpenCode do.
   // gpt-forks-refused cannot cut the session there, and gpt-forks-broken fails when asked.
   if (!model.startsWith("gpt-forks")) return agent;

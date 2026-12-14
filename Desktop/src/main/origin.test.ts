@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { allowLocalFonts, appURL, desktopCSP, externalURL, Previews, serveUI, trustedURL } from "./origin";
-import { launchOptions, mergeLoginEnvironment } from "./launch";
+import { launchOptions, loginEnvironment, mergeLoginEnvironment } from "./launch";
 
 test("local fonts are visible only to a request from the main desktop document", () => {
   const main = { isMainFrame: true, requestingUrl: appURL };
@@ -83,4 +83,25 @@ test("custom workspaces keep login-shell tools without inheriting an old thread"
   expect(env.PATH?.split(":")).not.toContain(".");
   expect(env.LANG).toBe("ja_JP.UTF-8");
   for (const variable of ["HVC_PRIVATE", "TNCODE_PRIVATE", "T3CODE_THREAD_ID", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]) expect(env[variable]).toBeUndefined();
+});
+
+test("a login shell whose config asks a question, leaves a program running or never ends does not hold the app's start", async () => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-login-shell-"));
+  try {
+    // The config waits for an answer and leaves a program running that keeps the shell's output open.
+    const shell = join(home, "shell");
+    writeFileSync(shell, "#!/bin/sh\nread answer\nsleep 5 &\nexport FROM_CONFIG=yes\neval \"$4\"\n", { mode: 0o755 });
+    const inherited = { SHELL: shell, HOME: home, PATH: "/usr/bin:/bin" };
+    let started = Date.now();
+    expect((await loginEnvironment(inherited)).FROM_CONFIG).toBe("yes");
+    expect(Date.now() - started).toBeLessThan(3000);
+
+    const stuck = join(home, "stuck");
+    writeFileSync(stuck, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    started = Date.now();
+    expect((await loginEnvironment({ ...inherited, SHELL: stuck }, 200)).PATH).toContain("/usr/bin");
+    expect(Date.now() - started).toBeLessThan(3000);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

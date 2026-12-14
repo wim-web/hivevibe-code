@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { AgentError, spawnAgent } from "./agent-exec.mjs";
+import { exitDetail } from "./agent-failure.mjs";
 
 // JSON-RPC over stdio: Codex and ACP use lines. The Copilot SDK uses Content-Length headers.
 
@@ -50,7 +51,17 @@ export class JsonRpcProcess {
     const { path, args, cwd, env, label } = this.#options;
     this.#process = spawnAgent(path, args, { cwd, env });
     const { child } = this.#process;
-    const disconnected = () => this.#stop(new AgentError("unavailable", `${label} disconnected.`));
+    // Why a program ended reaches stderr as it exits, so the message waits briefly for that.
+    let ending = false;
+    const disconnected = () => {
+      if (ending || this.#stopped) return;
+      ending = true;
+      const settled = new Promise((resolve) => setTimeout(resolve, 500).unref());
+      void Promise.race([this.#process.exited, settled]).then(() => {
+        const detail = exitDetail(this.#process.stderr());
+        this.#stop(new AgentError("unavailable", `${label} disconnected.${detail && " " + detail}`));
+      });
+    };
     for (const stream of [child, child.stdin, child.stdout]) stream.on("error", disconnected);
     if (this.#options.contentLength) {
       void readFrames(child.stdout, (text) => this.#read(text)).then(disconnected, disconnected);
