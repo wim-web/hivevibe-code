@@ -7,9 +7,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProviderInvoke, ProviderLimit } from "./contract";
 import { agentFamily } from "./model";
 import { ProviderMark } from "./ProviderMark";
-import { setSidebarLimitProvider, sidebarLimitProviders } from "./sidebarLimits";
-import { limitColor, ProviderLimitsCard } from "./UsageLimits";
-import { Checkbox } from "../ui/checkbox";
+import { sidebarLimitProviders } from "./sidebarLimits";
+import { limitColor, limitErrorMessage, limitTitle, ProviderLimitsCard, shortWindowName, untilReset } from "./UsageLimits";
+import { type MenuEntry, type PopupAnchor, SidebarMenu } from "../sidebar/controls";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { Workspace } from "../domain";
 import "./providers.css";
@@ -103,58 +103,78 @@ export function ComposerProviderLimits({invoke, provider, lastActivity, onOpenUs
   </>;
 }
 
-type SidebarLimitsProps = LimitsProps & { sidebarLimits: string; onSidebarLimitsChange: (stored: string) => void };
+type SidebarLimitsProps = LimitsProps & { sidebarLimits: string; onChooseLimits?: () => void };
 
-export function SidebarProviderLimits({invoke, preferences, lastActivity, onOpenUsage, sidebarLimits, onSidebarLimitsChange}: SidebarLimitsProps) {
-  const [open, setOpen] = useState<"limits" | "accounts">();
+export function SidebarProviderLimits({invoke, preferences, lastActivity, onOpenUsage, sidebarLimits, onChooseLimits}: SidebarLimitsProps) {
+  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<PopupAnchor>();
+  const closeMenu = useCallback(() => setMenu(undefined), []);
   const selected = sidebarLimitProviders(sidebarLimits);
-  const {limits, error, loading, refresh} = useLimits(invoke, selected?.length !== 0, lastActivity);
+  const {limits, error, refresh} = useLimits(invoke, selected?.length !== 0, lastActivity);
   const visible = limits.filter(({provider}) => selected?.includes(provider) ?? true);
   if (!visible.length) return null;
   const label = t("Provider limits", "プロバイダーの制限");
-  const accounts = t("Accounts", "アカウント");
-  const refreshLabel = t("Refresh limits", "制限を更新");
-  return <Popover open={!!open} onOpenChange={next => {
-    setOpen(next ? "limits" : undefined);
+  const items: MenuEntry[] = [
+    ...(onChooseLimits ? [{label: t("Choose limits…", "表示する上限を選ぶ…"), choose: onChooseLimits}] : []),
+    ...(onOpenUsage ? [{label: t("Open Usage", "使用量を開く"), choose: onOpenUsage}] : []),
+  ];
+  return <Popover open={open} onOpenChange={next => {
+    setOpen(next);
     if (next) void refresh();
   }}>
     <PopoverTrigger aria-label={label}
       className="provider-sidebar-limits flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-1 rounded-md px-1.5 py-1 text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover aria-expanded:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      onContextMenu={event => { event.preventDefault(); setOpen(open === "accounts" ? undefined : "accounts"); }}>
+      onContextMenu={event => {
+        event.preventDefault();
+        if (!items.length) return;
+        setOpen(false);
+        setMenu({x: event.clientX, y: event.clientY, restoreFocus: event.currentTarget});
+      }}>
       {visible.map(limit => <ProviderLimitRing key={limit.provider} limit={limit} accentColor={preferences?.[limit.provider]?.accentColor} />)}
     </PopoverTrigger>
-    <PopoverPopup side="top" align="start" width="lg" padding="compact" aria-label={label} data-keybinding-modal="">
-      <div className="flex flex-col gap-2 py-1">
-        <div className="flex items-center gap-1">
-          {onOpenUsage && <Button variant="ghost-muted" size="xs" onClick={() => { setOpen(undefined); onOpenUsage(); }}>
-            <ChartNoAxesCombined className="size-3.5" />{t("Usage", "使用量")}
-          </Button>}
-          <Button variant={open === "accounts" ? "secondary" : "ghost-muted"} size="xs" aria-pressed={open === "accounts"}
-            onClick={() => setOpen(open === "accounts" ? "limits" : "accounts")}>{accounts}</Button>
-          <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" className="ms-auto" disabled={loading}
-              aria-label={refreshLabel} onClick={() => void refresh(true)} />}>
-              <RefreshCw className={loading ? "provider-spinning" : undefined} />
-            </TooltipTrigger>
-            <TooltipPopup>{refreshLabel}</TooltipPopup>
-          </Tooltip>
-        </div>
-        {error && <span className="text-xs text-destructive" role="alert">{error}</span>}
-        {open === "accounts" ? <div role="group" aria-label={accounts} className="flex flex-col gap-0.5">
-          {limits.map(limit => <label key={limit.provider}
-            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/40">
-            <Checkbox checked={selected?.includes(limit.provider) ?? true} onCheckedChange={checked => {
-              const next = setSidebarLimitProvider(sidebarLimits, limits.map(({provider}) => provider), limit.provider, checked);
-              if (next === "-") setOpen(undefined);
-              onSidebarLimitsChange(next);
-            }} />
-            <ProviderMark provider={limit.provider} /><span className="min-w-0 truncate">{limit.name}</span>
-          </label>)}
-        </div> : visible.map(limit => <ProviderLimitsCard key={limit.provider} limit={limit} compact
-          accentColor={preferences?.[limit.provider]?.accentColor} />)}
-      </div>
+    <PopoverPopup side="top" align="start" padding="compact" className="w-62 max-w-[calc(100vw-2rem)]" aria-label={label} data-keybinding-modal="">
+      <SidebarLimitsDetails limits={visible} error={error} preferences={preferences} />
     </PopoverPopup>
+    {menu && <SidebarMenu label={label} anchor={menu} items={items} close={closeMenu} />}
   </Popover>;
+}
+
+/** The details above the limits row: per account, each window's share left and the time until it resets. */
+function SidebarLimitsDetails({limits, error, preferences}: {limits: ProviderLimit[]; error?: string; preferences?: Workspace['providers']}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), minute / 2);
+    return () => clearInterval(timer);
+  }, []);
+  return <div className="flex flex-col gap-2.5 py-0.5 text-xs">
+    {error && <span className="text-destructive" role="alert">{error}</span>}
+    {limits.map(limit => {
+      const color = limitColor(limit.provider, preferences?.[limit.provider]?.accentColor);
+      return <section key={limit.provider} className="flex min-w-0 flex-col gap-1">
+        <h3 className="flex min-w-0 items-center gap-1.5 font-semibold">
+          <ProviderMark provider={limit.provider} size={12} /><span className="truncate">{limitTitle(limit)}</span>
+        </h3>
+        {limit.error && <p className="text-muted-foreground">{limitErrorMessage(limit.error)}</p>}
+        {limit.windows.map(window => {
+          const remaining = Math.round(100 - window.usedPercent);
+          const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+          const duration = untilReset(reset, now);
+          return <div key={window.id} className={"flex min-w-0 items-center gap-1.5" + (limit.error ? " opacity-50" : "")}>
+            <svg aria-hidden="true" className="flex-none text-muted-foreground" width={14} height={14} viewBox="0 0 14 14" fill="none" strokeWidth="2">
+              <circle cx="7" cy="7" r="6" stroke="currentColor" strokeOpacity=".25" />
+              {remaining > 0 && <circle cx="7" cy="7" r="6" pathLength="100" strokeLinecap="round"
+                stroke={remaining <= 10 ? "var(--destructive)" : color} strokeDasharray={`${remaining} 100`} transform="rotate(-90 7 7)" />}
+            </svg>
+            <span className="truncate text-muted-foreground">{shortWindowName(window)}</span>
+            <span className="font-semibold tabular-nums">{remaining}%</span>
+            {Number.isFinite(reset) && <span className="ms-auto flex-none ps-1.5 text-muted-foreground tabular-nums">
+              {duration ? t(`${duration} to reset`, `あと${duration}`) : t("Resets momentarily", "まもなくリセット")}
+            </span>}
+          </div>;
+        })}
+      </section>;
+    })}
+  </div>;
 }
 
 function ProviderLimitRing({limit, accentColor}: {limit: ProviderLimit; accentColor?: string}) {
