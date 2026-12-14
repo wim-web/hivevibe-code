@@ -1,4 +1,28 @@
+import type { Agent, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { randomUUID } from "node:crypto";
+
+export type ToolApprovalDecision = "approve" | "decline";
+
+export interface ToolApprovalRequest {
+  threadID: string;
+  turnID: string;
+  requestID: string;
+  tool: string;
+}
+
+export interface ToolApprovalResponse {
+  threadID: string;
+  turnID: string;
+  requestID: string;
+  decision?: unknown;
+}
+
+export interface ToolApprovalOptions {
+  threadID: string;
+  currentTurn: () => string | undefined | null;
+  requestApproval: (request: ToolApprovalRequest, args: unknown) => void;
+  exemptTools?: string[];
+}
 
 // The permission modes sent by the desktop host.
 export const toolPermissions = ["supervised", "autoAcceptEdits", "auto", "fullAccess"];
@@ -9,13 +33,16 @@ export const fileChangeTools = ["edit", "write"];
 // Supervised asks before every tool that is not read-only: Pi's commands and edits, extension tools and MCP tools.
 // Auto-accept edits asks before the same tools except file changes. Pi has no automatic review, so Auto runs as
 // Supervised, as T3 Code's Pi does.
-export function installToolApproval(agent, { threadID, currentTurn, requestApproval, exemptTools = [] }) {
-  let pending;
+export function installToolApproval(
+  agent: Pick<Agent, "beforeToolCall" | "toolExecution">,
+  { threadID, currentTurn, requestApproval, exemptTools = [] }: ToolApprovalOptions
+) {
+  let pending: { request: ToolApprovalRequest; resolve: (decision?: ToolApprovalDecision) => void } | undefined;
   const previousHook = agent.beforeToolCall;
 
   // Call and execute each tool in order so a second approval cannot hold up an approved tool.
   agent.toolExecution = "sequential";
-  agent.beforeToolCall = async (context, signal) => {
+  agent.beforeToolCall = async (context: BeforeToolCallContext, signal?: AbortSignal) => {
     const prior = await previousHook?.(context, signal);
     if (prior?.block || readTools.includes(context.toolCall.name) || exemptTools.includes(context.toolCall.name)) return prior;
 
@@ -29,7 +56,7 @@ export function installToolApproval(agent, { threadID, currentTurn, requestAppro
       tool: context.toolCall.name,
     };
     const abort = () => settle();
-    const decision = await new Promise((resolve) => {
+    const decision = await new Promise<ToolApprovalDecision | undefined>((resolve) => {
       pending = { request, resolve };
       signal?.addEventListener("abort", abort, { once: true });
       requestApproval(request, context.args);
@@ -42,14 +69,14 @@ export function installToolApproval(agent, { threadID, currentTurn, requestAppro
     return { block: true, reason: "The user declined this tool call." };
   };
 
-  function settle(decision) {
+  function settle(decision?: ToolApprovalDecision) {
     const approval = pending;
     pending = undefined;
     approval?.resolve(decision);
   }
 
   return {
-    respond({ threadID, turnID, requestID, decision }) {
+    respond({ threadID, turnID, requestID, decision }: ToolApprovalResponse) {
       const request = pending?.request;
       if (request && request.threadID === threadID && request.turnID === turnID &&
           request.requestID === requestID && currentTurn() === turnID &&

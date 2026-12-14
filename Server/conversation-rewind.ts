@@ -3,8 +3,39 @@ import { join } from "node:path";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
+export interface RewindMessage {
+  id?: string;
+  role?: string;
+  idleCompaction?: unknown;
+  canFork?: boolean;
+  incompleteReply?: unknown;
+  isProgress?: unknown;
+  widget?: unknown;
+}
+
+export interface RewindRequest {
+  requestID?: unknown;
+  threadID?: unknown;
+  messageID?: unknown;
+}
+
+export interface RewindContext {
+  emit: (event: { type: "rewindPrepared"; requestID: string; error?: string }) => void;
+  threadID: string;
+  sessionDir: string;
+  idle: boolean;
+  prepare: (messageID: string) => ((destination: string) => void) | undefined | null | false;
+}
+
+export interface RewoundRecordInput {
+  role?: string;
+  session?: unknown;
+  cursor?: unknown;
+  [key: string]: unknown;
+}
+
 /** The visible boundary the app offers for editing a sent message. */
-export function rewindBoundary(history, messageID) {
+export function rewindBoundary(history: RewindMessage[], messageID: unknown) {
   const index = history.findIndex(({ id }) => id === messageID);
   const message = history[index];
   if (message?.role !== "user" || message.idleCompaction) return;
@@ -14,10 +45,10 @@ export function rewindBoundary(history, messageID) {
 }
 
 /** The app installs the staged files only after closing the worker that owns the live history. */
-export function prepareRewind(request, { emit, threadID, sessionDir, idle, prepare }) {
+export function prepareRewind(request: RewindRequest, { emit, threadID, sessionDir, idle, prepare }: RewindContext) {
   const { requestID, threadID: requestedThread, messageID } = request;
   if (typeof requestID !== "string" || !uuid.test(requestID)) return;
-  const finish = (error) => emit({ type: "rewindPrepared", requestID, error });
+  const finish = (error?: string) => emit({ type: "rewindPrepared", requestID, error });
   if (!idle) return finish("Wait for the conversation to be ready before editing a sent message.");
   if (requestedThread !== threadID || typeof messageID !== "string" || !messageID) {
     return finish("The message’s conversation is no longer open.");
@@ -42,6 +73,6 @@ export function prepareRewind(request, { emit, threadID, sessionDir, idle, prepa
 }
 
 /** The saved native session may still contain the discarded turns. */
-export function rewoundRecord({ session, cursor, ...record }) {
+export function rewoundRecord({ session, cursor, ...record }: RewoundRecordInput) {
   return record.role === "assistant" ? { ...record, rewound: true } : record;
 }

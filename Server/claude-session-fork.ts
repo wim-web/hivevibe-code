@@ -12,6 +12,6 @@ try {
   const forked = await forkSession(session, { dir: cwd, ...(cursor && { upToMessageId: cursor }) });
   process.stdout.write(JSON.stringify({ session: forked.sessionId }));
 } catch (error) {
-  process.stderr.write(`${error?.message ?? error}\n`);
+  process.stderr.write(`${(error as Error | undefined)?.message ?? error}\n`);
   process.exitCode = 1;
 }

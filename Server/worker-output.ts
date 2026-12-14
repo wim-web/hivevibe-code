@@ -1,4 +1,17 @@
-import { createAssistantStreaming, defaultResponseStreamingMode, responseStreamingMode } from "./assistant-streaming.ts";
+import {
+  type ResponseStreamingMode, createAssistantStreaming, defaultResponseStreamingMode, responseStreamingMode
+} from "./assistant-streaming.ts";
+
+export interface WorkerEvent {
+  type: string;
+  text?: string;
+  [key: string]: unknown;
+}
+
+export interface WorkerOutputOptions {
+  keepsReplyAcrossHistory?: boolean;
+  now?: () => number;
+}
 
 // A tool call or a question follows the text written before it, which then shows whole.
 const completesReply = new Set(["activity", "toolApproval", "agentQuestion"]);
@@ -7,16 +20,19 @@ const completesReply = new Set(["activity", "toolApproval", "agentQuestion"]);
 // (assistant-streaming.ts), in the mode the turn started with.
 // `keepsReplyAcrossHistory`: the reply joins the history only when the turn ends (agent-worker), so a history sent
 // during the turn, which clears the app's streaming reply, is followed by the reply shown before it.
-export function createWorkerOutput(write, { keepsReplyAcrossHistory = false, now = () => performance.now() } = {}) {
-  let mode = defaultResponseStreamingMode;
+export function createWorkerOutput(
+  write: ((line: string) => void) | undefined,
+  { keepsReplyAcrossHistory = false, now = () => performance.now() }: WorkerOutputOptions = {}
+) {
+  let mode: ResponseStreamingMode = defaultResponseStreamingMode;
   let streaming = createAssistantStreaming(mode);
-  let idleTimer;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function send(event) {
-    write(JSON.stringify(event) + "\n");
+  function send(event: WorkerEvent) {
+    write!(JSON.stringify(event) + "\n");
   }
 
-  function sendPartial(text) {
+  function sendPartial(text: string | undefined) {
     if (text !== undefined) send({ type: "partial", text });
   }
 
@@ -40,7 +56,7 @@ export function createWorkerOutput(write, { keepsReplyAcrossHistory = false, now
 
   return {
     resetReply: reset,
-    emit(event) {
+    emit(event: WorkerEvent) {
       if (!write) return;
       if (event.type === "partial" && event.text) {
         sendPartial(streaming.filter(event.text, now()));
@@ -57,7 +73,7 @@ export function createWorkerOutput(write, { keepsReplyAcrossHistory = false, now
       if (event.type === "history" && keepsReplyAcrossHistory && shown) sendPartial(shown);
     },
     /** Each prompt brings the mode, as T3 Code reads it when a run starts. */
-    setResponseStreaming(value) {
+    setResponseStreaming(value: unknown) {
       const next = responseStreamingMode(value);
       if (next === mode) return;
       mode = next;

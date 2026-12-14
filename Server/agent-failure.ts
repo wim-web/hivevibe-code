@@ -9,7 +9,7 @@ import { stripVTControlCharacters } from "node:util";
 export const retryBudgetMs = 10 * 60_000;
 
 /** A budget in words: "10 minutes". */
-export function minutes(ms) {
+export function minutes(ms: number) {
   const count = Math.max(1, Math.round(ms / 60_000));
   return `${count} ${count === 1 ? "minute" : "minutes"}`;
 }
@@ -27,13 +27,13 @@ const permissionGuidance = "macOS denied it access to a file or folder. Allow Hi
   "the message again.";
 
 /** A turn's error as the thread shows it: what to do about a 413, which reads the same however often it is sent. */
-export function turnFailure(message) {
+export function turnFailure<T>(message: T): T | string {
   if (typeof message !== "string") return message;
   return requestTooLargeStatus.test(message) || requestTooLargeReason.test(message) ? requestTooLarge : message;
 }
 
 /** What to do when macOS denied the program a file, when its output says so; empty otherwise. */
-export function deniedAccessHelp(output) {
+export function deniedAccessHelp(output: unknown) {
   return typeof output === "string" && permissionDenied.test(output) ? permissionGuidance : "";
 }
 
@@ -41,7 +41,7 @@ export function deniedAccessHelp(output) {
  * What a program that ended on its own left on stderr, for the message that says it ended: its last line, and what to
  * do when macOS denied it a file. Empty when it said nothing.
  */
-export function exitDetail(output) {
+export function exitDetail(output: unknown) {
   if (typeof output !== "string") return "";
   const line = stripVTControlCharacters(output).trim().split("\n").at(-1)?.trim().slice(0, 300) ?? "";
   return [line && `Its last output: ${line}`, deniedAccessHelp(output)].filter(Boolean).join(" ");
@@ -51,7 +51,7 @@ export function exitDetail(output) {
 export function outputTail(limit = 4000) {
   let text = "";
   return {
-    add(chunk) { text = (text + chunk).slice(-limit); },
+    add(chunk: string | Buffer) { text = (text + chunk).slice(-limit); },
     read: () => text,
   };
 }

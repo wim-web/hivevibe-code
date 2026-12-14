@@ -5,10 +5,10 @@ export const threadTitleSchema = {
   additionalProperties: false,
 };
 
-export function threadTitlePrompt({ messages }, redact) {
+export function threadTitlePrompt({ messages }: { messages?: unknown }, redact?: ((text: string) => string) | null) {
   const source = Array.isArray(messages) ? messages : [];
   const selected = [...source.slice(0, 1), ...source.slice(Math.max(1, source.length - 3))]
-    .filter((message) => typeof message === "string");
+    .filter((message): message is string => typeof message === "string");
   if (redact && selected.some((message) => redact(message) !== message)) {
     throw new Error("The thread title input contains a configured credential.");
   }
@@ -25,9 +25,9 @@ export function threadTitlePrompt({ messages }, redact) {
   };
 }
 
-export function threadTitleReply(text) {
+export function threadTitleReply(text: string) {
   const invalid = () => new Error("The model did not return a valid thread title.");
-  let result;
+  let result: { title?: unknown } | null;
   try {
     const trimmed = text.trim();
     const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]+?)\s*```$/i);

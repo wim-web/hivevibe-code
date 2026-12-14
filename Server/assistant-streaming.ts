@@ -3,8 +3,9 @@
 // delivered whole once the reply has been idle for `idleFlushMs`, so an agent that pauses mid-turn still shows
 // everything it wrote. Turn mode delivers nothing until the reply is complete.
 
-export const responseStreamingModes = ["turn", "paragraph"];
-export const defaultResponseStreamingMode = "paragraph";
+export type ResponseStreamingMode = "turn" | "paragraph";
+export const responseStreamingModes: ResponseStreamingMode[] = ["turn", "paragraph"];
+export const defaultResponseStreamingMode: ResponseStreamingMode = "paragraph";
 export const ASSISTANT_IDLE_FLUSH_MS = 800;
 const DELIVERY_INTERVAL_MS = 400;
 
@@ -14,13 +15,29 @@ const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
-const EMPTY_SCAN = { text: "", lineStart: 0, openFence: null, boundary: -1, titleAwaitingContent: false };
-
-export function responseStreamingMode(value) {
-  return responseStreamingModes.includes(value) ? value : defaultResponseStreamingMode;
+export interface StreamScan {
+  text: string;
+  lineStart: number;
+  openFence: { marker: string; indent: number } | null;
+  boundary: number;
+  titleAwaitingContent: boolean;
 }
 
-function trimLineEnd(text, start, end) {
+interface StreamTrack {
+  text: string;
+  at: number;
+  held: string | null;
+  dueAt: number;
+  scan: StreamScan;
+}
+
+const EMPTY_SCAN: StreamScan = { text: "", lineStart: 0, openFence: null, boundary: -1, titleAwaitingContent: false };
+
+export function responseStreamingMode(value: unknown): ResponseStreamingMode {
+  return responseStreamingModes.includes(value as ResponseStreamingMode) ? value as ResponseStreamingMode : defaultResponseStreamingMode;
+}
+
+function trimLineEnd(text: string, start: number, end: number) {
   while (end > start) {
     const char = text.charCodeAt(end - 1);
     if (char !== 32 && char !== 9 && char !== 13) break;
@@ -30,7 +47,7 @@ function trimLineEnd(text, start, end) {
 }
 
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
-function advanceScan(previous, text) {
+function advanceScan(previous: StreamScan, text: string): StreamScan {
   const resumed = text.startsWith(previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
@@ -65,7 +82,7 @@ function advanceScan(previous, text) {
   return { text, lineStart, openFence, boundary, titleAwaitingContent };
 }
 
-function readyBoundary(scan) {
+function readyBoundary(scan: StreamScan) {
   if (scan.openFence === null && scan.lineStart > 0 && !scan.titleAwaitingContent) {
     PARTIAL_LIST_ITEM_START_PATTERN.lastIndex = scan.lineStart;
     if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart;
@@ -77,15 +94,15 @@ function readyBoundary(scan) {
  * Filters the snapshots of one streamed reply, each the whole reply so far. `filter` returns the text to show now, or
  * undefined to hold the snapshot back.
  */
-export function createAssistantStreaming(mode = defaultResponseStreamingMode, idleFlushMs = ASSISTANT_IDLE_FLUSH_MS) {
+export function createAssistantStreaming(mode: ResponseStreamingMode = defaultResponseStreamingMode, idleFlushMs = ASSISTANT_IDLE_FLUSH_MS) {
   // text: what was delivered; at: when; held: the latest snapshot not delivered, if any; dueAt: its idle flush.
-  let track;
+  let track: StreamTrack | undefined;
 
   return {
     get delivered() {
       return track?.text ?? "";
     },
-    filter(text, now) {
+    filter(text: string, now: number): string | undefined {
       const previous = track;
       const delivered = previous?.text ?? "";
       const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
@@ -109,16 +126,16 @@ export function createAssistantStreaming(mode = defaultResponseStreamingMode, id
       return ready;
     },
     /** When the held snapshot is due, or null when nothing waits for an idle flush. */
-    nextIdleFlushAt() {
+    nextIdleFlushAt(): number | null {
       return track?.held != null && Number.isFinite(track.dueAt) ? track.dueAt : null;
     },
     /** The held snapshot once it is due by `now`, counted as delivered. */
-    takeIdleFlush(now) {
+    takeIdleFlush(now: number): string | undefined {
       if (track?.held == null || track.dueAt > now) return undefined;
       return this.complete(now);
     },
     /** The reply is complete so far (the agent moved on to a tool or a question): the held snapshot, delivered whole. */
-    complete(now) {
+    complete(now: number): string | undefined {
       if (track?.held == null) return undefined;
       const text = track.held;
       track = { ...track, text, at: now, held: null, dueAt: now };

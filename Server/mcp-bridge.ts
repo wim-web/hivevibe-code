@@ -4,15 +4,18 @@ import {
   normalizeMcpInputSchema,
   StreamableHttpTransport,
   toMcpModelContent,
+  type McpHttpServerConfig,
+  type Tool,
+  type ToolAnnotations,
 } from "@earendil-works/pi-mcp";
 
 // Pi's side of an MCP server, like T3 Code's Pi bridge to its t3-code server: the server's tools become Pi tools
 // named `mcp__<server>__<tool>`, as Pi names MCP tools, and each call goes to the server.
 
-const hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
+const hints: (keyof ToolAnnotations)[] = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
 
 /** Connects to `config` (an MCP server entry with `url` and `headers`) and returns its tools as Pi tools. */
-export async function connectMcpTools({ server, config }) {
+export async function connectMcpTools({ server, config }: { server: string; config: McpHttpServerConfig }) {
   const client = new McpClient({ name: "hvc-pi", version: "1.0.0" });
   try {
     await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers, openGetStream: false }));
@@ -28,7 +31,7 @@ export async function connectMcpTools({ server, config }) {
   }
 }
 
-function piTool(client, server, tool) {
+function piTool(client: McpClient, server: string, tool: Tool) {
   const annotations = Object.fromEntries(hints.flatMap((hint) =>
     typeof tool.annotations?.[hint] === "boolean" ? [[hint, tool.annotations[hint]]] : []));
   return {
@@ -39,7 +42,7 @@ function piTool(client, server, tool) {
     ...(Object.keys(annotations).length && { annotations }),
     // A tool that changes something (request_secret hands over a file for a command) finishes before the next starts.
     ...(annotations.readOnlyHint !== true && { executionMode: "sequential" }),
-    async execute(_toolCallID, params, signal) {
+    async execute(_toolCallID: string, params: Record<string, unknown> | undefined, signal?: AbortSignal) {
       // The server's tools keep their own limits: request_secret waits for the user and ends with the turn.
       const result = await client.callTool(tool.name, params ?? {}, { signal, timeoutMs: 0 });
       const content = await toMcpModelContent(server, result);

@@ -1,7 +1,7 @@
 const string = { type: "string" };
 const integer = { type: "integer" };
-const array = (items) => ({ type: "array", items });
-const object = (properties) => ({
+const array = (items: unknown) => ({ type: "array", items });
+const object = (properties: Record<string, unknown>) => ({
   type: "object", properties, required: Object.keys(properties), additionalProperties: false,
 });
 
@@ -23,7 +23,7 @@ export const reviewGuideSchema = object({
   })),
 });
 
-export function reviewGuidePrompt({ context, instructions }) {
+export function reviewGuidePrompt({ context, instructions }: { context?: unknown; instructions?: unknown }) {
   if (typeof context !== "string" || !context || Buffer.byteLength(context) > 768 * 1024) {
     throw new Error("The pull request context is missing or too large.");
   }
@@ -44,7 +44,7 @@ export function reviewGuidePrompt({ context, instructions }) {
   return { systemPrompt, content: context };
 }
 
-export function reviewGuideReply(text) {
+export function reviewGuideReply(text: string) {
   const reply = text.trim();
   const fenced = reply.match(/^```(?:json)?\s*([\s\S]+?)\s*```$/i);
   if (!reply || Buffer.byteLength(reply) > 128 * 1024) {

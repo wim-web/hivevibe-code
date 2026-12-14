@@ -12,8 +12,24 @@ const REQUEST_TIMEOUT = 15_000;
 const DEFAULT_WAIT = 5 * 60;
 const LONGEST_WAIT = 60 * 60;
 
+export type LimitsErrorCode = "rate_limited" | "unavailable" | "sign_in_again" | "signed_out";
+
+export interface LimitsFailure {
+  error: LimitsErrorCode;
+  retryAfter?: number;
+}
+
+export interface LimitsRequestOptions {
+  directory?: string;
+  now?: () => number;
+  fetch?: typeof globalThis.fetch;
+}
+
 export class LimitsError extends Error {
-  constructor(code, retryAfter) {
+  declare code: LimitsErrorCode;
+  declare retryAfter?: number;
+
+  constructor(code: LimitsErrorCode, retryAfter?: number) {
     super(code);
     this.code = code;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
@@ -21,16 +37,16 @@ export class LimitsError extends Error {
 }
 
 /** A failed read as a limits event reports it: `rate_limited` carries the seconds left until the endpoint is asked again. */
-export function limitsFailure(error) {
+export function limitsFailure(error: unknown): LimitsFailure {
   if (!(error instanceof LimitsError)) return { error: "unavailable" };
   return { error: error.code, ...(error.retryAfter !== undefined && { retryAfter: error.retryAfter }) };
 }
 
-function waitFile(directory, url, authorization) {
+function waitFile(directory: string, url: string, authorization: string) {
   return join(directory, createHash("sha256").update(url).update("\0").update(authorization).digest("hex").slice(0, 32));
 }
 
-function savedWait(file) {
+function savedWait(file: string) {
   try {
     const until = Number(readFileSync(file, "utf8"));
     return Number.isFinite(until) ? until : undefined;
@@ -40,26 +56,27 @@ function savedWait(file) {
 }
 
 /** Retry-After in seconds or as an HTTP date. */
-export function waitSeconds(header, now) {
+export function waitSeconds(header: string | null | undefined, now: number) {
   const text = header?.trim() ?? "";
   const seconds = /^\d+$/.test(text) ? Number(text) : Math.ceil((Date.parse(text) - now) / 1000);
   return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, LONGEST_WAIT) : DEFAULT_WAIT;
 }
 
-export async function getJSON(url, headers, signal, {
-  directory = join(tmpdir(), "hvc-limits"), now = Date.now, fetch = globalThis.fetch,
-} = {}) {
+export async function getJSON<T = unknown>(
+  url: string, headers: Record<string, string>, signal?: AbortSignal,
+  { directory = join(tmpdir(), "hvc-limits"), now = Date.now, fetch = globalThis.fetch, }: LimitsRequestOptions = {}
+): Promise<T> {
   const file = waitFile(directory, url, headers.authorization ?? "");
   const until = savedWait(file);
   if (until !== undefined) {
     const left = Math.ceil((until - now()) / 1000);
     if (left > 0) throw new LimitsError("rate_limited", Math.min(left, LONGEST_WAIT));
   }
-  let response;
+  let response: Response;
   try {
     response = await fetch(url, {
       headers: { accept: "application/json", ...headers },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT)].filter(Boolean)),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT)].filter(Boolean) as AbortSignal[]),
     });
   } catch {
     throw new LimitsError("unavailable");
@@ -77,6 +94,6 @@ export async function getJSON(url, headers, signal, {
   }
   if (response.status === 401 || response.status === 403) throw new LimitsError("sign_in_again");
   if (!response.ok) throw new LimitsError("unavailable");
-  try { return await response.json(); }
+  try { return await response.json() as T; }
   catch { throw new LimitsError("unavailable"); }
 }

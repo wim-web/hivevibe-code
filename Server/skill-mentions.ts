@@ -9,8 +9,8 @@ export const skillMentionPattern = new RegExp(`${source}(?=\\s|$)`, "gu");
  * The part of a prompt the user typed: HiveVibe Code adds a side chat's context before it, and attached text files and `@`
  * threads after it. Skills are read only there.
  */
-export function mentionRange(range, text) {
-  const from = Number.isInteger(range?.from) ? Math.max(0, range.from) : 0;
-  const to = Number.isInteger(range?.to) ? Math.min(text.length, range.to) : text.length;
+export function mentionRange(range: { from?: unknown; to?: unknown } | null | undefined, text: string) {
+  const from = Number.isInteger(range?.from) ? Math.max(0, range!.from as number) : 0;
+  const to = Number.isInteger(range?.to) ? Math.min(text.length, range!.to as number) : text.length;
   return { from, to: Math.max(from, to) };
 }

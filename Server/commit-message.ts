@@ -1,6 +1,15 @@
 // The commit message prompt and reply, shared by Pi (worker.ts) and the agents' own programs (agent-text.ts).
 
-function commitInstructions(style, instructions) {
+export type CommitMessageStyle = "repo_conventions" | "conventional_commits" | "custom";
+
+export interface CommitPromptInput {
+  patch: string;
+  style?: CommitMessageStyle;
+  instructions?: string;
+  relatedSubjects?: string;
+}
+
+function commitInstructions(style: CommitMessageStyle | undefined, instructions?: string) {
   switch (style) {
     case "repo_conventions":
       return "Follow the repository's established commit message style when examples are available.";
@@ -14,9 +23,9 @@ function commitInstructions(style, instructions) {
 }
 
 /** The commit message in the model's JSON reply, shortened and cleaned up as T3 Code does. */
-export function formatCommitMessage(text, style) {
+export function formatCommitMessage(text: string, style?: CommitMessageStyle) {
   const invalid = () => new Error("The model did not return a valid commit message. Try again or enter a message.");
-  let result;
+  let result: { subject?: unknown; body?: unknown } | null;
   try {
     const trimmed = text.trim();
     const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]+?)\s*```$/i);
@@ -37,14 +46,14 @@ export function formatCommitMessage(text, style) {
   subject = subject.trimEnd().replace(/\.+$/, "").trimEnd() || "Update project files";
   if (style === "conventional_commits") {
     subject = subject.replace(/^([a-z]+(?:\([^\n)]*\))?!?: )([A-Z][a-z]*)(?![A-Za-z0-9])/,
-      (_, prefix, word) => prefix + word.toLowerCase());
+      (_: string, prefix: string, word: string) => prefix + word.toLowerCase());
   }
   const body = result.body.trim();
   return body ? subject + "\n\n" + body : subject;
 }
 
 /** The instructions and the user message for a commit message, with the parts the caller must check for secrets. */
-export function commitPrompt({ patch, style, instructions, relatedSubjects }) {
+export function commitPrompt({ patch, style, instructions, relatedSubjects }: CommitPromptInput) {
   const guidance = commitInstructions(style, instructions);
   const examples = style === "repo_conventions" ? relatedSubjects : "";
   const systemPrompt = [

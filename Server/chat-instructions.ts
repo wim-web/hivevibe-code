@@ -15,6 +15,6 @@ export const chatInstructions = "When you give the user a shell command they mig
   visualizationInstructions;
 
 /** The user's own addition to the system prompt, such as Claude's --append-system-prompt, followed by HiveVibe Code's. */
-export function withChatInstructions(own) {
+export function withChatInstructions(own?: unknown) {
   return typeof own === "string" && own ? `${own}\n\n${chatInstructions}` : chatInstructions;
 }

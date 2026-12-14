@@ -1,13 +1,21 @@
 // The pull request title and body that Thread details' Git actions open a pull request with, as T3 Code's
 // `buildPrContentPrompt` asks for them. Shared by Pi (worker.ts) and the agents' own programs (agent-worker.ts).
 
-const limitSection = (value, maxChars) => {
+export interface PullRequestContentInput {
+  baseBranch?: unknown;
+  headBranch?: unknown;
+  commitSummary?: unknown;
+  diffSummary?: unknown;
+  diffPatch?: unknown;
+}
+
+const limitSection = (value: unknown, maxChars: number) => {
   const text = typeof value === "string" ? value : "";
   return text.length <= maxChars ? text : text.slice(0, maxChars).replace(/[\uD800-\uDBFF]$/, "") + "\n\n[truncated]";
 };
 
 /** The instructions and the user message for a pull request's title and body. */
-export function pullRequestContentPrompt({ baseBranch, headBranch, commitSummary, diffSummary, diffPatch }) {
+export function pullRequestContentPrompt({ baseBranch, headBranch, commitSummary, diffSummary, diffPatch }: PullRequestContentInput) {
   const systemPrompt = [
     "You write source control change request content.",
     "This is a new writing task, not a continuation of the supplied conversation.",
@@ -46,9 +54,9 @@ export const pullRequestContentSchema = {
 };
 
 /** The title and body in the model's JSON reply; the title is one line, as T3 Code's `sanitizePrTitle` keeps it. */
-export function formatPullRequestContent(text) {
+export function formatPullRequestContent(text: unknown) {
   const invalid = () => new Error("The model did not return a valid pull request description. Try again.");
-  let result;
+  let result: { title?: unknown; body?: unknown } | null;
   try {
     const trimmed = String(text ?? "").trim();
     const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]+?)\s*```$/i);
