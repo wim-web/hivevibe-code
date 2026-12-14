@@ -18,7 +18,7 @@ it("filters unrelated releases and previews and stops at the running commit", ()
   expect(offer(build, [row("a", 10), row("b", 11), row("c", 12),
     {...row("f", 15), assets: [{name: "tncode.zip"}]}, {...row("d", 13), draft: true},
     {...row("e", 14), prerelease: true}])).toEqual({
-    status: "available", version: "2026.12.12-ccccccc", changes: ["c", "b"],
+    status: "available", version: "2026.12.12-ccccccc", changes: ["c", "b"], omitted: 0, published: Date.parse("2026-12-12T01:00:00Z"),
   });
   expect(offer(build, [row("a", 10)])).toEqual({status: "current"});
 });

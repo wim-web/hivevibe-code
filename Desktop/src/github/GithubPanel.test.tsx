@@ -70,7 +70,12 @@ async function setText(selector: string, value: string) {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-function requestStub() {
+async function clickMenu(role: string, text: string) {
+  const item = [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find((node) => node.textContent?.trim() === text);
+  expect(item, text).toBeTruthy();
+  await act(async () => item!.click());
+}
+function requestStub(granted: Partial<GithubPermissions> = {}) {
   return vi.fn<GithubInvoke>(async (request: GithubRequest) => {
     const selected = "target" in request && request.target === issue.url ? issueDetail : detail;
     switch (request.op) {
@@ -81,11 +86,12 @@ function requestStub() {
         pullRequests: [{ reference: pr.url, title: detail.title }], issues: [{ reference: issue.url, title: issueDetail.title }],
       } };
       case "detail": return { type: "detail", detail: selected };
-      case "overview": return { type: "overview", overview: { detail: selected, permissions, linkedPullRequests: [] } };
+      case "overview": return { type: "overview", overview: { detail: selected, permissions: { ...permissions, ...granted }, linkedPullRequests: [] } };
       case "activity": return { type: "activity", activity };
       case "files": return { type: "files", files: [{ path: "widget.txt", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new", digest: "f".repeat(64), legacyDigest: "b".repeat(32) }] };
       case "review": return { type: "updated", ref: pr, detail };
       case "merge": return { type: "updated", ref: pr, detail: { ...detail, state: "merged" } };
+      case "updatePullRequest": return { type: "updated", ref: pr, detail };
       case "pendingComment": return { type: "commentReceipt" };
       case "prepareComment": return { type: "commentBaseline", baseline: { viewer: "user", previousId: 12 } };
       case "comment": return { type: "commentPending", ref: issue, body: request.body, baseline: { viewer: "user", previousId: 12 }, message: "Unconfirmed" };
@@ -215,13 +221,45 @@ it("opens a discussion anchor and confirms a merge before executing it", async (
   const invoke = requestStub();
   await render(invoke, { location: parseGithubLocation(pr.url + "#issuecomment-5") });
   expect(parent.querySelector('[data-gh-anchor="issuecomment-5"]')?.textContent).toContain("A discussion comment.");
-  await clickLabel("Pull request actions");
-  await clickText("Merge pull request");
+  await clickLabel("Squash and merge");
   expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merge pull request");
   await clickText("Confirm");
   expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({
     target: pr.url, expectedHeadSha: sha, expectedBase: "main", method: "squash",
   });
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+it("keeps secondary pull request actions in the overflow menu and confirms each in a dialog", async () => {
+  const invoke = requestStub({ mergeMethods: ["squash", "merge"] });
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  const updates = () => invoke.mock.calls.map(([request]) => request).filter((request) => request.op === "updatePullRequest");
+
+  await clickLabel("More pull request actions");
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent)).toEqual([
+    "Convert to draft", "Change base branch…", "Close pull request",
+  ]);
+  await clickMenu("menuitemradio", "Merge commit");
+  await clickLabel("Merge commit");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merge method · Merge commit");
+  await clickText("Confirm");
+  expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({ method: "merge" });
+
+  await clickLabel("More pull request actions");
+  await clickMenu("menuitem", "Convert to draft");
+  expect(updates()).toEqual([]);
+  await clickText("Confirm");
+  expect(updates()).toMatchObject([{ target: pr.url, expectedHeadSha: sha, ready: false }]);
+
+  await clickLabel("More pull request actions");
+  await clickMenu("menuitem", "Change base branch…");
+  const change = () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((node) => node.textContent === "Change base")!;
+  expect(change().disabled).toBe(true);
+  await setText('[role="alertdialog"] input', " develop ");
+  await act(async () => change().click());
+  expect(updates()[1]).toMatchObject({ target: pr.url, expectedBase: "main", base: "develop" });
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 });
 
 it("folds timeline comments until they are expanded and remembers the chosen order", async () => {

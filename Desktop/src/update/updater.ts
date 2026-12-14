@@ -11,6 +11,10 @@ export interface UpdateState {
   status: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
   version?: string;
   changes?: string[];
+  /** Changes past the eight listed. */
+  omitted?: number;
+  /** When the newest release came out, in milliseconds. */
+  published?: number;
   percent?: number;
   error?: string;
 }
@@ -37,8 +41,9 @@ export function offer(build: Build, data: unknown): UpdateState {
   const own = releases.findIndex(row => build.commit.startsWith(row.prefix));
   const newer = own >= 0 ? releases.slice(0, own) : releases.filter(row => row.date > build.time * 1000);
   if (!newer[0]) return {status: "current"};
-  return {status: "available", version: newer[0].version,
-    changes: newer.flatMap(item => item.changes).slice(0, 8).map(item => item.slice(0, 220))};
+  const changes = newer.flatMap(item => item.changes);
+  return {status: "available", version: newer[0].version, published: newer[0].date,
+    changes: changes.slice(0, 8).map(item => item.slice(0, 220)), omitted: Math.max(0, changes.length - 8)};
 }
 
 async function github(url: string, timeout: number) {

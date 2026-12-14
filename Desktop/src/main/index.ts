@@ -240,14 +240,8 @@ function installIPC() {
     const action = z.enum(["check", "download", "install"]).parse(value);
     if (action !== "install") return updater.run(action);
     const main = window;
-    await updater.requestInstall(async version => {
-      const answer = await dialog.showMessageBox(main, {
-        type: "question", message: t("Restart to install " + version + "?", version + " に更新して再起動しますか？"),
-        detail: t("Running sessions will be stopped.", "実行中のセッションは停止します。"),
-        buttons: [t("Cancel", "キャンセル"), t("Restart", "再起動")], defaultId: 1, cancelId: 0,
-      });
-      return answer.response === 1 && !closing;
-    }, () => main.close());
+    // The sidebar confirms the restart in its own dialog before it asks for the install.
+    await updater.requestInstall(async () => !closing, () => main.close());
   });
   ipcMain.handle("tn:notices", async event => {
     assertSender(event);
