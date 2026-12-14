@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { newID } from "../domain";
+import type { GithubInvoke, GithubResponse } from "../github/contract";
 import { modelSettings } from "../providers/model";
 import { defaultDeviceSettings } from "../settings/contract";
 import { WorkspaceStore } from "../workspace/store";
@@ -20,14 +21,15 @@ function fixture() {
   });
   const stop = vi.fn();
   const stopChild = vi.fn<(id: string) => Promise<boolean>>();
+  const github = vi.fn<GithubInvoke>();
   const remote = remoteCommands(state, { chat: vi.fn(), validateMessage: vi.fn(), enqueue: vi.fn(), stop }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
-  }, {}, stopChild);
-  return { state, id, remote, stop, stopChild, [Symbol.dispose]() {
+  }, {}, { stopChild, linkScheme: "hvc", github });
+  return { state, id, remote, stop, stopChild, github, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
@@ -51,4 +53,73 @@ test("uses task cancellation before stopping a regular turn", async () => {
   expect(f.stop).not.toHaveBeenCalled();
   await expect(f.remote.perform({ type: "stop", threadID: f.id })).resolves.toEqual({ ok: true });
   expect(f.stop).toHaveBeenCalledExactlyOnceWith(f.id);
+});
+
+test("answers what a device types after @, #, / and $ with the rows of the Mac composer's menu", async () => {
+  using f = fixture();
+  const root = f.state.workspace().projects[0]!.path;
+  mkdirSync(join(root, "src/query"), { recursive: true });
+  writeFileSync(join(root, "src/query/query plan.ts"), "");
+  writeFileSync(join(root, "src/other.ts"), "");
+  const other = newID();
+  f.state.edit((workspace) => {
+    workspace.projects[0]!.conversations.push({ id: other, title: "Query planner", archived: false },
+      { id: newID(), title: "Query archive", archived: true });
+    workspace.projects[0]!.conversations[0]!.linkedPullRequests = [{ title: "Plan queries", reference: "acme/app/7" }];
+  });
+  const { workspace, threadLinkScope } = f.state.snapshot();
+  const project = workspace.projects[0]!;
+  const ask = async (kind: "path" | "pull-request" | "slash-command" | "skill", query: string, where: { threadID: string } | { projectID: string | null } = { threadID: f.id }, atStart = true) => {
+    const trigger = { kind, query, atStart };
+    const outcome = await f.remote.perform("threadID" in where ? { type: "suggestions", ...where, trigger } : { type: "draftSuggestions", ...where, trigger });
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.suggestions!;
+  };
+
+  // @: the checkout's folders and files, then other threads, each with the link the composer writes.
+  expect(await ask("path", "query")).toEqual([
+    { id: "file:src/query", kind: "directory", label: "query", detail: "src/query", replacement: "[query](src/query)" },
+    { id: "file:src/query/query plan.ts", kind: "file", label: "query plan.ts", detail: "src/query/query plan.ts",
+      replacement: "[query plan.ts](src/query/query%20plan.ts)" },
+    { id: "thread:" + other, kind: "thread", label: "Query planner", detail: "Fixture",
+      replacement: `[Query planner](hvc://thread/v1/${threadLinkScope}/${project.id}/${other})` },
+  ]);
+  // A thread is not offered to itself, and threads only once two characters are typed.
+  expect(await ask("path", "query planner", { threadID: other })).toEqual([]);
+  expect((await ask("path", "q")).map(({ kind }) => kind)).toEqual(["directory", "file"]);
+  // A thread about to start looks in its project's checkout; one without a project has threads alone.
+  expect((await ask("path", "other", { projectID: project.id })).map(({ replacement }) => replacement)).toEqual(["[other.ts](src/other.ts)"]);
+  expect((await ask("path", "query", { projectID: null })).map(({ label }) => label)).toEqual(["Query planner"]);
+
+  // #: the thread's linked pull requests, then what GitHub finds, each once. A failed search leaves the linked ones.
+  const found = (number: number, title: string, draft: boolean) =>
+    ({ ref: { kind: "pullRequest" as const, repository: "acme/app", number, url: "https://github.com/acme/app/pull/" + number }, title, state: "open" as const, draft });
+  f.github.mockResolvedValueOnce({ type: "list", items: [found(7, "Plan queries", false), found(9, "Plan caches", true)] } as GithubResponse);
+  expect(await ask("pull-request", "plan")).toEqual([
+    { id: "pr:https://github.com/acme/app/pull/7", kind: "pull-request", label: "#7 Plan queries", badge: "Open",
+      replacement: "[#7 Plan queries](https://github.com/acme/app/pull/7)" },
+    { id: "pr:https://github.com/acme/app/pull/9", kind: "pull-request", label: "#9 Plan caches", badge: "Draft",
+      replacement: "[#9 Plan caches](https://github.com/acme/app/pull/9)" },
+  ]);
+  expect(f.github).toHaveBeenLastCalledWith(expect.objectContaining({ op: "list", scope: { threadId: f.id }, query: "plan" }));
+  f.github.mockRejectedValueOnce(new Error("offline"));
+  expect((await ask("pull-request", "plan")).map(({ label }) => label)).toEqual(["#7 Plan queries"]);
+  f.github.mockRejectedValueOnce(new Error("offline"));
+  await expect(ask("pull-request", "plan", { projectID: project.id })).rejects.toThrow("offline");
+  expect(f.github).toHaveBeenLastCalledWith(expect.objectContaining({ scope: { projectId: project.id } }));
+  expect(await ask("pull-request", "plan", { projectID: null })).toEqual([]);
+
+  // / and $: the commands the thread's session listed. A device is offered /model, but no side chat and no fresh session.
+  f.state.update(f.id, { commands: [{ name: "review", source: "builtin", description: "Review the changes" }, { name: "clear", source: "builtin" },
+    { name: "skill:release-notes", source: "skill", displayName: "Release notes", scope: "user" }] });
+  expect((await ask("slash-command", "")).map(({ label }) => label)).toEqual(["/model", "/review", "/skill:Release notes"]);
+  expect((await ask("slash-command", "", { threadID: f.id }, false)).map(({ label }) => label)).toEqual(["/model", "/skill:Release notes"]);
+  expect(await ask("skill", "rel")).toEqual([{ id: "remote:skill:skill:release-notes", kind: "skill", label: "Release notes", detail: undefined,
+    replacement: "$release-notes", skill: { name: "release-notes", source: "skill", displayName: "Release notes", scope: "user" } }]);
+  // A thread about to start borrows them from the project's thread on the same provider whose session is open.
+  expect((await ask("skill", "", { projectID: project.id })).map(({ replacement }) => replacement)).toEqual(["$release-notes"]);
+  expect((await ask("slash-command", "", { projectID: null })).map(({ label }) => label)).toEqual(["/model"]);
+
+  await expect(f.remote.perform({ type: "suggestions", threadID: newID(), trigger: { kind: "path", query: "query", atStart: true } }))
+    .resolves.toMatchObject({ ok: false });
 });

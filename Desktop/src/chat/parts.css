@@ -1,0 +1,40 @@
+/*
+ * The composer's prompt editor and its menu, shown outside the app's window: the utilities these parts use,
+ * without the app's base styles and palette. Whoever shows them puts `.tn-parts` around them, sets the values
+ * the theme reads there, and says when `dark` applies.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "../ui/theme.css";
+@source "./PromptEditor.tsx";
+@source "./Suggestions.tsx";
+@source "./ComposerBanner.tsx";
+@source "./ComposerCommandMenuLayer.tsx";
+@source "../ui/ContextChip.tsx";
+@source "../ui/PierreEntryIcon.tsx";
+@source "../ui/badge.tsx";
+@source "../ui/scroll-area.tsx";
+@source "../ui/tooltip.tsx";
+
+/* What the app's base styles (Tailwind's Preflight, and tokens.css) give every element, for the parts alone. */
+@layer base {
+  .tn-parts :where(*, ::before, ::after) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+    outline-offset: -2px;
+    @apply border-border outline-ring/50;
+  }
+  .tn-parts :where(button) {
+    min-height: 0;
+    border-radius: 0;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+  }
+  .tn-parts :where(svg.lucide[stroke-width="2"]) {
+    stroke-width: 1.75;
+  }
+}

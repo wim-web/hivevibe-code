@@ -108,7 +108,10 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
 
   const remote = new RemoteAccess({
     root, nodePath, env, entry: options.remoteEntry, appName: product, snapshot,
-    ...remoteCommands(state, turns, providers, env, id => tasks.stopChild(id)),
+    ...remoteCommands(state, turns, providers, env, {
+      stopChild: id => tasks.stopChild(id), linkScheme: options.release ? "hvc" : previewScheme,
+      github: request => repos.github.handle(githubRequest.parse(request)),
+    }),
     findTailscale: options.allowTailscale ? undefined : () => undefined,
     resizeImage: options.resizeImage,
     watchThread: id => turns.hydrate(id),

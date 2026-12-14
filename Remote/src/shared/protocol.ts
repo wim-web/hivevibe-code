@@ -1,4 +1,6 @@
 // Shared wire format for the desktop host, the server and the mobile page.
+import type { ComposerTrigger } from "../../../Desktop/src/chat/logic";
+import type { Suggestion } from "../../../Desktop/src/chat/suggestionItems";
 
 /** The sidebar's status word for a thread (`SidebarRowState.Badge`). */
 export type ThreadStatus = "preparing" | "working" | "waiting" | "approval" | "input" | "failed" | "woke" | "done";
@@ -279,6 +281,22 @@ export interface AccountLimits {
   inner?: string;
 }
 
+/** A row of the composer's menu, as the Mac's own composer builds it. */
+export type { Suggestion };
+
+/**
+ * What the composer is completing: `@query` a file, folder or thread, `#query` a pull request, `/query` a command
+ * and `$query` a skill. Some commands are only offered where the message starts.
+ */
+export interface SuggestionTrigger {
+  kind: ComposerTrigger["kind"];
+  query: string;
+  atStart: boolean;
+}
+
+/** The longest query the Mac completes. */
+export const maxSuggestionQuery = 256;
+
 /** The most files a message from a device carries. The Mac composer takes more, but a phone's picker does not need them. */
 export const maxFilesPerMessage = 10;
 /** The largest file a device sends: the Mac composer reads an image of up to 50 MB and shrinks it to fit. */
@@ -368,7 +386,9 @@ export type PreviewRequest = { type: "preview"; threadID: string; messageID: str
  * `model` asks for a thread's model picker, after `change` if there is one; `draftModel` for the picker of a thread
  * about to start, for the `choice` made so far. `permission` and `draftPermission` ask the same of a thread's
  * permissions, and `draftWorkspace` where a thread about to start in a project can run. `row` settles, pins or wakes
- * a thread from the list; `snoozeOptions` asks for its Snooze menu and `snooze` picks a preset in it.
+ * a thread from the list; `snoozeOptions` asks for its Snooze menu and `snooze` picks a preset in it. `suggestions`
+ * asks what the composer's menu lists in a thread, and `draftSuggestions` in a thread about to start in `workspace`
+ * with the `model` chosen for it.
  */
 export type AppRequest =
   | ImageRequest
@@ -385,7 +405,9 @@ export type AppRequest =
   | { type: "refreshLimits" }
   | { type: "row"; threadID: string; action: RowAction }
   | { type: "snoozeOptions"; threadID: string }
-  | { type: "snooze"; threadID: string; preset: string };
+  | { type: "snooze"; threadID: string; preset: string }
+  | { type: "suggestions"; threadID: string; trigger: SuggestionTrigger }
+  | { type: "draftSuggestions"; projectID: string | null; workspace?: WorkspaceChoice; model?: ModelChoice; trigger: SuggestionTrigger };
 
 /** What this server tells the app, a JSON line each. */
 export type AppEvent =
@@ -411,14 +433,16 @@ export type AppCommand =
   | ({ type: "thread"; threadID: string } & Partial<ThreadUpdate>)
   | { type: "limits"; accounts: AccountLimits[] }
   | { type: "result"; id: string; error?: string | null; threadID?: string | null; picker?: ModelPicker | null;
-      workspace?: WorkspacePicker | null; permission?: PermissionPicker | null; snoozes?: SnoozeOption[] | null };
+      workspace?: WorkspacePicker | null; permission?: PermissionPicker | null; snoozes?: SnoozeOption[] | null;
+      suggestions?: Suggestion[] | null };
 
 /**
  * How a request to the app ended; `threadID` names the thread a `create` started, `picker`, `workspace`,
- * `permission` and `snoozes` are what was asked for.
+ * `permission`, `snoozes` and `suggestions` are what was asked for.
  */
 export type Outcome =
-  | { ok: true; threadID?: string; picker?: ModelPicker; workspace?: WorkspacePicker; permission?: PermissionPicker; snoozes?: SnoozeOption[] }
+  | { ok: true; threadID?: string; picker?: ModelPicker; workspace?: WorkspacePicker; permission?: PermissionPicker; snoozes?: SnoozeOption[];
+      suggestions?: Suggestion[] }
   | { ok: false; error: string };
 
 export const threadIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

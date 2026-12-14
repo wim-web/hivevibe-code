@@ -30,46 +30,6 @@
   font: 400 var(--prompt-size, 14px)/1.625 var(--prompt-font, var(--sans));
 }
 .tn-chat .tn-chat-prompt:focus { outline: none; box-shadow: none; }
-.tn-chat .tn-chat-prompt {
-  position: relative;
-  overflow-wrap: break-word;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  font-variant-ligatures: normal;
-  font-feature-settings: normal;
-  word-spacing: .01px;
-  cursor: text;
-  tab-size: 4;
-}
-.tn-chat-prompt p { margin: 0; padding: 0; }
-.tn-chat .tn-chat-prompt[data-placeholder]::before {
-  content: attr(data-placeholder);
-  position: absolute;
-  inset: 4px;
-  color: var(--contrast-placeholder, var(--muted));
-  pointer-events: none;
-}
-.tn-chat-prompt .react-renderer { display: inline; }
-.tn-chat-prompt .ProseMirror-selectednode { outline: 2px solid var(--contrast-ring); outline-offset: -2px; border-radius: 6px; }
-.composer-tiptap .composer-chip-range-selected {
-  position: relative;
-}
-
-.composer-tiptap.ProseMirror-focused .composer-chip-range-selected::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 6px;
-  background: Highlight;
-  opacity: 0.3;
-  pointer-events: none;
-}
-
-.tn-chat-prompt .ProseMirror-trailingBreak { user-select: none; }
-.tn-chat-prompt .ProseMirror-separator { display: inline; height: 0; width: 0; margin: 0; border: 0; }
-.tn-chat-prompt [data-node-view-wrapper] { vertical-align: baseline; }
-.tn-chat-prompt :is([data-slot=context-chip], [data-slot=tooltip-trigger]) { font-weight: 500; line-height: normal; }
-.tn-chat-prompt[aria-readonly=true] { cursor: default; }
 .tn-chat-composer-controls { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 4px -4px 0; }
 .tn-chat-model-slot { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; }
 .tn-chat-composer-actions { display: flex; align-items: center; gap: 8px; }
@@ -108,10 +68,6 @@
 .tn-chat .git-workspace-picker[data-commands-only] { position: absolute; bottom: 100%; z-index: 38; }
 .tn-chat .git-workspace-picker[data-commands-only] > [data-git-control] { display: none; }
 
-.tn-chat-suggestions [role=option][aria-selected=true] {
-  background-color: var(--t3-accent);
-  color: var(--accent-foreground);
-}
 .tn-chat-hero:has(.tn-chat-prompt[aria-controls]) .tn-chat-draft-heading { visibility: hidden; }
 
 @container tn-chat (max-width: 560px) {

@@ -620,7 +620,8 @@ describe("a thread", () => {
     expect(html).toContain('<span class="capsule">中断</span>');
     // Idle with nothing typed: a send button that waits for text.
     expect(html).toMatch(/<button type="submit" class="primary-round" disabled="" aria-label="送信">/);
-    expect(html).toContain('placeholder="何でも聞いてください..."');
+    // Until the browser has the Mac's editor, its place shows what the editor will: here its placeholder.
+    expect(html).toContain('<div class="tn-chat-prompt" role="textbox" aria-label="メッセージ" aria-readonly="true" data-placeholder="何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド"></div>');
   });
 
   test("shows image attachments beside ordinary files and uses the committed message for progress images", async () => {
@@ -673,7 +674,7 @@ describe("a thread", () => {
       permission: { mode: "auto", label: "Automatic review · Provider settings" },
     })} />, false);
     const [form, controls] = html.split("</form>");
-    expect(form).toMatch(/aria-label="Attach files".*?<textarea[^>]*aria-label="Message".*?aria-label="Send"/);
+    expect(form).toMatch(/aria-label="Attach files".*?role="textbox" aria-label="Message".*?aria-label="Send"/);
     expect(form).not.toContain("6.3 Astra");
     expect(controls).toMatch(/aria-label="Model: 6.3 Astra max Fast mode on 1M"[^>]*><b>6.3 Astra<\/b><span class="effort">max<\/span>/);
     expect(controls).toMatch(/aria-label="Permissions: Automatic review · Provider settings"[^>]*><svg.*?<\/svg><span>Automatic review<\/span>/);
@@ -716,7 +717,7 @@ describe("a thread", () => {
   test("takes no message where the Mac would not", async () => {
     const readOnly = await render(<ThreadScreenView threadID={threadID} online list={null} thread={thread({ readOnly: "独立して実行" })} />);
     expect(readOnly).toContain('<div class="read-only">独立して実行</div>');
-    expect(readOnly).not.toContain("<textarea");
+    expect(readOnly).not.toContain('role="textbox"');
     const missing = await render(<ThreadScreenView threadID={threadID} online list={null} thread={thread({ missing: true })} />);
     expect(missing).toContain("このスレッドは利用できなくなりました。");
     expect(missing).not.toContain('class="dock"');

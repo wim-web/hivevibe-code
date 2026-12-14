@@ -436,6 +436,26 @@ describe("chat composer", () => {
 });
 
 describe("transcript and requests", () => {
+  it("centers handoffs outside the user bubble and names both ends, including previous accounts", async () => {
+    const models = [{ id: "opus", name: "Opus 5.5" }];
+    await render({
+      workspace: { ...workspace, providers: { "claude:work": { displayName: "Work Claude" } } },
+      providerEntries: [{ id: "claude", name: "Claude", models }, { id: "claude:work", name: "Claude", models }],
+      state: { ...idle, messages: [{ id: "first", role: "user", text: "next", handoffs: [
+        { fromProvider: "codex", fromModel: "old-model", provider: "claude", model: "opus" },
+        { fromProvider: "claude", fromModel: "opus", provider: "claude:work", model: "opus" },
+      ] }] },
+    });
+    const rows = container.querySelectorAll(".tn-chat-timeline-entry > div");
+    expect(rows[0]?.textContent).toBe("Context handoff, old-model → Opus 5.5");
+    expect(rows[1]?.textContent).toBe("Context handoff, Claude · Opus 5.5 → Work Claude · Opus 5.5");
+    expect(rows[1]?.nextElementSibling?.getAttribute("data-message-id")).toBe("first");
+    setLanguage("ja");
+    await render({ state: { ...idle, messages: [{ id: "next", role: "user", text: "続き",
+      handoffs: [{ provider: "codex", model: "gpt-6.2-sol" }] }] } });
+    expect(container.textContent).toContain("コンテキストの引き継ぎ、Codex → gpt-6.2-sol");
+  });
+
   it("renders GFM, opens references, and runs only completed shell fences on demand", async () => {
     const run = vi.fn(async () => {});
     const open = vi.fn();

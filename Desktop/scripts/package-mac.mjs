@@ -119,7 +119,7 @@ function verifyRuntime(contents) {
   const node = join(contents, "Helpers/node");
   for (const path of [
     ...entries.filter(entry => entry !== "ui").map(entry => `app/dist/${entry}`),
-    "app/dist/ui/index.html", "Remote/server/server.js", "Server/worker.mjs", "Server/agent-worker.mjs",
+    "app/dist/ui/index.html", "Remote/server/server.js", "Server/worker.ts", "Server/agent-worker.ts",
     "Server/package-lock.json", "ThirdPartyNotices.json", "LICENSES.chromium.html",
   ]) {
     if (!statSync(join(resources, path)).isFile()) throw new Error(`Expected a bundled file at ${path}.`);
@@ -153,7 +153,7 @@ function verifyRuntime(contents) {
     }
     await import(pathToFileURL(agent));
     await import(pathToFileURL(remote));
-  `, app, join(resources, "Server/opencode-agent.mjs"), join(resources, "Remote/server/server.js"), ...nativePackages]);
+  `, app, join(resources, "Server/opencode-agent.ts"), join(resources, "Remote/server/server.js"), ...nativePackages]);
 }
 
 function existingBundle(outputApp, bundleID) {

@@ -113,7 +113,7 @@ function validAttachment(data: unknown): AttachmentPayload | undefined {
 async function read(request: HistoryRequest): Promise<HistoryResult> {
   const { serverPath, sessionDir, options } = request;
   if (request.kind === "attachment" && options.imported) return;
-  const agent: HistoryModule = await import(moduleAt(serverPath, "agent-transcript.mjs"));
+  const agent: HistoryModule = await import(moduleAt(serverPath, "agent-transcript.ts"));
   const files = readFiles(sessionDir, agent.agentMessagesFile);
   if (!files) return request.kind === "history" ? [] : undefined;
   const native = readRecords(files.agent);
@@ -131,7 +131,7 @@ async function read(request: HistoryRequest): Promise<HistoryResult> {
         if (request.kind === "attachment") return;
         imported = importedMessages(manager.getBranch());
       } else {
-        const pi: PiHistoryModule = await import(moduleAt(serverPath, "thread-history.mjs"));
+        const pi: PiHistoryModule = await import(moduleAt(serverPath, "thread-history.ts"));
         const visible = pi.visibleSessionEntries(manager);
         const start = options.piCutoff ? visible.findIndex(({ id }) => id === options.piCutoff) : undefined;
         if (start === -1) throw new Error("The side chat’s starting history is incomplete.");

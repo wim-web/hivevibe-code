@@ -82,7 +82,7 @@ function describeLaunch(args: readonly string[], threadID?: string): Launch {
   return {
     threadID: threadID?.trim() || undefined,
     devTools: args.some(arg => arg === "--remote-debugging-port" || arg.startsWith("--remote-debugging-port=")),
-    helper: args.slice(1).some(arg => arg.endsWith("/agent-worker.mjs")),
+    helper: args.slice(1).some(arg => arg.endsWith("/agent-worker.ts")),
   };
 }
 

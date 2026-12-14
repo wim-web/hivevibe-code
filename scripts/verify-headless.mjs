@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { serverTestFiles } from "./fixtures/server-files.mjs";
 
 const usage = `Usage: node scripts/verify-headless.mjs
-Runs Server fixtures, type checks, builds and tests for Remote and Desktop.
+Runs Server fixtures, its type check and tests, then type checks, builds and tests for Remote and Desktop.
 Requires macOS, Node.js 26 and the pinned dependencies. From the repository root:
 npm --prefix Server ci --ignore-scripts --omit=optional --omit=peer
 npm --prefix Remote ci --ignore-scripts
@@ -85,6 +85,8 @@ async function verify() {
     for (const fixture of ["server", "queued-server", "conversation-fork"]) {
       await run(`Pi ${fixture} fixture`, process.execPath, [`scripts/verify-${fixture}.mjs`]);
     }
+    // Node runs Server's .ts files by stripping their types, so only this step checks them. It uses Desktop's compiler.
+    await run("Server: TypeScript", process.execPath, ["Desktop/node_modules/typescript/bin/tsc", "-p", "Server/tsconfig.json"]);
     const [tap] = await run("Pi logins, tool approvals and questions", process.execPath,
       ["--test", "--test-reporter=tap", ...serverTestFiles(serverDir).map(name => `Server/${name}`)]);
     assert.match(tap, /^# pass [1-9]\d*$/m, "The Node test runner reported no passes.");

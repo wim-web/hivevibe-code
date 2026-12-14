@@ -69,12 +69,12 @@ beforeEach(() => {
     "Desktop/node_modules/koffi/tests/unused.js", "Desktop/node_modules/koffi/module.test.js",
     `Desktop/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
     "Desktop/node_modules/node-pty/prebuilds/different-platform/pty.node",
-    "Server/worker.mjs", "Server/provider.mjs", "Server/provider.test.mjs",
+    "Server/worker.ts", "Server/provider.ts", "Server/provider.test.ts",
     "Remote/dist/server/server.js", "Remote/dist/client/assets/index.js",
   ]) write(path);
   write("Desktop/node_modules/electron/dist/LICENSES.chromium.html",
     '<span class="title">Node.js</span><div class="license"><pre>Node &amp; contributors</pre></div>');
-  write("Remote/dist/bundled-packages.json", ["node_modules/bundled-remote"]);
+  write("Remote/dist/bundled-packages.json", ["node_modules/bundled-remote", "../Desktop/node_modules/bundled-ui"]);
 });
 
 afterEach(() => rmSync(repository, { recursive: true, force: true }));
@@ -95,13 +95,13 @@ test("stages the compiled application, pinned runtime dependencies, and license 
     "app/dist/ui/assets/index.js", "app/node_modules/koffi/node_modules/nested/package.json",
     "app/node_modules/@napi-rs/native-optional/package.json",
     `app/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
-    "Server/worker.mjs", "Server/provider.mjs", "Server/package-lock.json", "Server/node_modules/pi/package.json",
+    "Server/worker.ts", "Server/provider.ts", "Server/package-lock.json", "Server/node_modules/pi/package.json",
     "Remote/server/server.js", "Remote/client/assets/index.js", "LICENSES.chromium.html",
   ]) expect(existsSync(join(resources, path)), path).toBe(true);
   for (const path of [
     "app/node_modules/bundled-ui", "app/node_modules/@napi-rs/other-platform",
     "app/node_modules/node-pty/prebuilds/different-platform", "app/node_modules/koffi/tests", "app/node_modules/koffi/module.test.js",
-    "Server/provider.test.mjs", "Server/node_modules/unused-agent", "Remote/node_modules",
+    "Server/provider.test.ts", "Server/node_modules/unused-agent", "Remote/node_modules",
   ]) expect(existsSync(join(resources, path)), path).toBe(false);
   expect(existsSync(join(contents, "Helpers/node"))).toBe(false);
   const notices = JSON.parse(readFileSync(join(resources, "ThirdPartyNotices.json"), "utf8")) as { id: string; texts: { text: string }[] }[];
@@ -110,6 +110,8 @@ test("stages the compiled application, pinned runtime dependencies, and license 
     "desktop/node_modules/@napi-rs/native-optional", "server/node_modules/pi", "remote/node_modules/bundled-remote",
   ]) expect(notices.find(entry => entry.id === id)?.texts[0]?.text, id).toBeTruthy();
   expect(notices.filter(entry => entry.id === "desktop/node_modules/bundled-ui")).toHaveLength(1);
+  // The remote page's build of the composer's parts uses the desktop's packages, which are listed once.
+  expect(notices.filter(entry => entry.id.startsWith("remote/"))).toHaveLength(1);
   expect(notices.filter(entry => entry.id === "node")).toMatchObject([
     { version: "24.22.1", texts: [{text: "Node & contributors"}] },
   ]);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { maxFilesPerMessage, threadIDPattern } from "../../../Remote/src/shared/protocol";
+import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import type { AppEvent } from "../../../Remote/src/shared/protocol";
 
 const uuid = z.string().regex(threadIDPattern);
@@ -33,6 +33,10 @@ const modelChange = z.discriminatedUnion("kind", [
 
 const permissionChange = z.strictObject({
   mode: z.enum(["supervised", "autoAcceptEdits", "auto", "fullAccess"]).nullable(),
+});
+
+const trigger = z.strictObject({
+  kind: z.enum(["path", "pull-request", "slash-command", "skill"]), query: z.string().max(maxSuggestionQuery), atStart: z.boolean(),
 });
 
 const attachments = z.array(z.strictObject({ id: uuid, name: z.string().max(255) })).max(maxFilesPerMessage).optional();
@@ -70,6 +74,9 @@ const eventSchema = z.union([
       action: z.enum(["settle", "unsettle", "pin", "unpin", "wake", "dismissWoke"]) }),
     z.strictObject({ type: z.literal("snoozeOptions"), ...request, ...thread }),
     z.strictObject({ type: z.literal("snooze"), ...request, ...thread, preset: z.string().min(1).max(100) }),
+    z.strictObject({ type: z.literal("suggestions"), ...request, ...thread, trigger }),
+    z.strictObject({ type: z.literal("draftSuggestions"), ...request, ...project, trigger, model: modelChoice.optional(),
+      workspace: z.enum(["local", "worktree", "previous"]).optional() }),
   ]),
   z.strictObject({ ...image, path: z.string().min(1).max(4096) }),
   z.strictObject({ ...image, attachmentID: uuid }),

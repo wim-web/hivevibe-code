@@ -1,0 +1,182 @@
+// Reads subscription limits for saved Pi sign-ins. A single-use helper: it takes one request on stdin,
+// writes one `limits` line per provider and a final `done` line, then exits.
+//
+// None of these endpoints are public APIs. They are the ones the providers' own clients read
+// (Claude Code's /usage, Codex's rate limits, Copilot's quota panel), so their shapes can change.
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import {
+  type ClaudeUsage, type CodexUsage, type CopilotUsage, type LimitWindow,
+  claudeWindows, codexWindows, copilotWindows
+} from "./limit-windows.ts";
+import { type LimitsFailure, getJSON, LimitsError, limitsFailure } from "./limits-request.ts";
+import type { OAuthCredential, Provider } from "@earendil-works/pi-ai";
+
+interface LimitsRead {
+  plan?: string;
+  windows: LimitWindow[];
+}
+
+interface ProviderEntry {
+  load?: () => Promise<Provider>;
+  read: (credential: OAuthCredential, signal: AbortSignal) => Promise<LimitsRead>;
+}
+
+type ProviderLimits = { provider: string } & (LimitsRead | LimitsFailure);
+
+type AuthFile = Record<string, Partial<OAuthCredential> | null | undefined>;
+
+interface AuthStore {
+  withLockAsync<T>(fn: (contents: string | undefined) => Promise<{ result: T; next?: string }>): Promise<T>;
+}
+
+type SavedRead =
+  | { id: string; entry: ProviderEntry; credential: OAuthCredential; result?: undefined }
+  | { id: string; result: ProviderLimits; entry?: undefined; credential?: undefined };
+
+const endpoints = {
+  anthropic: "https://api.anthropic.com/api/oauth/usage",
+  codex: "https://chatgpt.com/backend-api/wham/usage",
+  copilot: (domain: string) => `https://api.${domain}/copilot_internal/user`,
+};
+
+const providers = new Map<string, ProviderEntry>([
+  ["anthropic", {
+    load: async () => (await import("@earendil-works/pi-ai/providers/anthropic")).anthropicProvider(),
+    read: readClaude,
+  }],
+  ["openai-codex", {
+    load: async () => (await import("@earendil-works/pi-ai/providers/openai-codex")).openaiCodexProvider(),
+    read: readCodex,
+  }],
+  // Copilot's quota is read with the GitHub token, which Pi stores as the refresh token and never rotates.
+  ["github-copilot", { read: readCopilot }],
+]);
+
+function plan(value: unknown) {
+  return typeof value === "string" && /^[\w .+-]{1,40}$/.test(value) ? value : undefined;
+}
+
+async function readClaude(credential: OAuthCredential, signal: AbortSignal) {
+  const data = await getJSON<ClaudeUsage>(endpoints.anthropic, {
+    authorization: `Bearer ${credential.access}`,
+    "anthropic-beta": "oauth-2025-04-20",
+  }, signal);
+  return { windows: claudeWindows(data) };
+}
+
+async function readCodex(credential: OAuthCredential, signal: AbortSignal) {
+  if (typeof credential.accountId !== "string" || !credential.accountId) throw new LimitsError("sign_in_again");
+  const data = await getJSON<CodexUsage>(endpoints.codex, {
+    authorization: `Bearer ${credential.access}`,
+    "chatgpt-account-id": credential.accountId,
+    originator: "pi",
+  }, signal);
+  return { plan: plan(data?.plan_type), windows: codexWindows(data) };
+}
+
+async function readCopilot(credential: OAuthCredential, signal: AbortSignal) {
+  let domain = "github.com";
+  if (typeof credential.enterpriseUrl === "string" && credential.enterpriseUrl) {
+    try {
+      const url = new URL(credential.enterpriseUrl.includes("://") ? credential.enterpriseUrl : `https://${credential.enterpriseUrl}`);
+      domain = url.hostname;
+    } catch {
+      throw new LimitsError("unavailable");
+    }
+  }
+  const data = await getJSON<CopilotUsage>(endpoints.copilot(domain), {
+    authorization: `token ${credential.refresh}`,
+    "User-Agent": "GitHubCopilotChat/0.35.0",
+    "Editor-Version": "vscode/1.107.0",
+    "Editor-Plugin-Version": "copilot-chat/0.35.0",
+  }, signal);
+  return { plan: plan(data?.copilot_plan), windows: copilotWindows(data) };
+}
+
+function usable(entry: Partial<OAuthCredential> | null | undefined) {
+  return entry?.type === "oauth" && typeof entry.access === "string" && entry.access &&
+    typeof entry.refresh === "string" && entry.refresh && Number.isFinite(entry.expires) ? entry as OAuthCredential : undefined;
+}
+
+function parse(contents: string | undefined): AuthFile {
+  const data = JSON.parse(contents?.replace(/^﻿/, "") || "{}");
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new LimitsError("unavailable");
+  return data;
+}
+
+async function savedCredential(id: string, entry: ProviderEntry, store: AuthStore, signal: AbortSignal) {
+  return store.withLockAsync(async (contents) => {
+    let data: AuthFile;
+    try { data = parse(contents); }
+    catch { throw new LimitsError("unavailable"); }
+    const current = usable(data[id]);
+    if (!current) throw new LimitsError("signed_out");
+    if (!entry.load || current.expires > Date.now() + 60_000) return { result: current };
+    // Refresh as Pi does, under the same lock, so Pi and the workspace keep one rotating refresh token.
+    const oauth = (await entry.load()).auth?.oauth;
+    const updated = await oauth?.refresh(current, signal).catch(() => undefined);
+    const next = usable(updated);
+    if (!next) throw new LimitsError("sign_in_again");
+    return { result: next, next: JSON.stringify({ ...data, [id]: next }, null, 2) };
+  });
+}
+
+function failure(provider: string, error: unknown) {
+  return { provider, ...limitsFailure(error) };
+}
+
+async function readAll(requested: string[], store: AuthStore, signal: AbortSignal) {
+  // Take each saved sign-in in turn: the file lock is not reentrant within one process.
+  const credentials: SavedRead[] = [];
+  for (const id of requested) {
+    const entry = providers.get(id);
+    try {
+      if (!entry) throw new LimitsError("unavailable");
+      credentials.push({ id, entry, credential: await savedCredential(id, entry, store, signal) });
+    } catch (error) {
+      credentials.push({ id, result: failure(id, error) });
+    }
+  }
+  return Promise.all(credentials.map(async ({ id, entry, credential, result }) => {
+    if (result) return result;
+    try { return { provider: id, ...await entry.read(credential, signal) }; }
+    catch (error) { return failure(id, error); }
+  }));
+}
+
+async function main() {
+  const controller = new AbortController();
+  const { signal } = controller;
+  for (const name of ["SIGTERM", "SIGINT"]) process.on(name, () => controller.abort());
+  const emit = (event: Record<string, unknown>) => process.stdout.write(JSON.stringify(event) + "\n");
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let request: { type?: unknown; providers?: unknown } | undefined;
+  for await (const line of input) {
+    try { request = JSON.parse(line); } catch {}
+    break;
+  }
+  input.close();
+  const requested: string[] | undefined = request?.type === "limits" && Array.isArray(request.providers)
+    ? [...new Set(request.providers.filter((id: unknown) => typeof id === "string"))] : undefined;
+  const loginDir = process.env.HVC_LOGIN_DIR;
+  const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
+  if (!requested) {
+    emit({ type: "done", error: "invalid_request" });
+  } else if (!authPath || !existsSync(authPath)) {
+    for (const provider of requested) emit({ type: "limits", provider, error: "signed_out" });
+    emit({ type: "done" });
+  } else {
+    // Pi 1.6.1 keeps its file backend internal to the coding-agent package.
+    const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
+    const { FileAuthStorageBackend }: { FileAuthStorageBackend: new (path: string) => AuthStore } =
+      await import(new URL("./core/auth-storage.js", sdk).href);
+    const store = new FileAuthStorageBackend(authPath);
+    for (const result of await readAll(requested, store, signal)) emit({ type: "limits", ...result });
+    emit({ type: "done" });
+  }
+  process.stdout.end(() => process.exit(0));
+}
+
+await main();

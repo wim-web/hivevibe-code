@@ -150,6 +150,10 @@ export const providerLimit = z.object({
 });
 export type ProviderLimit = Omit<z.infer<typeof providerLimit>, "type"> & {checkedAt: number; retryAt?: number; name: string};
 
+export function limitRetryAt(checkedAt: number, retryAfter = 120) {
+  return checkedAt + retryAfter * 1000;
+}
+
 export interface UsageRecord {
   provider?: string;
   model: string;

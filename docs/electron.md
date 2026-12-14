@@ -27,7 +27,7 @@ Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-ma
 
 ### エージェントと MCP
 
-スレッドで使う MCP サーバーの名前は `hvc_threads`、`hvc_secrets`、`hvc_pull_requests`、`hvc_issues`、`hvc_ci`、`hvc_delegation`、`hvc_automations`、`hvc_visualize`。[サーバーの起動処理](../Server/thread-mcp-servers.mjs)は、そのスレッドで使えるツールがあるものだけを起動する。Pi のツール指定には `mcp__hvc_threads__read_thread` のような完全名を使う。OpenCode では共有サーバー上でほかのスレッドと混ざらないように、接続ごとの識別子を付ける。
+スレッドで使う MCP サーバーの名前は `hvc_threads`、`hvc_secrets`、`hvc_pull_requests`、`hvc_issues`、`hvc_ci`、`hvc_delegation`、`hvc_automations`、`hvc_visualize`。[サーバーの起動処理](../Server/thread-mcp-servers.ts)は、そのスレッドで使えるツールがあるものだけを起動する。Pi のツール指定には `mcp__hvc_threads__read_thread` のような完全名を使う。OpenCode では共有サーバー上でほかのスレッドと混ざらないように、接続ごとの識別子を付ける。
 
 アプリから補助プロセスに渡す内部環境変数には `HVC_` を使う。ログインシェルや親プロセスから継承した `HVC_` と旧 `TNCODE_` はエージェントへの引き渡し前に除外する。
 
