@@ -293,7 +293,7 @@ export function ChatPane(chat: ChatProps) {
         {footer}
       </div>
     </div> : <>
-      <ScrollAreaPrimitive.Root className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+      <ScrollAreaPrimitive.Root className="tn-chat-scroll relative min-h-0 min-w-0 flex-1 overflow-hidden"
         onPointerDownCapture={event => {
           if (event.target instanceof Element && event.target.closest("[data-slot=scroll-area-scrollbar]")) releaseFollow();
         }}>

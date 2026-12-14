@@ -264,15 +264,50 @@ function frameTheme(frame: HTMLElement) {
   const font = safe(style.fontFamily) || "system-ui, sans-serif";
   const mono = safe(style.getPropertyValue("--mono")) || "ui-monospace, monospace";
   return `:root{color-scheme:${scheme};${colors}--font-sans:${font};--font-mono:${mono};--radius:10px;
-    color:var(--color-text,CanvasText)}body{margin:0;font:14px var(--font-sans)}`;
+    color:var(--color-text,CanvasText)}body{display:flow-root;margin:0;font:14px var(--font-sans)}`;
 }
+
+// The sandboxed frame has an opaque origin, so its document reports its own height.
+const frameScript = `addEventListener("DOMContentLoaded", () => {
+  const body = document.body;
+  let last;
+  const report = () => {
+    const height = Math.ceil(Math.max(body.getBoundingClientRect().height, body.scrollHeight));
+    if (height === last) return;
+    last = height;
+    parent.postMessage({ type: "hvc-preview-height", height }, "*");
+  };
+  new ResizeObserver(report).observe(body);
+  addEventListener("load", report, true);
+  report();
+});`;
+
+// A row that scrolls back into the virtual list starts at the height it had before.
+const frameHeights = new Map<string, number>();
 
 export function Visualization({ title, reference, load }: {
   title: string; reference: string; load?: (reference: string) => Promise<string | undefined>;
 }) {
   const [result, setResult] = useState<{ reference: string; html?: string }>();
   const [theme, setTheme] = useState("");
+  const [sized, setSized] = useState<{ reference: string; height: number }>();
   const wrapper = useRef<HTMLDivElement>(null);
+  const iframe = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const resize = (event: MessageEvent) => {
+      if (event.origin !== "null" || !iframe.current || event.source !== iframe.current.contentWindow
+        || event.data?.type !== "hvc-preview-height") return;
+      const { height } = event.data;
+      if (typeof height !== "number" || !Number.isFinite(height)) return;
+      const next = Math.max(44, Math.ceil(height));
+      frameHeights.delete(reference);
+      frameHeights.set(reference, next);
+      if (frameHeights.size > 200) frameHeights.delete(frameHeights.keys().next().value!);
+      setSized({ reference, height: next });
+    };
+    window.addEventListener("message", resize);
+    return () => window.removeEventListener("message", resize);
+  }, [reference]);
   useEffect(() => {
     if (!wrapper.current) return;
     const measure = () => { if (wrapper.current) setTheme(frameTheme(wrapper.current)); };
@@ -292,7 +327,7 @@ export function Visualization({ title, reference, load }: {
   const html = result?.reference === reference ? result.html : undefined;
   const srcDoc = useMemo(() => html ? `<!doctype html><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="${csp}">
-    <style>${theme}</style>${html}` : undefined, [html, theme]);
+    <style>${theme}</style><script>${frameScript}</script>${html}` : undefined, [html, theme]);
   const [frame, setFrame] = useState<{ document: string; src: string }>();
   useEffect(() => {
     if (!srcDoc || !window.hvc?.preview) return;
@@ -312,9 +347,10 @@ export function Visualization({ title, reference, load }: {
   }, [reference, srcDoc]);
   const src = frame?.document === srcDoc ? frame?.src : undefined;
   const inline = !window.hvc?.preview ? srcDoc : undefined;
+  const height = sized?.reference === reference ? sized.height : frameHeights.get(reference);
   return <div ref={wrapper}>
-    {src || inline ? <iframe className="tn-chat-visualization" title={title} src={src} srcDoc={inline} sandbox="allow-scripts"
-      referrerPolicy="no-referrer" loading="lazy" />
+    {src || inline ? <iframe ref={iframe} className="tn-chat-visualization" title={title} src={src} srcDoc={inline} sandbox="allow-scripts"
+      referrerPolicy="no-referrer" loading="lazy" style={height ? { height } : undefined} />
       : <p className="tn-chat-image-note">{!load || result?.reference === reference
         ? t("Unable to load this HTML preview.", "HTMLプレビューを読み込めません。") : t("Loading preview…", "プレビューを読み込み中…")}</p>}
   </div>;
