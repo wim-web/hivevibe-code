@@ -3,6 +3,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
 import { comboboxEmptyClass } from "../ui/combobox";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Kbd } from "../ui/kbd";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronRight, Lock, PenLine, RotateCcw, Search, ShieldCheck, ShieldOff, Star, Workflow, Zap } from "lucide-react";
@@ -12,7 +13,7 @@ import { modelPickerJumps } from "../keys/commands";
 import { effectiveShortcutLabel } from "../keys/config";
 import { composingKey, dispatchKeybinding, keyboardPlatform, useKeybindingContext, useKeyRules } from "../keys/useKeybindings";
 import { type ModelOption, type ModelScope, type ProviderEntry, type ProviderInvoke, type ProviderList, type ProviderModel, type ProviderRequest, thinkingLevel } from "./contract";
-import { accountName, modelKey, offeredPermissions, orderedModels, permissionLabel, permissionSummary, permissions, providerName } from "./model";
+import { accountName, agentFamily, modelKey, offeredPermissions, orderedModels, permissionLabel, permissionSummary, permissions, providerName } from "./model";
 import { ProviderMark } from "./ProviderMark";
 import "./providers.css";
 
@@ -138,7 +139,7 @@ export interface ModelPickerProps {
 }
 
 function matches(row: {entry: ProviderEntry; model: ProviderModel}, query: string) {
-  return `${row.model.name} ${row.model.id} ${row.entry.name}`.toLowerCase().includes(query.trim().toLowerCase());
+  return `${row.model.name} ${row.model.id} ${row.entry.name} ${accountName(row.entry)}`.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 // Picker layout and controls adapted from apps/web/src/components/chat/ProviderModelPicker.tsx,
@@ -180,6 +181,23 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const activeEntry = entries.find(({id}) => id === tab);
   const valid = (entry: ProviderEntry) => entry.enabled && entry.status !== "warning" && entry.status !== "error";
   const selectedProviderUnavailable = activeEntry && !valid(activeEntry);
+  // Codex and Claude can have several accounts. The rail keeps one button per agent, and the
+  // account is chosen under the search field.
+  const accountsOf = (entry: ProviderEntry) => {
+    const family = agentFamily(entry.id);
+    return family ? entries.filter(({id}) => agentFamily(id) === family) : [entry];
+  };
+  const activeAccounts = activeEntry && !query.trim() ? accountsOf(activeEntry) : [];
+  const rail = entries.flatMap((entry) => {
+    const accounts = accountsOf(entry);
+    if (accounts.length < 2) return [{key: entry.id, entry, name: accountName(entry)}];
+    if (accounts[0] !== entry) return [];
+    const shown = accounts.find(({id}) => id === tab) ?? accounts.find(({id}) => id === model.provider)
+      ?? accounts.find(valid) ?? entry;
+    return [{key: agentFamily(entry.id) ?? entry.id, entry: shown, name: providerName(entry.id)}];
+  });
+  // Settings lists the agents above Pi's accounts. A rule keeps the two groups apart here too.
+  const firstPi = rail.findIndex(({entry}) => !agentFamily(entry.id));
   const rows = entries.flatMap((entry) => {
     const profile = entry.profiles[0];
     const entryAccount = entry.id === model.provider && (!profile || model.piLoginProfile)
@@ -199,6 +217,8 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       const hidden = entry.preferences.hiddenModels?.includes(option.id);
       return (hidden && key !== currentKey) || (!query.trim() && tab === "favorites" && !favorite) ? [] : [{
         key, favorite, entry, account: entryAccount, model: option, enabled: valid(entry) || key === currentKey,
+        // Across providers, a model of an agent with several accounts says which account it is on.
+        accountName: (query.trim() || tab === "favorites") && accountsOf(entry).length > 1 ? accountName(entry) : undefined,
       }];
     });
   }).filter((row) => matches(row, query));
@@ -253,7 +273,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       context: keyContext,
       onCommand(command) {
         if (command === "modelPicker.nextProvider" || command === "modelPicker.previousProvider") {
-          const tabs = ["favorites", ...entries.map(entry => entry.id)];
+          const tabs = ["favorites", ...rail.map(({entry}) => entry.id)];
           const current = tabs.indexOf(tab);
           const next = command === "modelPicker.nextProvider" ? 1 : -1;
           const offset = current < 0 ? (next > 0 ? 0 : tabs.length - 1) : (current + next + tabs.length) % tabs.length;
@@ -290,6 +310,10 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const inlineModelName = composerTarget && /^gpt-/i.test(modelName)
     ? modelName.replace(/^GPT-/i, "").replace(/-/g, " ").replace(/\b[a-z]/g, value => value.toUpperCase())
     : modelName;
+  // With several accounts the chip leads with the account in use, so the model drops the agent's own name.
+  const chipAccount = current && accountsOf(current).length > 1 ? activeName : undefined;
+  const chipModelName = chipAccount && agentFamily(model.provider) === "claude"
+    ? inlineModelName.replace(/^Claude /i, "") : inlineModelName;
   return <div className="provider-control">
     <Popover open={open} onOpenChange={next => {
       setOpen(next);
@@ -299,7 +323,9 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
     }}>
       <PopoverTrigger className="provider-chip provider-model-chip" disabled={disabled}
         aria-label={t("Choose model, " + title, "モデルを選択、" + title)} title={title}>
-      <ProviderMark provider={model.provider} size={16}/><span>{inlineModelName}
+      <ProviderMark provider={model.provider} size={16}/>
+      {chipAccount && <span className="provider-chip-account">{chipAccount}</span>}
+      <span>{chipModelName}
         {showEffort && <span className="provider-effort-label"> {effortName(selectedLevel)}</span>}</span>
       {Boolean(model.options?.fastMode || model.options?.serviceTier === "fast") && <Zap size={12}/>}
       {!composerTarget && <ChevronDown size={12}/>}
@@ -315,9 +341,10 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
             className={tab === "favorites" ? "provider-selected" : ""} onClick={() => { setTab("favorites"); setHighlight(0); }}>
             <Star size={20} fill="currentColor"/><span>{t("Favorites", "お気に入り")}</span>
           </button>
-          {entries.map((entry) => <button key={entry.id} type="button" className={tab === entry.id ? "provider-selected" : ""}
-            aria-label={accountName(entry)} onClick={() => { setTab(entry.id); setHighlight(0); }} title={accountName(entry)}>
-            <ProviderMark provider={entry.id} size={20}/><span>{accountName(entry)}</span>
+          {rail.map(({key, entry, name}, index) => <button key={key} type="button"
+            className={[index > 0 && index === firstPi && "provider-rail-group", tab === entry.id && "provider-selected"].filter(Boolean).join(" ")}
+            aria-label={name} onClick={() => { setTab(entry.id); setHighlight(0); }} title={name}>
+            <ProviderMark provider={entry.id} size={20}/><span>{name}</span>
           </button>)}
         </nav>}
         <div className="provider-picker-list">
@@ -330,6 +357,16 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
                 onChange={({target}) => { setQuery(target.value); setHighlight(0); }} />
             </span>
           </label>
+          {activeAccounts.length > 1 && <div className="provider-account-select">
+            <span aria-hidden>{t("Account", "アカウント")}</span>
+            <Select<string> items={activeAccounts.map((entry) => ({value: entry.id, label: accountName(entry)}))} value={tab}
+              onValueChange={(id) => { if (id !== null) { setTab(id); setHighlight(0); } }}>
+              <SelectTrigger size="sm" className="min-w-0" aria-label={t("Account", "アカウント")}><SelectValue/></SelectTrigger>
+              <SelectPopup finalFocus={search}>
+                {activeAccounts.map((entry) => <SelectItem key={entry.id} value={entry.id}>{accountName(entry)}</SelectItem>)}
+              </SelectPopup>
+            </Select>
+          </div>}
           {selectedProviderUnavailable && !query.trim() && <div className="provider-setup-notice">
             <span>{activeEntry.error ?? (activeEntry.enabled ? t("Finish setup to use this provider.", "このプロバイダーを使うには設定を完了してください。")
               : t("This provider is disabled.", "このプロバイダーは無効です。"))}</span>
@@ -341,7 +378,8 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
             {rows.map((row, index) => <div key={row.key} className={`provider-model-result${index === highlighted ? " provider-highlight" : ""}`}>
               <button className="provider-model-option" type="button" id={listID + "-" + index} role="option" aria-selected={row.key === currentKey} title={row.model.id} disabled={!row.enabled || saving}
                 onMouseEnter={() => setHighlight(index)}
-                onClick={() => void choose(row)}><span className="provider-model-option-copy"><ProviderMark provider={row.entry.id} size={16}/><span>{row.model.name}</span>
+                onClick={() => void choose(row)}><span className="provider-model-option-copy"><ProviderMark provider={row.entry.id} size={16}/>
+                  <span>{row.model.name}{row.accountName && <small>{row.accountName}</small>}</span>
                   {row.key === currentKey && <Check size={14}/>}</span>
                 {jumpLabels.get(row.key) && <Kbd className="provider-model-shortcut" aria-hidden>{jumpLabels.get(row.key)}</Kbd>}
               </button>

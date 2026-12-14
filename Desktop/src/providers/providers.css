@@ -5,6 +5,7 @@
 .provider-chip svg,.providers-settings svg{flex-shrink:0}
 /* Adapted from apps/web/src/components/chat/ProviderModelPicker.tsx, ComposerModelEffort.tsx, and ComposerFooterControls.tsx; T3 Code v0.1.16 (MIT). */
 .provider-model-chip{color:var(--foreground)}
+.provider-chip .provider-chip-account{flex:none;max-width:80px;font-size:.75rem}
 .provider-model-chip:hover,.provider-model-chip[aria-expanded=true],.provider-permission-chip:hover,.provider-permission-chip[aria-expanded=true]{background:var(--t3-accent)}
 .provider-permission-chip{gap:5px;color:var(--muted-foreground)}
 .provider-permission-chip:hover,.provider-permission-chip[aria-expanded=true]{color:var(--foreground)}
@@ -66,6 +67,7 @@
 .provider-rail button > span { display: none; }
 .provider-rail button:first-child { color: var(--contrast-foreground); }
 .provider-rail button:first-child::before { position: absolute; content: ""; height: 1px; left: 0; right: 0; bottom: -6px; background: var(--border); }
+.provider-rail button.provider-rail-group::before { position: absolute; content: ""; height: 1px; left: 0; right: 0; top: -5px; background: var(--border); }
 .provider-rail button:hover, .provider-rail button.provider-selected { color: var(--contrast-foreground); }
 .provider-rail button:hover { background: color-mix(in oklab, var(--foreground) 9%, transparent); }
 .provider-rail button.provider-selected::after { content: ""; position: absolute; inset-inline-end: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--primary); }
@@ -76,6 +78,9 @@
 .provider-model-search svg { position: absolute; top: 6px; left: 0; color: color-mix(in oklab, var(--contrast-muted-foreground) 55%, transparent); }
 .provider-model-search [data-slot=input-control] { width: 100%; display: flex; }
 .provider-model-search [data-slot=input] { font: 400 .875rem/26px var(--sans); height: 26px; padding: 0 9px 0 20px; min-width: 0; }
+.provider-account-select { display: flex; align-items: center; gap: 8px; padding: 6px 12px 0; min-width: 0; flex-shrink: 0; }
+.provider-account-select > span { flex: none; color: var(--contrast-muted-foreground); font: .75rem/1rem var(--sans); }
+.provider-account-select [data-slot=select-trigger] { flex: 1; }
 /* The provider menu keeps fixed row heights as the active model changes. */
 .provider-model-results:not(:empty) { padding: 10px 12px; }
 .provider-model-result { position: relative; border-radius: 6px; min-width: 0; }
@@ -85,7 +90,7 @@
 .provider-model-option {
   display: flex;
   align-items: center;
-  height: 32px;
+  min-height: 32px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
@@ -100,10 +105,12 @@
 .provider-model-option-copy { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: 20px; }
 .provider-model-option-copy > svg { flex: 0 0 auto; color: var(--contrast-muted-foreground); }
 .provider-model-option-copy > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-model-option-copy small { display: block; overflow: hidden; text-overflow: ellipsis; padding-bottom: 2px; color: var(--contrast-muted-foreground); font: .75rem/1rem var(--sans); }
+.provider-model-option-copy > span:has(small) { padding-top: 2px; }
 .provider-model-option:hover { background: transparent; }
 .provider-model-result > button.icon {
   position: absolute;
-  inset: 6px 42px auto auto;
+  inset: calc(50% - 10px) 42px auto auto;
   opacity: 0;
   color: var(--contrast-muted-foreground);
   width: 20px;
