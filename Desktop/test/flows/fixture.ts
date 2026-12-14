@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -204,7 +205,10 @@ export function fixture(bundle: HostBundle) {
     snapshot: () => snapshot,
     async close() {
       try { await stop(); }
-      finally { rmSync(root, { recursive: true, force: true }); }
+      finally {
+        // A provider probe can append its last log entry while its subprocess exits.
+        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
     },
   };
 }
