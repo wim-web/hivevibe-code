@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type {
+  AgentHost, AgentOpenOptions, AgentRuntime, AgentSession, ApprovalRequest, ContextUsage, Mentions, McpServerEntry, NoticeLevel, Question,
+  QuestionResult, TurnImage,
+} from "./agent-adapter.ts";
 import {
   chosenVariant, formAnswer, formQuestions, generateOpenCodeText, modelReasoning, notInstalledMessage, open, parseModel,
   readableProviderErrorMessage, readLimits, sessionRules, status, statusModels, subagentOutput, usageWindows,
@@ -13,39 +18,74 @@ import { chatInstructions } from "./chat-instructions.ts";
 import { assertPublishedStatus } from "./fixtures/agent-status.ts";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
-const mcp = [
+const mcp: McpServerEntry[] = [
   { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
   { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
 
+interface RequestBody {
+  id: string;
+  files?: unknown;
+  skills?: unknown;
+  delivery?: string;
+  agent?: string;
+  permissions: unknown[];
+  model?: unknown;
+  [key: string]: unknown;
+}
+
+interface LogEntry {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body: RequestBody;
+  pid: number;
+  args: string[];
+  env: { cwd: string; [key: string]: unknown };
+}
+
+type OpenCodeSession = AgentSession & Required<Pick<AgentSession, "steer" | "fork" | "compacts" | "freshSession" | "prepare">>;
+
+interface LimitWindow {
+  id: string;
+  kind: string;
+  usedPercent: number;
+}
+
 // A fake `opencode` in a fresh folder: findAgent runs only an executable outside the project and any repository.
-function fakeOpenCode(t, env = {}) {
+function fakeOpenCode(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), "hvc-opencode-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   const binaryPath = join(root, "bin", "opencode");
-  copyFileSync(join(import.meta.dirname, "fixtures/opencode-server.ts"), binaryPath);
+  const script = join(import.meta.dirname, "fixtures/opencode-server.ts");
+  writeFileSync(binaryPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
   chmodSync(binaryPath, 0o755);
   const cwd = join(root, "project");
   mkdirSync(cwd);
   const logFile = join(root, "requests.jsonl");
-  const runtime = {
+  const runtime: AgentRuntime & { binaryPath: string; env: NodeJS.ProcessEnv } = {
     binaryPath,
     env: { HOME: root, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_OPENCODE_LOG: logFile, ...env },
   };
-  const entries = () => existsSync(logFile)
+  const entries = (): LogEntry[] => existsSync(logFile)
     ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   return {
     root, cwd, runtime, entries,
-    requests: (method, path) => entries().filter((entry) => entry.method === method &&
+    requests: (method: string, path: string | RegExp) => entries().filter((entry) => entry.method === method &&
       (path instanceof RegExp ? path.test(entry.path) : entry.path === path)),
     starts: () => entries().filter((entry) => entry.pid),
   };
 }
 
-function fakeHost({ approve = async () => true, ask = async () => ({ status: "cancelled" }) } = {}) {
+function fakeHost({ approve = async () => true, ask = async () => ({ status: "cancelled" }) }: {
+  approve?(card: ApprovalRequest): Promise<boolean>;
+  ask?(questions: Question[], signal?: AbortSignal): Promise<QuestionResult>;
+} = {}) {
   const seen = {
-    saved: [], notices: [], cards: [], questions: [], usage: [], compactions: 0, subagents: [], subagentMessages: [], activities: [],
+    saved: [] as string[], notices: [] as [NoticeLevel, string][], cards: [] as ApprovalRequest[], questions: [] as Question[][],
+    usage: [] as (ContextUsage | undefined)[], compactions: 0, subagents: [] as Record<string, unknown>[],
+    subagentMessages: [] as Parameters<AgentHost["subagentMessage"]>[0][], activities: [] as Parameters<AgentHost["subagentActivity"]>[0][],
   };
   return {
     seen,
@@ -65,33 +105,40 @@ function fakeHost({ approve = async () => true, ask = async () => ({ status: "ca
       subagent: (state) => seen.subagents.push(state),
       subagentMessage: (message) => seen.subagentMessages.push(message),
       subagentActivity: (activity) => seen.activities.push(activity),
-    },
+    } satisfies Partial<AgentHost> as Partial<AgentHost> as AgentHost,
   };
 }
 
-async function openOpenCode(t, fake, { host = fakeHost().host, ...options } = {}) {
+async function openOpenCode(
+  t: TestContext, fake: ReturnType<typeof fakeOpenCode>, { host = fakeHost().host, ...options }: Partial<AgentOpenOptions> = {},
+) {
   const agent = await open({
     cwd: fake.cwd, model: "opencode/big-pickle", permission: "supervised", mcp, runtime: fake.runtime, host, ...options,
   });
   t.after(() => agent.close());
-  return agent;
+  return agent as OpenCodeSession;
 }
 
-async function turn(agent, text, { images = [], signal = new AbortController().signal, onText, mentions } = {}) {
-  const texts = [];
-  const activities = [];
+async function turn(
+  agent: AgentSession, text: string,
+  { images = [], signal = new AbortController().signal, onText, mentions }: {
+    images?: TurnImage[]; signal?: AbortSignal; onText?(value: string): void; mentions?: Mentions;
+  } = {},
+) {
+  const texts: string[] = [];
+  const activities: string[] = [];
   const result = await agent.turn({
     text, images, signal, mentions,
-    onText: (value) => {
+    onText: (value: string) => {
       texts.push(value);
       onText?.(value);
     },
-    onActivity: (label) => activities.push(label),
+    onActivity: (label: string) => activities.push(label),
   });
   return { ...result, texts, activities };
 }
 
-const alive = (pid) => {
+const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -100,7 +147,7 @@ const alive = (pid) => {
   }
 };
 
-async function until(check, timeoutMs = 3000) {
+async function until(check: () => boolean, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error("timed out");
@@ -135,18 +182,18 @@ test("variants become HiveVibe Code's efforts with T3 Code's default, or a Reaso
     options: [{ id: "variant", label: "Reasoning", type: "select", currentValue: "default",
       options: [{ id: "default", label: "Default" }, { id: "low", label: "Low" }, { id: "high", label: "High" }] }],
   });
-  assert.deepEqual(modelReasoning({ providerID: "custom", variants: [{ id: "fast" }, { id: "extra-deep" }] }).options[0].options,
+  assert.deepEqual(modelReasoning({ providerID: "custom", variants: [{ id: "fast" }, { id: "extra-deep" }] }).options![0]!.options,
     [{ id: "default", label: "Default" }, { id: "fast", label: "Fast" }, { id: "extra-deep", label: "Extra Deep" }]);
-  assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [{ id: "xhigh" }, { id: "turbo" }] }).options[0].options[2],
+  assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [{ id: "xhigh" }, { id: "turbo" }] }).options![0]!.options![2],
     { id: "turbo", label: "Turbo" });
 
-  const parsed = parseModel("opencode/hy4-flash-free");
+  const parsed = parseModel("opencode/hy4-flash-free")!;
   const entry = { providerID: "opencode", variants: [{ id: "none" }, { id: "high" }] };
   assert.equal(chosenVariant(parsed, entry, "off"), "none");
   assert.equal(chosenVariant(parsed, entry, "medium"), "high");
   assert.equal(chosenVariant(parsed, entry, undefined), "high");
   assert.equal(chosenVariant(parsed, entry, "high", { variant: "default" }), undefined);
-  assert.equal(chosenVariant(parseModel("xai/grok-5"), { providerID: "xai", variants: [{ id: "low" }, { id: "high" }] }, undefined), undefined);
+  assert.equal(chosenVariant(parseModel("xai/grok-5")!, { providerID: "xai", variants: [{ id: "low" }, { id: "high" }] }, undefined), undefined);
   assert.equal(chosenVariant(parsed, undefined, "xhigh"), "xhigh");
   assert.equal(parseModel("big-pickle"), undefined);
   assert.deepEqual(parseModel("ollama/qwen3:8b/q4"), { providerID: "ollama", id: "qwen3:8b/q4" });
@@ -249,7 +296,7 @@ test("the status check starts a server in a fresh folder, lists its models and s
         options: [{ id: "default", label: "Default" }, { id: "fast", label: "Fast" }, { id: "deep", label: "Deep" }] }] },
     ],
   });
-  const [start] = fake.starts();
+  const [start] = fake.starts() as [LogEntry];
   assert.deepEqual(start.args, ["serve", "--hostname=127.0.0.1", "--port=0"]);
   assert.deepEqual(start.env, { OPENCODE_PASSWORD: true, OPENCODE_SERVER_PASSWORD: true, OPENCODE_CONFIG_CONTENT: "{}", cwd: start.env.cwd });
   assert.match(start.env.cwd, /hvc-opencode-/);
@@ -257,7 +304,7 @@ test("the status check starts a server in a fresh folder, lists its models and s
   await until(() => !alive(start.pid));
   // The models are read once the location has booted and two reads agree.
   assert.ok(fake.requests("GET", "/api/model").length >= 3);
-  assertPublishedStatus("opencode", fake.runtime, result);
+  assertPublishedStatus("opencode", fake.runtime, result as Parameters<typeof assertPublishedStatus>[2]);
 });
 
 test("the status check names a missing or old OpenCode and limits it can read", async (t) => {
@@ -269,7 +316,7 @@ test("the status check names a missing or old OpenCode and limits it can read", 
   const result = await status({ runtime: old.runtime, cwd: old.root });
   assert.equal(result.installed, true);
   assert.equal(result.version, "1.14.2");
-  assert.match(result.error, /needs OpenCode 2 or later, and OpenCode 1\.14\.2 is installed/);
+  assert.match(result.error as string, /needs OpenCode 2 or later, and OpenCode 1\.14\.2 is installed/);
   assert.equal(old.starts().length, 0);
 
   const limited = fakeOpenCode(t, { FAKE_OPENCODE_LIMITS: JSON.stringify({ workspace: { id: "w", usageURL: "https://opencode.ai" },
@@ -277,21 +324,22 @@ test("the status check names a missing or old OpenCode and limits it can read", 
       monthly: { percent: 0, limited: false, resetsAt: 0 } }, budgets: [] }) });
   const reading = await status({ runtime: limited.runtime, cwd: limited.root });
   assert.equal(reading.supportsLimits, true);
-  assertPublishedStatus("opencode", limited.runtime, reading);
+  assertPublishedStatus("opencode", limited.runtime, reading as Parameters<typeof assertPublishedStatus>[2]);
 });
 
-async function externalServer(t, password = "pw") {
+async function externalServer(t: TestContext, password = "pw") {
   const fake = fakeOpenCode(t, { FAKE_OPENCODE_PASSWORD: password });
-  const child = spawn(process.execPath, [fake.runtime.binaryPath, "serve", "--hostname=127.0.0.1", "--port=0"], {
+  const script = join(import.meta.dirname, "fixtures/opencode-server.ts");
+  const child = spawn(process.execPath, [script, "serve", "--hostname=127.0.0.1", "--port=0"], {
     env: fake.runtime.env, stdio: ["ignore", "pipe", "ignore"],
   });
   t.after(() => child.kill());
-  const url = await new Promise((resolve) => {
+  const url = await new Promise<string>((resolve) => {
     let output = "";
-    child.stdout.on("data", (chunk) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       output += chunk;
       const match = output.match(/listening on (\S+)/);
-      if (match) resolve(match[1]);
+      if (match) resolve(match[1]!);
     });
   });
   return { ...fake, url };
@@ -302,10 +350,10 @@ test("a configured server URL is read with its password, as T3 Code's probe repo
   const runtime = { env: { HOME: server.root, PATH: "/usr/bin:/bin" }, serverUrl: server.url, serverPassword: "pw" };
   const result = await status({ runtime, cwd: server.root });
   assert.equal(result.auth, "authenticated");
-  assert.equal(result.models.length, 6);
+  assert.equal(result.models!.length, 6);
   // No location: the server's own.
   assert.ok(server.requests("GET", "/api/model").every(({ query }) => !query["location[directory]"]));
-  assertPublishedStatus("opencode", runtime, result);
+  assertPublishedStatus("opencode", runtime, result as Parameters<typeof assertPublishedStatus>[2]);
 
   assert.deepEqual(await status({ runtime: { ...runtime, serverPassword: "wrong" }, cwd: server.root }), {
     installed: true, models: [], auth: "unauthenticated",
@@ -337,11 +385,11 @@ test("a new thread starts a session with its model, rules and HiveVibe Code's MC
   assert.ok(result.texts.length >= 2);
   assert.equal(result.texts.at(-1), "Echo: hello $review-code");
 
-  const [created] = fake.requests("POST", "/api/session");
+  const [created] = fake.requests("POST", "/api/session") as [LogEntry];
   const added = fake.requests("PUT", /^\/api\/experimental\/mcp\//);
-  const mcpNames = added.map(({ path }) => path.split("/").at(-1));
-  assert.match(mcpNames[0], /^hvc-[0-9a-f]{8}-threads$/);
-  assert.deepEqual(mcpNames, [mcpNames[0], mcpNames[0].replace(/-threads$/, "-visualize")]);
+  const mcpNames = added.map(({ path }) => path.split("/").at(-1)!);
+  assert.match(mcpNames[0]!, /^hvc-[0-9a-f]{8}-threads$/);
+  assert.deepEqual(mcpNames, [mcpNames[0], mcpNames[0]!.replace(/-threads$/, "-visualize")]);
   assert.deepEqual(created.body, {
     location: { directory: fake.cwd }, model: { providerID: "opencode", id: "hy4-flash-free", variant: "none" }, agent: "build",
     permissions: sessionRules({ permission: "supervised", agent: "build", mcpNames }),
@@ -350,12 +398,12 @@ test("a new thread starts a session with its model, rules and HiveVibe Code's MC
     { config: { type: "remote", url: mcp[0].url, headers: { Authorization: "Bearer secret" }, oauth: false } },
     { config: { type: "remote", url: mcp[1].url, headers: { Authorization: "Bearer other" }, oauth: false } },
   ]);
-  const [prompt] = fake.requests("POST", /\/prompt$/);
+  const [prompt] = fake.requests("POST", /\/prompt$/) as [LogEntry];
   assert.match(prompt.body.id, /^msg_hvc_/);
   assert.deepEqual(prompt.body.files, [{ uri: `data:image/png;base64,${png}`, name: "image-1.png" }]);
   assert.deepEqual(prompt.body.skills, [{ id: "review-code" }]);
   assert.equal(seen.saved.length, 1);
-  assert.match(seen.saved[0], /^ses_fake_/);
+  assert.match(seen.saved[0]!, /^ses_fake_/);
   assert.equal(prompt.path, `/api/session/${seen.saved[0]}/prompt`);
   assert.deepEqual(seen.usage.at(-1), { usedTokens: 1500, maxTokens: 160_000 });
 
@@ -369,7 +417,7 @@ test("a new thread starts a session with its model, rules and HiveVibe Code's MC
 
   // A catalog OpenCode changes while it runs is read again.
   await turn(agent, "RESIZE the model");
-  for (let tries = 0; tries < 40 && seen.usage.at(-1).maxTokens !== 100_000; tries += 1) {
+  for (let tries = 0; tries < 40 && seen.usage.at(-1)!.maxTokens !== 100_000; tries += 1) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await turn(agent, "again");
   }
@@ -390,7 +438,7 @@ test("approvals answer OpenCode's permission requests, and a declined one tells 
   allow = false;
   const declined = await turn(agent, "PERMISSION again");
   assert.equal(declined.text, "Skipped ls.");
-  assert.deepEqual(fake.requests("POST", /\/permission\/per_1\/reply$/).at(-1).body,
+  assert.deepEqual(fake.requests("POST", /\/permission\/per_1\/reply$/).at(-1)!.body,
     { decision: "reject", message: "The user declined this request." });
   assert.deepEqual(fake.requests("POST", /\/synthetic$/).map(({ body }) => body), [{
     text: "The user declined the shell request (ls -la). Do not retry it; continue without it or ask the user how to proceed.",
@@ -406,8 +454,8 @@ test("OpenCode's questions show as question cards; one HiveVibe Code cannot show
   const agent = await openOpenCode(t, fake, { host });
   const answered = await turn(agent, "FORM");
   assert.equal(answered.text, 'Answer: {"color":"blue","extras":["a","b"]}');
-  assert.equal(seen.questions[0][0].header, "Color");
-  assert.equal(seen.questions[0][1].multiSelect, true);
+  assert.equal(seen.questions[0]![0]!.header, "Color");
+  assert.equal(seen.questions[0]![1]!.multiSelect, true);
 
   const unsupported = await turn(agent, "LINKFORM");
   assert.equal(unsupported.error, "OpenCode asked for a link to open, which HiveVibe Code can't show. The question was declined.");
@@ -434,7 +482,7 @@ test("a failed execution reports the provider's error, and stopping interrupts O
 test("a steer joins the running turn", async (t) => {
   const fake = fakeOpenCode(t);
   const agent = await openOpenCode(t, fake);
-  let steered;
+  let steered: Promise<boolean> | undefined;
   const result = await turn(agent, "STEER", {
     onText: (value) => {
       if (value === "First part." && !steered) steered = agent.steer({ text: "also this", images: [] });
@@ -442,7 +490,7 @@ test("a steer joins the running turn", async (t) => {
   });
   assert.equal(await steered, true);
   assert.equal(result.text, "First part.\n\nSteered: also this");
-  assert.equal(fake.requests("POST", /\/prompt$/).at(-1).body.delivery, "steer");
+  assert.equal(fake.requests("POST", /\/prompt$/).at(-1)!.body.delivery, "steer");
 });
 
 test("OpenCode's subagents become child threads, and a background one holds the turn until it reports", async (t) => {
@@ -454,7 +502,7 @@ test("OpenCode's subagents become child threads, and a background one holds the 
   assert.deepEqual(seen.subagents.map(({ status, title, result: reply }) => [status, title, reply]), [
     ["running", "Explore files", undefined], ["completed", "Explore files", "Found it"],
   ]);
-  assert.equal(seen.subagents[0].stoppable, true);
+  assert.equal(seen.subagents[0]!.stoppable, true);
   assert.deepEqual(seen.subagentMessages.map(({ role, text }) => [role, text]), [
     ["user", "Look around the project"], ["assistant", "Child says hi"], ["assistant", "Found it"],
   ]);
@@ -462,8 +510,8 @@ test("OpenCode's subagents become child threads, and a background one holds the 
 
   const background = await turn(agent, "SUBAGENT BACKGROUND");
   assert.equal(background.text, "Started a subagent.\n\nThe subagent reported.");
-  assert.equal(seen.subagents.at(-1).status, "completed");
-  assert.equal(seen.subagents.at(-1).result, "Background result");
+  assert.equal(seen.subagents.at(-1)!.status, "completed");
+  assert.equal(seen.subagents.at(-1)!.result, "Background result");
 });
 
 test("a shell left running in the background holds the turn until OpenCode answers its report", async (t) => {
@@ -487,7 +535,7 @@ test("/compact compacts, OpenCode's commands run as commands, and /goal holds th
 
   const init = await turn(agent, "/init now");
   assert.equal(init.text, "Echo: Ran /init now");
-  assert.deepEqual(fake.requests("POST", /\/command$/)[0].body, { name: "init", text: "now" });
+  assert.deepEqual(fake.requests("POST", /\/command$/)[0]!.body, { name: "init", text: "now" });
   // An unknown command is a prompt.
   assert.equal((await turn(agent, "/unknown")).text, "Echo: /unknown");
 
@@ -514,7 +562,7 @@ test("a session OpenCode no longer has starts over for the worker's history, and
   assert.equal(reopened.prepare(), undefined, "an open server needs no start before the turn");
   await turn(reopened, "plan this");
   assert.equal(reopened.lostSession, false);
-  const created = fake.requests("POST", "/api/session").at(-1).body;
+  const created = fake.requests("POST", "/api/session").at(-1)!.body;
   assert.equal(created.agent, "plan");
   assert.deepEqual(created.permissions.slice(3, 5), [
     { action: "edit", resource: "*", effect: "deny" }, { action: "edit", resource: "/plans/*", effect: "allow" },
@@ -542,8 +590,8 @@ test("a saved session reopens on the same server and refuses what it asked befor
   assert.equal(server.requests("DELETE", `/api/session/${id}/form/frm_old`).length, 1);
   await turn(agent, "more");
   assert.equal(server.requests("POST", "/api/session").length, 1);
-  assert.deepEqual(server.requests("PATCH", `/api/session/${id}`).at(-1).body.permissions[0], { action: "*", resource: "*", effect: "allow" });
-  assert.deepEqual(server.requests("POST", `/api/session/${id}/model`).at(-1).body,
+  assert.deepEqual(server.requests("PATCH", `/api/session/${id}`).at(-1)!.body.permissions[0], { action: "*", resource: "*", effect: "allow" });
+  assert.deepEqual(server.requests("POST", `/api/session/${id}/model`).at(-1)!.body,
     { model: { providerID: "openai", id: "gpt-5.5", variant: "high" } });
 
   await agent.freshSession();
@@ -604,7 +652,7 @@ test("a fork's session is OpenCode's copy of the source session before the turn 
   await turn(agent, "next");
   assert.equal(server.requests("POST", "/api/session").length, 1);
   assert.equal(server.requests("POST", `/api/session/${copy}/prompt`).length, 1);
-  assert.deepEqual(server.requests("PATCH", `/api/session/${copy}`).at(-1).body.permissions[0], { action: "*", resource: "*", effect: "allow" });
+  assert.deepEqual(server.requests("PATCH", `/api/session/${copy}`).at(-1)!.body.permissions[0], { action: "*", resource: "*", effect: "allow" });
   assert.equal(await agent.fork({ session: id, latest: true }), false);
   assert.equal(server.requests("POST", `/api/session/${id}/fork`).length, 1);
 
@@ -612,7 +660,7 @@ test("a fork's session is OpenCode's copy of the source session before the turn 
   const wholeHost = fakeHost();
   const whole = await openOpenCode(t, server, { runtime, host: wholeHost.host });
   assert.equal(await whole.fork({ session: id, latest: true }), true);
-  assert.deepEqual(server.requests("POST", `/api/session/${id}/fork`).at(-1).body, {});
+  assert.deepEqual(server.requests("POST", `/api/session/${id}/fork`).at(-1)!.body, {});
   assert.equal(server.requests("POST", `/api/session/${wholeHost.seen.saved[0]}/move`).length, 0);
 
   // A session or a prompt OpenCode no longer has leaves the fork to start a new session, which the worker gives the
@@ -630,7 +678,7 @@ test("a fork's session is OpenCode's copy of the source session before the turn 
 test("closing stops the server, and a server that stops ends the turn", async (t) => {
   const fake = fakeOpenCode(t);
   const agent = await openOpenCode(t, fake);
-  const [start] = fake.starts();
+  const [start] = fake.starts() as [LogEntry];
   const running = turn(agent, "STUCK", { onText: () => process.kill(start.pid, "SIGKILL") });
   assert.deepEqual(await running.then(({ error }) => error), "The OpenCode server stopped. Send the message again to restart it.");
   // The worker's prepare starts a new server before the next turn's prompt is put together.
@@ -665,7 +713,7 @@ test("limits come from the server's workspace usage, else are unavailable", asyn
   const fake = fakeOpenCode(t, { FAKE_OPENCODE_LIMITS: JSON.stringify({ workspace: { id: "w", usageURL: "https://opencode.ai" },
     go: { rolling: { percent: 25, limited: false, resetsAt }, weekly: { percent: 50, limited: false, resetsAt },
       monthly: { percent: 75, limited: false, resetsAt } }, budgets: [] }) });
-  assert.deepEqual((await readLimits({ runtime: fake.runtime, cwd: fake.root })).windows.map(({ id, usedPercent }) => [id, usedPercent]),
+  assert.deepEqual(((await readLimits({ runtime: fake.runtime, cwd: fake.root })).windows as LimitWindow[]).map(({ id, usedPercent }) => [id, usedPercent]),
     [["go_rolling", 25], ["go_weekly", 50], ["go_monthly", 75]]);
   const none = fakeOpenCode(t);
   assert.deepEqual(await readLimits({ runtime: none.runtime, cwd: none.root }), { error: "unavailable" });
@@ -675,9 +723,9 @@ test("OpenCode Go's key on this Mac reads its usage without a server", async (t)
   const fake = fakeOpenCode(t, { OPENCODE_AUTH_CONTENT: JSON.stringify({ "opencode-go": { type: "api", key: "go-key" } }) });
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
-  const calls = [];
-  globalThis.fetch = async (url, init) => {
-    calls.push([String(url), init.headers.Authorization]);
+  const calls: [string, string][] = [];
+  globalThis.fetch = async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    calls.push([String(url), (init!.headers as Record<string, string>).Authorization!]);
     return new Response(JSON.stringify({ usage: {
       rolling: { percent: 1, resetsAt: "2030-01-01T00:00:00Z" }, weekly: { percent: 2, resetsAt: "2030-01-01T00:00:00Z" },
       monthly: { percent: 3, resetsAt: "2030-01-01T00:00:00Z" },
@@ -685,7 +733,7 @@ test("OpenCode Go's key on this Mac reads its usage without a server", async (t)
   };
   const reading = await readLimits({ runtime: fake.runtime, cwd: fake.root });
   assert.deepEqual(calls, [["https://opencode.ai/zen/go/v1/usage", "Bearer go-key"]]);
-  assert.deepEqual(reading.windows.map(({ id, kind, usedPercent }) => [id, kind, usedPercent]),
+  assert.deepEqual((reading.windows as LimitWindow[]).map(({ id, kind, usedPercent }) => [id, kind, usedPercent]),
     [["go_rolling", "session", 1], ["go_weekly", "weekly", 2], ["go_monthly", "monthly", 3]]);
   assert.equal(fake.starts().length, 0);
 });
@@ -697,11 +745,11 @@ test("text generation runs a session that may use no tools and removes it", asyn
     systemPrompt: "Write a commit message.", prompt: "diff",
   });
   assert.equal(text, "Echo: Write a commit message.\n\ndiff");
-  const [created] = fake.requests("POST", "/api/session");
+  const [created] = fake.requests("POST", "/api/session") as [LogEntry];
   assert.deepEqual(created.body.permissions, [{ action: "*", resource: "*", effect: "ask" }]);
   assert.deepEqual(created.body.model, { providerID: "opencode", id: "seaglass-alpha-free", variant: "low" });
   assert.equal(fake.requests("DELETE", /^\/api\/session\//).length, 1);
-  await until(() => !alive(fake.starts()[0].pid));
+  await until(() => !alive(fake.starts()[0]!.pid));
 });
 
 test("prompt-only generation denies every OpenCode tool", async (t) => {
@@ -710,7 +758,7 @@ test("prompt-only generation denies every OpenCode tool", async (t) => {
     model: "opencode/seaglass-alpha-free", runtime: fake.runtime, cwd: fake.cwd,
     systemPrompt: "Write a thread title.", prompt: "conversation", promptOnly: true,
   });
-  const [created] = fake.requests("POST", "/api/session");
+  const [created] = fake.requests("POST", "/api/session") as [LogEntry];
   assert.deepEqual(created.body.permissions, [{ action: "*", resource: "*", effect: "deny" }]);
   assert.equal(fake.requests("DELETE", /^\/api\/session\//).length, 1);
 });

@@ -6,11 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { applyExtensionFlags, piLaunchOptions } from "./launch-args.ts";
+import type { LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 
 const { parseArgs } = await import("@earendil-works/pi-coding-agent");
 
-function skill(dir, name) {
+function skill(dir: string, name: string) {
   mkdirSync(join(dir, name), { recursive: true });
   writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} skill\n---\nDo ${name}.\n`);
 }
@@ -30,7 +32,7 @@ test("Launch arguments become the options the pi command gives its session", () 
   assert.deepEqual(options.resources, {
     additionalExtensionPaths: ["npm:pi-thing"],
     additionalSkillPaths: ["/work/repo/skills/extra"],
-    additionalPromptTemplatePaths: [join(process.env.HOME, "prompts")],
+    additionalPromptTemplatePaths: [join(process.env.HOME!, "prompts")],
     noContextFiles: true,
     disabledBuiltinExtensions: ["mcp"],
     appendSystemPrompt: ["Be brief."],
@@ -44,16 +46,16 @@ test("Launch arguments become the options the pi command gives its session", () 
 });
 
 test("extension flags go to the extension that registered them", () => {
-  const runtime = { flagValues: new Map() };
-  const extensions = { runtime, extensions: [{ flags: new Map([["plan", { type: "boolean" }], ["mode", { type: "string" }]]) }] };
+  const runtime = { flagValues: new Map<string, boolean | string>() };
+  const extensions = { runtime, extensions: [{ flags: new Map([["plan", { type: "boolean" }], ["mode", { type: "string" }]]) }] } as LoadExtensionsResult;
   applyExtensionFlags(extensions, new Map([["plan", "ignored"], ["mode", "fast"]]));
   assert.deepEqual([...runtime.flagValues], [["plan", true], ["mode", "fast"]]);
-  assert.throws(() => applyExtensionFlags(extensions, new Map([["mode", true]])), /"--mode" requires a value/);
-  assert.throws(() => applyExtensionFlags(extensions, new Map([["nope", true], ["gone", "x"]])),
+  assert.throws(() => applyExtensionFlags(extensions, new Map<string, boolean | string>([["mode", true]])), /"--mode" requires a value/);
+  assert.throws(() => applyExtensionFlags(extensions, new Map<string, boolean | string>([["nope", true], ["gone", "x"]])),
     /Unknown options: --nope, --gone/);
 });
 
-async function openCommands(t, launchArgs) {
+async function openCommands(t: TestContext, launchArgs?: string[]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-launch-args-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -83,7 +85,7 @@ async function openCommands(t, launchArgs) {
     const event = JSON.parse(line);
     if (event.type === "fatal") return { error: event.error };
     if (event.type === "ready") {
-      return { skills: event.commands.filter(({ source }) => source === "skill").map(({ name }) => name).sort() };
+      return { skills: event.commands.filter(({ source }: { source: string }) => source === "skill").map(({ name }: { name: string }) => name).sort() };
     }
   }
   assert.fail("The worker closed before it was ready.");

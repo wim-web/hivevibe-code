@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createHvcExtension, expandSkillChips, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
 test("/compact parses like T3 Code's Pi command", () => {
   assert.deepEqual(parseCompactCommand("/compact"), {});
@@ -22,7 +24,7 @@ test("the command list follows Pi's get_commands with /compact first", () => {
     resourceLoader: { getSkills: () => ({ skills: [
       { name: "pdf", description: "Read PDFs", sourceInfo: { scope: "user" } },
     ] }) },
-  });
+  } as unknown as Parameters<typeof sessionCommands>[0]);
   assert.deepEqual(commands, [
     { name: "compact", description: "Summarize the conversation and reduce context usage", source: "builtin" },
     { name: "deploy", description: "Deploy the app", source: "extension" },
@@ -48,14 +50,14 @@ test("$skill chips append each skill once, like T3 Code", async (t) => {
 });
 
 test("the HiveVibe Code extension reports an untrusted folder once", async () => {
-  const handlers = {};
-  const events = [];
+  const handlers: Record<string, (...args: unknown[]) => unknown> = {};
+  const events: WorkerEvent[] = [];
   createHvcExtension({ emit: (event) => events.push(event), skills: () => [] })({
-    on: (name, handler) => { handlers[name] = handler; },
-  });
+    on: (name: string, handler: (...args: unknown[]) => unknown) => { handlers[name] = handler; },
+  } as ExtensionAPI);
   const ctx = { isProjectTrusted: () => false, cwd: "/repo" };
-  handlers.before_agent_start({}, ctx);
-  handlers.before_agent_start({}, ctx);
+  handlers.before_agent_start!({}, ctx);
+  handlers.before_agent_start!({}, ctx);
   assert.deepEqual(events, [{ type: "notice", level: "warning", code: "projectUntrusted", text: "/repo" }]);
-  assert.equal(await handlers.input({ text: "plain" }), undefined);
+  assert.equal(await handlers.input!({ text: "plain" }), undefined);
 });

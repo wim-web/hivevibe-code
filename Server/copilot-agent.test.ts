@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type {
+  AgentHost, AgentOpenOptions, AgentRuntime, AgentSession, ApprovalRequest, ContextUsage, McpServerEntry, NoticeLevel, Permission,
+  TurnImage,
+} from "./agent-adapter.ts";
 import { chatInstructions } from "./chat-instructions.ts";
 import { copilotContextUsage, open, permissionDisposition, readLimits, signInMessage, status } from "./copilot-agent.ts";
 import { assertPublishedStatus } from "./fixtures/agent-status.ts";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
-const mcp = [
+const mcp: McpServerEntry[] = [
   { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
   { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
@@ -21,17 +26,18 @@ const mcpEntries = [
 ];
 
 // A fake `copilot` in a fresh folder: findAgent runs only an executable outside the project and any repository.
-function fakeCopilot(t, env = {}) {
+function fakeCopilot(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), "hvc-copilot-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   const binaryPath = join(root, "bin", "copilot");
-  copyFileSync(join(import.meta.dirname, "fixtures/acp-agent.ts"), binaryPath);
+  const script = join(import.meta.dirname, "fixtures/acp-agent.ts");
+  writeFileSync(binaryPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
   chmodSync(binaryPath, 0o755);
   const cwd = join(root, "project");
   mkdirSync(cwd);
   const logFile = join(root, "messages.jsonl");
-  const runtime = {
+  const runtime: AgentRuntime = {
     binaryPath,
     launchArgs: "",
     env: { HOME: root, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_ACP_LOG: logFile, ...env },
@@ -40,13 +46,13 @@ function fakeCopilot(t, env = {}) {
     ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   return {
     root, cwd, runtime, messages,
-    params: (method) => messages().filter((message) => message.method === method).map(({ params }) => params),
+    params: (method: string) => messages().filter((message) => message.method === method).map(({ params }) => params),
     pids: () => messages().filter((message) => message.pid).map(({ pid }) => pid),
   };
 }
 
-function fakeHost({ approve = async () => true } = {}) {
-  const seen = { saved: [], notices: [], cards: [] };
+function fakeHost({ approve = async () => true }: { approve?(card: ApprovalRequest): Promise<boolean> } = {}) {
+  const seen = { saved: [] as string[], notices: [] as [NoticeLevel, string][], cards: [] as ApprovalRequest[] };
   return {
     seen,
     host: {
@@ -57,11 +63,14 @@ function fakeHost({ approve = async () => true } = {}) {
       },
       ask: async () => ({ status: "cancelled" }),
       notice: (level, text) => seen.notices.push([level, text]),
-    },
+    } satisfies Partial<AgentHost> as Partial<AgentHost> as AgentHost,
   };
 }
 
-async function openCopilot(t, fake, { host = fakeHost().host, ...options } = {}, overrides = {}) {
+async function openCopilot(
+  t: TestContext, fake: ReturnType<typeof fakeCopilot>, { host = fakeHost().host, ...options }: Partial<AgentOpenOptions> = {},
+  overrides: Record<string, unknown> = {},
+) {
   const agent = await open({
     cwd: fake.cwd, model: "gpt-5.3-codex", permission: "supervised", mcp, runtime: fake.runtime, host, ...options,
   }, overrides);
@@ -69,21 +78,24 @@ async function openCopilot(t, fake, { host = fakeHost().host, ...options } = {},
   return agent;
 }
 
-async function turn(agent, text, { images = [], signal = new AbortController().signal, onText } = {}) {
-  const texts = [];
-  const activities = [];
+async function turn(
+  agent: AgentSession, text: string,
+  { images = [], signal = new AbortController().signal, onText }: { images?: TurnImage[]; signal?: AbortSignal; onText?(value: string): void } = {},
+) {
+  const texts: string[] = [];
+  const activities: string[] = [];
   const result = await agent.turn({
     text, images, signal,
-    onText: (value) => {
+    onText: (value: string) => {
       texts.push(value);
       onText?.(value);
     },
-    onActivity: (label) => activities.push(label),
+    onActivity: (label: string) => activities.push(label),
   });
   return { ...result, texts, activities };
 }
 
-const alive = (pid) => {
+const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -181,7 +193,7 @@ test("an existing thread loads its Copilot session without its replay, and a fai
   assert.deepEqual(other.seen.saved, ["fake-session-1"]);
   assert.deepEqual(other.seen.notices, []);
   assert.equal(recovered.lostSession, true);
-  await recovered.prepare();
+  await recovered.prepare!();
   assert.equal(failing.params("session/new").length, 1, "an open session needs no start before the turn");
   assert.equal((await turn(recovered, "say hi")).text, "ok");
   assert.equal(recovered.lostSession, false);
@@ -190,14 +202,14 @@ test("an existing thread loads its Copilot session without its replay, and a fai
 test("a fresh session restarts Copilot on a new session for the next turn", async (t) => {
   const fake = fakeCopilot(t);
   const { seen, host } = fakeHost();
-  const readings = [];
+  const readings: (ContextUsage | undefined)[] = [];
   host.contextUsage = (usage) => readings.push(usage);
   const agent = await openCopilot(t, fake, { session: "saved-1", host });
   assert.equal((await turn(agent, "say hi")).text, "ok");
-  await agent.freshSession();
+  await agent.freshSession!();
   assert.equal(readings.at(-1), undefined);
   // The worker's prepare starts the new session before the turn's prompt is put together.
-  await agent.prepare();
+  await agent.prepare!();
   assert.equal(fake.params("session/new").length, 1);
   assert.equal(agent.lostSession, false);
   assert.equal((await turn(agent, "say hi")).text, "ok");
@@ -220,7 +232,7 @@ test("images go only to a Copilot that takes them", async (t) => {
 test("HiveVibe Code's addition to the system prompt goes once to each connection and again after a compaction", async (t) => {
   const fake = fakeCopilot(t);
   const agent = await openCopilot(t, fake);
-  const prompts = () => fake.params("session/prompt").map(({ prompt }) => prompt.map(({ text }) => text));
+  const prompts = () => fake.params("session/prompt").map(({ prompt }) => prompt.map(({ text }: { text: string }) => text));
   // A slash command stays as Copilot reads it, and the next message carries the addition instead.
   await turn(agent, "/compact");
   await turn(agent, "say hi");
@@ -245,14 +257,14 @@ test("HiveVibe Code's addition to the system prompt goes once to each connection
 });
 
 test("permission requests follow the thread's permission mode", async (t) => {
-  const expected = {
+  const expected: Partial<Record<Permission, [string, string | undefined, string][]>> = {
     // [word, card tool or undefined when allowed without a card, outcome]
     supervised: [["run", "bash", "allow-once"], ["edit", "edit", "allow-once"], ["read", undefined, "allow-once"],
       ["fetch", "fetch", "allow-once"]],
     autoAcceptEdits: [["run", "bash", "allow-once"], ["edit", undefined, "allow-once"], ["read", undefined, "allow-once"]],
     fullAccess: [["run", undefined, "allow-once"], ["edit", undefined, "allow-once"], ["fetch", undefined, "allow-once"]],
   };
-  for (const [permission, cases] of Object.entries(expected)) {
+  for (const [permission, cases] of Object.entries(expected) as [Permission, [string, string | undefined, string][]][]) {
     const fake = fakeCopilot(t);
     const { seen, host } = fakeHost();
     const agent = await openCopilot(t, fake, { permission, host });
@@ -346,8 +358,8 @@ test("Copilot cannot prompt when Auto's Manual fallback leaves Allow All active"
 test("Stop cancels the prompt and keeps the partial reply, also while a card waits", async (t) => {
   const fake = fakeCopilot(t);
   const stop = new AbortController();
-  let shown;
-  const cardShown = new Promise((resolve) => { shown = resolve; });
+  let shown: () => void;
+  const cardShown = new Promise<void>((resolve) => { shown = resolve; });
   const { host } = fakeHost({
     // HiveVibe Code's host answers a pending card with false when the turn stops.
     approve: () => {
@@ -405,11 +417,11 @@ test("Copilot can finish the build after the foreground goes idle", async (t) =>
 test("the context window comes from ACP's usage_update: the tokens used and the window when Copilot gives one", async (t) => {
   const fake = fakeCopilot(t);
   const { host } = fakeHost();
-  const usages = [];
+  const usages: unknown[] = [];
   host.contextUsage = (value) => usages.push(value);
   const agent = await openCopilot(t, fake, { host });
   assert.equal((await turn(agent, "usage")).text, "counted");
-  assert.deepEqual(usages, [{ usedTokens: 84_213, maxTokens: 200_000 }, { usedTokens: 90_000 }]);
+  assert.deepEqual<unknown[]>(usages, [{ usedTokens: 84_213, maxTokens: 200_000 }, { usedTokens: 90_000 }]);
   assert.equal(copilotContextUsage({ sessionUpdate: "usage_update", size: 100 }), undefined);
 
   // A /compact that completes stands in for the usage until Copilot reports it again, as in T3 Code's ACP adapter;
@@ -446,7 +458,7 @@ test("a signed-out Copilot opens, and each turn asks the user to sign in", async
   assert.equal(fake.pids().filter(alive).length, 0);
 });
 
-const modeURL = (name) => `https://agentclientprotocol.com/protocol/session-modes#${name}`;
+const modeURL = (name: string) => `https://agentclientprotocol.com/protocol/session-modes#${name}`;
 // Copilot's session options besides the model and its effort, as T3 Code lists them for each model; the empty agent
 // value takes T3's id for it.
 const sessionOptionsShown = [
@@ -500,7 +512,7 @@ test("status lists Copilot's models and each model's efforts without sending a p
   assert.deepEqual(fake.params("session/delete"), []);
   assert.equal(fake.pids().filter(alive).length, 0);
 
-  assertPublishedStatus("copilot", fake.runtime, result);
+  assertPublishedStatus("copilot", fake.runtime, result as Parameters<typeof assertPublishedStatus>[2]);
   const deleting = fakeCopilot(t, { FAKE_ACP_DELETE: "1" });
   assert.equal((await status({ runtime: deleting.runtime, cwd: deleting.cwd })).auth, "authenticated");
   assert.deepEqual(deleting.params("session/delete"), [{ sessionId: "fake-session-1" }]);

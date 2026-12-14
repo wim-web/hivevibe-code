@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
+import type {
+  AgentHost, AgentOpenOptions, AgentSession, ApprovalRequest, BackgroundTask, CompactionDetails, ContextUsage,
+  AgentRuntime, McpServerEntry, NoticeLevel, Permission, Question, QuestionResult, TurnInput, TurnResult,
+} from "./agent-adapter.ts";
 import { AgentError } from "./agent-exec.ts";
 import { agentMessagesFile, agentThreadFile, openAgentTranscript } from "./agent-transcript.ts";
 import { chatInstructions } from "./chat-instructions.ts";
@@ -14,24 +19,46 @@ import {
   locateClaudeTaskOutput, modelList, open, parseLaunchArguments, readLimits, resultError, resumeCompaction, spawnClaudeCode,
   status, usageLimitError,
 } from "./claude-agent.ts";
+import type { ClaudeInit, ClaudeMessage, ClaudeOverrides, ClaudeSettings, ClaudeUserMessage, ForkRequest } from "./claude-agent.ts";
 import { fakeClaudeSdk, reply, result, toolUse } from "./fixtures/claude-fake-sdk.ts";
+import type { FakeClaudeSdk, FakeDecision, FakeDialogOutcome, FakeMessage, FakeQuery } from "./fixtures/claude-fake-sdk.ts";
 import { assertPublishedStatus } from "./fixtures/agent-status.ts";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
-const mcp = [
+const mcp: McpServerEntry[] = [
   { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4100/mcp", headers: { Authorization: "Bearer secret" } },
   { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4101/mcp", headers: { Authorization: "Bearer other" } },
 ];
 const program = { path: "/opt/claude/bin/claude", folders: ["/opt/claude/bin"] };
 
-function folder(t) {
+function folder(t: TestContext) {
   const path = realpathSync(mkdtempSync(join(tmpdir(), "hvc-claude-")));
   t.after(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }
 
-function fakeHost({ approve = async () => true, ask = async () => ({ status: "cancelled" }) } = {}) {
-  const host = { saved: [], notices: [], approvals: [], questions: [] };
+type TestHost = AgentHost & {
+  saved: string[];
+  notices: [NoticeLevel, string][];
+  approvals: ApprovalRequest[];
+  questions: Question[][];
+  states: Record<string, unknown>[];
+  messages: Parameters<AgentHost["subagentMessage"]>[0][];
+  usages: (ContextUsage | { compacted?: number } | undefined)[];
+  windows: [string, number][];
+  compactions: [number | undefined, CompactionDetails | undefined][];
+  dismissed: number;
+};
+
+function fakeHost(
+  { approve = async () => true, ask = async () => ({ status: "cancelled" }) }: {
+    approve?(request: ApprovalRequest): Promise<boolean>;
+    ask?(questions: Question[], signal?: AbortSignal): Promise<QuestionResult>;
+  } = {},
+) {
+  const host = {
+    saved: [] as string[], notices: [] as [NoticeLevel, string][], approvals: [] as ApprovalRequest[], questions: [] as Question[][],
+  } as TestHost;
   host.saveSession = (id) => host.saved.push(id);
   host.notice = (level, text) => host.notices.push([level, text]);
   host.approve = async (request) => {
@@ -45,7 +72,21 @@ function fakeHost({ approve = async () => true, ask = async () => ({ status: "ca
   return host;
 }
 
-async function openClaude(t, sdk, options = {}) {
+// The Claude agent has every optional member, and the tests call a turn without the callbacks they do not watch.
+type TestSession = Required<Omit<AgentSession, "turn">> & {
+  turn(input: Partial<TurnInput> & { text: string }): Promise<TurnResult>;
+};
+
+type OpenClaudeOptions = Partial<Omit<AgentOpenOptions, "host">> & {
+  home?: string;
+  host?: TestHost;
+  clock?: () => number;
+  locateTaskOutput?: ClaudeOverrides["locateTaskOutput"];
+  forkSession?: ClaudeOverrides["forkSession"];
+  retryBudgetMs?: number;
+};
+
+async function openClaude(t: TestContext, sdk: FakeClaudeSdk, options: OpenClaudeOptions = {}) {
   const home = options.home ?? folder(t);
   const host = options.host ?? fakeHost();
   const session = await open({
@@ -67,21 +108,21 @@ async function openClaude(t, sdk, options = {}) {
     ...(options.clock && { now: options.clock }), ...(options.locateTaskOutput && { locateTaskOutput: options.locateTaskOutput }),
     ...(options.forkSession && { forkSession: options.forkSession }),
     ...(options.retryBudgetMs && { retryBudgetMs: options.retryBudgetMs }) });
-  return { session, host, home };
+  return { session: session as TestSession, host, home };
 }
 
 // Answers every prompt with its first word and ends the native turn.
-const echoWords = (record, message) => {
+const echoWords = (record: FakeQuery, message: ClaudeUserMessage) => {
   const text = typeof message.message.content === "string" ? message.message.content : "with images";
   record.emit(...reply(message.uuid, text.split(" ")[0]), result(message.uuid));
 };
 
-const turnOf = (session, text, extra = {}) => session.turn({ text, images: [], signal: new AbortController().signal, ...extra });
+const turnOf = (session: TestSession, text: string, extra: Partial<TurnInput> = {}) => session.turn({ text, images: [], signal: new AbortController().signal, ...extra });
 const notFound = "Claude Code could not find this conversation to resume. Send the message again to continue in a new " +
   "Claude session with this thread's history.";
 
 test("each permission mode starts Claude Code with T3 Code's SDK options and HiveVibe Code's MCP servers", async (t) => {
-  const modes = [
+  const modes: [Permission, string][] = [
     ["supervised", "default"], ["autoAcceptEdits", "acceptEdits"], ["auto", "auto"], ["fullAccess", "bypassPermissions"],
   ];
   for (const [permission, mode] of modes) {
@@ -130,7 +171,7 @@ test("Full access runs as Auto, or Supervised, with a notice when Claude's setti
   for (const [settings, mode] of [
     [{ permissions: { disableBypassPermissionsMode: "disable" } }, "auto"],
     [{ permissions: { disableBypassPermissionsMode: "disable" }, disableAutoMode: "disable" }, "default"],
-  ]) {
+  ] as [ClaudeSettings, string][]) {
     const sdk = fakeClaudeSdk({
       settings,
       onPrompt: async (record, message) => {
@@ -195,17 +236,19 @@ test("efforts, Claude's home and launch arguments become SDK options", async (t)
 });
 
 test("Claude sends remaining approval requests to HiveVibe Code in every mode", async (t) => {
-  const decide = (record, calls) => async (_, message) => {
+  const decide = (record: () => FakeQuery, calls: [string, Record<string, unknown>, Record<string, unknown>?][]) => async (_: unknown, message: ClaudeUserMessage) => {
     const signal = new AbortController().signal;
-    const decisions = [];
+    const decisions: FakeDecision[] = [];
     for (const [name, input, extra] of calls) {
       decisions.push(await record().options.canUseTool(name, input, { signal, toolUseID: name, ...extra }));
     }
     record().decisions = decisions;
     record().emit(result(message.uuid));
   };
-  for (const [permission, mode] of [["supervised", "default"], ["autoAcceptEdits", "acceptEdits"], ["auto", "auto"]]) {
-    let sdk;
+  for (const [permission, mode] of [
+    ["supervised", "default"], ["autoAcceptEdits", "acceptEdits"], ["auto", "auto"],
+  ] as [Permission, string][]) {
+    let sdk: FakeClaudeSdk;
     let answer = true;
     sdk = fakeClaudeSdk({
       onPrompt: decide(() => sdk.queries[0], [
@@ -228,7 +271,7 @@ test("Claude sends remaining approval requests to HiveVibe Code in every mode", 
     await session.close();
   }
 
-  let full;
+  let full: FakeClaudeSdk;
   full = fakeClaudeSdk({
     onPrompt: decide(() => full.queries[0], [
       ["Bash", { command: "curl example.com" }, { matchedAskRule: { source: "userSettings", toolName: "Bash" } }],
@@ -244,7 +287,7 @@ test("Claude sends remaining approval requests to HiveVibe Code in every mode", 
 });
 
 test("Full access rejects commands Claude Code's removal check stops, without a card", async (t) => {
-  let sdk;
+  let sdk: FakeClaudeSdk;
   sdk = fakeClaudeSdk({
     onPrompt: async (record, message) => {
       record.emit({ type: "system", subtype: "init", permissionMode: "bypassPermissions", user_message_uuid: message.uuid });
@@ -259,9 +302,9 @@ test("Full access rejects commands Claude Code's removal check stops, without a 
   const { session } = await openClaude(t, sdk, { permission: "fullAccess", host });
   await turnOf(session, "clean up");
   assert.equal(sdk.queries[0].decision.behavior, "deny");
-  assert.match(sdk.queries[0].decision.message,
+  assert.match(sdk.queries[0].decision.message!,
     /^Claude Code's removal safety check denied this command; the user did not reject it\./);
-  assert.match(sdk.queries[0].decision.message, /Warning: Dangerous rm of the home folder$/);
+  assert.match(sdk.queries[0].decision.message!, /Warning: Dangerous rm of the home folder$/);
   assert.deepEqual(host.approvals, []);
   await session.close();
 });
@@ -280,7 +323,7 @@ test("AskUserQuestion shows HiveVibe Code's question card in every mode and answ
     ["supervised", { status: "declined" }, { behavior: "deny", message: "The user declined to answer.", toolUseID: "q" }],
     ["auto", { status: "cancelled" },
       { behavior: "deny", message: "User cancelled tool execution.", interrupt: true, toolUseID: "q" }],
-  ]) {
+  ] as [Permission, QuestionResult, FakeDecision][]) {
     const sdk = fakeClaudeSdk({
       onPrompt: async (record, message) => {
         record.decision = await record.options.canUseTool("AskUserQuestion", { questions },
@@ -312,7 +355,7 @@ test("a tool request whose signal aborts, or that comes outside a turn, is denie
       record.emit(result(message.uuid));
     },
   });
-  const slowApproval = () => new Promise((resolve) => setTimeout(() => resolve(true), 20));
+  const slowApproval = () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 20));
   const { session } = await openClaude(t, sdk, { host: fakeHost({ approve: slowApproval }) });
   await turnOf(session, "go");
   assert.deepEqual(sdk.queries[0].decision,
@@ -351,8 +394,8 @@ test("top-level replies stream as text, tool calls show as activity, and errors 
     },
   });
   const { session, host } = await openClaude(t, sdk);
-  const texts = [];
-  const activity = [];
+  const texts: string[] = [];
+  const activity: string[] = [];
   const done = await turnOf(session, "work", { onText: (text) => texts.push(text), onActivity: (label) => activity.push(label) });
   assert.deepEqual(done, { text: "Hello world\n\nDone." });
   assert.deepEqual(texts, ["Hello ", "Hello world", "Hello world\n\nDon", "Hello world\n\nDone."]);
@@ -364,7 +407,7 @@ test("top-level replies stream as text, tool calls show as activity, and errors 
 });
 
 test("background builds keep the Claude turn open for completion replies and approvals", async (t) => {
-  const origin = (runId) => ({ kind: "task-notification", runId });
+  const origin = (runId: string) => ({ kind: "task-notification", runId });
   const sdk = fakeClaudeSdk({
     async onPrompt(record, message) {
       if (message.message.content !== "build") {
@@ -374,12 +417,12 @@ test("background builds keep the Claude turn open for completion replies and app
         });
         return echoWords(record, message);
       }
-      const started = (id) => ({
+      const started = (id: string) => ({
         type: "system", subtype: "task_started", task_id: id, run_id: id + "-run", task_type: "local_bash",
         tool_use_id: id === "build" ? "tool_0" : "tool_1",
         is_backgrounded: id === "build",
       });
-      const completed = (id) => ({
+      const completed = (id: string) => ({
         type: "system", subtype: "task_notification", task_id: id, run_id: id + "-run", status: "completed",
       });
       record.emit(toolUse(message.uuid, ["Bash", { command: "build" }], ["Bash", { command: "verify" }]),
@@ -408,21 +451,21 @@ test("background builds keep the Claude turn open for completion replies and app
 });
 
 test("Claude continues the parent reply when its background agents finish", async (t) => {
-  const started = (taskId, toolUseId, fields) => ({
+  const started = (taskId: string, toolUseId: string, fields?: FakeMessage) => ({
     type: "system", subtype: "task_started", task_type: "local_agent", task_id: taskId, run_id: taskId + "-run",
     tool_use_id: toolUseId, is_backgrounded: true, ...fields,
   });
-  const completed = (taskId) => ({
+  const completed = (taskId: string) => ({
     type: "system", subtype: "task_notification", task_id: taskId, run_id: taskId + "-run", status: "completed",
     summary: "Child report.",
   });
   const requesting = { type: "system", subtype: "status", status: "requesting" };
-  const answered = (taskId, text) => result([], {
-    origin: { kind: "task-notification", producer: "session-task", runId: taskId + "-run" }, result: text,
+  const answered = (taskId: string, text: string) => result([], {
+    origin: { kind: "task-notification", producer: "session-task", runId: taskId + "-run" } as ClaudeMessage["origin"], result: text,
   });
   const sdk = fakeClaudeSdk({
     async onPrompt(record, message) {
-      const agent = ["Agent", { description: "Investigate" }];
+      const agent: [string, Record<string, unknown>] = ["Agent", { description: "Investigate" }];
       record.emit(toolUse(message.uuid, agent, agent, agent, agent, agent),
         started("first", "tool_0"), started("second", "tool_1"),
         started("foreground", "tool_2", { is_backgrounded: false }),
@@ -448,7 +491,7 @@ test("Claude continues the parent reply when its background agents finish", asyn
   });
   const { session } = await openClaude(t, sdk);
   t.after(() => session.close());
-  const updates = [];
+  const updates: string[] = [];
   assert.deepEqual(await turnOf(session, "delegate", { onText: (text) => updates.push(text) }), {
     text: "Waiting.\n\nFirst checked.\n\nSecond checked.\n\nAll checked.",
   });
@@ -465,7 +508,7 @@ test("only the active background agent can request approval while the parent wai
         { type: "system", subtype: "task_started", task_type: "local_agent", task_id: "editor", run_id: "run",
           tool_use_id: "tool_0", is_backgrounded: true }, result(message.uuid, { result: "Waiting." }));
       await new Promise(setImmediate);
-      const ask = (agentID) => record.options.canUseTool("Write", { file_path: "/" + agentID }, {
+      const ask = (agentID: string) => record.options.canUseTool("Write", { file_path: "/" + agentID }, {
         agentID, toolUseID: "write-" + agentID, signal: new AbortController().signal,
       });
       record.unrelated = await ask("other");
@@ -485,7 +528,9 @@ test("only the active background agent can request approval while the parent wai
 test("Claude publishes the parent's response to a peer message from its background agent", async (t) => {
   const sdk = fakeClaudeSdk({
     onPrompt(record, message) {
-      const peer = (senderTaskId, text) => result([], { origin: { kind: "peer", senderTaskId }, result: text });
+      const peer = (senderTaskId: string, text: string) => result([], {
+        origin: { kind: "peer", senderTaskId } as ClaudeMessage["origin"], result: text,
+      });
       record.emit(toolUse(message.uuid, ["Agent", { description: "Investigate" }]),
         { type: "system", subtype: "task_started", task_id: "child", run_id: "child-run", task_type: "local_agent",
           tool_use_id: "tool_0", is_backgrounded: true },
@@ -523,19 +568,19 @@ test("Claude's background shells and monitors reach the app while they run, as T
       record.emit(result([], { origin: { kind: "task-notification", runId: "build-run" }, result: "Built." }));
     },
   });
-  const host = Object.assign(fakeHost(), { background: [] });
+  const host = Object.assign(fakeHost(), { background: [] as BackgroundTask[][] });
   host.backgroundTasks = (tasks) => host.background.push(tasks);
   // Claude Code writes the build's output where T3 Code tails it; the monitor's file is not there yet.
-  const located = [];
-  const locateTaskOutput = (session, id) => {
+  const located: [string | undefined, string][] = [];
+  const locateTaskOutput = (session: string | undefined, id: string) => {
     located.push([session, id]);
     return id === "build" ? `/tmp/claude-501/project/${session}/tasks/build.output` : undefined;
   };
   const { session } = await openClaude(t, sdk, { host, clock: () => 1_000, locateTaskOutput });
   assert.deepEqual(await turnOf(session, "build"), { text: "Building.\n\nBuilt." });
-  const build = { id: "build", kind: "command", label: "Build the app", startedAt: 1_000, command: "npm run build",
+  const build: BackgroundTask = { id: "build", kind: "command", label: "Build the app", startedAt: 1_000, command: "npm run build",
     outputFile: "/tmp/claude-501/project/s-1/tasks/build.output" };
-  const monitor = { id: "monitor", kind: "monitor", label: "tail -f server.log", startedAt: 1_000,
+  const monitor: BackgroundTask = { id: "monitor", kind: "monitor", label: "tail -f server.log", startedAt: 1_000,
     command: "tail -f server.log" };
   assert.deepEqual(located.find(([, id]) => id === "monitor"), ["s-1", "monitor"]);
   // The list names the build before its start says which command it runs.
@@ -548,13 +593,13 @@ test("Claude's background shells and monitors reach the app while they run, as T
 });
 
 test("a background shell's output file is looked for again until Claude Code has written it, as T3 Code does", () => {
-  const reports = [];
-  const timers = [];
+  const reports: BackgroundTask[][] = [];
+  const timers: ((() => void) | "cancelled")[] = [];
   let written = false;
   const tasks = claudeBackgroundTasks((list) => reports.push(list), {
     clock: () => 5, attempts: 3,
     locateOutput: (session, id) => written ? `/tmp/claude-501/p/${session}/tasks/${id}.output` : undefined,
-    schedule: (run) => timers.push(run) && timers.length, cancel: () => timers.push("cancelled"),
+    schedule: (run) => (timers.push(run) && timers.length) as unknown as ReturnType<typeof setTimeout>, cancel: () => timers.push("cancelled"),
   });
   tasks.receive({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool_0", name: "Bash",
     input: { command: "npm test" } }] } });
@@ -563,7 +608,7 @@ test("a background shell's output file is looked for again until Claude Code has
   assert.deepEqual(reports, [[{ id: "t1", kind: "command", label: "npm test", startedAt: 5, command: "npm test" }]]);
   assert.equal(timers.length, 1);
   written = true;
-  timers.shift()();
+  (timers.shift() as () => void)();
   assert.deepEqual(reports.at(-1), [{ id: "t1", kind: "command", label: "npm test", startedAt: 5, command: "npm test",
     outputFile: "/tmp/claude-501/p/s/tasks/t1.output" }]);
   assert.equal(timers.length, 0, "a found file is not looked for again");
@@ -571,9 +616,9 @@ test("a background shell's output file is looked for again until Claude Code has
   // A file that never comes is looked for `attempts` times, then left out.
   written = false;
   tasks.receive({ type: "system", subtype: "task_started", task_id: "t2", task_type: "local_bash", is_backgrounded: true });
-  while (typeof timers[0] === "function") timers.shift()();
+  while (typeof timers[0] === "function") (timers.shift() as () => void)();
   assert.equal(timers.length, 0);
-  assert.equal(reports.at(-1).find((task) => task.id === "t2").outputFile, undefined);
+  assert.equal(reports.at(-1)!.find((task) => task.id === "t2")!.outputFile, undefined);
   tasks.receive({ type: "system", subtype: "task_started", task_id: "t3", task_type: "local_bash", is_backgrounded: true });
   tasks.clear();
   assert.equal(timers.length, 2);
@@ -590,7 +635,7 @@ test("Claude's task output is found under its per-user temp root, in the session
   assert.equal(locateClaudeTaskOutput(root, "..", "b1"), undefined);
   assert.equal(locateClaudeTaskOutput(root, "s-1", "../b1"), undefined);
   assert.equal(locateClaudeTaskOutput(join(root, "absent"), "s-1", "b1"), undefined);
-  const uid = process.getuid();
+  const uid = process.getuid!();
   assert.equal(claudeTaskOutputRoot({}, "/work", "darwin"), `/tmp/claude-${uid}`);
   assert.equal(claudeTaskOutputRoot({ TMPDIR: "/var/t" }, "/work", "linux"), `/var/t/claude-${uid}`);
   assert.equal(claudeTaskOutputRoot({ CLAUDE_CODE_TMPDIR: " cache ", TMPDIR: "/var/t" }, "/work", "darwin"),
@@ -598,7 +643,7 @@ test("Claude's task output is found under its per-user temp root, in the session
 });
 
 test("Stop on background work stops each shell while a turn runs, and closes Claude Code between turns", async (t) => {
-  let sessionRef;
+  let sessionRef: TestSession;
   let duringTurn;
   const sdk = fakeClaudeSdk({
     async onPrompt(record, message) {
@@ -615,7 +660,7 @@ test("Stop on background work stops each shell while a turn runs, and closes Cla
       }
     },
   });
-  const host = Object.assign(fakeHost(), { background: [] });
+  const host = Object.assign(fakeHost(), { background: [] as BackgroundTask[][] });
   host.backgroundTasks = (tasks) => host.background.push(tasks);
   const { session } = await openClaude(t, sdk, { host });
   sessionRef = session;
@@ -636,14 +681,14 @@ test("Stop on background work stops each shell while a turn runs, and closes Cla
 // Recorded from Claude Code 2.1.337: a command that finishes between tool rounds reaches the model with the next
 // request ("requesting") and never gets a task-notification result of its own.
 test("a background command Claude read while still working does not keep the turn open", async (t) => {
-  const origin = (runId) => ({ kind: "task-notification", runId });
-  const requesting = (uuid) => ({ type: "system", subtype: "status", status: "requesting",
+  const origin = (runId: string) => ({ kind: "task-notification", runId });
+  const requesting = (uuid?: string) => ({ type: "system", subtype: "status", status: "requesting",
     ...(uuid && { user_message_uuids: [uuid] }) });
-  const started = (id, backgrounded = true) => ({
+  const started = (id: string, backgrounded = true) => ({
     type: "system", subtype: "task_started", task_type: "local_bash", tool_use_id: "tool_0", run_id: id + "-run",
     is_backgrounded: backgrounded,
   });
-  const completed = (id) => ({ type: "system", subtype: "task_notification", run_id: id + "-run", status: "completed" });
+  const completed = (id: string) => ({ type: "system", subtype: "task_notification", run_id: id + "-run", status: "completed" });
   const sdk = fakeClaudeSdk({
     async onPrompt(record, message) {
       const uuid = message.uuid;
@@ -671,7 +716,7 @@ test("a background command Claude read while still working does not keep the tur
 });
 
 test("Stop can interrupt Claude after its foreground reply while a shell is still running", async (t) => {
-  const foreground = Promise.withResolvers();
+  const foreground = Promise.withResolvers<void>();
   const sdk = fakeClaudeSdk({
     async onPrompt(record, message) {
       record.emit(toolUse(message.uuid, ["Bash", { command: "build" }]), {
@@ -743,8 +788,8 @@ test("Claude's subagents become child threads with their own frames, and Stop on
   assert.equal(await session.stopSubagent("task-2"), true);
   assert.deepEqual(sdk.queries[0].stoppedTasks, ["task-2"]);
   await session.close();
-  assert.equal(host.states.at(-1).nativeId, "task-2");
-  assert.equal(host.states.at(-1).status, "cancelled", "a subagent ends with the Claude Code that ran it");
+  assert.equal(host.states.at(-1)!.nativeId, "task-2");
+  assert.equal(host.states.at(-1)!.status, "cancelled", "a subagent ends with the Claude Code that ran it");
 });
 
 test("a new thread saves its session with the first message; a saved one is resumed, or replaced after the turn that found it lost", async (t) => {
@@ -773,7 +818,7 @@ test("a new thread saves its session with the first message; a saved one is resu
     },
   });
   const { session: unstarted, host: unstartedHost } = await openClaude(t, slow);
-  assert.match((await turnOf(unstarted, "hello")).error, /^Claude Code could not start/);
+  assert.match((await turnOf(unstarted, "hello")).error!, /^Claude Code could not start/);
   assert.deepEqual(unstartedHost.saved, []);
   assert.deepEqual(await turnOf(unstarted, "hello"), { text: "hello" });
   assert.equal(slow.queries[1].options.resume, undefined);
@@ -789,7 +834,7 @@ test("a new thread saves its session with the first message; a saved one is resu
   assert.equal(resumed.queries[0].options.sessionId, undefined);
   await again.close();
 
-  const missing = (record) => {
+  const missing = (record: FakeQuery) => {
     if (!record.options.resume) return {};
     const error = `No conversation found with session ID: ${record.options.resume}`;
     record.emit({ type: "result", subtype: "error_during_execution", is_error: true, errors: [error] });
@@ -856,7 +901,7 @@ test("a new thread saves its session with the first message; a saved one is resu
   const { session: failed } = await openClaude(t, broken, { session: "11111111-2222-3333-4444-555555555555" });
   await failed.prepare();
   assert.equal(failed.lostSession, false);
-  assert.match((await turnOf(failed, "hello")).error, /^Claude Code could not start/);
+  assert.match((await turnOf(failed, "hello")).error!, /^Claude Code could not start/);
   assert.equal(broken.queries.length, 1);
   await failed.prepare();
   assert.deepEqual(await turnOf(failed, "hello"), { text: "hello" });
@@ -915,7 +960,7 @@ test("a thread that moved to Claude and reopens before its first message there s
     JSON.stringify({ id: "m1", at: 1, role: "user", text: "question", provider: "codex", model: "gpt-test" }) + "\n" +
     JSON.stringify({ id: "m2", at: 2, role: "assistant", text: "answer", provider: "codex", session: "codex-thread" }) + "\n");
   const saved = () => JSON.parse(readFileSync(join(sessionDir, agentThreadFile), "utf8"));
-  const openThread = async (sdk) => {
+  const openThread = async (sdk: FakeClaudeSdk) => {
     const transcript = openAgentTranscript(sessionDir, { agent: "claude" });
     const host = fakeHost();
     host.saveSession = (id) => transcript.saveSession(id);
@@ -953,7 +998,7 @@ test("a fork's session is Claude Code's copy of the source session, cut after th
   // Each turn names Claude's last top-level message, where a fork cuts the session.
   const marked = fakeClaudeSdk({
     onPrompt: (record, message) => {
-      const named = (uuid, messages) => messages.map((sent) => (sent.type === "assistant" ? { ...sent, uuid } : sent));
+      const named = (uuid: string, messages: FakeMessage[]) => messages.map((sent) => (sent.type === "assistant" ? { ...sent, uuid } : sent));
       record.emit(...named("message-1", reply(message.uuid, "Looking")),
         ...named("message-child", reply(message.uuid, "Inside", { parent: "tool_0" })),
         ...named("message-2", reply(message.uuid, "Done")), result(message.uuid));
@@ -965,8 +1010,8 @@ test("a fork's session is Claude Code's copy of the source session, cut after th
 
   const saved = "11111111-2222-3333-4444-555555555555";
   const copy = "99999999-2222-3333-4444-555555555555";
-  const requests = [];
-  const forkSession = async (request) => {
+  const requests: ForkRequest[] = [];
+  const forkSession = async (request: ForkRequest) => {
     requests.push(request);
     return copy;
   };
@@ -974,7 +1019,7 @@ test("a fork's session is Claude Code's copy of the source session, cut after th
   const { session, host, home } = await openClaude(t, sdk, { forkSession });
   // A turn the session has gone on from is cut at its message; without one Claude Code is not asked.
   assert.equal(await session.fork({ session: saved, latest: false }), false);
-  assert.deepEqual(requests, []);
+  assert.deepEqual(requests, [] as ForkRequest[]);
   assert.equal(await session.fork({ session: saved, cursor: "message-2", latest: false, next: "message-3" }), true);
   assert.deepEqual(requests.map(({ env, ...request }) => request), [{ session: saved, cursor: "message-2", cwd: home }]);
   // The copy is looked for with the thread's own Claude environment.
@@ -1024,7 +1069,7 @@ test("Claude Code's SDK copies a session of the thread's folder and config folde
   mkdirSync(sessions, { recursive: true });
   const session = "11111111-2222-4333-8444-555555555555";
   const ids = [1, 2, 3, 4].map((number) => `aaaaaaaa-0000-4000-8000-00000000000${number}`);
-  const line = (index, type, text) => JSON.stringify({
+  const line = (index: number, type: string, text: string) => JSON.stringify({
     parentUuid: index ? ids[index - 1] : null, isSidechain: false, userType: "external", cwd, sessionId: session,
     version: "2.0.0", type, uuid: ids[index], timestamp: new Date(1_700_000_000_000 + index * 1000).toISOString(),
     message: type === "user" ? { role: "user", content: text }
@@ -1033,7 +1078,7 @@ test("Claude Code's SDK copies a session of the thread's folder and config folde
   writeFileSync(join(sessions, `${session}.jsonl`),
     [line(0, "user", "one"), line(1, "assistant", "first"), line(2, "user", "two"), line(3, "assistant", "second")].join("\n") + "\n");
   const env = { PATH: process.env.PATH, HOME: join(root, "home"), CLAUDE_CONFIG_DIR: config };
-  const copied = (id) => readFileSync(join(sessions, `${id}.jsonl`), "utf8").trim().split("\n").map((entry) => JSON.parse(entry))
+  const copied = (id: string) => readFileSync(join(sessions, `${id}.jsonl`), "utf8").trim().split("\n").map((entry) => JSON.parse(entry))
     .filter(({ type }) => type === "user" || type === "assistant")
     .map(({ sessionId, message }) => [sessionId, typeof message.content === "string" ? message.content : message.content[0].text]);
 
@@ -1054,7 +1099,7 @@ test("Claude Code's SDK copies a session of the thread's folder and config folde
 test("a fresh session closes the query and starts the next turn in a new Claude conversation", async (t) => {
   const sdk = fakeClaudeSdk({ onPrompt: echoWords });
   const host = fakeHost();
-  const readings = [];
+  const readings: (ContextUsage | undefined)[] = [];
   host.contextUsage = (usage) => readings.push(usage);
   const { session } = await openClaude(t, sdk, { session: "11111111-2222-3333-4444-555555555555", host });
   await turnOf(session, "before");
@@ -1097,7 +1142,7 @@ test("a Claude Code that cannot start fails the turn with what it reported", asy
 
 test("a turn the account's usage limit refused says which limit and when it resets", async (t) => {
   const now = 1_800_000_000_000;
-  const limit = (info) => ({ type: "rate_limit_event", rate_limit_info: info });
+  const limit = (info: NonNullable<ClaudeMessage["rate_limit_info"]>) => ({ type: "rate_limit_event", rate_limit_info: info });
   const refused = { status: "rejected", rateLimitType: "five_hour", resetsAt: now / 1000 + 2 * 3600 + 14 * 60 };
   const sdk = fakeClaudeSdk({
     onPrompt: (record, message) => {
@@ -1106,7 +1151,7 @@ test("a turn the account's usage limit refused says which limit and when it rese
         // Extra usage pays for the request, and a limit that allows it again lifts the refusal.
         paid: [limit({ ...refused, overageStatus: "allowed" })],
         lifted: [limit(refused), limit({ status: "allowed", rateLimitType: "five_hour" })],
-      }[message.message.content];
+      }[message.message.content as string]!;
       record.emit(...events, result(message.uuid, { is_error: true, api_error_status: 429 }));
     },
   });
@@ -1116,7 +1161,7 @@ test("a turn the account's usage limit refused says which limit and when it rese
   assert.equal((await turnOf(session, "paid")).error, "Claude API rate limit reached. Try again later.");
   assert.equal((await turnOf(session, "lifted")).error, "Claude API rate limit reached. Try again later.");
   await session.close();
-  assert.equal(usageLimitError({ status: "rejected", resetsAt: now / 1000 + 60 * 86_400 }, now),
+  assert.equal(usageLimitError({ status: "rejected", resetsAt: now / 1000 + 60 * 86_400 } as Parameters<typeof usageLimitError>[0], now),
     "Claude usage limit reached. Wait for the limit to reset.");
 });
 
@@ -1147,7 +1192,7 @@ test("a request Claude Code gets no answer to stops the turn and fails it, as do
 });
 
 test("the user reading a card is not Claude's silence", async (t) => {
-  let answer;
+  let answer!: (result: QuestionResult) => void;
   const sdk = fakeClaudeSdk({
     onPrompt: async (record, message) => {
       record.emit({ type: "command_lifecycle", command_uuid: message.uuid, state: "started" });
@@ -1173,8 +1218,8 @@ test("Stop interrupts Claude, keeps the reply so far and resumes the conversatio
   });
   const { session, host } = await openClaude(t, sdk);
   const controller = new AbortController();
-  let partial;
-  const seen = new Promise((resolve) => { partial = resolve; });
+  let partial: () => void;
+  const seen = new Promise<void>((resolve) => { partial = resolve; });
   const pending = session.turn({
     text: "long", images: [], signal: controller.signal,
     onText: (text) => { if (text === "Partial answer") partial(); },
@@ -1208,15 +1253,15 @@ test("a steer joins the running turn, which lasts until Claude has answered it",
   });
   const { session } = await openClaude(t, sdk);
   assert.equal(await session.steer({ text: "too early" }), false);
-  let first;
-  const started = new Promise((resolve) => { first = resolve; });
+  let first: () => void;
+  const started = new Promise<void>((resolve) => { first = resolve; });
   const pending = session.turn({ text: "go", images: [], signal: new AbortController().signal, onText: () => first() });
   await started;
   assert.equal(await session.steer({ text: "also this", images: [{ mimeType: "image/png", data: png }] }), true);
   assert.deepEqual(await pending, { text: "First.\n\nSteered." });
   const steer = sdk.queries[0].prompts[1];
   assert.equal(steer.priority, "next");
-  assert.match(steer.uuid, /^[0-9a-f-]{36}$/);
+  assert.match(steer.uuid!, /^[0-9a-f-]{36}$/);
   assert.deepEqual(steer.message.content, [
     { type: "image", source: { type: "base64", media_type: "image/png", data: png } },
     { type: "text", text: "also this" },
@@ -1268,11 +1313,12 @@ test("Claude Code lists skills from the selected account, and a $skill the user 
 test("status reads the account and models from a Claude Code that is never given a prompt", async (t) => {
   const home = folder(t);
   const runtime = { env: { HOME: home, PATH: "/usr/bin:/bin" } };
-  const reported = [
+  type EffortLevels = NonNullable<NonNullable<ClaudeInit["models"]>[number]["supportedEffortLevels"]>;
+  const reported: NonNullable<ClaudeInit["models"]> = [
     { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)" },
     { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true,
       supportedEffortLevels: ["low"] },
-    { value: "claude-next-1", displayName: "Next 1", supportsEffort: true, supportedEffortLevels: ["low", "max", "ultra"] },
+    { value: "claude-next-1", displayName: "Next 1", supportsEffort: true, supportedEffortLevels: ["low", "max", "ultra"] as EffortLevels },
   ];
   const account = { email: "ada@example.com", subscriptionType: "max", tokenSource: "claude.ai" };
   const sdk = fakeClaudeSdk({ init: { account, models: reported } });
@@ -1291,7 +1337,7 @@ test("status reads the account and models from a Claude Code that is never given
         { id: "ultracode", label: "Ultracode", type: "boolean" },
         { id: "fastMode", label: "Fast Mode", type: "boolean" },
       ] });
-  assert.deepEqual(ready.models.find(({ id }) => id === "claude-sonnet-4-6").options, [{
+  assert.deepEqual(ready.models.find(({ id }) => id === "claude-sonnet-4-6")!.options, [{
     id: "contextWindow", label: "Context Window", type: "select",
     options: [{ id: "200k", label: "200k" }, { id: "1m", label: "1M" }], currentValue: "200k",
   }]);
@@ -1324,7 +1370,7 @@ test("status reads the account and models from a Claude Code that is never given
   assert.equal(probe.options.strictMcpConfig, managedMcp ? undefined : true);
   assert.equal(probe.options.env.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
   assert.equal(probe.options.cwd, home);
-  assert.equal(probe.options.abortController.signal.aborted, true);
+  assert.equal(probe.options.abortController!.signal.aborted, true);
 
   const apiKey = fakeClaudeSdk({ init: { account: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY" }, models: [] } });
   assert.equal((await status({ runtime }, { ...seams, query: apiKey.query })).authLabel, "Claude API Key");
@@ -1334,8 +1380,8 @@ test("status reads the account and models from a Claude Code that is never given
   assert.deepEqual([out.installed, out.auth, out.error],
     [true, "unauthenticated", "Claude Code is not authenticated. Run `claude auth login` and try again."]);
   const builtin = await status({ runtime: { ...runtime, home: "relative" }, cwd: home }, { ...seams, query: signedOut.query });
-  assert.match(builtin.error, /claude auth login/);
-  assert.ok(builtin.error.includes(resolve("relative")));
+  assert.match(builtin.error!, /claude auth login/);
+  assert.ok(builtin.error!.includes(resolve("relative")));
 
   const older = await status({ runtime }, { ...seams, query: signedOut.query, programVersion: () => "2.1.290" });
   assert.equal(older.models.some(({ id }) => id === "claude-fable-5-2"), false);
@@ -1358,18 +1404,19 @@ test("status reads the account and models from a Claude Code that is never given
 });
 
 // Stands in for Claude's /usage endpoint: answers each bearer token from `answers` and records what it was asked.
-function usageEndpoint(t, answers) {
-  const asked = [];
-  const fetch = async (url, init) => {
-    const headers = new Headers(init.headers);
+function usageEndpoint(t: TestContext, answers: Record<string, () => Response | Promise<Response>>) {
+  const asked: { url: string | URL | Request; authorization: string | null; beta: string | null }[] = [];
+  const fetch = async (url: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init!.headers);
     asked.push({ url, authorization: headers.get("authorization"), beta: headers.get("anthropic-beta") });
-    const answer = answers[headers.get("authorization")?.replace(/^Bearer /, "")];
+    const answer = answers[headers.get("authorization")?.replace(/^Bearer /, "")!];
     return answer ? answer() : Response.json({ error: { type: "authentication_error" } }, { status: 401 });
   };
   return { asked, limitsRequest: { fetch, directory: folder(t) } };
 }
 
-const signIn = (access, more = {}) => ({ access, ...more });
+type Credential = Awaited<ReturnType<NonNullable<ClaudeOverrides["readCredential"]>>>;
+const signIn = (access: string, more: Partial<NonNullable<Credential>> = {}) => ({ access, ...more });
 
 test("limits read the subscription windows with Claude Code's saved sign-in, without starting it", async (t) => {
   const home = folder(t);
@@ -1392,13 +1439,13 @@ test("limits read the subscription windows with Claude Code's saved sign-in, wit
       { kind: "weekly_scoped", percent: 7, scope: { model: { display_name: "Mythos" }, surface: "cowork" } },
     ],
   }) });
-  const folders = [];
+  const folders: (string | undefined)[] = [];
   const limits = await readLimits({ runtime, cwd: home }, {
     query: sdk.query,
     findAgent(name, options) {
       assert.equal(name, "claude");
-      assert.equal(options.binaryPath, program.path);
-      assert.equal(options.namedClaude, true);
+      assert.equal(options!.binaryPath, program.path);
+      assert.equal(options!.namedClaude, true);
       return program;
     },
     readCredential: async (env) => {
@@ -1434,7 +1481,7 @@ test("status reports no subscription limits for signed-out, API key, cloud provi
     [{ ...subscriber, apiProvider: "gateway" }, ""],
     [{}, ""],
     [subscriber, `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://example.org"}}'`],
-  ]) {
+  ] as [NonNullable<ClaudeInit["account"]>, string][]) {
     const sdk = fakeClaudeSdk({ init: { account } });
     const info = await status({ runtime: { env: { HOME: home }, launchArgs: args } },
       { query: sdk.query, findAgent: () => program, programVersion: () => "2.1.332" });
@@ -1447,7 +1494,7 @@ test("Claude Code starts only to renew a missing or rejected sign-in, and once p
   const windows = [{ id: "five_hour", kind: "session", usedPercent: 10, windowMinutes: 300 }];
   const usage = () => Response.json({ five_hour: { utilization: 10 } });
   const subscriber = { account: { tokenSource: "claude.ai", subscriptionType: "max" } };
-  const read = async (saved, renewed, answers, init = subscriber) => {
+  const read = async (saved: Credential, renewed: Credential, answers: Parameters<typeof usageEndpoint>[1], init: ClaudeInit = subscriber) => {
     let credential = saved;
     const sdk = fakeClaudeSdk({ init: () => {
       credential = renewed;
@@ -1505,7 +1552,7 @@ test("a 429 from the usage endpoint holds the account's reads back without start
 test("limits follow the token Claude Code would use, and skip sign-ins that cannot read them", async (t) => {
   const home = folder(t);
   const sdk = fakeClaudeSdk({ init: { account: { tokenSource: "claude.ai" } } });
-  const read = async (runtime, saved, answers = {}) => {
+  const read = async (runtime: AgentRuntime, saved: Credential, answers: Parameters<typeof usageEndpoint>[1] = {}) => {
     const endpoint = usageEndpoint(t, answers);
     const limits = await readLimits({ runtime, cwd: home }, { query: sdk.query, findAgent: () => program,
       readCredential: async () => saved, limitsRequest: endpoint.limitsRequest });
@@ -1571,7 +1618,7 @@ test("the chosen options become the model id, effort and settings Claude Code ta
 });
 
 test("the context window follows the root model call's usage, the catalog's window and compaction, as in T3 Code", async (t) => {
-  const usage = (input, cached, output) => ({ input_tokens: input, cache_creation_input_tokens: 2_000,
+  const usage = (input: number, cached: number, output: number) => ({ input_tokens: input, cache_creation_input_tokens: 2_000,
     cache_read_input_tokens: cached, output_tokens: output });
   const sdk = fakeClaudeSdk({
     onPrompt: (record, message) => {
@@ -1651,11 +1698,11 @@ test("Claude's window comes from the catalog's 200k/1M choice, else from the win
       record.emit(
         { type: "assistant", message: { id: `msg_${record.prompts.length}`, model, content: [{ type: "text", text: "a" }],
           usage }, ...echo },
-        result(message.uuid, { modelUsage: { [model]: { contextWindow: 256_000 } } }),
+        result(message.uuid, { modelUsage: { [model!]: { contextWindow: 256_000 } } }),
       );
     },
   });
-  const firstReading = async (options) => {
+  const firstReading = async (options: OpenClaudeOptions) => {
     const host = fakeHost();
     host.usages = [];
     host.contextUsage = (value) => host.usages.push(value);
@@ -1706,14 +1753,14 @@ test("the auto-compact tick shows only for a configured window below the model's
       );
     },
   });
-  const reading = async (options) => {
+  const reading = async (options: OpenClaudeOptions) => {
     const host = fakeHost();
     host.usages = [];
     host.contextUsage = (value) => host.usages.push(value);
     const { session } = await openClaude(t, sdk, { host, ...options });
     await turnOf(session, "count");
     await session.close();
-    return { usage: host.usages[0], settings: sdk.queries.at(-1).options.settings };
+    return { usage: host.usages[0], settings: sdk.queries.at(-1)!.options.settings };
   };
   // The instance's Auto-compact after goes to Claude Code and sets the tick.
   assert.deepEqual(await reading({ model: "claude-sonnet-4-6", runtime: { autoCompactWindow: "150000" } }), {
@@ -1741,7 +1788,7 @@ test("Claude's context counts its last model iteration and its auto-compact wind
 
   const cwd = folder(t);
   const home = folder(t);
-  const write = (path, value) => {
+  const write = (path: string, value: unknown) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(value));
   };
@@ -1776,7 +1823,7 @@ test("a worktree reads its main checkout's settings.local.json first, as T3 Code
   const base = folder(t);
   const main = join(base, "repo");
   const worktree = join(base, "worktrees", "feature");
-  const write = (path, value) => {
+  const write = (path: string, value: unknown) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, typeof value === "string" ? value : JSON.stringify(value));
   };
@@ -1816,7 +1863,7 @@ test("a reading says how long Claude keeps the prompt cached and when the cache 
   assert.equal(claudePromptCacheTtlMs({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 5 }), 300_000);
   assert.equal(claudePromptCacheTtlMs({ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 }), undefined);
   assert.equal(claudePromptCacheTtlMs(undefined), undefined);
-  const usage = (cache) => ({ input_tokens: 10, cache_read_input_tokens: 240_000, cache_creation_input_tokens: 9_000,
+  const usage = (cache?: Parameters<typeof claudePromptCacheTtlMs>[0]) => ({ input_tokens: 10, cache_read_input_tokens: 240_000, cache_creation_input_tokens: 9_000,
     output_tokens: 5, ...(cache && { cache_creation: cache }) });
   let time = 1_700_000_000_000;
   const sdk = fakeClaudeSdk({
@@ -1846,14 +1893,14 @@ test("a reading says how long Claude keeps the prompt cached and when the cache 
   const { session } = await openClaude(t, sdk, { host, clock: () => time });
   await turnOf(session, "first");
   const start = 1_700_000_000_000;
-  assert.deepEqual(host.usages.map(({ usedTokens, promptCacheTtlMs, promptCacheExpiresAt }) =>
+  assert.deepEqual((host.usages as ContextUsage[]).map(({ usedTokens, promptCacheTtlMs, promptCacheExpiresAt }) =>
     [usedTokens, promptCacheTtlMs, promptCacheExpiresAt]), [
     [249_015, 3_600_000, start + 3_600_000], [249_310, 3_600_000, start + 3_600_000],
   ]);
   host.usages.length = 0;
   time += 60_000;
   await turnOf(session, "second");
-  assert.deepEqual(host.usages.map(({ promptCacheTtlMs, promptCacheExpiresAt }) => [promptCacheTtlMs, promptCacheExpiresAt]),
+  assert.deepEqual((host.usages as ContextUsage[]).map(({ promptCacheTtlMs, promptCacheExpiresAt }) => [promptCacheTtlMs, promptCacheExpiresAt]),
     [[300_000, undefined], [undefined, undefined]]);
   await session.close();
 });
@@ -1888,8 +1935,8 @@ test("a /compact turn is the compaction: no reply from its command, and the comp
 });
 
 test("Claude Code's resume prompt asks in HiveVibe Code's card unless Compact idle threads is Never", async (t) => {
-  const answers = [];
-  let dialog;
+  const answers: FakeDialogOutcome[] = [];
+  let dialog!: Question[];
   const sdk = fakeClaudeSdk({
     onPrompt: async (record, message) => {
       const echo = { parent_tool_use_id: null, user_message_uuid: message.uuid };
@@ -1904,7 +1951,7 @@ test("Claude Code's resume prompt asks in HiveVibe Code's card unless Compact id
       record.emit(...reply(message.uuid, "resumed"), result(message.uuid));
     },
   });
-  const choose = (label) => async (questions) => {
+  const choose = (label?: string) => async (questions: Question[]): Promise<QuestionResult> => {
     dialog = questions;
     return label ? { status: "answered", answers: [{ questionID: "1", selected: [label] }] } : { status: "declined" };
   };

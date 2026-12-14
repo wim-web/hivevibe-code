@@ -5,11 +5,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { credentials, resets } from "./fixtures/limits-upstream.ts";
+
+interface LimitsWindow {
+  resetsAt: string;
+}
+
+interface LimitsEvent {
+  type: string;
+  provider: string;
+  plan?: string;
+  error?: string;
+  retryAfter: number;
+  windows: LimitsWindow[];
+}
 
 const secrets = Object.values(credentials).flatMap(({ access, refresh }) => [access, refresh]);
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pi-limits-"));
   const loginDir = join(root, "login");
   const authPath = join(loginDir, "auth.json");
@@ -17,7 +31,7 @@ function fixture(t) {
   mkdirSync(loginDir, { mode: 0o700 });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  async function run(request) {
+  async function run(request: unknown): Promise<LimitsEvent[]> {
     const child = spawn(process.execPath, [
       "--import", join(import.meta.dirname, "fixtures", "limits-upstream.ts"),
       join(import.meta.dirname, "limits.ts"),
@@ -31,8 +45,8 @@ function fixture(t) {
     });
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (text) => { stdout += text; });
-    child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
+    child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
     child.stdin.end(JSON.stringify(request) + "\n");
     const [code, signal] = await once(child, "close");
     assert.equal(signal, null);
@@ -42,20 +56,20 @@ function fixture(t) {
       assert(!stderr.includes(secret), "Credential in limits errors");
     }
     const events = stdout.trim().split("\n").map((line) => JSON.parse(line));
-    assert.equal(events.at(-1).type, "done");
+    assert.equal(events.at(-1)!.type, "done");
     return events;
   }
 
   return {
     authPath,
     run,
-    auth(entries) { writeFileSync(authPath, JSON.stringify(entries), { mode: 0o600 }); },
+    auth(entries: unknown) { writeFileSync(authPath, JSON.stringify(entries), { mode: 0o600 }); },
     saved() { return JSON.parse(readFileSync(authPath, "utf8")); },
     requests() { return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").sort() : []; },
   };
 }
 
-function byProvider(events) {
+function byProvider(events: LimitsEvent[]) {
   return Object.fromEntries(events.filter(({ type }) => type === "limits").map(({ type, provider, ...rest }) => [provider, rest]));
 }
 

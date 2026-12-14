@@ -6,6 +6,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 
+interface StatusEvent {
+  type: string;
+  provider: string;
+  version: string;
+  executablePath?: string;
+  auth: string;
+  authLabel: string;
+  supportsLimits?: boolean;
+  error: string;
+  signInUnsetEnv?: string[];
+}
+
 const fakeClaude = `#!${process.execPath}
 const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -61,7 +73,7 @@ test("Claude status and usage remain separate for simultaneous account checks", 
   for (const [folder, details] of [
     ["work", { version: "2.1.310", plan: "pro" }],
     ["personal", { version: "2.1.332", plan: "max" }],
-  ]) {
+  ] as [string, { version: string; plan: string }][]) {
     mkdirSync(join(home, folder));
     writeFileSync(join(home, folder, "account.json"), JSON.stringify(details));
     // Where Claude Code keeps a sign-in outside the keychain.
@@ -73,7 +85,7 @@ test("Claude status and usage remain separate for simultaneous account checks", 
   const preload = join(home, "usage-endpoint.mts");
   writeFileSync(preload, usageEndpoint);
   const starts = join(home, "starts");
-  const request = (type) => {
+  const request = (type: string) => {
     rmSync(starts, { force: true });
     const output = execFileSync(process.execPath, ["--import", preload, join(import.meta.dirname, "agent-status.ts")], {
       env: { HOME: home, PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
@@ -89,7 +101,7 @@ test("Claude status and usage remain separate for simultaneous account checks", 
       encoding: "utf8",
       timeout: 15_000,
     });
-    const events = output.trim().split("\n").map(JSON.parse);
+    const events = output.trim().split("\n").map(JSON.parse as (line: string) => StatusEvent);
     assert.deepEqual(events.pop(), { type: "done" });
     assert.equal(events.length, 5);
     return new Map(events.map((event) => [event.provider, event]));
@@ -98,18 +110,18 @@ test("Claude status and usage remain separate for simultaneous account checks", 
   const statuses = request("status");
   for (const [provider, version, authLabel] of [
     [work, "2.1.310", "Claude Pro Subscription"], [personal, "2.1.332", "Claude Max Subscription"],
-  ]) {
-    const status = statuses.get(provider);
+  ] as [string, string, string][]) {
+    const status = statuses.get(provider)!;
     assert.deepEqual(
       [status.type, status.version, status.executablePath, status.auth, status.authLabel, status.supportsLimits],
       ["agentStatus", version, claude, "authenticated", authLabel, true],
     );
-    assert.ok(Object.keys(shellEnv).every((name) => status.signInUnsetEnv.includes(name)));
+    assert.ok(Object.keys(shellEnv).every((name) => status.signInUnsetEnv!.includes(name)));
   }
-  assert.match(statuses.get(incomplete).error, /CLAUDE_CONFIG_DIR/);
-  assert.match(statuses.get(wrapper).error, /Choose a Claude Code executable/);
-  assert.equal(statuses.get(wrapper).executablePath, undefined);
-  const builtin = statuses.get("claude");
+  assert.match(statuses.get(incomplete)!.error, /CLAUDE_CONFIG_DIR/);
+  assert.match(statuses.get(wrapper)!.error, /Choose a Claude Code executable/);
+  assert.equal(statuses.get(wrapper)!.executablePath, undefined);
+  const builtin = statuses.get("claude")!;
   assert.equal(builtin.version, "2.1.332");
   assert.equal(builtin.executablePath, launcher);
   assert.equal(builtin.authLabel, "Custom API endpoint");
@@ -119,7 +131,7 @@ test("Claude status and usage remain separate for simultaneous account checks", 
 
   const usage = request("limits");
   assert.ok(!existsSync(starts), "Reading limits with a saved sign-in started Claude Code");
-  for (const [provider, plan, usedPercent] of [[work, "pro", 30], [personal, "max", 75]]) {
+  for (const [provider, plan, usedPercent] of [[work, "pro", 30], [personal, "max", 75]] as [string, string, number][]) {
     assert.deepEqual(usage.get(provider), {
       type: "limits", provider, plan, windows: [{ id: "five_hour", kind: "session", usedPercent, windowMinutes: 300 }],
     });

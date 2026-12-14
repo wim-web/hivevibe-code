@@ -24,7 +24,7 @@ export function codexCredential({ accountId = "fixture-codex-account", state = "
   };
 }
 
-function responses(text) {
+function responses(text: string) {
   const item = { type: "message", role: "assistant", id: "msg_fixture", content: [] };
   const events = [
     { type: "response.output_item.added", output_index: 0, item },
@@ -56,13 +56,13 @@ function anthropicReply() {
 }
 
 function install() {
-  globalThis.WebSocket = undefined;
+  (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
   const log = process.env.HVC_OAUTH_FIXTURE_LOG;
-  function record(name) {
+  function record(name: string) {
     if (log) appendFileSync(log, name + "\n");
   }
   const loopback = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     // The worker's own HiveVibe Code MCP server.
     if (url.hostname === "127.0.0.1") return loopback(input, init);
@@ -70,14 +70,14 @@ function install() {
     const route = otherLoginRoutes.find(entry => entry.endpoint === url.origin + url.pathname);
     if (route) {
       assert.equal(headers.get("authorization"), "Bearer " + route.access);
-      const body = JSON.parse(headers.get("content-encoding") === "zstd" ? zstdDecompressSync(init.body) : init.body);
+      const body = JSON.parse((headers.get("content-encoding") === "zstd" ? zstdDecompressSync(init!.body as Buffer) : init!.body) as string);
       assert.equal(body.model, route.model);
       record(route.provider);
       return route.provider === "anthropic" ? anthropicReply() : responses(replyText);
     }
     if (url.href === "https://auth.openai.com/oauth/token") {
       record("refresh");
-      const token = new URLSearchParams(init.body).get("refresh_token");
+      const token = new URLSearchParams(init!.body as string).get("refresh_token");
       if (token === codexCredential({ state: "revoked" }).refresh) {
         return Response.json({ error: "invalid_grant", error_description: token }, { status: 401 });
       }
@@ -95,16 +95,16 @@ function install() {
       assert([codexCredential(), codexCredential({ state: "rotated" })]
         .some(({ access }) => auth === "Bearer " + access), "Unexpected saved login bearer");
       assert.equal(headers.get("chatgpt-account-id"), codexCredential().accountId);
-      const body = JSON.parse(headers.get("content-encoding") === "zstd" ? zstdDecompressSync(init.body) : init.body);
+      const body = JSON.parse((headers.get("content-encoding") === "zstd" ? zstdDecompressSync(init!.body as Buffer) : init!.body) as string);
       assert.equal(body.model, process.env.HVC_OAUTH_FIXTURE_MODEL ?? codexModel);
       const efforts = process.env.HVC_OAUTH_FIXTURE_EFFORT_LOG;
       if (efforts) appendFileSync(efforts, (body.reasoning?.effort ?? "unset") + "\n");
-      const user = body.input.findLast(({ role }) => role === "user");
+      const user = body.input.findLast(({ role }: { role: string }) => role === "user");
       assert(user, "Expected a user message");
       if (JSON.stringify(body).includes("You write concise git commit messages.")) {
         return responses(JSON.stringify({ subject: commitSubject, body: "" }));
       }
-      if (user.content.some(({ text }) => text === "Reject my login")) {
+      if (user.content.some(({ text }: { text: string }) => text === "Reject my login")) {
         return Response.json({ error: { message: "Token revoked: " + auth } }, { status: 401 });
       }
       return responses(replyText);

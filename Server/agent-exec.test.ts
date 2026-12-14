@@ -4,10 +4,11 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { expandHome, findAgent } from "./agent-exec.ts";
 
 // A fresh home outside any repository, with a launcher in libexec that prints the name it was started by.
-function fakeHome(t) {
+function fakeHome(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hvc-agent-exec-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));

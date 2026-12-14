@@ -10,7 +10,51 @@ if (process.argv.includes("--version")) {
   process.stdout.write("GitHub Copilot CLI 1.0.117.\nRun 'copilot update' to check for updates.\n");
   process.exit(0);
 }
-const log = (entry) => process.env.FAKE_ACP_LOG && appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(entry) + "\n");
+interface Outcome {
+  outcome?: { outcome?: string; optionId?: string };
+}
+
+interface Message {
+  id: string;
+  method?: string;
+  params: { sessionId: string; configId: string; value: string; prompt: PromptBlock[] };
+  result?: Outcome;
+}
+
+interface PromptBlock {
+  type: string;
+  text?: string;
+  mimeType?: string;
+}
+
+interface Model {
+  name: string;
+  efforts?: string[];
+}
+
+interface SessionState {
+  model: string;
+  effort?: string;
+  allowAll?: string;
+  mode?: string;
+  agent?: string;
+}
+
+interface PermissionOption {
+  optionId: string;
+  kind: string;
+  name: string;
+}
+
+interface ToolCall {
+  toolCallId: string;
+  title: string;
+  kind: string;
+  rawInput?: unknown;
+  locations?: unknown;
+}
+
+const log = (entry: unknown) => process.env.FAKE_ACP_LOG && appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(entry) + "\n");
 log({ argv: process.argv.slice(2), pid: process.pid, cwd: process.cwd(), home: process.env.COPILOT_HOME });
 
 if (process.argv.includes("--headless") && process.argv.includes("--stdio")) {
@@ -48,28 +92,28 @@ if (process.argv.includes("--headless") && process.argv.includes("--stdio")) {
 }
 if (!process.argv.includes("--acp")) process.exit(2);
 
-const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
-const notify = (method, params) => send({ method, params });
-const update = (sessionId, value) => notify("session/update", { sessionId, update: value });
-const event = (sessionId, type, data = {}, agentId) =>
+const send = (message: Record<string, unknown>) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+const notify = (method: string, params: unknown) => send({ method, params });
+const update = (sessionId: string, value: unknown) => notify("session/update", { sessionId, update: value });
+const event = (sessionId: string, type: string, data = {}, agentId?: string) =>
   notify("github.com/copilot/sessionEvent", { sessionId, type, data, ...(agentId && { agentId }) });
 
-const modeURL = (name) => `https://agentclientprotocol.com/protocol/session-modes#${name}`;
+const modeURL = (name: string) => `https://agentclientprotocol.com/protocol/session-modes#${name}`;
 const allEfforts = ["low", "medium", "high", "xhigh", "max"];
-const models = {
+const models: Record<string, Model> = {
   auto: { name: "Auto" },
   "claude-sonnet-5.5": { name: "Claude Sonnet 5.5", efforts: allEfforts },
   "gpt-5.3-codex": { name: "GPT-5.3-Codex", efforts: ["low", "medium", "high", "xhigh"] },
 };
-const sessions = new Map();
+const sessions = new Map<string, SessionState>();
 const permissionChoices = process.env.FAKE_ACP_PERMISSIONS === "legacy" ? ["off", "on"] : ["off", "auto", "on"];
 let nextSession = 0;
 let nextRequest = 0;
-const waiting = new Map();
+const waiting = new Map<string, (answer: Outcome | undefined) => void>();
 // The running prompt's Stop: whether it came and what waits for it.
-let stop = {};
+let stop: { requested?: boolean; resolve?: () => void } = {};
 
-function configOptions(state) {
+function configOptions(state: SessionState) {
   const efforts = models[state.model].efforts;
   return [
     {
@@ -99,8 +143,8 @@ function configOptions(state) {
   ];
 }
 
-function setup(sessionId) {
-  const state = sessions.get(sessionId);
+function setup(sessionId: string) {
+  const state = sessions.get(sessionId)!;
   return {
     sessionId,
     configOptions: configOptions(state),
@@ -112,25 +156,25 @@ function setup(sessionId) {
   };
 }
 
-function ask(sessionId, toolCall, options = [
+function ask(sessionId: string, toolCall: unknown, options: PermissionOption[] = [
   { optionId: "allow-once", kind: "allow_once", name: "Allow" },
   { optionId: "allow-always", kind: "allow_always", name: "Always allow" },
   { optionId: "reject-once", kind: "reject_once", name: "Deny" },
 ]) {
   const id = `perm-${++nextRequest}`;
   send({ id, method: "session/request_permission", params: { sessionId, toolCall, options } });
-  return new Promise((resolve) => waiting.set(id, resolve));
+  return new Promise<Outcome | undefined>((resolve) => waiting.set(id, resolve));
 }
 
-const describe = (answer) => answer?.outcome?.outcome === "selected" ? answer.outcome.optionId : answer?.outcome?.outcome;
+const describe = (answer: Outcome | undefined) => answer?.outcome?.outcome === "selected" ? answer.outcome.optionId : answer?.outcome?.outcome;
 
-async function prompt(id, { sessionId, prompt: blocks }) {
-  const state = sessions.get(sessionId);
+async function prompt(id: string, { sessionId, prompt: blocks }: Message["params"]) {
+  const state = sessions.get(sessionId)!;
   const text = blocks.find((block) => block.type === "text")?.text ?? "";
   const images = blocks.filter((block) => block.type === "image");
   const word = text.split(/\s/, 1)[0];
   const answer = (stopReason = "end_turn") => send({ id, result: { stopReason } });
-  const say = (chunk) => update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } });
+  const say = (chunk: string) => update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } });
   stop = {};
   event(sessionId, "assistant.turn_start", { turnId: "1" });
 
@@ -156,7 +200,7 @@ async function prompt(id, { sessionId, prompt: blocks }) {
     return answer();
   }
   if (["run", "edit", "read", "always", "fetch"].includes(word)) {
-    const calls = {
+    const calls: Record<string, ToolCall> = {
       run: { toolCallId: "c1", title: "List files", kind: "execute", rawInput: { command: "ls -la", description: "List files" } },
       edit: { toolCallId: "c1", title: "Edit notes.txt", kind: "edit", locations: [{ path: "/tmp/notes.txt" }] },
       read: { toolCallId: "c1", title: "Read notes.txt", kind: "read" },
@@ -187,7 +231,7 @@ async function prompt(id, { sessionId, prompt: blocks }) {
   }
   if (word === "wait") {
     say("partial");
-    await new Promise((resolve) => { stop.resolve = resolve; });
+    await new Promise<void>((resolve) => { stop.resolve = resolve; });
     return answer("cancelled");
   }
   // A Copilot that goes on working and never answers a cancel.
@@ -227,11 +271,11 @@ async function prompt(id, { sessionId, prompt: blocks }) {
   answer();
 }
 
-function handle(message) {
+function handle(message: Message) {
   const { id, method, params } = message;
   log(message);
   if (method === undefined && waiting.has(id)) {
-    const resolve = waiting.get(id);
+    const resolve = waiting.get(id)!;
     waiting.delete(id);
     return resolve(message.result);
   }
@@ -256,7 +300,7 @@ function handle(message) {
       const sessionId = `fake-session-${++nextSession}`;
       // Like Copilot's #5363: a new session reports its built-in default model at the user's effort.
       sessions.set(sessionId, { model: "claude-sonnet-5.5", effort: "max", allowAll: process.env.FAKE_ACP_ALLOW_ALL });
-      update(sessionId, { sessionUpdate: "config_option_update", configOptions: configOptions(sessions.get(sessionId)) });
+      update(sessionId, { sessionUpdate: "config_option_update", configOptions: configOptions(sessions.get(sessionId)!) });
       update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Warning: before any turn." } });
       return send({ id, result: setup(sessionId) });
     }
@@ -269,7 +313,7 @@ function handle(message) {
       return send({ id, result: { ...setup(params.sessionId), sessionId: undefined } });
     }
     case "session/set_config_option": {
-      const state = sessions.get(params.sessionId);
+      const state = sessions.get(params.sessionId)!;
       if (params.configId === "model") {
         if (!models[params.value]) return send({ id, error: { code: -32602, message: "Unknown model" } });
         // Switching to another model starts at that model's default effort.

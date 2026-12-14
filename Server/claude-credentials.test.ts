@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { claudeKeychainService, parseClaudeCredential, readClaudeCredential } from "./claude-credentials.ts";
 
-const saved = (oauth) => JSON.stringify({ claudeAiOauth: oauth });
+const saved = (oauth: unknown) => JSON.stringify({ claudeAiOauth: oauth });
 
 test("the keychain item is named after the config folder Claude Code was given", () => {
   assert.equal(claudeKeychainService({}), "Claude Code-credentials");
@@ -37,8 +37,8 @@ test("the keychain comes first on macOS, then the folder's .credentials.json", a
   mkdirSync(join(root, ".claude"));
   writeFileSync(join(folder, ".credentials.json"), saved({ accessToken: "file" }));
   writeFileSync(join(root, ".claude", ".credentials.json"), saved({ accessToken: "default" }));
-  const asked = [];
-  const keychain = (answer) => async (service, account) => {
+  const asked: [string, string][] = [];
+  const keychain = (answer: string | undefined) => async (service: string, account: string) => {
     asked.push([service, account]);
     return answer;
   };

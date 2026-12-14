@@ -4,15 +4,48 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { chatInstructions, visualizationInstructions } from "./chat-instructions.ts";
 
+interface ToolCall {
+  name: string;
+  args: unknown;
+}
+
+interface ChatMessage {
+  role: string;
+  content: string | { text: string }[];
+}
+
+interface ChatBody {
+  messages: ChatMessage[];
+  tools?: { function: { name: string; description: string } }[];
+}
+
+interface Requests {
+  get(prompt: string): ChatBody[];
+}
+
+interface WorkerMessage {
+  role: string;
+  text: string;
+  widget?: unknown;
+}
+
+interface Approval {
+  threadID: string;
+  turnID: string;
+  requestID: string;
+}
+
 const edit = { name: "edit", args: { path: "edit.txt", edits: [{ oldText: "before", newText: "after" }] } };
-const write = (path) => ({ name: "write", args: { path, content: "approved\n" } });
-const search = (query, limit = 1) => ({ name: "tool_search", args: { query, limit } });
+const write = (path: string) => ({ name: "write", args: { path, content: "approved\n" } });
+const search = (query: string, limit = 1) => ({ name: "tool_search", args: { query, limit } });
 const showWidget = { name: "mcp__hvc_visualize__show_widget", args: { title: "launch_states", widget_code: "<p>Preparing</p>" } };
 const showWidgetFile = { name: showWidget.name, args: { title: "preview", path: "preview.html" } };
 const workspaceCalls = [
@@ -22,9 +55,9 @@ const workspaceCalls = [
   { server: "hvc_delegation", name: "orchestrator_capabilities", args: {}, event: "delegationTool" },
   { server: "hvc_automations", name: "list_scheduled_tasks", args: {}, event: "automationTool" },
 ];
-const workspaceToolName = ({ server, name }) => `mcp__${server}__${name}`;
+const workspaceToolName = ({ server, name }: { server: string; name: string }) => `mcp__${server}__${name}`;
 const readAutomationEvent = "mcp__hvc_automations__read_automation_event";
-const calls = {
+const calls: Record<string, ToolCall[]> = {
   "deny edit": [edit],
   "approve edit": [edit],
   "approve one command": [
@@ -50,7 +83,7 @@ const calls = {
   "inactive extension search": [showWidget],
   "extension MCP": [search("mcp__fixture__ping")],
 };
-const followUpCalls = {
+const followUpCalls: Record<string, ToolCall[]> = {
   widget: [
     { name: "mcp__hvc_visualize__read_me", args: { modules: ["mockup"] } },
     showWidget,
@@ -61,7 +94,7 @@ const followUpCalls = {
   "extension MCP": [{ name: "mcp__fixture__ping", args: {} }],
 };
 
-function chunk(delta, finish_reason = null) {
+function chunk(delta: unknown, finish_reason: string | null = null) {
   return "data: " + JSON.stringify({
     id: "fixture",
     object: "chat.completion.chunk",
@@ -72,10 +105,10 @@ function chunk(delta, finish_reason = null) {
 }
 
 async function fixture() {
-  const requests = new Map();
+  const requests = new Map<string, ChatBody[]>();
   const server = createServer(async (request, response) => {
-    const body = await new Response(request).json();
-    const user = body.messages.findLast(({ role }) => role === "user");
+    const body = await new Response(request).json() as ChatBody;
+    const user = body.messages.findLast(({ role }) => role === "user")!;
     const prompt = typeof user.content === "string" ? user.content : user.content[0].text;
     const bodies = requests.get(prompt) ?? [];
     bodies.push(body);
@@ -95,10 +128,15 @@ async function fixture() {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { server, requests, endpoint: "http://127.0.0.1:" + server.address().port + "/v1" };
+  return {
+    server, requests: requests as Requests, endpoint: "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1",
+  };
 }
 
-async function openWorker(t, directory, endpoint, toolPermission, localTools = true, { env = {}, ...options } = {}) {
+async function openWorker(
+  t: TestContext, directory: string, endpoint: string, toolPermission: string, localTools = true,
+  { env = {}, ...options }: { env?: NodeJS.ProcessEnv; [key: string]: unknown } = {},
+) {
   mkdirSync(directory);
   const agentDir = join(directory, "agent");
   mkdirSync(agentDir);
@@ -119,8 +157,8 @@ async function openWorker(t, directory, endpoint, toolPermission, localTools = t
   t.after(() => child.kill());
   const exit = once(child, "close");
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const send = (...messages) => child.stdin.write(messages.map((message) => JSON.stringify(message) + "\n").join(""));
-  async function receive(type) {
+  const send = (...messages: unknown[]) => child.stdin.write(messages.map((message) => JSON.stringify(message) + "\n").join(""));
+  async function receive(type: string) {
     for (;;) {
       const { value, done } = await lines.next();
       assert(!done, "Worker closed while waiting for " + type);
@@ -157,7 +195,7 @@ async function openWorker(t, directory, endpoint, toolPermission, localTools = t
   await receive("ready");
   return {
     child, exit, send, receive,
-    prompt(text) {
+    prompt(text: string) {
       const turnID = randomUUID().toUpperCase();
       send({ type: "prompt", turnID, text });
       return turnID;
@@ -165,15 +203,15 @@ async function openWorker(t, directory, endpoint, toolPermission, localTools = t
   };
 }
 
-function reply({ threadID, turnID, requestID }, decision) {
+function reply({ threadID, turnID, requestID }: Approval, decision: string) {
   return { type: "toolApprovalResult", threadID, turnID, requestID, decision };
 }
 
-function declaredTools(body) {
-  return new Map((body.tools ?? []).map(({ function: tool }) => [tool.name, tool]));
+function declaredTools(body: ChatBody) {
+  return new Map((body.tools ?? []).map(({ function: tool }) => [tool.name, tool] as const));
 }
 
-function toolResults(body) {
+function toolResults(body: ChatBody) {
   return body.messages.filter(({ role }) => role === "tool")
     .map(({ content }) => typeof content === "string" ? content : content[0].text);
 }
@@ -197,9 +235,9 @@ test("Supervised waits for each tool decision and drops pending work on stop or 
   worker.send(reply(denied, "decline"), reply(denied, "approve"));
   await worker.receive("finished");
   assert.equal(readFileSync(file, "utf8"), "before\n");
-  const deniedResult = requests.get("deny edit").at(-1).messages.at(-1);
+  const deniedResult = requests.get("deny edit").at(-1)!.messages.at(-1)!;
   assert.equal(deniedResult.role, "tool");
-  assert.match(deniedResult.content, /declined this tool call/);
+  assert.match(deniedResult.content as string, /declined this tool call/);
 
   worker.prompt("approve edit");
   const approved = await worker.receive("toolApproval");
@@ -244,7 +282,7 @@ test("Supervised waits for each tool decision and drops pending work on stop or 
   assert.deepEqual(await worker.exit, [0, null]);
   assert.equal(existsSync(join(project, "disconnected.txt")), false);
   const session = join(project, "session");
-  const history = readFileSync(join(session, readdirSync(session).find((name) => name.endsWith(".jsonl"))), "utf8");
+  const history = readFileSync(join(session, readdirSync(session).find((name) => name.endsWith(".jsonl"))!), "utf8");
   const result = history.trimEnd().split("\n").map((line) => JSON.parse(line).message)
     .findLast((message) => message?.role === "toolResult");
   assert.equal(result?.toolName, "write");
@@ -284,7 +322,7 @@ test("Every mode gets Pi's own tools, local tools stay opt-in, and unknown modes
   // request_secret hands its value over as a file for commands, so it comes with bash.
   const piTools = ["ask_user_questions", "bash", "edit", "mcp__hvc_secrets__request_secret", "mcp__hvc_threads__read_thread",
     "read", "tool_search", "write"];
-  const modes = [
+  const modes: [string, boolean, string[]][] = [
     ["fullAccess", true, piTools],
     ["autoAcceptEdits", true, piTools],
     ["supervised", true, piTools],
@@ -297,7 +335,7 @@ test("Every mode gets Pi's own tools, local tools stay opt-in, and unknown modes
     await worker.receive("finished");
     assert.deepEqual([...declaredTools(requests.get(name)[0]).keys()].sort(), expected);
     if (!localTools) {
-      const system = requests.get(name)[0].messages.find(({ role }) => role === "system").content;
+      const system = requests.get(name)[0]!.messages.find(({ role }) => role === "system")!.content as string;
       assert.match(system, /If show_widget is available, use it/);
     }
     worker.child.stdin.end();
@@ -346,11 +384,11 @@ test("Pi discovers a widget tool and shows its result above the reply in Supervi
   const { messages } = await worker.receive("finished");
 
   const [initial, loaded, completed] = requests.get("widget");
-  const systemPrompt = initial.messages.find(({ role }) => role === "system").content;
+  const systemPrompt = initial.messages.find(({ role }) => role === "system")!.content as string;
   assert.match(systemPrompt, /screenshots.*!\[alt\]\(path\)/i);
   assert.match(systemPrompt, /workspace.*relative paths/);
   assert.ok(systemPrompt.includes(visualizationInstructions));
-  const searchDescription = declaredTools(initial).get("tool_search").description;
+  const searchDescription = declaredTools(initial).get("tool_search")!.description;
   assert.match(searchDescription, /mcp__hvc_visualize__: read_me, show_widget/);
   assert.ok(searchDescription.includes(visualizationInstructions));
   for (const { name } of followUpCalls.widget) {
@@ -358,13 +396,13 @@ test("Pi discovers a widget tool and shows its result above the reply in Supervi
     assert(declaredTools(loaded).has(name));
     assert(toolResults(loaded)[0].includes(name));
   }
-  assert.doesNotMatch(declaredTools(initial).get("tool_search").description, /pull_request_read|delegate_task|schedule_task/);
+  assert.doesNotMatch(declaredTools(initial).get("tool_search")!.description, /pull_request_read|delegate_task|schedule_task/);
   const results = toolResults(completed).slice(1);
   assert.match(results[0], /--color-text/);
   const shown = JSON.parse(results[1]);
   assert.equal(shown.status, "shown");
   assert.equal(shown.title, "launch_states");
-  assert.deepEqual(messages.map(({ role, text, widget }) => ({ role, text, widget })), [
+  assert.deepEqual(messages.map(({ role, text, widget }: WorkerMessage) => ({ role, text, widget })), [
     { role: "user", text: "widget", widget: undefined },
     { role: "assistant", text: "launch_states", widget: { id: shown.widget.toUpperCase(), title: "launch_states" } },
     { role: "assistant", text: "Fixture complete.", widget: undefined },
@@ -386,13 +424,13 @@ test("Pi gives show_widget file access only in Full access", { timeout: 20_000 }
     const prompt = `widget path ${permission}`;
     worker.prompt(prompt);
     const { messages } = await worker.receive("finished");
-    const widgets = messages.flatMap(({ widget }) => widget ? [widget] : []);
+    const widgets = messages.flatMap(({ widget }: WorkerMessage) => widget ? [widget] : []);
     if (permission === "fullAccess") {
       assert.equal(widgets.length, 1);
       assert.equal(readFileSync(join(project, "session", "visualizations", widgets[0].id + ".html"), "utf8"), "<p>Preview</p>");
     } else {
       assert.deepEqual(widgets, []);
-      assert.match(toolResults(requests.get(prompt).at(-1))[0], /require Full access/);
+      assert.match(toolResults(requests.get(prompt).at(-1)!)[0], /require Full access/);
       assert.equal(existsSync(join(project, "session", "visualizations")), false);
     }
     worker.child.stdin.end();
@@ -423,7 +461,7 @@ test("Pi discovers and runs the offered GitHub, delegation, and automation tools
   await worker.receive("finished");
   const [initial, loaded, completed] = requests.get("workspace tools");
   const upfront = declaredTools(initial);
-  const catalog = upfront.get("tool_search").description;
+  const catalog = upfront.get("tool_search")!.description;
   assert.match(catalog, /GitHub pull requests.*mcp__hvc_pull_requests__/);
   assert.match(catalog, /GitHub issues.*mcp__hvc_issues__/);
   assert.match(catalog, /GitHub Actions check logs.*mcp__hvc_ci__/);
@@ -437,7 +475,7 @@ test("Pi discovers and runs the offered GitHub, delegation, and automation tools
     assert(declaredTools(loaded).has(qualified));
     assert(toolResults(loaded).some((result) => result.includes(qualified)));
   }
-  assert.deepEqual(toolResults(completed).slice(-workspaceCalls.length).map(JSON.parse),
+  assert.deepEqual(toolResults(completed).slice(-workspaceCalls.length).map(JSON.parse as (text: string) => unknown),
     workspaceCalls.map(({ name }) => ({ fixture: name })));
   worker.child.stdin.end();
   assert.deepEqual(await worker.exit, [0, null]);
@@ -454,12 +492,12 @@ test("Pi discovers the triggering GitHub event with scheduling disabled", { time
   worker.prompt("automation event");
   await worker.receive("finished");
   const [initial, loaded, completed] = requests.get("automation event");
-  const catalog = declaredTools(initial).get("tool_search").description;
+  const catalog = declaredTools(initial).get("tool_search")!.description;
   assert.match(catalog, /GitHub event that triggered this run.*mcp__hvc_automations__: read_automation_event/);
   assert.doesNotMatch(catalog, /schedule_task|scheduled tasks/);
   assert(!declaredTools(initial).has(readAutomationEvent));
   assert(declaredTools(loaded).has(readAutomationEvent));
-  assert.deepEqual(JSON.parse(toolResults(completed).at(-1)), event);
+  assert.deepEqual(JSON.parse(toolResults(completed).at(-1)!), event);
   worker.child.stdin.end();
   assert.deepEqual(await worker.exit, [0, null]);
 });
@@ -493,12 +531,12 @@ test("Pi's launch filters narrow the search declaration and catalog", { timeout:
     const tools = declaredTools(initial);
     assert.deepEqual([...tools.keys()].sort(), expected);
     if (prompt === "filtered search") {
-      assert.match(tools.get("tool_search").description, /mcp__hvc_visualize__: read_me$/);
-      assert.doesNotMatch(tools.get("tool_search").description, /show_widget|pull_request_read|interactive widgets inline/);
+      assert.match(tools.get("tool_search")!.description, /mcp__hvc_visualize__: read_me$/);
+      assert.doesNotMatch(tools.get("tool_search")!.description, /show_widget|pull_request_read|interactive widgets inline/);
       assert(!declaredTools(searched).has("mcp__hvc_visualize__show_widget"));
       assert.doesNotMatch(toolResults(searched)[0], /mcp__hvc_visualize__show_widget/);
     } else if (prompt === "excluded server search") {
-      assert.doesNotMatch(tools.get("tool_search").description, /mcp__hvc_/);
+      assert.doesNotMatch(tools.get("tool_search")!.description, /mcp__hvc_/);
       assert.deepEqual([...declaredTools(searched).keys()].sort(), expected);
       assert.doesNotMatch(toolResults(searched)[0], /mcp__hvc_/);
     }
@@ -528,11 +566,11 @@ test("An extension's tool_search keeps its approval and HiveVibe Code's tools st
   worker.send(reply(approval, "approve"));
   await worker.receive("finished");
   const [initial, afterSearch, completed] = requests.get("extension search");
-  assert.deepEqual(initial.tools.filter(({ function: tool }) => tool.name === "tool_search")
+  assert.deepEqual(initial.tools!.filter(({ function: tool }) => tool.name === "tool_search")
     .map(({ function: tool }) => tool.description), ["Extension search declaration"]);
   assert(declaredTools(initial).has(showWidget.name));
   assert.deepEqual(toolResults(afterSearch), ["Extension search response"]);
-  assert.equal(JSON.parse(toolResults(completed).at(-1)).status, "shown");
+  assert.equal(JSON.parse(toolResults(completed).at(-1)!).status, "shown");
   worker.child.stdin.end();
   assert.deepEqual(await worker.exit, [0, null]);
 
@@ -544,7 +582,7 @@ test("An extension's tool_search keeps its approval and HiveVibe Code's tools st
   const inactiveTools = declaredTools(inactiveInitial);
   assert(!inactiveTools.has("tool_search"));
   assert(inactiveTools.has(showWidget.name));
-  assert.equal(JSON.parse(toolResults(inactiveCompleted).at(-1)).status, "shown");
+  assert.equal(JSON.parse(toolResults(inactiveCompleted).at(-1)!).status, "shown");
   inactive.child.stdin.end();
   assert.deepEqual(await inactive.exit, [0, null]);
 });
@@ -581,7 +619,7 @@ test("Pi's system prompt adds HiveVibe Code's addition after the user's own", { 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { server, requests, endpoint } = await fixture();
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const system = (prompt) => requests.get(prompt)[0].messages.find(({ role }) => role === "system").content;
+  const system = (prompt: string) => requests.get(prompt)[0]!.messages.find(({ role }) => role === "system")!.content as string;
 
   // Pi puts what is appended to its system prompt in an addendum. Without a Pi home, the resources are in memory.
   const bare = await openWorker(t, join(directory, "bare"), endpoint, "fullAccess", false);

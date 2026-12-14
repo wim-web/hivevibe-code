@@ -5,20 +5,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createSecretRequests } from "./secret-requests.ts";
+import type { SecretCard, SecretResult, SecretScope } from "./secret-requests.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 
-function fixture({ timeout } = {}) {
-  const events = [];
+interface SecretEvent extends WorkerEvent {
+  scope: SecretScope;
+  secret: SecretCard;
+  status: string;
+}
+
+function fixture({ timeout }: { timeout?: number } = {}) {
+  const events: SecretEvent[] = [];
   const state = { turnID: randomUUID() };
   const threadID = randomUUID();
   const requests = createSecretRequests({
     threadID,
     currentTurn: () => state.turnID,
-    emit: (event) => events.push(event),
-    redact: (text) => text.replaceAll("sk-live", "[API key removed]"),
+    emit: (event) => events.push(event as SecretEvent),
+    redact: (text) => text!.replaceAll("sk-live", "[API key removed]") as typeof text,
     timeout,
   });
-  const ask = (args, signal) => requests.tool.call(args, { signal })
-    .then((result) => JSON.parse(result.content[0].text));
+  const ask = (args: Parameters<ReturnType<typeof createSecretRequests>["tool"]["call"]>[0], signal?: AbortSignal) => requests.tool.call(args, { signal: signal as AbortSignal })
+    .then((result): SecretResult => JSON.parse((result.content[0] as { text: string }).text));
   return { events, state, requests, ask };
 }
 
@@ -87,15 +95,15 @@ test("declined, stopped and unanswered cards tell the agent not to ask in chat",
   const { events, state, requests, ask } = fixture({ timeout: 10 });
 
   const declined = ask({ label: "sudo password", reason: "Restart a service" });
-  requests.respond({ scope: events.at(-1).scope, decision: "decline" });
+  requests.respond({ scope: events.at(-1)!.scope, decision: "decline" });
   const declinedResult = await declined;
   assert.equal(declinedResult.status, "declined");
-  assert.match(declinedResult.note, /Don't ask for it in chat/);
+  assert.match(declinedResult.note!, /Don't ask for it in chat/);
   assert.deepEqual(events.at(-1), { type: "notice", level: "info", code: "secretDeclined", text: "sudo password" });
 
   const controller = new AbortController();
   const stopped = ask({ label: "Token", reason: "Push" }, controller.signal);
-  const stoppedScope = events.at(-1).scope;
+  const stoppedScope = events.at(-1)!.scope;
   controller.abort();
   assert.equal((await stopped).status, "cancelled");
   assert.deepEqual(events.slice(-2), [
@@ -106,12 +114,12 @@ test("declined, stopped and unanswered cards tell the agent not to ask in chat",
   // Running out of time closes the card without stopping the turn.
   const expired = await ask({ label: "PIN", reason: "Unlock" });
   assert.equal(expired.status, "timed_out");
-  assert.match(expired.note, /Don't ask in chat/);
-  assert.equal(events.at(-2).status, "cancelled");
+  assert.match(expired.note!, /Don't ask in chat/);
+  assert.equal(events.at(-2)!.status, "cancelled");
 
   // A late answer, an answer for another thread and one after the turn ended change nothing.
   const late = ask({ label: "PIN", reason: "Unlock" });
-  const lateScope = events.at(-1).scope;
+  const lateScope = events.at(-1)!.scope;
   requests.respond({ scope: stoppedScope, decision: "decline" });
   requests.respond({ scope: { ...lateScope, threadID: randomUUID() }, decision: "decline" });
   state.turnID = randomUUID();

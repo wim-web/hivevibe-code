@@ -7,11 +7,13 @@ import { test } from "node:test";
 import { agentHistory, openAgentTranscript, readAgentThread } from "./agent-transcript.ts";
 import { agentHistoryType, freshContextType, piSessionRecords } from "./thread-history.ts";
 import { piShowWidget } from "./visualize-tools.ts";
+import type { SessionManager as PiSessionManager } from "@earendil-works/pi-coding-agent";
 
 const { parseSessionEntries, SessionManager } = await import("@earendil-works/pi-coding-agent");
+type AppendedMessage = Parameters<PiSessionManager["appendMessage"]>[0] & Record<string, unknown>;
 const loadPi = async () => ({ parseSessionEntries, SessionManager });
-const text = (role, value, fields = {}) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now(), ...fields });
-const toolResult = (toolName, value) => text("toolResult", JSON.stringify(value), { toolName, isError: false });
+const text = (role: string, value: string, fields: Record<string, unknown> = {}) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now(), ...fields }) as AppendedMessage;
+const toolResult = (toolName: string, value: unknown) => text("toolResult", JSON.stringify(value), { toolName, isError: false });
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 
 test("Pi's saved session reads as the records an agent's history keeps", async (t) => {
@@ -27,7 +29,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
   // An older message names no account: the model that answered stands for it.
   const first = manager.appendMessage({
     ...text("user", "expanded"), workspaceInput: { text: "/skill:review" }, workspaceAutomationTaskID: task,
-  });
+  } as AppendedMessage);
   const along = manager.appendMessage(text("assistant", "Looking", { stopReason: "toolUse", provider: "anthropic", model: "claude-test" }));
   manager.appendMessage(toolResult("mcp__hvc__read_thread", { messages: [{ role: "user", text: "Another thread" }] }));
   manager.appendMessage(toolResult("mcp__hvc__request_secret", { status: "saved", file: "/tmp/private-credential" }));
@@ -51,7 +53,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
     ] },
     workspaceModel: { provider: "pi-key:openrouter", model: "kimi" }, workspaceSubmissionID: submissionID,
     workspaceHandoff: { fromModel: "gpt-test", fromProvider: "codex" },
-  });
+  } as AppendedMessage);
   const cut = manager.appendMessage(text("assistant", "Half", { stopReason: "aborted" }));
 
   const records = (await piSessionRecords(root, loadPi)).map(({ at, ...record }) => {
@@ -84,9 +86,9 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
     ["assistant", "Done", false, true], ["user", "On the agent", false, false], ["assistant", "Agent reply", false, true],
     ["user", "Look", false, false], ["assistant", "Half", false, false],
   ]);
-  assert.deepEqual(shownMessages.at(-2).handoffs,
+  assert.deepEqual(shownMessages.at(-2)!.handoffs,
     [{ provider: "pi-key:openrouter", model: "kimi", fromModel: "gpt-test", fromProvider: "codex" }]);
-  assert.deepEqual(shownMessages.at(-2).attachments.map(({ hasImage, hasText }) => [hasImage, hasText]),
+  assert.deepEqual(shownMessages.at(-2)!.attachments!.map(({ hasImage, hasText }) => [hasImage, hasText]),
     [[false, true], [true, undefined]]);
 });
 
@@ -106,7 +108,7 @@ test("an agent's history takes in Pi's session once, and its session is owed wha
   // Then on Pi, whose session keeps the agent's part and adds a turn.
   const manager = SessionManager.create(root, sessionDir, { id: randomUUID() });
   manager.appendCustomEntry(agentHistoryType, { records: transcript.records() });
-  const asked = manager.appendMessage({ ...text("user", "two"), workspaceModel: { provider: "local", model: "m" } });
+  const asked = manager.appendMessage({ ...text("user", "two"), workspaceModel: { provider: "local", model: "m" } } as AppendedMessage);
   const answered = manager.appendMessage(text("assistant", "second", { stopReason: "stop" }));
 
   transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: await piSessionRecords(sessionDir, loadPi) });
@@ -116,7 +118,7 @@ test("an agent's history takes in Pi's session once, and its session is owed wha
   // Opening again adds nothing, and the handoff stays owed until it goes out.
   transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: await piSessionRecords(sessionDir, loadPi) });
   assert.equal(transcript.records().length, 4);
-  assert.deepEqual(readAgentThread(sessionDir).catchUp, { after: reply.id });
+  assert.deepEqual(readAgentThread(sessionDir)!.catchUp, { after: reply.id });
   transcript.settleCatchUp();
 
   // Another agent has no session for the thread: it is owed all of it, and the first agent keeps what it saw.

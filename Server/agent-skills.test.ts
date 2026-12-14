@@ -3,16 +3,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { hasOtherAgentProjectSkills, otherAgentSkillDirs, withOtherAgentSkills } from "./agent-skills.ts";
 
 const { DefaultResourceLoader, loadSkillsFromDir, SettingsManager } = await import("@earendil-works/pi-coding-agent");
 
-function skill(dir, name, description = `${name} skill`) {
+function skill(dir: string, name: string, description = `${name} skill`) {
   mkdirSync(join(dir, name), { recursive: true });
   writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\nDo ${name}.\n`);
 }
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-agent-skills-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -28,7 +29,7 @@ function fixture(t) {
   return { root, home, repo, cwd };
 }
 
-async function loadedSkills({ home, cwd }, projectTrusted) {
+async function loadedSkills({ home, cwd }: { home: string; cwd: string }, projectTrusted: boolean) {
   const agentDir = join(home, ".pi", "agent");
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
   const loader = new DefaultResourceLoader({

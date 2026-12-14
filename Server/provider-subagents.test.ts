@@ -1,32 +1,43 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AgentHost } from "./agent-adapter.ts";
+import type { ClaudeContentBlock } from "./provider-subagents.ts";
 import {
   claudeSubagentResultText, createClaudeSubagents, createCodexSubagents, createCopilotSubagents, createSubagentRegistry,
 } from "./provider-subagents.ts";
 
+interface SubagentState {
+  nativeId: string;
+  [key: string]: unknown;
+}
+
 function recorder() {
-  const seen = { states: [], messages: [], activity: [] };
+  const seen = {
+    states: [] as SubagentState[],
+    messages: [] as Parameters<AgentHost["subagentMessage"]>[0][],
+    activity: [] as Parameters<AgentHost["subagentActivity"]>[0][],
+  };
   return {
     seen,
     host: {
-      subagent: (state) => seen.states.push(state),
-      subagentMessage: (message) => seen.messages.push(message),
-      subagentActivity: (activity) => seen.activity.push(activity),
+      subagent: (state: Record<string, unknown>) => seen.states.push(state as SubagentState),
+      subagentMessage: (message: Parameters<AgentHost["subagentMessage"]>[0]) => seen.messages.push(message),
+      subagentActivity: (activity: Parameters<AgentHost["subagentActivity"]>[0]) => seen.activity.push(activity),
     },
-    last: (nativeId) => seen.states.filter((state) => state.nativeId === nativeId).at(-1),
+    last: (nativeId: string) => seen.states.filter((state) => state.nativeId === nativeId).at(-1)!,
   };
 }
 
 function clock() {
   let time = 1_000;
-  return { now: () => time, advance: (ms) => { time += ms; } };
+  return { now: () => time, advance: (ms: number) => { time += ms; } };
 }
 
-const agentCall = (id, input, parent = null) => ({
+const agentCall = (id: string, input: unknown, parent = null) => ({
   type: "assistant", parent_tool_use_id: parent,
   message: { id: `msg-${id}`, content: [{ type: "tool_use", id, name: "Agent", input }] },
 });
-const started = (taskId, toolUseId, extra = {}) => ({
+const started = (taskId: string, toolUseId: string | undefined, extra = {}) => ({
   type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUseId, description: "Explore the repo",
   prompt: "Find every caller of open()", task_type: "local_agent", ...extra,
 });
@@ -70,7 +81,7 @@ test("Claude's Agent tool, task events and subagent frames make one child per ta
   const time = clock();
   const subagents = createClaudeSubagents(host, {
     parentModel: "claude-opus-5-5", resolveModel: (model) => ({ sonnet: "claude-sonnet-5-5" })[model] ?? model,
-    activityLabel: (name, input) => input?.command ?? name, now: time.now,
+    activityLabel: (name, input) => (input as { command?: string } | undefined)?.command ?? name, now: time.now,
   });
   assert.equal(subagents.receive(agentCall("tool-1", { description: "Explore", prompt: "Find", model: "sonnet", effort: "low" })), false);
   subagents.receive(agentCall("tool-2", { description: "Review", prompt: "Review", model: "inherit" }));
@@ -95,7 +106,7 @@ test("Claude's Agent tool, task events and subagent frames make one child per ta
   assert.equal(last("task-1").progress, "Reading src/open.js");
 
   // The subagent's own frames go to its child thread; two text blocks of one message make one message.
-  const frame = (content, id = "child-msg-1") => ({ type: "assistant", parent_tool_use_id: "tool-1", message: { id, content } });
+  const frame = (content: ClaudeContentBlock[], id = "child-msg-1") => ({ type: "assistant", parent_tool_use_id: "tool-1", message: { id, content } });
   assert.equal(subagents.receive(frame([{ type: "text", text: "Looking at open()." }])), true);
   assert.equal(subagents.receive(frame([{ type: "text", text: "Two callers so far." }])), true);
   assert.equal(subagents.receive(frame([{ type: "tool_use", id: "t", name: "Bash", input: { command: "rg open(" } }], "child-msg-2")), true);
@@ -158,7 +169,7 @@ test("Codex's spawnAgent, subAgentActivity and collab states follow T3 Code's st
   const time = clock();
   const subagents = createCodexSubagents(host, { activityLabel: (item) => item.command ?? item.tool, now: time.now });
   const parent = "thread-parent";
-  const at = (threadId, extra = {}) => ({ threadId, turnId: `turn-${threadId}`, ...extra });
+  const at = (threadId: string, extra = {}) => ({ threadId, turnId: `turn-${threadId}`, ...extra });
   // The child's turn can start before the spawn call completes.
   assert.equal(subagents.notification("turn/started", at("child-1", { turn: { id: "turn-child-1" } }), parent), true);
   assert.equal(subagents.notification("item/completed", at(parent, { item: {
@@ -219,7 +230,7 @@ test("Codex's spawnAgent, subAgentActivity and collab states follow T3 Code's st
 
 test("Copilot's task tool registers a subagent, its agent id routes its own words and tools, and subagent events settle it", () => {
   const { host, seen, last } = recorder();
-  const subagents = createCopilotSubagents(host, { activityLabel: (tool) => tool.title });
+  const subagents = createCopilotSubagents(host, { activityLabel: (tool) => tool.title as string | undefined });
   assert.equal(subagents.toolCall({ toolCallId: "read", rawInput: { path: "a" }, status: "pending" }), false);
   assert.equal(subagents.toolCall({ toolCallId: "task-1", status: "pending",
     rawInput: { agent_type: "explore", prompt: "Map the repo", description: "Explore", model: "gpt-5.5", mode: "background" } }), true);

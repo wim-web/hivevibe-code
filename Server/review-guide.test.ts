@@ -6,7 +6,15 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+interface GuideBody {
+  model: string;
+  tools: unknown;
+  messages: { role: string; content: string }[];
+}
 
 const context = JSON.stringify({
   reference: "https://github.com/fixture/review/pull/42",
@@ -21,7 +29,7 @@ const answer = { stops: [{
 }] };
 const instructions = "Focus on compatibility.";
 
-function start(t, worker, config, runtime, input = context) {
+function start(t: TestContext, worker: string, config: object, runtime?: object, input = context) {
   const root = mkdtempSync(join(tmpdir(), "hvc-guide-worker-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
@@ -30,7 +38,7 @@ function start(t, worker, config, runtime, input = context) {
     timeout: 10_000,
   });
   let stderr = "";
-  child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
+  child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
   const closed = once(child, "close");
   t.after(async () => {
     child.kill();
@@ -38,7 +46,7 @@ function start(t, worker, config, runtime, input = context) {
     rmSync(root, { recursive: true, force: true });
   });
   const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+  const send = (value: unknown) => child.stdin.write(JSON.stringify(value) + "\n");
   send({ type: "generateReviewGuide", config, runtime, context: input, instructions });
   return {
     async result() {
@@ -54,7 +62,7 @@ function start(t, worker, config, runtime, input = context) {
         }
       }
     },
-    async close(code) {
+    async close(code: number) {
       child.stdin.end();
       assert.deepEqual(await closed, [code, null], stderr);
     },
@@ -62,9 +70,9 @@ function start(t, worker, config, runtime, input = context) {
 }
 
 test("the Pi worker sends only bounded PR input to the selected text model and returns its guide", { timeout: 15_000 }, async (t) => {
-  const requests = [];
+  const requests: { url?: string; body: GuideBody }[] = [];
   const server = createServer(async (request, response) => {
-    requests.push({ url: request.url, body: await new Response(request).json() });
+    requests.push({ url: request.url, body: await new Response(request).json() as GuideBody });
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     const content = "```json\n" + JSON.stringify(answer) + "\n```";
     for (const [delta, finish_reason] of [[{ role: "assistant", content }, null], [{}, "stop"]]) {
@@ -79,7 +87,7 @@ test("the Pi worker sends only bounded PR input to the selected text model and r
   await once(server, "listening");
   t.after(() => new Promise(resolve => server.close(resolve)));
   const config = {
-    provider: "local", model: "guide-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${server.address().port}/v1`,
+    provider: "local", model: "guide-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
   };
   const worker = start(t, "worker.ts", config);
   assert.deepEqual(await worker.result(), { type: "reviewGuide", text: JSON.stringify(answer) });
@@ -89,10 +97,10 @@ test("the Pi worker sends only bounded PR input to the selected text model and r
   assert.equal(url, "/v1/chat/completions");
   assert.equal(body.model, "guide-model");
   assert.equal(body.tools, undefined);
-  const system = body.messages.find(({ role }) => role === "system");
+  const system = body.messages.find(({ role }) => role === "system")!;
   assert.match(system.content, /untrusted data/);
   assert.match(system.content, /Focus on compatibility/);
-  assert.equal(body.messages.find(({ role }) => role === "user").content, context);
+  assert.equal(body.messages.find(({ role }) => role === "user")!.content, context);
 
   const rejected = start(t, "worker.ts", config, undefined, JSON.stringify({ patch: "+fixture-key" }));
   assert.deepEqual(await rejected.result(), {

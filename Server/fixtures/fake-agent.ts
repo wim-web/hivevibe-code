@@ -1,13 +1,18 @@
 // A stand-in agent adapter for agent-worker.test.ts: it answers each prompt by its first word.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentOpenOptions, AgentSession, BackgroundTask, McpServerEntry } from "../agent-adapter.ts";
 
-export async function open({ cwd, model, effort, permission, session, mcp: servers, runtime, contextWindows, host }) {
-  const server = (name) => servers.find((entry) => entry.name === name);
+interface TextBlock {
+  text: string;
+}
+
+export async function open({ cwd, model, effort, permission, session, mcp: servers, runtime, contextWindows, host }: AgentOpenOptions): Promise<AgentSession> {
+  const server = (name: string) => servers!.find((entry) => entry.name === name) as McpServerEntry;
   const threads = server("hvc_threads");
   if (!session) host.saveSession("fake-session-1");
   host.notice("info", `opened ${model}`);
-  let steered = [];
+  let steered: string[] = [];
   // The session the next turn runs in; a fresh session replaces it.
   let current = session ?? "fake-session-1";
   let fresh = 0;
@@ -25,7 +30,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
     host.saveSession(current);
     lost = false;
   };
-  const agent = {
+  const agent: AgentSession = {
     supportsImages: true,
     get lostSession() { return lost; },
     prepare() {
@@ -52,7 +57,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
       { name: "two words" }, { name: "" },
     ] : undefined,
     // `/compact` is this agent's compaction command, as it is Claude Code's.
-    compacts: (text) => text.trim() === "/compact",
+    compacts: (text: string) => text.trim() === "/compact",
     async turn({ text, images, mentions, onText, onActivity, signal }) {
       if (unstarted) {
         unstarted = false;
@@ -79,7 +84,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
       const typed = mentions ? text.slice(mentions.from, mentions.to) : undefined;
       if (typed?.startsWith("mentions")) return { text: `typed=${typed}` };
       const word = text.split(/\s/, 1)[0];
-      if (word === "mcp-servers") return { text: JSON.stringify(servers.map(({ name }) => name)) };
+      if (word === "mcp-servers") return { text: JSON.stringify(servers!.map(({ name }) => name)) };
       if (word === "phases") return { text: "Final reply", progress: "First update\n\nSecond update" };
       if (word === "stream") {
         for (const text of ["A", "AB", "ABC"]) onText(text);
@@ -125,7 +130,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
         host.subagent({ nativeId: "", status: "running" });
         host.subagent({ nativeId: "task-2", status: "sleeping" });
         host.subagentMessage({ nativeId: "task-1", id: "prompt:0", role: "user", text: "Map the repo" });
-        host.subagentMessage({ nativeId: "task-1", id: "x", role: "system", text: "Not a role the app shows" });
+        host.subagentMessage({ nativeId: "task-1", id: "x", role: "system" as "user", text: "Not a role the app shows" });
         host.subagentActivity({ nativeId: "task-1", text: "rg open" });
         return { text: "delegated" };
       }
@@ -138,13 +143,13 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
           { id: "serve", kind: "command", label: "serve", outputFile: "/etc/passwd" },
           { id: "", kind: "command", label: "no id" },
           { id: "agent", kind: "subagent", label: "Explore" },
-        ]);
+        ] as unknown as BackgroundTask[]);
         host.backgroundTasks([]);
         return { text: "started" };
       }
       if (word === "which-session") return { text: current };
-      if (word === "idle-mode") return { text: String(runtime.idleCompaction) };
-      if (word === "server") return { text: JSON.stringify({ serverUrl: runtime.serverUrl, serverPassword: runtime.serverPassword }) };
+      if (word === "idle-mode") return { text: String(runtime!.idleCompaction) };
+      if (word === "server") return { text: JSON.stringify({ serverUrl: runtime!.serverUrl, serverPassword: runtime!.serverPassword }) };
       if (word === "dismiss") {
         host.resumeCompactionDismissed();
         return { text: "dismissed" };
@@ -165,7 +170,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
         host.contextWindow("claude-next-1", 256_000);
         host.contextWindow("claude-bad", 0);
         host.contextUsage(undefined);
-        return { text: `counted window=${runtime.autoCompactWindow} known=${JSON.stringify(contextWindows)}` };
+        return { text: `counted window=${runtime!.autoCompactWindow} known=${JSON.stringify(contextWindows)}` };
       }
       // "widget" says something, shows a widget with Claude Desktop's show_widget, then answers.
       if (word === "widget" || word === "widget-file") {
@@ -180,7 +185,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
             loading_messages: ["Drawing"] }, { signal });
           return {
             progress: "Drawing the mock.",
-            text: `guide=${guide.content[0].text.includes("## mockup")} shown=${shown.content[0].text}`,
+            text: `guide=${(guide.content[0] as TextBlock).text.includes("## mockup")} shown=${(shown.content[0] as TextBlock).text}`,
           };
         } finally {
           await client.close();
@@ -195,7 +200,7 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
           const result = word === "read-pr"
             ? await client.callTool("pull_request_read", { number: 42 }, { signal })
             : await client.callTool("read_thread", { threadId: text.split(/\s/)[1] }, { signal });
-          return { text: result.content[0].text };
+          return { text: (result.content[0] as TextBlock).text };
         } finally {
           await client.close();
         }
@@ -203,15 +208,15 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
       onActivity("read");
       onText("Hello");
       return {
-        text: [model, permission, effort ?? "default", session ?? "new", `images=${images.length}`, threads.name,
+        text: [model, permission, effort ?? "default", session ?? "new", `images=${images!.length}`, threads.name,
           threads.url.startsWith("http://127.0.0.1:") ? "loopback" : "remote", text].join(" | "),
       };
     },
-    async steer({ text }) {
+    async steer({ text }: { text: string }) {
       steered = [...steered, text];
       return true;
     },
-    async stopSubagent(nativeId) {
+    async stopSubagent(nativeId: string) {
       host.subagent({ nativeId, status: "cancelled", stoppable: false });
       return true;
     },

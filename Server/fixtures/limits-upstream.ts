@@ -20,14 +20,14 @@ export const resets = {
 };
 
 function install() {
-  globalThis.WebSocket = undefined;
+  (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
   const log = process.env.HVC_LIMITS_FIXTURE_LOG;
-  const record = (name) => { if (log) appendFileSync(log, name + "\n"); };
-  globalThis.fetch = async (input, init) => {
+  const record = (name: string) => { if (log) appendFileSync(log, name + "\n"); };
+  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     const headers = new Headers(init?.headers);
     if (url.href === "https://platform.claude.com/v1/oauth/token") {
-      const { refresh_token: token } = JSON.parse(init.body);
+      const { refresh_token: token } = JSON.parse(init!.body as string);
       record("claude-refresh");
       if (token !== credentials.claudeExpired.refresh) {
         return Response.json({ error: "invalid_grant", error_description: token }, { status: 400 });

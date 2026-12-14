@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { generateText } from "./agent-text.ts";
+import type { GenerateTextOptions } from "./agent-text.ts";
 import { commitMessageSchema } from "./commit-message.ts";
 
 // Fake CLIs that record how they were called: argv and stdin go to calls.json beside them.
-function fakeCLI(folder, name, script) {
+function fakeCLI(folder: string, name: string, script: string) {
   const path = join(folder, name);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `#!${process.execPath}
@@ -21,7 +23,7 @@ ${script}
   return path;
 }
 
-function setup(t) {
+function setup(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-text-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -152,7 +154,7 @@ test("Claude's chosen model options become its model id, effort and settings, Fa
   const claude = fakeCLI(bin, "claude", `
 process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "{}" }));
 `);
-  const write = (model, effort, modelOptions) => generateText({
+  const write = (model: string, effort: string, modelOptions: Record<string, unknown>) => generateText({
     provider: "claude", model, effort, modelOptions, cwd: root, runtime: { binaryPath: claude, env },
     systemPrompt: "S", prompt: "P", schema: commitMessageSchema,
   });
@@ -179,15 +181,16 @@ process.stderr.write("Error loading config.toml\\nmodel not found\\n"); process.
 `);
   await assert.rejects(generateText({ provider: "codex", model: "m", cwd: root, runtime: { binaryPath: codex, env },
     systemPrompt: "S", prompt: "P", schema: commitMessageSchema }), /Codex failed: model not found/);
-  await assert.rejects(generateText({ provider: "copilot", model: "m", cwd: root, runtime: { env } }),
+  await assert.rejects(generateText({ provider: "copilot", model: "m", cwd: root, runtime: { env } } as Partial<GenerateTextOptions> as GenerateTextOptions),
     /GitHub Copilot can’t write commit messages/);
 });
 
 // The fake OpenCode server answers a prompt with its text, and fails one that says FAIL.
-function fakeOpenCode(t) {
+function fakeOpenCode(t: TestContext) {
   const { root, bin, home } = setup(t);
   const binaryPath = join(bin, "opencode");
-  copyFileSync(join(import.meta.dirname, "fixtures/opencode-server.ts"), binaryPath);
+  const script = join(import.meta.dirname, "fixtures/opencode-server.ts");
+  writeFileSync(binaryPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
   chmodSync(binaryPath, 0o755);
   const log = join(bin, "requests.jsonl");
   const env = { HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, FAKE_OPENCODE_LOG: log };

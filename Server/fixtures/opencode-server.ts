@@ -2,11 +2,71 @@
 // A fake `opencode` for opencode-agent.test.ts: `--version`, and `serve` with the part of OpenCode 2's HTTP API and
 // event stream the adapter uses. Prompts pick a scripted turn by their text. Requests go to FAKE_OPENCODE_LOG.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+interface Goal {
+  id: string;
+  objective: string;
+  status: string;
+  rounds: number;
+  maxRounds: number;
+  boot: string;
+  updatedAt: number;
+  reason?: string;
+}
+
+interface Saved {
+  id: string;
+  type: string;
+  time: { created: number };
+  content?: { type: string; text: string }[];
+  [key: string]: unknown;
+}
+
+interface Session {
+  id: string;
+  agent: string;
+  model: { providerID?: string; id?: string; variant: string };
+  permissions: unknown[];
+  location?: unknown;
+  parentID?: string;
+  running?: boolean;
+  interrupt?: Promise<unknown>;
+  messages?: Saved[];
+  asking?: { id: string; sessionID: string; action: string; resources: string[] };
+  leftover?: boolean;
+  prompts?: string[];
+  goal?: Goal;
+}
+
+interface Input {
+  agent?: string;
+  model?: { providerID?: string; id?: string; variant?: string };
+  permissions?: unknown[];
+  location?: unknown;
+  input?: { sessionID?: string };
+  before?: string;
+  directory?: string;
+  decision?: unknown;
+  answer?: unknown;
+  id?: string;
+  delivery?: string;
+  text: string;
+  name?: string;
+}
+
+interface Model {
+  id: string;
+  limit: { context: number; input: number; output: number };
+  enabled: boolean;
+  [key: string]: unknown;
+}
 
 const env = process.env;
 const version = env.FAKE_OPENCODE_VERSION ?? "2.4.5";
-const log = (entry) => {
+const log = (entry: unknown) => {
   if (env.FAKE_OPENCODE_LOG) appendFileSync(env.FAKE_OPENCODE_LOG, JSON.stringify(entry) + "\n");
 };
 
@@ -30,8 +90,8 @@ if (env.FAKE_OPENCODE_FAIL_START) {
 }
 
 const password = env.FAKE_OPENCODE_PASSWORD ?? env.OPENCODE_PASSWORD;
-const variants = (...ids) => ids.map((id) => ({ id, settings: {} }));
-const model = (providerID, id, name, ids = [], input = ["text"]) => ({
+const variants = (...ids: string[]) => ids.map((id) => ({ id, settings: {} }));
+const model = (providerID: string, id: string, name: string, ids: string[] = [], input: string[] = ["text"]): Model => ({
   id, modelID: id, providerID, type: "chat", family: id, name, capabilities: { tools: true, input, output: ["text"] },
   variants: variants(...ids), time: { released: 0 }, cost: [], status: "active", enabled: true,
   limit: { context: 200_000, input: 160_000, output: 32_000 },
@@ -58,29 +118,29 @@ const skills = [
 ];
 const commands = [{ name: "init", description: "guided AGENTS.md setup" }, { name: "goal", description: "keep working" }];
 
-const sessions = new Map();
-const booted = new Set();
-const clients = new Set();
-const waits = new Map();
+const sessions = new Map<string, Session>();
+const booted = new Set<string>();
+const clients = new Set<ServerResponse>();
+const waits = new Map<string, (value?: unknown) => void>();
 let counter = 0;
 
-function emit(type, data) {
+function emit(type: string, data: unknown) {
   const line = `data: ${JSON.stringify({ id: `evt_${++counter}`, created: Date.now(), type, data })}\n\n`;
   for (const response of clients) response.write(line);
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
-const waitFor = (key) => new Promise((resolve) => waits.set(key, resolve));
+const waitFor = (key: string) => new Promise<unknown>((resolve) => waits.set(key, resolve));
 // An interrupt that arrives before the scripted turn waits for it still counts.
-const interrupted = (session) => session.interrupt ?? waitFor(`interrupt:${session.id}`);
-const settle = (key, value) => {
+const interrupted = (session: Session) => session.interrupt ?? waitFor(`interrupt:${session.id}`);
+const settle = (key: string, value: unknown) => {
   const resolve = waits.get(key);
   waits.delete(key);
   resolve?.(value);
   return Boolean(resolve);
 };
 
-function send(response, status, body) {
+function send(response: ServerResponse, status: number, body?: unknown) {
   if (body === undefined) {
     response.writeHead(status).end();
     return;
@@ -88,7 +148,7 @@ function send(response, status, body) {
   response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 }
 
-function sessionInfo(session) {
+function sessionInfo(session: Session) {
   return {
     id: session.id, projectID: "prj", agent: session.agent, model: session.model, cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 0, updated: 0 },
@@ -98,15 +158,15 @@ function sessionInfo(session) {
 
 // What the session saved, which GET message lists: the prompts, each assistant message's text blocks and how every
 // execution ended.
-function save(session, id, type, fields) {
+function save(session: Session, id: string, type: string, fields: Record<string, unknown>) {
   const saved = (session.messages ??= []);
-  const existing = saved.find((message) => message.id === id);
+  const existing = saved.find((message: Saved) => message.id === id);
   if (existing) Object.assign(existing, fields);
   else saved.push({ id, type, time: { created: Date.now() }, ...fields });
-  return existing ?? saved.at(-1);
+  return existing ?? saved.at(-1)!;
 }
 
-function saveText(session, message, textValue, ordinal) {
+function saveText(session: Session, message: string, textValue: string, ordinal: number) {
   const content = save(session, message, "assistant", {}).content ??= [];
   content[ordinal] = { type: "text", text: textValue };
 }
@@ -118,7 +178,7 @@ function dropStream() {
   clients.clear();
 }
 
-async function reply(session, message, textValue, ordinal = 0) {
+async function reply(session: Session, message: string, textValue: string, ordinal = 0) {
   const base = { sessionID: session.id, assistantMessageID: message, ordinal };
   saveText(session, message, textValue, ordinal);
   emit("session.text.started", base);
@@ -129,7 +189,7 @@ async function reply(session, message, textValue, ordinal = 0) {
   emit("session.text.ended", { ...base, text: textValue });
 }
 
-function stepEnded(session, message) {
+function stepEnded(session: Session, message: string) {
   emit("session.step.ended", {
     sessionID: session.id, assistantMessageID: message, finish: "stop", cost: 0,
     tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 300, write: 0 } },
@@ -137,7 +197,7 @@ function stepEnded(session, message) {
 }
 
 /** One scripted execution: the prompt's text picks what OpenCode does. */
-async function execute(session, inboxID, textValue) {
+async function execute(session: Session, inboxID: string, textValue: string): Promise<void> {
   const sessionID = session.id;
   session.running = true;
   session.interrupt = undefined;
@@ -145,7 +205,7 @@ async function execute(session, inboxID, textValue) {
   emit("session.inbox.delivered", { sessionID, inboxID });
   const message = `msg_assistant_${++counter}`;
   emit("session.step.started", { sessionID, assistantMessageID: message, model: session.model, agent: session.agent });
-  const end = (type, data = {}) => {
+  const end = (type: string, data: { error?: object; [key: string]: unknown } = {}) => {
     session.running = false;
     save(session, `msg_idle_${++counter}`, "idle", { outcome: type.split(".").at(-1), ...(data.error && { error: data.error }) });
     emit(type, { sessionID, ...data });
@@ -268,17 +328,17 @@ async function execute(session, inboxID, textValue) {
   end("session.execution.succeeded");
 }
 
-async function body(request) {
+async function body(request: IncomingMessage): Promise<Input> {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const value = Buffer.concat(chunks).toString("utf8");
-  return value ? JSON.parse(value) : undefined;
+  return value ? JSON.parse(value) : (undefined as never);
 }
 
-const notFound = (response, message = "Not found") => send(response, 404, { _tag: "SessionNotFoundError", message });
+const notFound = (response: ServerResponse, message = "Not found") => send(response, 404, { _tag: "SessionNotFoundError", message });
 
 const server = createServer(async (request, response) => {
-  const url = new URL(request.url, "http://127.0.0.1");
+  const url = new URL(request.url!, "http://127.0.0.1");
   const query = Object.fromEntries(url.searchParams);
   const input = await body(request);
   const path = url.pathname;
@@ -286,7 +346,7 @@ const server = createServer(async (request, response) => {
   const expected = `Basic ${Buffer.from(`opencode:${password ?? ""}`).toString("base64")}`;
   if (request.headers.authorization !== expected) return send(response, 401, { _tag: "UnauthorizedError", message: "Unauthorized" });
   const directory = query["location[directory]"];
-  const listed = (data) => send(response, 200, { location: { directory: directory ?? "/" }, data });
+  const listed = (data: unknown) => send(response, 200, { location: { directory: directory ?? "/" }, data });
   if (request.method === "GET" && path === "/api/info") return send(response, 200, { version, pid: process.pid, urls: [], paths: {}, capabilities: {} });
   if (request.method === "GET" && path === "/api/event") {
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
@@ -316,7 +376,7 @@ const server = createServer(async (request, response) => {
   if (request.method === "PUT" && path.startsWith("/api/experimental/mcp/")) return send(response, 204);
   if (request.method === "DELETE" && path.startsWith("/api/experimental/mcp/")) return send(response, 204);
   if (request.method === "POST" && path === "/api/rpc/opencode.goal/get") {
-    const session = sessions.get(input?.input?.sessionID);
+    const session = sessions.get(input?.input?.sessionID as string);
     return send(response, 200, { output: session?.goal ?? null });
   }
   if (request.method === "GET" && path === "/api/session/active") {
@@ -364,7 +424,7 @@ const server = createServer(async (request, response) => {
     return send(response, 204);
   }
   if (request.method === "POST" && rest === "agent") {
-    session.agent = input.agent;
+    session.agent = input.agent!;
     return send(response, 204);
   }
   if (request.method === "POST" && rest === "model") {
@@ -438,7 +498,7 @@ const server = createServer(async (request, response) => {
     return execute(session, inboxID, `Ran /${input.name} ${input.text}`.trim());
   }
   if (request.method === "POST" && rest === "prompt") {
-    const inboxID = input.id;
+    const inboxID = input.id!;
     (session.prompts ??= []).push(inboxID);
     save(session, inboxID, "user", { text: input.text });
     send(response, 200, { data: { id: inboxID } });
@@ -457,7 +517,7 @@ const server = createServer(async (request, response) => {
 
 const port = Number(/^--port=(\d+)$/.exec(process.argv.find((arg) => arg.startsWith("--port=")) ?? "")?.[1] ?? 0);
 server.listen(port, "127.0.0.1", () => {
-  process.stdout.write(`opencode server listening on http://127.0.0.1:${server.address().port}\n`);
+  process.stdout.write(`opencode server listening on http://127.0.0.1:${(server.address() as AddressInfo).port}\n`);
 });
 const shutdown = () => {
   for (const response of clients) response.end();

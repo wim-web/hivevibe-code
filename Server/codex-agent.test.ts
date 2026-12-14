@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
+import type {
+  AgentHost, AgentOpenOptions, AgentRuntime, AgentSession, ApprovalRequest, BackgroundTask, ContextUsage, ForkBoundary,
+  McpServerEntry, NoticeLevel, Question, QuestionResult, SteerInput, TurnInput, TurnResult,
+} from "./agent-adapter.ts";
+import type { StatusModelInput } from "./agent-status.ts";
 import { chatInstructions } from "./chat-instructions.ts";
 import { assertPublishedStatus } from "./fixtures/agent-status.ts";
 import {
@@ -13,9 +19,9 @@ import {
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 
 // The fake app-server runs through a `codex` wrapper outside the repository, as findAgent requires.
-function fixture(t, env = {}) {
+function fixture(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), "codex-agent-test-"));
-  const sessions = [];
+  const sessions: AgentSession[] = [];
   t.after(async () => {
     try {
       await Promise.all(sessions.map(agent => agent.close()));
@@ -33,36 +39,58 @@ function fixture(t, env = {}) {
   chmodSync(binaryPath, 0o700);
   const logPath = join(root, "requests.log");
   writeFileSync(logPath, "");
-  const runtime = {
+  const runtime: AgentRuntime = {
     binaryPath, launchArgs: "", env: { HOME: home, PATH: "/usr/bin:/bin", CODEX_FIXTURE_LOG: logPath, ...env },
   };
   const log = () => readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   return {
     root, cwd, home, binaryPath, runtime, sessions,
     log,
-    requests: (method) => log().filter((entry) => entry.method === method),
+    requests: (method: string) => log().filter((entry) => entry.method === method),
     responses: () => log().filter((entry) => entry.id !== undefined && entry.method === undefined),
   };
 }
 
-function host({ approve = () => true, ask } = {}) {
-  const calls = { sessions: [], approvals: [], questions: [] };
+interface HostCalls {
+  sessions: string[];
+  approvals: ApprovalRequest[];
+  questions: { questions: Question[]; signal?: AbortSignal }[];
+}
+
+type TestHost = AgentHost & { calls: HostCalls };
+
+// The tests call these without the signal and callbacks a turn can leave out, and the Codex agent has every optional member.
+type TestAgent = Omit<AgentSession, "turn" | "steer" | "fork" | "freshSession" | "stopBackgroundWork"> & {
+  turn(input: Partial<TurnInput> & { text: string }): Promise<TurnResult>;
+  steer(input: SteerInput): Promise<boolean>;
+  fork(boundary: ForkBoundary): Promise<boolean>;
+  freshSession(): Promise<void>;
+  stopBackgroundWork(): Promise<boolean>;
+};
+
+function host(
+  { approve = () => true, ask }: {
+    approve?(request: ApprovalRequest): boolean | undefined | Promise<boolean>;
+    ask?(questions: Question[]): QuestionResult | Promise<QuestionResult>;
+  } = {},
+) {
+  const calls: HostCalls = { sessions: [], approvals: [], questions: [] };
   return {
     calls,
     saveSession: (id) => calls.sessions.push(id),
     approve: async (request) => {
       calls.approvals.push(request);
-      return approve(request);
+      return approve(request) as boolean | Promise<boolean>;
     },
     ask: async (questions, signal) => {
       calls.questions.push({ questions, signal });
       return ask ? ask(questions) : { status: "declined" };
     },
     notice() {},
-  };
+  } satisfies Partial<AgentHost> & { calls: HostCalls } as Partial<AgentHost> & { calls: HostCalls } as TestHost;
 }
 
-const mcp = [
+const mcp: McpServerEntry[] = [
   { name: "hvc_threads", type: "http", url: "http://127.0.0.1:4321/mcp", headers: { Authorization: "Bearer secret" } },
   { name: "hvc_visualize", type: "http", url: "http://127.0.0.1:4322/mcp", headers: { Authorization: "Bearer other" } },
 ];
@@ -72,7 +100,7 @@ const mcpConfig = {
   web_search: "live",
 };
 
-function assertThreadParams(params, expected) {
+function assertThreadParams(params: { developerInstructions: string }, expected: unknown) {
   const { developerInstructions, ...rest } = params;
   assert.deepEqual(rest, expected);
   assert.ok(developerInstructions.startsWith(chatInstructions + "\n\n"));
@@ -81,13 +109,13 @@ function assertThreadParams(params, expected) {
 
 test("Codex streams progress, then keeps it separate from the final answer", async (t) => {
   const { agent } = await session(t);
-  const updates = [];
+  const updates: string[] = [];
   const result = await agent.turn({ text: "phases", onText: (value) => updates.push(value) });
   const progress = 'Checking the history.\n\n::browser-complete{title="Verified import"}';
   assert.deepEqual(updates, ["Checking the history.", progress, "Import restored."]);
   // Each turn names Codex's id for it, where a fork cuts the thread.
   assert.deepEqual(result, { text: "Import restored.", progress, cursor: "turn-1" });
-  const partials = [];
+  const partials: string[] = [];
   assert.deepEqual(await agent.turn({ text: "partial-answer", onText: (text) => partials.push(text) }), {
     text: "First result.\n\nSecond result.", progress: "Checking.\n\nChecking again.", cursor: "turn-2",
   });
@@ -97,11 +125,12 @@ test("Codex streams progress, then keeps it separate from the final answer", asy
 });
 
 test("a spawned agent's thread becomes its child thread and stays out of the parent's reply", async (t) => {
-  const states = [];
-  const messages = [];
-  const activity = [];
-  const fake = { ...host(), subagent: (state) => states.push(state), subagentMessage: (message) => messages.push(message),
-    subagentActivity: (entry) => activity.push(entry) };
+  const states: Parameters<AgentHost["subagent"]>[0][] = [];
+  const messages: Parameters<AgentHost["subagentMessage"]>[0][] = [];
+  const activity: Parameters<AgentHost["subagentActivity"]>[0][] = [];
+  const fake = { ...host(), subagent: (state: Parameters<AgentHost["subagent"]>[0]) => states.push(state),
+    subagentMessage: (message: Parameters<AgentHost["subagentMessage"]>[0]) => messages.push(message),
+    subagentActivity: (entry: Parameters<AgentHost["subagentActivity"]>[0]) => activity.push(entry) };
   const { agent } = await session(t, fixture(t), { host: fake });
   assert.deepEqual(await agent.turn({ text: "subagents" }), { text: "The child says the tests pass.", cursor: "turn-1" });
   assert.deepEqual(states.map(({ nativeId, status, prompt, model, effort, progress, result }) =>
@@ -183,7 +212,7 @@ test("a failed parent ends while its subagent is still working", { timeout: 5000
 
 test("the context window comes from thread/tokenUsage/updated: the last call's total against the model window", async (t) => {
   const fake = host();
-  const usages = [];
+  const usages: unknown[] = [];
   fake.contextUsage = (value) => usages.push(value);
   fake.contextCompaction = (afterTokens) => usages.push({ compacted: afterTokens });
   const { agent } = await session(t, fixture(t), { host: fake });
@@ -199,26 +228,29 @@ test("the context window comes from thread/tokenUsage/updated: the last call's t
   assert.equal(codexContextUsage(null), undefined);
 });
 
-async function session(t, f = fixture(t), options = {}, overrides = {}) {
+async function session(
+  t: TestContext, f = fixture(t), options: Omit<Partial<AgentOpenOptions>, "host"> & { host?: TestHost } = {},
+  overrides: Record<string, unknown> = {},
+) {
   const fake = options.host ?? host();
   const agent = await open({
     cwd: f.cwd, model: "gpt-test", permission: "supervised", mcp, runtime: f.runtime, host: fake, ...options,
   }, overrides);
   f.sessions.push(agent);
-  return { agent, host: fake };
+  return { agent: agent as TestAgent, host: fake };
 }
 
 test("Codex's background terminals reach the app after the turn, and Stop on background work cleans them", async (t) => {
   const f = fixture(t);
   const fake = host();
-  const reports = [];
-  let reported;
+  const reports: BackgroundTask[][] = [];
+  let reported: (() => void) | undefined;
   fake.backgroundTasks = (tasks) => {
     reports.push(tasks);
     reported?.();
   };
   const { agent } = await session(t, f, { host: fake });
-  const listed = new Promise((resolve) => { reported = resolve; });
+  const listed = new Promise<void>((resolve) => { reported = resolve; });
   assert.deepEqual(await agent.turn({ text: "serve" }), { text: "The dev server runs in the background.", cursor: "turn-1" });
   await listed;
   assert.equal(reports.length, 1);
@@ -236,7 +268,7 @@ test("Codex's background terminals reach the app after the turn, and Stop on bac
 
 test("Codex reports a background command and lets the app stop it in the turn that started it", async (t) => {
   const fake = host();
-  let tasks = [];
+  let tasks: BackgroundTask[] = [];
   fake.backgroundTasks = (value) => { tasks = value; };
   const { agent } = await session(t, fixture(t), { host: fake });
   const result = agent.turn({ text: "serve-and-wait" });
@@ -250,7 +282,7 @@ test("Codex reports a background command and lets the app stop it in the turn th
 test("Stop on background work cleans Codex's terminals while a turn runs", async (t) => {
   const f = fixture(t);
   const fake = host();
-  const reports = [];
+  const reports: BackgroundTask[][] = [];
   fake.backgroundTasks = (tasks) => reports.push(tasks);
   const { agent } = await session(t, f, { host: fake });
   assert.deepEqual(await agent.turn({ text: "serve" }), { text: "The dev server runs in the background.", cursor: "turn-1" });
@@ -276,7 +308,7 @@ test("Stop on background work cleans Codex's terminals while a turn runs", async
 test("a Codex without the background terminals API shows none and is not asked again", async (t) => {
   const f = fixture(t, { CODEX_FIXTURE_TERMINALS: "unsupported" });
   const fake = host();
-  const reports = [];
+  const reports: BackgroundTask[][] = [];
   fake.backgroundTasks = (tasks) => reports.push(tasks);
   const { agent } = await session(t, f, { host: fake });
   await agent.turn({ text: "serve" });
@@ -288,36 +320,36 @@ test("a Codex without the background terminals API shows none and is not asked a
 });
 
 test("Codex polls an empty list during a turn, and keeps tracking its terminals until they exit", async () => {
-  const timers = [];
-  const reports = [];
+  const timers: (() => void)[] = [];
+  const reports: BackgroundTask[][] = [];
   let active = true;
-  let listed = [];
+  let listed: { processId: string; command?: string }[] | Promise<{ processId: string; command: string }[]> = [];
   let clock = 1_000;
   const terminals = codexBackgroundTerminals({
     read: async () => listed, report: (tasks) => reports.push(tasks), clock: () => clock,
-    isTurnActive: () => active, schedule: (run) => timers.push(run), cancel: () => {},
+    isTurnActive: () => active, schedule: (run) => timers.push(run) as unknown as NodeJS.Timeout, cancel: () => {},
   });
   terminals.schedulePoll();
-  timers.shift()();
+  timers.shift()!();
   await new Promise(setImmediate);
   assert.deepEqual(reports, []);
   assert.equal(timers.length, 1, "an empty list can gain a terminal later in the same turn");
   listed = [{ processId: "a", command: "npm run dev" }];
-  timers.shift()();
+  timers.shift()!();
   await new Promise(setImmediate);
   assert.deepEqual(reports, [[{ id: "a", kind: "command", label: "npm run dev", startedAt: 1_000, command: "npm run dev" }]]);
   assert.equal(timers.length, 1);
   active = false;
   clock = 2_000;
   listed = [{ processId: "a", command: "npm run dev" }, { processId: "b", command: "" }, { processId: "" }];
-  timers.shift()();
+  timers.shift()!();
   await new Promise(setImmediate);
   assert.deepEqual(reports.at(-1), [
     { id: "a", kind: "command", label: "npm run dev", startedAt: 1_000, command: "npm run dev" },
     { id: "b", kind: "command", label: "", startedAt: 2_000 },
   ]);
   listed = [];
-  timers.shift()();
+  timers.shift()!();
   await new Promise(setImmediate);
   assert.deepEqual(reports.at(-1), []);
   assert.equal(timers.length, 0, "with none running, nothing is read until the next turn");
@@ -325,14 +357,14 @@ test("Codex polls an empty list during a turn, and keeps tracking its terminals 
 
 test("a refresh after Stop observes the clean even if a poll started earlier", async (t) => {
   const server = [{ processId: "a", command: "npm run dev" }];
-  let listed = server;
-  let tasks;
+  let listed: { processId: string; command: string }[] | Promise<{ processId: string; command: string }[]> = server;
+  let tasks: BackgroundTask[] | undefined;
   const terminals = codexBackgroundTerminals({ read: () => listed, report: (value) => { tasks = value; } });
   t.after(() => terminals.stop());
   await terminals.refresh();
-  assert.deepEqual(tasks.map((task) => task.id), ["a"]);
+  assert.deepEqual(tasks!.map((task) => task.id), ["a"]);
 
-  const pending = Promise.withResolvers();
+  const pending = Promise.withResolvers<{ processId: string; command: string }[]>();
   listed = pending.promise;
   const poll = terminals.refresh();
   listed = [];
@@ -377,8 +409,8 @@ test("a new thread starts on its first turn with HiveVibe Code's MCP servers, li
   });
   assert.equal(f.requests("initialized").length, 1);
 
-  const texts = [];
-  const activities = [];
+  const texts: string[] = [];
+  const activities: string[] = [];
   const result = await agent.turn({
     text: "hello there", images: [{ mimeType: "image/png", data: png }],
     onText: (value) => texts.push(value), onActivity: (value) => activities.push(value),
@@ -438,7 +470,7 @@ test("skills/list answers for the asked folder, or for every folder it lists", (
 
 test("every turn carries its permission mode, and the user's search and summary settings are kept", async (t) => {
   const f = fixture(t, { CODEX_FIXTURE_WEB_SEARCH: "cached", CODEX_FIXTURE_SUMMARY: "detailed" });
-  for (const permission of ["supervised", "autoAcceptEdits", "fullAccess"]) {
+  for (const permission of ["supervised", "autoAcceptEdits", "fullAccess"] as const) {
     const { agent } = await session(t, f, { permission, effort: "xhigh", mcp: undefined });
     await agent.turn({ text: "ping" });
     await agent.close();
@@ -518,8 +550,8 @@ test("a saved thread Codex cannot resume continues in a new one, which the worke
 
 test("a fresh session starts the next turn on a new Codex thread and saves it", async (t) => {
   const f = fixture(t);
-  const readings = [];
-  const fake = { ...host(), contextUsage: (usage) => readings.push(usage) };
+  const readings: (ContextUsage | undefined)[] = [];
+  const fake = { ...host(), contextUsage: (usage: ContextUsage | undefined) => readings.push(usage) };
   const { agent } = await session(t, f, { session: "thread-saved", host: fake });
   assert.deepEqual(await agent.turn({ text: "before" }), { text: "echo before", cursor: "turn-1" });
   await agent.freshSession();
@@ -703,7 +735,7 @@ test("steering adds input to the running turn, and is refused once the turn ends
 
 test("a message still streaming when the steer lands keeps the rest of its text", async (t) => {
   const { agent } = await session(t);
-  const beforeSteer = [];
+  const beforeSteer: string[] = [];
   let steered;
   const result = await agent.turn({
     text: "steer",
@@ -727,7 +759,7 @@ test("a failed turn reports Codex's error with the reply so far", async (t) => {
 test("a turn the model was too busy for starts again from Codex's thread", async (t) => {
   const f = fixture(t);
   const { agent } = await session(t, f, {}, { capacityDelay: () => 10 });
-  const activities = [];
+  const activities: string[] = [];
   const result = await agent.turn({ text: "overloaded now", onActivity: (label) => activities.push(label) });
   // The first attempt's words stay as progress, and the retry sends no input: Codex kept the message.
   assert.deepEqual(result, { text: "echo ", progress: "Starting", cursor: "turn-2" });
@@ -753,7 +785,7 @@ test("a model that stays busy fails the turn after five retries, and Stop ends t
 test("a turn Codex keeps retrying fails once the retry budget runs out, unless the model answers", async (t) => {
   const f = fixture(t);
   const { agent } = await session(t, f, {}, { retryBudgetMs: 200 });
-  const activities = [];
+  const activities: string[] = [];
   const result = await agent.turn({ text: "stall", onActivity: (label) => activities.push(label) });
   assert.equal(result.error, "Codex kept retrying for 1 minute without an answer: stream disconnected before completion");
   assert.deepEqual(activities, ["Codex is retrying: stream disconnected before completion"]);
@@ -765,7 +797,7 @@ test("a turn Codex keeps retrying fails once the retry budget runs out, unless t
 
 test("Plan mode's proposed plan is part of the reply", async (t) => {
   const { agent } = await session(t);
-  const updates = [];
+  const updates: string[] = [];
   const result = await agent.turn({ text: "plan", onText: (value) => updates.push(value) });
   assert.deepEqual(result, { text: "Here is the plan.\n\n1. Read\n2. Write", cursor: "turn-1" });
   assert.ok(updates.includes("Here is the plan.\n\n1. Read"));
@@ -774,7 +806,7 @@ test("Plan mode's proposed plan is part of the reply", async (t) => {
 test("failed MCP servers, refused commands, hooks and model switches show as notices", async (t) => {
   const f = fixture(t, { CODEX_FIXTURE_MCP_FAILED: "sentry" });
   const fake = host();
-  const notices = [];
+  const notices: [NoticeLevel, string][] = [];
   fake.notice = (level, text) => notices.push([level, text]);
   const { agent } = await session(t, f, { host: fake });
   const result = await agent.turn({ text: "notices" });
@@ -832,7 +864,7 @@ test("status reports the version, account and models without starting a turn", a
   assert.deepEqual(f.requests("account/read")[0].params, { refreshToken: false });
   // The app-server is gone by the time status returns.
   assert.throws(() => process.kill(f.log()[0].pid, 0), { code: "ESRCH" });
-  assertPublishedStatus("codex", f.runtime, reading);
+  assertPublishedStatus("codex", f.runtime, reading as Parameters<typeof assertPublishedStatus>[2]);
 
   const slow = fixture(t, { CODEX_FIXTURE_ACCOUNT: "chatgpt", CODEX_FIXTURE_MODELS: "fail" });
   assert.deepEqual(await status({ runtime: slow.runtime, cwd: slow.cwd }), {
@@ -902,7 +934,8 @@ test("readLimits stops on sign-out, API key accounts and failed usage reads", as
 });
 
 test("a speed or Daybreak set in the user's Codex config is the models' default when they offer it", async (t) => {
-  const defaults = (models, id) => models.map(({ options }) => options.find((option) => option.id === id)?.currentValue);
+  const defaults = (models: StatusModelInput[] | undefined, id: string) =>
+    models!.map(({ options }) => options!.find((option) => option.id === id)?.currentValue);
   const f = fixture(t, { CODEX_FIXTURE_ACCOUNT: "chatgpt", CODEX_FIXTURE_SERVICE_TIER: "fast", CODEX_FIXTURE_DAYBREAK: "1" });
   const { models } = await status({ runtime: f.runtime, cwd: f.cwd });
   // "fast" in the config also names Codex's "priority" tier.
@@ -921,7 +954,7 @@ test("the chosen speed and cyber access program go with every turn when the mode
     ["gpt-test", { serviceTier: "default" }],
     ["text-only", { serviceTier: "priority", cyberAccessProgram: "daybreakBlue" }],
     ["gpt-test", undefined],
-  ]) {
+  ] as const) {
     const { agent } = await session(t, f, { model, modelOptions, effort: "ultra" });
     await agent.turn({ text: "ping" });
     await agent.turn({ text: "again" });

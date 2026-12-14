@@ -3,29 +3,30 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { getJSON, LimitsError, limitsFailure, waitSeconds } from "./limits-request.ts";
 
 const url = "https://api.anthropic.com/api/oauth/usage";
 
-function endpoint(t, answer) {
+function endpoint(t: TestContext, answer: (authorization: string) => Response | Promise<Response>) {
   const directory = mkdtempSync(join(tmpdir(), "hvc-limits-request-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   let clock = Date.parse("2026-12-11T08:50:00Z");
-  const asked = [];
+  const asked: string[] = [];
   const options = {
     directory,
     now: () => clock,
-    fetch: async (_url, init) => {
-      asked.push(init.headers.authorization);
-      return answer(init.headers.authorization);
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      asked.push((init!.headers as Record<string, string>).authorization);
+      return answer((init!.headers as Record<string, string>).authorization);
     },
   };
   const read = (authorization = "Bearer one") => getJSON(url, { authorization }, undefined, options)
     .catch((error) => limitsFailure(error));
-  return { directory, asked, read, advance(ms) { clock += ms; } };
+  return { directory, asked, read, advance(ms: number) { clock += ms; } };
 }
 
-const limited = (retryAfter) => () => Response.json({ error: { type: "rate_limit_error" } },
+const limited = (retryAfter?: string) => () => Response.json({ error: { type: "rate_limit_error" } },
   { status: 429, headers: retryAfter === undefined ? {} : { "retry-after": retryAfter } });
 
 test("Retry-After counts in seconds or as a date, as Claude Code's wait does: 5 minutes without it, an hour at most", () => {
@@ -40,7 +41,7 @@ test("Retry-After counts in seconds or as a date, as Claude Code's wait does: 5 
 });
 
 test("a 429 holds that credential's reads back on disk until the wait has passed", async (t) => {
-  let answer = limited("3479");
+  let answer: (authorization: string) => Response = limited("3479");
   const usage = endpoint(t, (authorization) => answer(authorization));
   assert.deepEqual(await usage.read(), { error: "rate_limited", retryAfter: 3479 });
   const [file] = readdirSync(usage.directory);
@@ -60,7 +61,7 @@ test("a 429 holds that credential's reads back on disk until the wait has passed
 });
 
 test("other answers map to the limits failures, and a wait that cannot be saved still reports", async (t) => {
-  for (const [status, error] of [[401, "sign_in_again"], [403, "sign_in_again"], [500, "unavailable"]]) {
+  for (const [status, error] of [[401, "sign_in_again"], [403, "sign_in_again"], [500, "unavailable"]] as [number, string][]) {
     const usage = endpoint(t, () => new Response("", { status }));
     assert.deepEqual(await usage.read(), { error });
   }

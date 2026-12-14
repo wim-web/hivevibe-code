@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { Server } from "node:net";
+import type { AddressInfo } from "node:net";
 import { basename } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
@@ -21,32 +22,32 @@ export function codexCredential() {
   };
 }
 
-export function callbackURL(authorizationUrl) {
+export function callbackURL(authorizationUrl: string) {
   const authorize = new URL(authorizationUrl);
-  const callback = new URL(authorize.searchParams.get("redirect_uri"));
-  callback.searchParams.set("state", authorize.searchParams.get("state"));
+  const callback = new URL(authorize.searchParams.get("redirect_uri")!);
+  callback.searchParams.set("state", authorize.searchParams.get("state")!);
   callback.searchParams.set("code", authorizationCode);
   return callback;
 }
 
 function install() {
-  let listener;
-  const listen = Server.prototype.listen;
-  Server.prototype.listen = function (port, host, ...args) {
+  let listener: Server | undefined;
+  const listen = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server;
+  Server.prototype.listen = function (this: Server, port: unknown, host: unknown, ...args: unknown[]) {
     assert.equal(typeof port, "number");
-    assert(["localhost", "127.0.0.1"].includes(host));
+    assert(["localhost", "127.0.0.1"].includes(host as string));
     listener = this;
     return listen.call(this, 0, "127.0.0.1", ...args);
   };
   const callbackFile = process.env.HVC_LOGIN_FIXTURE_CALLBACK_FILE;
   if (callbackFile) {
-    const write = process.stdout.write;
-    process.stdout.write = function (chunk, ...args) {
+    const write = process.stdout.write as (this: unknown, ...args: unknown[]) => boolean;
+    process.stdout.write = function (this: unknown, chunk: unknown, ...args: unknown[]) {
       const event = JSON.parse(String(chunk));
       if (event.step === "browser" && listener?.address()) {
         const callback = callbackURL(event.url);
         callback.hostname = "127.0.0.1";
-        callback.port = String(listener.address().port);
+        callback.port = String((listener.address() as AddressInfo).port);
         writeFileSync(callbackFile, callback.href, { mode: 0o600 });
       }
       return write.call(this, chunk, ...args);
@@ -54,21 +55,21 @@ function install() {
   }
 
   const log = process.env.HVC_OAUTH_FIXTURE_LOG;
-  const record = (name) => { if (log) appendFileSync(log, name + "\n"); };
-  globalThis.fetch = async (input, init) => {
+  const record = (name: string) => { if (log) appendFileSync(log, name + "\n"); };
+  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     switch (url.href) {
       case "https://auth.openai.com/api/accounts/deviceauth/usercode":
         return Response.json({ device_auth_id: copilotDeviceToken, user_code: codexDeviceCode, interval: 0 });
       case "https://auth.openai.com/api/accounts/deviceauth/token":
-        assert.equal(JSON.parse(init.body).device_auth_id, copilotDeviceToken);
+        assert.equal(JSON.parse(init!.body as string).device_auth_id, copilotDeviceToken);
         return Response.json({ authorization_code: authorizationCode, code_verifier: "fixture-pkce" });
       case "https://auth.openai.com/oauth/token": {
         record("login-codex");
-        assert.equal(init.method, "POST");
-        assert.equal(init.body.get("grant_type"), "authorization_code");
-        assert.equal(init.body.get("code"), authorizationCode);
-        assert(init.body.get("code_verifier"));
+        assert.equal(init!.method, "POST");
+        assert.equal((init!.body as URLSearchParams).get("grant_type"), "authorization_code");
+        assert.equal((init!.body as URLSearchParams).get("code"), authorizationCode);
+        assert((init!.body as URLSearchParams).get("code_verifier"));
         if (process.env.HVC_LOGIN_FIXTURE_MODE === "reject") {
           return Response.json({ error: "invalid_grant", error_description: rejection }, { status: 401 });
         }
@@ -77,7 +78,7 @@ function install() {
         return Response.json({ access_token: access, refresh_token: refresh, expires_in: 3600 });
       }
       case "https://platform.claude.com/v1/oauth/token": {
-        const body = JSON.parse(init.body);
+        const body = JSON.parse(init!.body as string);
         assert.equal(body.code, authorizationCode);
         assert.equal(body.state, body.code_verifier);
         return Response.json({ access_token: "fixture-claude-access", refresh_token: "fixture-claude-refresh", expires_in: 3600 });
@@ -88,13 +89,13 @@ function install() {
           verification_uri: "https://github.com/login/device", interval: 0, expires_in: 900,
         });
       case "https://github.com/login/oauth/access_token":
-        assert.equal(init.body.get("device_code"), copilotDeviceToken);
+        assert.equal((init!.body as URLSearchParams).get("device_code"), copilotDeviceToken);
         return Response.json({ access_token: "fixture-github-access" });
       case "https://api.github.com/copilot_internal/v2/token":
-        assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture-github-access");
+        assert.equal(new Headers(init!.headers).get("authorization"), "Bearer fixture-github-access");
         return Response.json({ token: "fixture-copilot-access", expires_at: Date.now() / 1000 + 3600 });
       case "https://api.individual.githubcopilot.com/models":
-        assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture-copilot-access");
+        assert.equal(new Headers(init!.headers).get("authorization"), "Bearer fixture-copilot-access");
         return Response.json({ data: [] });
       default:
         record("unexpected fetch");

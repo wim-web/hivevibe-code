@@ -1,5 +1,7 @@
+import type { AgentRuntime } from "../agent-adapter.ts";
+
 // A stand-in for an adapter's status() in agent-status tests: each provider answers differently.
-export async function status({ runtime, provider }) {
+export async function status({ runtime, provider }: { runtime: AgentRuntime; provider: string }) {
   if (provider === "codex") {
     return { installed: true, version: "1.2.3", auth: "authenticated", authLabel: "ChatGPT Pro",
       models: [{ id: "m1", name: "Model 1", efforts: ["low", "high", 7], isDefault: true,

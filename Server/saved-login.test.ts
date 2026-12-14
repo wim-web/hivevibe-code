@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -7,21 +8,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { ambientKey, codexCredential, codexModel, commitSubject, otherLoginRoutes, replyText } from "./fixtures/saved-login-upstream.ts";
 
 const sdk = "node_modules/@earendil-works/pi-coding-agent";
-const installed = JSON.parse(readFileSync(new URL(`./${sdk}/package.json`, import.meta.url)));
-const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url)));
+const installed = JSON.parse(readFileSync(new URL(`./${sdk}/package.json`, import.meta.url)) as Buffer & string);
+const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url)) as Buffer & string);
 assert.equal(installed.version, lock.packages[sdk].version);
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pi-saved-login-"));
   const loginDir = join(root, "login");
   const agentDir = join(root, "workspace-agent");
   const requests = join(root, "requests");
   const efforts = join(root, "efforts");
   const authPath = join(loginDir, "auth.json");
-  const children = new Set();
+  const children = new Set<{ child: ChildProcess; closed: Promise<unknown[]> }>();
   const rotated = codexCredential({ state: "rotated" });
   const secrets = new Set([ambientKey, rotated.access, rotated.refresh]);
   for (const directory of [loginDir, agentDir]) mkdirSync(directory, { mode: 0o700 });
@@ -32,17 +34,17 @@ function fixture(t) {
   });
 
   const profile = (accountId = "") => createHash("sha256").update(loginDir + "\0" + accountId).digest("hex");
-  function auth(credentials) {
+  function auth(credentials: Record<string, { type?: string; key?: string; access?: string; refresh?: string; [field: string]: unknown }>) {
     for (const { access, refresh } of Object.values(credentials)) {
       if (access) secrets.add(access);
       if (refresh) secrets.add(refresh);
     }
     writeFileSync(authPath, JSON.stringify(credentials), { mode: 0o600 });
   }
-  function assertPrivate(text, location) {
+  function assertPrivate(text: string, location: string) {
     for (const secret of secrets) assert(!text.includes(secret), `Fixture credential in ${location}`);
   }
-  function start(type, overrides = {}) {
+  function start(type: string, overrides: Record<string, unknown> = {}) {
     const threadID = randomUUID();
     const sessionDir = join(root, threadID);
     const child = spawn(process.execPath, [
@@ -71,15 +73,15 @@ function fixture(t) {
     children.add(worker);
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
-    const send = (command) => child.stdin.write(JSON.stringify(command) + "\n");
-    const decode = (line) => {
+    child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
+    const send = (command: unknown) => child.stdin.write(JSON.stringify(command) + "\n");
+    const decode = (line: string) => {
       assertPrivate(line, "worker stdout");
       const event = JSON.parse(line);
       assert.notEqual(event.type, "credential", "Saved Pi login requested Keychain IPC");
       return event;
     };
-    async function receive(target) {
+    async function receive(target: string) {
       for (;;) {
         const { value, done } = await lines.next();
         assert(!done, "Worker exited before " + target);
@@ -135,7 +137,7 @@ test("Saved Pi login answers the first message and drafts a commit without Keych
   assert.deepEqual((await worker.receive("ready")).messages, []);
   const finished = await worker.prompt();
   assert.equal(finished.error, undefined);
-  assert.deepEqual(finished.messages.map(({ role, text }) => [role, text]), [
+  assert.deepEqual(finished.messages.map(({ role, text }: { role: string; text: string }) => [role, text]), [
     ["user", "First saved-login message"],
     ["assistant", replyText],
   ]);

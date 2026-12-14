@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { createAssistantStreaming, responseStreamingMode } from "./assistant-streaming.ts";
 import { createWorkerOutput } from "./worker-output.ts";
+import type { WorkerEvent, WorkerOutputOptions } from "./worker-output.ts";
 
 test("paragraph mode shows finished paragraphs at most every 400ms", () => {
   const streaming = createAssistantStreaming("paragraph");
@@ -26,7 +28,7 @@ test("paragraph mode shows a held reply whole once it has been idle for 800ms", 
 });
 
 test("paragraph boundaries follow Markdown blocks", () => {
-  const at = (text) => createAssistantStreaming("paragraph").filter(text, 0);
+  const at = (text: string) => createAssistantStreaming("paragraph").filter(text, 0);
   // A code block shows once its fence closes.
   assert.equal(at("Run:\n\n```sh\nnpm test\n"), "Run:\n\n");
   assert.equal(at("```sh\nnpm test\n```\nAfter"), "```sh\nnpm test\n```\n");
@@ -52,15 +54,15 @@ test("unknown modes fall back to paragraph, as T3 Code reads its old token mode"
   assert.equal(responseStreamingMode("turn"), "turn");
 });
 
-function output(t, options = {}) {
+function output(t: TestContext, options: WorkerOutputOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let clock = 0;
-  const events = [];
+  const events: WorkerEvent[] = [];
   const worker = createWorkerOutput((line) => events.push(JSON.parse(line)), { ...options, now: () => clock });
   return {
     worker,
     events,
-    advance(ms) {
+    advance(ms: number) {
       clock += ms;
       t.mock.timers.tick(ms);
     },

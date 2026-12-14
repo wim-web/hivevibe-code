@@ -4,19 +4,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import {
   agentHistory, agentMessagesFile, agentThreadFile, forkBoundary, forkPoint, openAgentTranscript, readAgentThread, writeFork,
 } from "./agent-transcript.ts";
+import type { AgentRecord, ForkSource, WriteForkOptions } from "./agent-transcript.ts";
 
-const user = (id, extra = {}) => ({ id, at: 1, role: "user", text: `ask ${id}`, model: "gpt-test", ...extra });
-const reply = (id, extra = {}) => ({ id, at: 2, role: "assistant", text: `answer ${id}`, ...extra });
+const user = (id: string, extra: AgentRecord = {}): AgentRecord => ({ id, at: 1, role: "user", text: `ask ${id}`, model: "gpt-test", ...extra });
+const reply = (id: string, extra: AgentRecord = {}): AgentRecord => ({ id, at: 2, role: "assistant", text: `answer ${id}`, ...extra });
 
-function sessions(t) {
+function sessions(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hvc-transcript-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return {
-    folder: (threadID) => join(root, threadID),
-    save(threadID, records) {
+    folder: (threadID: string) => join(root, threadID),
+    save(threadID: string, records: AgentRecord[]) {
       mkdirSync(join(root, threadID), { recursive: true });
       writeFileSync(join(root, threadID, agentMessagesFile), records.map((record) => JSON.stringify(record) + "\n").join(""));
     },
@@ -39,7 +41,7 @@ test("only a turn's whole reply offers a fork", () => {
 test("a turn's widgets show above its reply, after what the turn said along the way", () => {
   const first = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const second = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
-  const widget = (id, turn, title) => ({ kind: "visualization", id, turn, widget: id === "w1" ? first : second, title });
+  const widget = (id: string, turn: string, title: string): AgentRecord => ({ kind: "visualization", id, turn, widget: id === "w1" ? first : second, title });
   const records = [
     user("u1"), reply("p1", { isProgress: true }), widget("w1", "u1", "launch_states"),
     reply("p2", { isProgress: true }), widget("w2", "u1", "error_state"), reply("r1"),
@@ -131,17 +133,17 @@ test("a fork's folder gets the history through its reply and the point it waits 
   const point = { thread, message: "r2", session: "s2" };
   const destination = folder(randomUUID());
   mkdirSync(destination, { recursive: true });
-  writeFork({ records, point, thread, destination, agent: "codex" });
+  writeFork({ records, point, thread, destination, agent: "codex" } as WriteForkOptions);
   assert.deepEqual(readAgentThread(destination), { agent: "codex", session: undefined, fork: point });
   assert.deepEqual(readFileSync(join(destination, agentMessagesFile), "utf8").trim().split("\n").map((line) => JSON.parse(line)), [
     user("u1", { thread: other }), reply("r1", { thread: other, session: "s1", cursor: "c1" }),
     user("u2", { thread }), records[3], reply("r2", { thread, session: "s2", cursor: "c2" }),
   ]);
   // A folder that holds a thread keeps it, and a point outside the history writes nothing.
-  assert.throws(() => writeFork({ records, point, thread, destination, agent: "codex" }), { code: "EEXIST" });
+  assert.throws(() => writeFork({ records, point, thread, destination, agent: "codex" } as WriteForkOptions), { code: "EEXIST" });
   const empty = folder(randomUUID());
   mkdirSync(empty, { recursive: true });
-  assert.throws(() => writeFork({ records, point: { ...point, message: "missing" }, thread, destination: empty, agent: "codex" }),
+  assert.throws(() => writeFork({ records, point: { ...point, message: "missing" }, thread, destination: empty, agent: "codex" } as WriteForkOptions),
     { message: "The fork's reply is missing." });
   assert.equal(readAgentThread(empty), undefined);
 });
@@ -149,7 +151,7 @@ test("a fork's folder gets the history through its reply and the point it waits 
 test("a thread file names its fork only with a thread and a reply", (t) => {
   const { folder, save } = sessions(t);
   const thread = randomUUID();
-  const read = (fork) => {
+  const read = (fork: unknown) => {
     const id = randomUUID();
     save(id, []);
     writeFileSync(join(folder(id), agentThreadFile), JSON.stringify({ version: 1, agent: "claude", session: null, fork }));
@@ -157,7 +159,7 @@ test("a thread file names its fork only with a thread and a reply", (t) => {
   };
   assert.deepEqual(read({ thread, message: "r1", session: "s1", extra: 1 }),
     { agent: "claude", session: undefined, fork: { thread, message: "r1", session: "s1" } });
-  assert.deepEqual(read({ thread, message: "r1", session: "" }).fork, { thread, message: "r1" });
+  assert.deepEqual(read({ thread, message: "r1", session: "" })!.fork, { thread, message: "r1" });
   for (const fork of [undefined, null, "r1", { thread: "../elsewhere", message: "r1" }, { thread, message: "" }, { thread }]) {
     assert.deepEqual(read(fork), { agent: "claude", session: undefined });
   }
@@ -170,9 +172,9 @@ test("the agent cuts its session where the source's history now puts the fork's 
   const fork = { thread: source, message: "r1", session: "s1" };
   const head = [user("u1"), reply("r1", { session: "s1", cursor: "c1" })];
   const copied = head.map((record) => ({ ...record, thread: source }));
-  const boundary = (later, point = fork, records = copied) => {
+  const boundary = (later: AgentRecord[], point: ForkSource | null = fork, records: AgentRecord[] = copied) => {
     save(source, [...head, ...later]);
-    return forkBoundary(child, point, records);
+    return forkBoundary(child, point as ForkSource, records);
   };
 
   // No session of the agent holds the reply.
@@ -222,7 +224,7 @@ test("only the agent that ran a reply's turn copies its session for a fork", (t)
     user("u3", { provider: "codex" }), reply("r3", { provider: "codex", session: "x-1", cursor: "c3" }),
   ];
   // The thread runs on Codex now: Claude's session is not one it can copy, so that fork starts from the history.
-  const point = (messageID, moved = true) =>
+  const point = (messageID: string, moved = true) =>
     forkPoint({ records, messageID, thread, session: "x-1", agent: "codex", moved });
   assert.deepEqual(point("r3"), { thread, message: "r3", session: "x-1" });
   assert.deepEqual(point("r2"), { thread, message: "r2" });

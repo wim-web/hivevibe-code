@@ -6,8 +6,16 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { threadTitlePrompt, threadTitleReply } from "./thread-title.ts";
+
+interface TitleRequest {
+  model: string;
+  tools: unknown;
+  messages: { role: string; content: string }[];
+}
 
 const title = "検索結果を高速化";
 const answer = JSON.stringify({ title: `  ${title}  ` });
@@ -30,7 +38,9 @@ test("the reply must be a short, single-line title", () => {
   assert.throws(() => threadTitleReply("some prose"), /valid thread title/);
 });
 
-async function requestTitle(t, worker, config, messages, runtime) {
+async function requestTitle(
+  t: TestContext, worker: string, config: object, messages: unknown, runtime?: object
+): Promise<{ type: string; text?: string; error?: string }> {
   const root = mkdtempSync(join(tmpdir(), "hvc-thread-title-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
@@ -39,16 +49,16 @@ async function requestTitle(t, worker, config, messages, runtime) {
     timeout: 10_000,
   });
   let stderr = "";
-  child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
+  child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
   const closed = once(child, "close");
   t.after(async () => {
     child.kill();
     await closed;
     rmSync(root, { recursive: true, force: true });
   });
-  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+  const send = (value: unknown) => child.stdin.write(JSON.stringify(value) + "\n");
   send({ type: "generateThreadTitle", config, messages, runtime });
-  let result;
+  let result: { type: string; text?: string; error?: string } | undefined;
   for await (const line of createInterface({ input: child.stdout })) {
     const event = JSON.parse(line);
     if (event.type === "credential") {
@@ -66,9 +76,9 @@ async function requestTitle(t, worker, config, messages, runtime) {
 }
 
 test("Pi asks only the selected model for a title and rejects credential-bearing excerpts", { timeout: 15_000 }, async (t) => {
-  const requests = [];
+  const requests: TitleRequest[] = [];
   const server = createServer(async (request, response) => {
-    requests.push(await new Response(request).json());
+    requests.push(await new Response(request).json() as TitleRequest);
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const [delta, finish_reason] of [[{ role: "assistant", content: answer }, null], [{}, "stop"]]) {
       const data = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "title-model",
@@ -81,7 +91,7 @@ test("Pi asks only the selected model for a title and rejects credential-bearing
   await once(server, "listening");
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const config = {
-    provider: "local", model: "title-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${server.address().port}/v1`,
+    provider: "local", model: "title-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
   };
   assert.deepEqual(await requestTitle(t, "worker.ts", config, messages), { type: "threadTitle", text: title });
   assert.deepEqual(await requestTitle(t, "worker.ts", config, ["x".repeat(997) + "fixture-key"]), {
@@ -92,7 +102,7 @@ test("Pi asks only the selected model for a title and rejects credential-bearing
   assert.equal(body.model, "title-model");
   assert.equal(body.tools, undefined);
   assert.equal(body.messages.length, 2);
-  assert.equal(body.messages.find(({ role }) => role === "user").content, JSON.stringify(messages));
+  assert.equal(body.messages.find(({ role }) => role === "user")!.content, JSON.stringify(messages));
 });
 
 test("the native worker generates a title with an ephemeral, tool-free Codex call", { timeout: 15_000 }, async (t) => {

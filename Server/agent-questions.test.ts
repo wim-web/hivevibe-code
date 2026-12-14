@@ -2,24 +2,30 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { createAgentQuestions } from "./agent-questions.ts";
+import type { QuestionScope } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
+
+interface QuestionEvent extends WorkerEvent {
+  scope: QuestionScope;
+}
 
 test("expired and aborted questions cannot consume late replies", async () => {
-  const events = [];
-  let turnID = randomUUID();
+  const events: QuestionEvent[] = [];
+  let turnID: string | undefined = randomUUID();
   let stopped = 0;
   const controller = new AbortController();
   const { tool, respond } = createAgentQuestions({
     threadID: randomUUID(),
     currentTurn: () => turnID,
-    emit: (event) => events.push(event),
+    emit: (event) => events.push(event as QuestionEvent),
     redact: (text) => text,
     stopTurn: () => { stopped++; turnID = undefined; },
     timeout: 10,
   });
-  const ask = (signal) => tool.execute("call", {
+  const ask = (signal?: AbortSignal) => tool.execute("call", {
     questions: [{ header: "Where", prompt: "Where should we start?" }],
   }, signal).then((result) => JSON.parse(result.content[0].text));
-  const answer = (scope, text) => respond({
+  const answer = (scope: QuestionScope, text: string) => respond({
     scope, decision: "answer", answers: [{ questionID: "1", kind: "text", text }],
   });
 
@@ -34,14 +40,14 @@ test("expired and aborted questions cannot consume late replies", async () => {
 
   turnID = randomUUID();
   const aborted = ask(controller.signal);
-  const abortedScope = events.at(-1).scope;
+  const abortedScope = events.at(-1)!.scope;
   controller.abort();
   answer(abortedScope, "late");
   assert.deepEqual(await aborted, { status: "cancelled" });
 
   turnID = randomUUID();
   const retried = ask();
-  const retryScope = events.at(-1).scope;
+  const retryScope = events.at(-1)!.scope;
   answer(expiredScope, "stale");
   answer(abortedScope, "stale");
   answer({ ...retryScope, threadID: randomUUID() }, "wrong thread");

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import type { AgentRuntime } from "../agent-adapter.ts";
 
 /** Every public field the adapter reports must reach the app through the status worker. */
-export function assertPublishedStatus(provider, { env, ...runtime }, reading) {
+export function assertPublishedStatus(
+  provider: string,
+  { env, ...runtime }: AgentRuntime,
+  reading: { email?: unknown; models: { isLegacy?: unknown }[] },
+) {
   const output = execFileSync(process.execPath, [join(import.meta.dirname, "../agent-status.ts")], {
     env,
     encoding: "utf8",

@@ -3,21 +3,24 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { startMcpServer } from "./mcp-server.ts";
 import { copyWidgets, createVisualizeTools, piShowWidget, piWidget, visualizeServerName, widgetFolder } from "./visualize-tools.ts";
+import type { Permission } from "./agent-adapter.ts";
+import type { PiWidget, PiWidgetMessage, VisualizeToolsOptions } from "./visualize-tools.ts";
 
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const pngURL = `data:image/png;base64,${png.toString("base64")}`;
 
-function folder(t) {
+function folder(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "hvc-widgets-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
 
-async function serve(t, options) {
+async function serve(t: TestContext, options: VisualizeToolsOptions) {
   const server = await startMcpServer({ name: visualizeServerName, tools: createVisualizeTools(options).tools });
   t.after(() => server.close());
   const client = new McpClient({ name: "another-agent", version: "1.0.0" });
@@ -26,8 +29,8 @@ async function serve(t, options) {
   return { server, client };
 }
 
-const text = (result) => result.content[0].text;
-const saved = (sessionDir, result) => {
+const text = (result: { content: unknown[] }) => (result.content[0] as { text: string }).text;
+const saved = (sessionDir: string, result: { isError?: boolean; content: unknown[] }) => {
   assert.equal(result.isError, undefined, text(result));
   const { widget } = JSON.parse(text(result));
   return readFileSync(join(sessionDir, widgetFolder, widget + ".html"), "utf8");
@@ -36,13 +39,13 @@ const saved = (sessionDir, result) => {
 test("hvc_visualize offers read_me and show_widget", async (t) => {
   const { server, client } = await serve(t, { sessionDir: folder(t), currentTurn: () => "turn" });
   assert.equal(server.config.name, "hvc_visualize");
-  assert.equal(client.serverInfo.name, "hvc_visualize");
+  assert.equal(client.serverInfo!.name, "hvc_visualize");
   const tools = await client.listTools();
   assert.deepEqual(tools.map(({ name, annotations }) => [name, annotations]),
     [["read_me", { readOnlyHint: true }], ["show_widget", { readOnlyHint: true }]]);
   const show = tools.find(({ name }) => name === "show_widget");
-  assert.deepEqual(show.inputSchema.required, ["title"]);
-  assert.deepEqual(Object.keys(show.inputSchema.properties), ["loading_messages", "title", "widget_code", "path"]);
+  assert.deepEqual(show!.inputSchema.required, ["title"]);
+  assert.deepEqual(Object.keys(show!.inputSchema.properties!), ["loading_messages", "title", "widget_code", "path"]);
   assert.equal(piShowWidget, "mcp__hvc_visualize__show_widget");
 });
 
@@ -55,7 +58,7 @@ test("read_me hands over the core rules and only the modules asked for", async (
 
   const chosen = text(await client.callTool("read_me", { modules: ["mockup", "chart", "mockup"], platform: "desktop" }));
   assert(chosen.startsWith(core));
-  assert.equal(chosen.match(/## mockup/g).length, 1);
+  assert.equal(chosen.match(/## mockup/g)!.length, 1);
   assert.match(chosen, /## chart/);
   assert.doesNotMatch(chosen, /## diagram/);
 
@@ -65,7 +68,7 @@ test("read_me hands over the core rules and only the modules asked for", async (
 
 test("show_widget saves the HTML in the history folder and tells the agent it is shown", async (t) => {
   const sessionDir = folder(t);
-  const shown = [];
+  const shown: PiWidget[] = [];
   const { client } = await serve(t, { sessionDir, currentTurn: () => "turn", onShown: (widget) => shown.push(widget) });
 
   const result = await client.callTool("show_widget", {
@@ -141,10 +144,10 @@ test("restricted threads can still show inline widgets without reading workspace
   const cwd = folder(t);
   writeFileSync(join(cwd, "preview.html"), "<p>Preview</p>");
   writeFileSync(join(cwd, "photo.png"), png);
-  for (const toolPermission of ["supervised", "autoAcceptEdits", "auto"]) {
+  for (const toolPermission of ["supervised", "autoAcceptEdits", "auto"] as Permission[]) {
     const sessionDir = folder(t);
     const { client } = await serve(t, { cwd, toolPermission, sessionDir, currentTurn: () => "turn" });
-    const render = (source) => client.callTool("show_widget", { title: "preview", ...source });
+    const render = (source: { path?: string; widget_code?: string }) => client.callTool("show_widget", { title: "preview", ...source });
     for (const source of [{ path: "preview.html" }, { widget_code: "<img src=photo.png>" }]) {
       const result = await render(source);
       assert.equal(result.isError, true);
@@ -173,7 +176,7 @@ test("show_widget rejects escapes, outside symlinks and invalid input without sa
   writeFileSync(join(cwd, "wrong.png"), "<svg></svg>");
   const sessionDir = folder(t);
   const { client } = await serve(t, { cwd, toolPermission: "fullAccess", sessionDir, currentTurn: () => "turn" });
-  const invalid = [
+  const invalid: [Record<string, string>, RegExp][] = [
     [{ path: "../workspace-other/outside.html" }, /inside the thread workspace/],
     [{ path: join(sibling, "outside.html") }, /inside the thread workspace/],
     [{ path: "link.html" }, /inside the thread workspace/],
@@ -202,7 +205,7 @@ test("show_widget limits input characters and the final UTF-8 HTML size over MCP
   const cwd = folder(t);
   const sessionDir = folder(t);
   const { client } = await serve(t, { cwd, toolPermission: "fullAccess", sessionDir, currentTurn: () => "turn" });
-  const render = (source) => client.callTool("show_widget", { title: "size", ...source });
+  const render = (source: Record<string, string>) => client.callTool("show_widget", { title: "size", ...source });
   const code = "é".repeat(400_000);
   assert.equal(saved(sessionDir, await render({ widget_code: code })), code);
   assert.equal((await render({ widget_code: code + "!" })).isError, true);
@@ -234,7 +237,7 @@ test("show_widget limits input characters and the final UTF-8 HTML size over MCP
 
 test("show_widget shows nothing outside a turn", async (t) => {
   const sessionDir = folder(t);
-  const shown = [];
+  const shown: PiWidget[] = [];
   const { client } = await serve(t, { sessionDir, currentTurn: () => undefined, onShown: (widget) => shown.push(widget) });
   const result = await client.callTool("show_widget", { title: "late", widget_code: "<p>late</p>" });
   assert.equal(result.isError, true);
@@ -245,7 +248,7 @@ test("show_widget shows nothing outside a turn", async (t) => {
 
 test("piWidget reads the widget only from a successful show_widget result", () => {
   const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
-  const result = (toolName, value, extra = {}) => ({
+  const result = (toolName: string, value: unknown, extra: PiWidgetMessage = {}) => ({
     role: "toolResult", toolName, content: [{ type: "text", text: JSON.stringify(value) }], ...extra,
   });
   assert.deepEqual(piWidget(result(piShowWidget, { status: "shown", widget: id, title: "flow" })),

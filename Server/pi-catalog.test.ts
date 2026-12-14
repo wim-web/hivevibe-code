@@ -5,8 +5,24 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
-async function catalog(t, request) {
+interface CatalogProvider {
+  id: string;
+  name: string;
+  oauth?: { name: string };
+  apiKey?: { name: string; keyOnly: boolean };
+  defaultModel: string;
+  models: { id: string; name: string; levels: string[] }[];
+}
+
+interface CatalogReply {
+  type: string;
+  providers: CatalogProvider[];
+  error?: string;
+}
+
+async function catalog(t: TestContext, request: unknown): Promise<CatalogReply> {
   const root = mkdtempSync(join(tmpdir(), "pi-catalog-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const child = spawn(process.execPath, ["./pi-catalog.ts"], {
@@ -17,8 +33,8 @@ async function catalog(t, request) {
   });
   let stdout = "";
   let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
-  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
   child.stdin.end(JSON.stringify(request) + "\n");
   assert.deepEqual(await once(child, "close"), [0, null]);
   assert.equal(stderr, "");
@@ -31,23 +47,23 @@ test("The catalog lists every Pi provider with its sign-in, API key entry, defau
   const { type, providers, error } = await catalog(t, { type: "catalog" });
   assert.equal(type, "catalog");
   assert.equal(error, undefined);
-  const byID = new Map(providers.map((provider) => [provider.id, provider]));
+  const byID = new Map(providers.map((provider): [string, CatalogProvider] => [provider.id, provider]));
   assert(byID.size > 40);
 
-  const zen = byID.get("opencode");
+  const zen = byID.get("opencode")!;
   assert.equal(zen.name, "OpenCode Zen");
   assert.equal(zen.oauth, undefined);
   assert.deepEqual(zen.apiKey, { name: "OpenCode API key", keyOnly: true });
   assert(zen.models.some(({ id }) => id === zen.defaultModel));
 
   // ChatGPT's sign-in has no API key; Amazon Bedrock asks Pi's own questions.
-  const codex = byID.get("openai-codex");
-  assert.equal(codex.oauth.name, "OpenAI (ChatGPT Plus/Pro)");
+  const codex = byID.get("openai-codex")!;
+  assert.equal(codex.oauth!.name, "OpenAI (ChatGPT Plus/Pro)");
   assert.equal(codex.apiKey, undefined);
   assert.equal(codex.defaultModel, "gpt-6.2-sol");
-  assert.deepEqual(codex.models.find(({ id }) => id === "gpt-6.2-sol").levels, ["low", "medium", "high", "xhigh", "max"]);
-  assert.equal(byID.get("amazon-bedrock").apiKey.keyOnly, false);
-  assert(byID.get("anthropic").oauth && byID.get("anthropic").apiKey.keyOnly);
+  assert.deepEqual(codex.models.find(({ id }) => id === "gpt-6.2-sol")!.levels, ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(byID.get("amazon-bedrock")!.apiKey!.keyOnly, false);
+  assert(byID.get("anthropic")!.oauth && byID.get("anthropic")!.apiKey!.keyOnly);
 
   for (const provider of providers) {
     assert.match(provider.id, /^[a-z0-9][a-z0-9-]*$/);

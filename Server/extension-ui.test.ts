@@ -2,13 +2,22 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { createExtensionUI, extensionQuestion } from "./extension-ui.ts";
+import type { QuestionScope, Redact } from "./agent-questions.ts";
+import type { WorkerEvent } from "./worker-output.ts";
+
+interface UIEvent extends WorkerEvent {
+  source: string;
+  scope: QuestionScope;
+  questions: { header: string; prompt: string; options: { label: string; description: string }[] }[];
+  requestID: string;
+}
 
 function bridge() {
-  const events = [];
+  const events: UIEvent[] = [];
   const threadID = randomUUID().toUpperCase();
-  let turnID = randomUUID().toUpperCase();
+  let turnID: string | undefined = randomUUID().toUpperCase();
   const ui = createExtensionUI({
-    threadID, currentTurn: () => turnID, emit: (event) => events.push(event), redact: (text) => text,
+    threadID, currentTurn: () => turnID, emit: (event) => events.push(event as UIEvent), redact: (text) => text,
   });
   return { ui, events, threadID, turn: () => turnID, endTurn: () => { turnID = undefined; } };
 }
@@ -16,7 +25,7 @@ function bridge() {
 test("an extension's select, input and editor become question cards", async () => {
   const { ui, events, threadID, turn } = bridge();
   const choice = ui.uiContext.select("Pick a branch", ["main", ""]);
-  const asked = events.at(-1);
+  const asked = events.at(-1)!;
   assert.equal(asked.type, "agentQuestion");
   assert.equal(asked.source, "extension");
   assert.deepEqual(asked.questions, [{
@@ -30,7 +39,7 @@ test("an extension's select, input and editor become question cards", async () =
   assert.deepEqual(events.at(-1), { type: "agentQuestionEnded", scope: asked.scope, status: "answered" });
 
   const name = ui.uiContext.input("Name", "Your name");
-  const input = events.at(-1);
+  const input = events.at(-1)!;
   assert.equal(input.questions[0].header, "Name");
   assert.equal(input.questions[0].prompt, "Your name");
   assert.deepEqual(input.questions[0].options.map(({ label }) => label), ["Submit empty value"]);
@@ -40,7 +49,7 @@ test("an extension's select, input and editor become question cards", async () =
   assert.equal(await name, "Ada");
 
   const note = ui.uiContext.editor("Notes", "draft");
-  const editor = events.at(-1);
+  const editor = events.at(-1)!;
   assert.deepEqual(editor.questions[0].options, []);
   ui.respondQuestion({ scope: editor.scope, decision: "decline" });
   assert.equal(await note, undefined);
@@ -55,7 +64,7 @@ test("an extension's select, input and editor become question cards", async () =
 test("an extension's confirm is an approval card and stale replies are ignored", async () => {
   const { ui, events, threadID, turn } = bridge();
   const confirmed = ui.uiContext.confirm("Allow deploy?", "Deploys to staging");
-  const request = events.at(-1);
+  const request = events.at(-1)!;
   assert.deepEqual({ ...request, requestID: undefined, turnID: undefined }, {
     type: "toolApproval", threadID, requestID: undefined, turnID: undefined, tool: "extension",
     title: "Allow deploy?", details: "Deploys to staging",
@@ -96,8 +105,8 @@ test("dialogs outside a turn, cancelled or timed out return Pi's defaults", asyn
 });
 
 test("questions follow T3 Code's piQuestion wording", () => {
-  const redact = (text) => text;
+  const redact: Redact = (text) => text;
   assert.deepEqual(extensionQuestion("input", { title: "", placeholder: "" }, redact).header, "Question");
   assert.deepEqual(extensionQuestion("confirm", { title: "Allow?", message: "Run it" }, redact).prompt, "Run it");
-  assert.equal(extensionQuestion("select", { title: "Pick", options: "nope" }, redact).options.length, 0);
+  assert.equal(extensionQuestion("select", { title: "Pick", options: "nope" as never }, redact).options.length, 0);
 });

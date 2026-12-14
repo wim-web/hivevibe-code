@@ -6,8 +6,16 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { formatPullRequestContent, pullRequestContentPrompt, pullRequestContentSchema } from "./pull-request-content.ts";
+
+interface ContentBody {
+  model: string;
+  tools: unknown;
+  messages: { role: string; content: string }[];
+}
 
 const range = {
   baseBranch: "main",
@@ -38,7 +46,7 @@ test("the reply keeps a one-line title and the trimmed body", () => {
   assert.throws(() => formatPullRequestContent(JSON.stringify({ title: 1, body: "" })), /valid pull request description/);
 });
 
-function start(t, worker, config, runtime, input = range) {
+function start(t: TestContext, worker: string, config: object, runtime?: object, input = range) {
   const root = mkdtempSync(join(tmpdir(), "hvc-pr-content-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
@@ -47,7 +55,7 @@ function start(t, worker, config, runtime, input = range) {
     timeout: 10_000,
   });
   let stderr = "";
-  child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
+  child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
   const closed = once(child, "close");
   t.after(async () => {
     child.kill();
@@ -55,7 +63,7 @@ function start(t, worker, config, runtime, input = range) {
     rmSync(root, { recursive: true, force: true });
   });
   const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+  const send = (value: unknown) => child.stdin.write(JSON.stringify(value) + "\n");
   send({ type: "generatePullRequestContent", config, runtime, ...input });
   return {
     async result() {
@@ -71,7 +79,7 @@ function start(t, worker, config, runtime, input = range) {
         }
       }
     },
-    async close(code) {
+    async close(code: number) {
       child.stdin.end();
       assert.deepEqual(await closed, [code, null], stderr);
     },
@@ -79,9 +87,9 @@ function start(t, worker, config, runtime, input = range) {
 }
 
 test("the Pi worker asks the text model for the title and body and refuses a range holding the API key", { timeout: 15_000 }, async (t) => {
-  const requests = [];
+  const requests: { url?: string; body: ContentBody }[] = [];
   const server = createServer(async (request, response) => {
-    requests.push({ url: request.url, body: await new Response(request).json() });
+    requests.push({ url: request.url, body: await new Response(request).json() as ContentBody });
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const [delta, finish_reason] of [[{ role: "assistant", content: JSON.stringify(answer) }, null], [{}, "stop"]]) {
       response.write("data: " + JSON.stringify({
@@ -95,7 +103,7 @@ test("the Pi worker asks the text model for the title and body and refuses a ran
   await once(server, "listening");
   t.after(() => new Promise(resolve => server.close(resolve)));
   const config = {
-    provider: "local", model: "pr-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${server.address().port}/v1`,
+    provider: "local", model: "pr-model", contextWindow: 8192, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
   };
   const worker = start(t, "worker.ts", config);
   assert.deepEqual(await worker.result(), {
@@ -106,8 +114,8 @@ test("the Pi worker asks the text model for the title and body and refuses a ran
   const { body } = requests[0];
   assert.equal(body.model, "pr-model");
   assert.equal(body.tools, undefined);
-  assert.match(body.messages.find(({ role }) => role === "system").content, /source control change request content/);
-  assert.match(body.messages.find(({ role }) => role === "user").content, /Head branch: feature\/login/);
+  assert.match(body.messages.find(({ role }) => role === "system")!.content, /source control change request content/);
+  assert.match(body.messages.find(({ role }) => role === "user")!.content, /Head branch: feature\/login/);
 
   const rejected = start(t, "worker.ts", config, undefined, { ...range, diffPatch: "+fixture-key" });
   assert.deepEqual(await rejected.result(), {

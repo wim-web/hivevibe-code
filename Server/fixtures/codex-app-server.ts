@@ -3,28 +3,56 @@
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-const log = (entry) => appendFileSync(process.env.CODEX_FIXTURE_LOG, JSON.stringify(entry) + "\n");
-const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
-const notify = (method, params) => send({ method, params });
-const pending = new Map();
-const waiting = new Map();
+interface Params {
+  threadId: string;
+  turnId: string;
+  expectedTurnId: string;
+  cwd: string;
+  cwds: string[];
+  model: string;
+  cursor?: string;
+  input: { type: string; text?: string }[];
+  toolOutput?: { output: string };
+}
+
+interface Message {
+  id: string;
+  method?: string;
+  params: Params;
+  result?: unknown;
+  error?: unknown;
+}
+
+interface Terminal {
+  processId: string;
+  itemId: string;
+  command: string;
+  cwd: string;
+  osPid: number;
+}
+
+const log = (entry: unknown) => appendFileSync(process.env.CODEX_FIXTURE_LOG!, JSON.stringify(entry) + "\n");
+const send = (message: unknown) => process.stdout.write(JSON.stringify(message) + "\n");
+const notify = (method: string, params: unknown) => send({ method, params });
+const pending = new Map<string, (result: unknown) => void>();
+const waiting = new Map<string, (params: Params) => void>();
 let nextRequest = 0;
 let archived = process.env.CODEX_FIXTURE_ARCHIVED === "1";
 // The commands unified exec left running, which thread/backgroundTerminals lists.
-let terminals = [];
+let terminals: Terminal[] = [];
 
 log({ argv: process.argv.slice(2), codexHome: process.env.CODEX_HOME ?? null, cwd: process.cwd(), pid: process.pid });
 // Some builds print a banner before the protocol starts.
 process.stdout.write("codex app-server fixture\n");
 
-function ask(method, params) {
+function ask(method: string, params: unknown) {
   const id = `server-${++nextRequest}`;
   send({ id, method, params });
-  return new Promise((resolve) => pending.set(id, resolve));
+  return new Promise<unknown>((resolve) => pending.set(id, resolve));
 }
 
-function waitFor(method) {
-  return new Promise((resolve) => waiting.set(method, resolve));
+function waitFor(method: string) {
+  return new Promise<Params>((resolve) => waiting.set(method, resolve));
 }
 
 const models = [
@@ -49,19 +77,19 @@ const models = [
   },
 ];
 
-async function playTurn(threadId, turnId, prompt, cwd, params) {
+async function playTurn(threadId: string, turnId: string, prompt: string, cwd: string, params: Params) {
   const at = { threadId, turnId };
-  const say = (itemId, text, phase) => {
+  const say = (itemId: string, text: string, phase?: string) => {
     notify("item/started", { ...at, item: { type: "agentMessage", id: itemId, text: "", phase } });
     notify("item/agentMessage/delta", { ...at, itemId, delta: text });
     notify("item/completed", { ...at, item: { type: "agentMessage", id: itemId, text, phase } });
   };
-  const complete = (status = "completed", error) => notify("turn/completed", { threadId, turn: {
+  const complete = (status = "completed", error?: { message: string; codexErrorInfo?: string }) => notify("turn/completed", { threadId, turn: {
     id: turnId, status, items: [], ...(error && { error }),
   } });
   notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress", items: [] } });
   if (params.toolOutput) {
-    const reports = JSON.parse(params.toolOutput.output);
+    const reports: { result: string }[] = JSON.parse(params.toolOutput.output);
     say("answer", reports.every(({ result }) => result === "Tests pass.") ? "The tests passed." : "Missing report.", "final_answer");
     return complete();
   }
@@ -85,7 +113,7 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
     case "failed-parent": {
       const children = prompt === "late-subagent-v2" ? ["audit", "review"] : [prompt === "failed-parent" ? "orphan" : "audit"];
       const v1 = prompt === "late-subagent-v1";
-      const activity = (name, kind) => ({ type: "subAgentActivity", agentThreadId: `thread-${name}`,
+      const activity = (name: string, kind: string) => ({ type: "subAgentActivity", agentThreadId: `thread-${name}`,
         agentPath: `/root/${name}`, kind, id: `${name}-${kind}` });
       for (const name of children) {
         const child = `thread-${name}`;
@@ -179,7 +207,7 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
       say("p1", "I need the file to continue.", "commentary");
       return complete();
     case "usage": {
-      const breakdown = (total) => ({ totalTokens: total, inputTokens: total - 500, cachedInputTokens: 1_000,
+      const breakdown = (total: number) => ({ totalTokens: total, inputTokens: total - 500, cachedInputTokens: 1_000,
         outputTokens: 500, reasoningOutputTokens: 100 });
       notify("thread/tokenUsage/updated", { threadId: "thread-other", turnId,
         tokenUsage: { last: breakdown(9_999), total: breakdown(9_999), modelContextWindow: 1_000 } });
@@ -308,7 +336,7 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
     case "recover":
       notify("error", { ...at, willRetry: true, error: { message: "Reconnecting... 1/5" } });
       say("m1", "Back again");
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
       return complete();
     case "plan":
       say("m1", "Here is the plan.");
@@ -340,10 +368,10 @@ async function playTurn(threadId, turnId, prompt, cwd, params) {
 }
 
 let turns = 0;
-let activeTurn;
+let activeTurn: string | undefined;
 
 createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
-  const message = JSON.parse(line);
+  const message: Message = JSON.parse(line);
   log(message);
   const { id, method, params } = message;
   if (method === undefined) {
@@ -351,8 +379,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
     pending.delete(id);
     return;
   }
-  const reply = (result) => send({ id, result });
-  const fail = (code, text) => send({ id, error: { code, message: text } });
+  const reply = (result: unknown) => send({ id, result });
+  const fail = (code: number, text: string) => send({ id, error: { code, message: text } });
   switch (method) {
     case "initialize":
       return reply({ userAgent: "hvc/9.9.9 (Mac OS; arm64) fixture", codexHome: "/fixture/home",

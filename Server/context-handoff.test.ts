@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handoffBudget, isSlashCommand, recoveryContext } from "./context-handoff.ts";
+import type { AgentRecord } from "./agent-transcript.ts";
 
 const threadID = "4F2C9A1E-0000-4000-8000-000000000001";
-const user = (text, extra = {}) => ({ id: text, role: "user", text, ...extra });
-const assistant = (text, extra = {}) => ({ id: text, role: "assistant", text, ...extra });
+const user = (text: string, extra: AgentRecord = {}): AgentRecord => ({ id: text, role: "user", text, ...extra });
+const assistant = (text: string, extra: AgentRecord = {}): AgentRecord => ({ id: text, role: "assistant", text, ...extra });
 
 test("the history starts at the user's latest fresh context, which a scheduled task's fresh session does not move", () => {
   const context = recoveryContext({
@@ -15,7 +16,7 @@ test("the history starts at the user's latest fresh context, which a scheduled t
       user("scheduled run", { freshContext: true, automationTaskID: "TASK-1" }), assistant("task answer"),
       { kind: "compaction", turn: "x" }, user("/compact", { idleCompaction: "onReturn" }),
     ],
-  });
+  })!;
   assert.match(context, /Covered app runs: 2-3\.\nSource item range: 3 through 6\./);
   assert.ok(!context.includes("before the clear") && !context.includes("old answer"));
   assert.ok(!context.includes("/compact"), "a compaction the app sent on its own is not part of the conversation");
@@ -25,7 +26,7 @@ test("the history starts at the user's latest fresh context, which a scheduled t
 });
 
 test("an interrupted reply says so, and a thread with nothing said yet hands over nothing", () => {
-  const context = recoveryContext({ threadID, userText: "go", records: [user("hi"), assistant("partial", { incompleteReply: "interrupted" })] });
+  const context = recoveryContext({ threadID, userText: "go", records: [user("hi"), assistant("partial", { incompleteReply: "interrupted" })] })!;
   assert.ok(context.includes("item=2; status=interrupted]\npartial"));
   assert.equal(recoveryContext({ threadID, userText: "go", records: [] }), undefined);
 });

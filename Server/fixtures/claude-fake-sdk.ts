@@ -1,24 +1,84 @@
 // A stand-in for the Claude Agent SDK in claude-agent.test.ts. Each query() records its options and the user messages
 // it reads; the test's `onPrompt` answers them with SDK messages through `emit`.
-export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt } = {}) {
-  const queries = [];
+import type { AgentRuntime } from "../agent-adapter.ts";
+import type {
+  ClaudeInit, ClaudeMessage, ClaudeQuery, ClaudeQueryOptions, ClaudeSdk, ClaudeSettings, ClaudeUserMessage,
+} from "../claude-agent.ts";
 
-  function query({ prompt, options }) {
-    const outbox = [];
-    let wake;
+type McpServers = Parameters<ClaudeQuery["setMcpServers"]>[0];
+
+/** What Claude Code's permission callback answers with, as far as the tests read it. */
+export interface FakeDecision {
+  behavior: string;
+  message?: string;
+  updatedInput?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface FakeDialogOutcome {
+  behavior: string;
+  result: string;
+}
+
+export type FakeQueryOptions = Omit<ClaudeQueryOptions, "canUseTool" | "onUserDialog"> & {
+  env: Record<string, string | undefined>;
+  canUseTool: (
+    name: string, input: Record<string, unknown>, context: { toolUseID: string; signal?: AbortSignal; [key: string]: unknown },
+  ) => Promise<FakeDecision>;
+  onUserDialog: (request: { dialogKind: string; payload?: unknown }, context?: object) => Promise<FakeDialogOutcome>;
+};
+
+/** An SDK message as a test writes it: the members the adapter reads, and whatever else the scenario needs. */
+export type FakeMessage = ClaudeMessage & { [key: string]: unknown };
+
+/** What a fake query records of one `query()` call, and the handles a test answers it with. */
+export interface FakeQuery {
+  options: FakeQueryOptions;
+  // Answers a test's onPrompt stores for its assertions.
+  decision: FakeDecision;
+  decisions: FakeDecision[];
+  approval: FakeDecision;
+  followUp: FakeDecision;
+  unrelated: FakeDecision;
+  editor: FakeDecision;
+  prompts: ClaudeUserMessage[];
+  mcp: McpServers | undefined;
+  interrupts: number;
+  stoppedTasks: string[];
+  closed: boolean;
+  emit(...messages: FakeMessage[]): void;
+  fail(error: Error): void;
+  end(): void;
+  nextPrompt(): Promise<ClaudeUserMessage>;
+}
+
+export interface FakeClaudeSdkOptions {
+  init?: ClaudeInit | ((record: FakeQuery) => ClaudeInit | Promise<ClaudeInit>);
+  settings?: ClaudeSettings;
+  onPrompt?: (record: FakeQuery, message: ClaudeUserMessage) => unknown;
+}
+
+export type FakeClaudeSdk = Pick<ClaudeSdk, "query" | "resolveSettings"> & { queries: FakeQuery[] };
+
+export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt }: FakeClaudeSdkOptions = {}): FakeClaudeSdk {
+  const queries: FakeQuery[] = [];
+
+  function query({ prompt, options }: Parameters<ClaudeSdk["query"]>[0]): ClaudeQuery {
+    const outbox: (ClaudeMessage | Error)[] = [];
+    let wake: (() => void) | undefined;
     let ended = false;
     const record = {
       options,
-      prompts: [],
+      prompts: [] as ClaudeUserMessage[],
       mcp: undefined,
       interrupts: 0,
-      stoppedTasks: [],
+      stoppedTasks: [] as string[],
       closed: false,
-      emit(...messages) {
+      emit(...messages: FakeMessage[]) {
         outbox.push(...messages);
         wake?.();
       },
-      fail(error) {
+      fail(error: Error) {
         outbox.push(error);
         wake?.();
       },
@@ -26,39 +86,39 @@ export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt } = {}) {
         ended = true;
         wake?.();
       },
-    };
+    } as FakeQuery;
     queries.push(record);
-    const promptRead = new Set();
+    const promptRead = new Set<(message: ClaudeUserMessage) => void>();
     record.nextPrompt = () => new Promise((resolve) => promptRead.add(resolve));
     void (async () => {
-      for await (const message of prompt) {
+      for await (const message of prompt as AsyncIterable<ClaudeUserMessage>) {
         record.prompts.push(message);
         for (const resolve of promptRead) resolve(message);
         promptRead.clear();
         await onPrompt?.(record, message);
       }
     })();
-    const messages = (async function* () {
+    const messages = (async function* (): AsyncGenerator<ClaudeMessage> {
       while (true) {
         if (outbox.length) {
-          const next = outbox.shift();
+          const next = outbox.shift()!;
           if (next instanceof Error) throw next;
           yield next;
           continue;
         }
         if (ended) return;
-        await new Promise((resolve) => { wake = resolve; });
+        await new Promise<void>((resolve) => { wake = resolve; });
         wake = undefined;
       }
     })();
     return Object.assign(messages, {
       initializationResult: async () => (typeof init === "function" ? init(record) : init),
-      setMcpServers: async (servers) => {
+      setMcpServers: async (servers: McpServers) => {
         record.mcp = servers;
         return { added: Object.keys(servers), removed: [], errors: {} };
       },
       interrupt: async () => { record.interrupts += 1; },
-      stopTask: async (taskId) => { record.stoppedTasks.push(taskId); },
+      stopTask: async (taskId: string) => { record.stoppedTasks.push(taskId); },
       close: () => {
         record.closed = true;
         record.end();
@@ -66,15 +126,15 @@ export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt } = {}) {
     });
   }
 
-  return { query, queries, resolveSettings: async () => ({ effective: settings }) };
+  return { query, queries, resolveSettings: async () => ({ effective: settings }) as Awaited<ReturnType<ClaudeSdk["resolveSettings"]>> };
 }
 
-export async function status({ runtime, cwd }) {
+export async function status({ runtime, cwd }: { runtime: AgentRuntime & { env: NodeJS.ProcessEnv }; cwd: string }) {
   const claude = await import("../claude-agent.ts");
-  const sdk = fakeClaudeSdk({ init: JSON.parse(runtime.env.CLAUDE_FIXTURE_INIT) });
+  const sdk = fakeClaudeSdk({ init: JSON.parse(runtime.env.CLAUDE_FIXTURE_INIT!) });
   return claude.status({ runtime, cwd }, {
     query: sdk.query,
-    findAgent: () => ({ path: runtime.binaryPath, folders: [] }),
+    findAgent: () => ({ path: runtime.binaryPath!, folders: [] }),
     programVersion: () => runtime.env.CLAUDE_FIXTURE_VERSION,
   });
 }
@@ -82,11 +142,11 @@ export async function status({ runtime, cwd }) {
 let messageNumber = 0;
 
 /** A streamed assistant reply to the prompt `uuid`, split into deltas, then its full message. */
-export function reply(uuid, text, { parent = null } = {}) {
+export function reply(uuid: string | undefined, text: string, { parent = null }: { parent?: string | null } = {}): FakeMessage[] {
   const id = `msg_${++messageNumber}`;
   const echo = { parent_tool_use_id: parent, user_message_uuid: uuid };
   const half = Math.ceil(text.length / 2);
-  const delta = (part) => ({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } });
+  const delta = (part: string) => ({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } });
   return [
     { type: "stream_event", event: { type: "message_start", message: { id } }, ...echo },
     { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, ...echo },
@@ -97,7 +157,7 @@ export function reply(uuid, text, { parent = null } = {}) {
 }
 
 /** Claude calling tools, as the assistant message that carries the tool_use blocks. */
-export function toolUse(uuid, ...calls) {
+export function toolUse(uuid: string | undefined, ...calls: [name: string, input: Record<string, unknown>][]): FakeMessage {
   return {
     type: "assistant",
     message: {
@@ -110,7 +170,7 @@ export function toolUse(uuid, ...calls) {
 }
 
 /** The result that ends the native turn answering `uuids`. */
-export function result(uuids, extra = {}) {
+export function result(uuids: string | string[] | undefined, extra: FakeMessage = {}): FakeMessage {
   return {
     type: "result", subtype: "success", is_error: false, result: "", num_turns: 1,
     user_message_uuids: [uuids].flat(), ...extra,

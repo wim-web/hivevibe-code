@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import type { Redact } from "./agent-questions.ts";
+import type { McpTool } from "./mcp-server.ts";
+import type { WorkerEvent } from "./worker-output.ts";
 import { connectMcpTools } from "./mcp-bridge.ts";
 import { startMcpServer } from "./mcp-server.ts";
 import { createPullRequestTools } from "./pull-request-tools.ts";
 
-async function connectGroup(t, name, tools) {
+type ToolEvent = WorkerEvent & { requestID: string; argumentsJSON: string };
+type TextContent = { text: string };
+
+async function connectGroup(t: TestContext, name: string, tools: McpTool[]) {
   const server = await startMcpServer({ name, tools });
   t.after(() => server.close());
   const connection = await connectMcpTools({ server: name, config: server.config });
@@ -16,20 +23,20 @@ async function connectGroup(t, name, tools) {
 test("Pi reaches the PR tools through the shared MCP server and gets a result only for its turn", async (t) => {
   const threadID = randomUUID();
   const turnID = randomUUID();
-  let bridge;
-  const requests = [];
+  let bridge: ReturnType<typeof createPullRequestTools>;
+  const requests: ToolEvent[] = [];
   bridge = createPullRequestTools({
-    enabled: true, threadID, currentTurn: () => turnID, redact: (x) => x.replaceAll("secret", "[removed]"),
+    enabled: true, threadID, currentTurn: () => turnID, redact: (x) => x!.replaceAll("secret", "[removed]") as typeof x,
     emit(event) {
-      requests.push(event);
+      requests.push(event as ToolEvent);
       bridge.respond({ ...event, turnID: randomUUID(), resultJSON: '{"wrong":true}' });
-      bridge.respond({ ...event, requestID: event.requestID.toUpperCase(), resultJSON: '{"title":"secret"}' });
+      bridge.respond({ ...event, requestID: (event.requestID as string).toUpperCase(), resultJSON: '{"title":"secret"}' });
     },
   });
   const tools = await connectGroup(t, "hvc_pull_requests", bridge.pullRequestTools);
-  const tool = tools.find(({ name }) => name === "mcp__hvc_pull_requests__pull_request_read");
+  const tool = tools.find(({ name }) => name === "mcp__hvc_pull_requests__pull_request_read")!;
   const reply = await tool.execute("call", { number: 42 }, new AbortController().signal);
-  assert.deepEqual(JSON.parse(reply.content[0].text), { title: "[removed]" });
+  assert.deepEqual(JSON.parse((reply.content[0] as TextContent).text), { title: "[removed]" });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].threadID, threadID);
   assert.equal(requests[0].turnID, turnID);
@@ -39,10 +46,10 @@ test("Pi reaches the PR tools through the shared MCP server and gets a result on
 
 test("PR tools reject idle calls and cancel in-flight requests when the turn ends", async () => {
   const threadID = randomUUID();
-  let turnID;
-  const events = [];
-  const bridge = createPullRequestTools({ enabled: true, threadID, currentTurn: () => turnID, emit: (event) => events.push(event), redact: String });
-  const tool = bridge.pullRequestTools.find(({ name }) => name === "pull_request_merge");
+  let turnID: string | undefined;
+  const events: ToolEvent[] = [];
+  const bridge = createPullRequestTools({ enabled: true, threadID, currentTurn: () => turnID, emit: (event) => events.push(event as ToolEvent), redact: String as Redact });
+  const tool = bridge.pullRequestTools.find(({ name }) => name === "pull_request_merge")!;
   const controller = new AbortController();
   assert.equal((await tool.call({}, { signal: controller.signal })).isError, true);
   assert.equal(events.length, 0);
@@ -58,11 +65,11 @@ test("PR tools reject idle calls and cancel in-flight requests when the turn end
 test("GitHub tools advertise batch caps and route expanded arguments through MCP", async (t) => {
   const threadID = randomUUID();
   const turnID = randomUUID();
-  const requests = [];
+  const requests: ToolEvent[] = [];
   const bridge = createPullRequestTools({
-    enabled: true, threadID, currentTurn: () => turnID, redact: String,
+    enabled: true, threadID, currentTurn: () => turnID, redact: String as Redact,
     emit(event) {
-      requests.push(event);
+      requests.push(event as ToolEvent);
       bridge.respond({ ...event, resultJSON: "{}" });
     },
   });
@@ -72,7 +79,7 @@ test("GitHub tools advertise batch caps and route expanded arguments through MCP
     ...await connectGroup(t, "hvc_ci", bridge.ciTools),
   ];
   assert.equal(tools.length, 26);
-  const execute = (name, args) => tools.find((tool) => tool.name.endsWith("__" + name))
+  const execute = (name: string, args: Record<string, unknown>) => tools.find((tool) => tool.name.endsWith("__" + name))!
     .execute("call", args, new AbortController().signal);
   const url = "https://github.com/fixture/workspace/pull/42";
   for (const [name, args] of [
@@ -81,7 +88,7 @@ test("GitHub tools advertise batch caps and route expanded arguments through MCP
     ["write_pull_request_guides", { pullRequests: Array(21).fill({ url }) }],
     ["create_issue", { title: "x".repeat(1025) }],
     ["comment_on_issue", { key: "42", body: "" }],
-  ]) {
+  ] as [string, Record<string, unknown>][]) {
     const reply = await execute(name, args);
     assert.equal(reply.isError, true);
   }
@@ -95,22 +102,22 @@ test("GitHub tools advertise batch caps and route expanded arguments through MCP
     ["read_pull_request_guide", { url }],
     ["pull_request_read", { number: 42, include: ["threads"], includeResolved: true }],
     ["pull_request_merge", { number: 42, expectedHeadSha: "a".repeat(40), auto: false, stack: true }],
-  ]) {
+  ] as [string, Record<string, unknown>][]) {
     const reply = await execute(name, args);
-    assert.deepEqual(JSON.parse(reply.content[0].text), {});
-    assert.equal(requests.at(-1).name, name);
-    assert.deepEqual(JSON.parse(requests.at(-1).argumentsJSON), args);
+    assert.deepEqual(JSON.parse((reply.content[0] as TextContent).text), {});
+    assert.equal(requests.at(-1)!.name, name);
+    assert.deepEqual(JSON.parse(requests.at(-1)!.argumentsJSON), args);
   }
 });
 
 test("Issue tools publish the eight names and route arguments and results for the active turn", async () => {
   const threadID = randomUUID();
   const turnID = randomUUID();
-  const events = [];
+  const events: ToolEvent[] = [];
   const bridge = createPullRequestTools({
-    enabled: true, threadID, currentTurn: () => turnID, redact: String,
+    enabled: true, threadID, currentTurn: () => turnID, redact: String as Redact,
     emit(event) {
-      events.push(event);
+      events.push(event as ToolEvent);
       bridge.respond({ ...event, resultJSON: '{"key":"42"}' });
     },
   });
@@ -124,12 +131,12 @@ test("Issue tools publish the eight names and route arguments and results for th
     ["unlink_issue", { key: "42" }, false],
     ["list_thread_issues", {}, true],
   ];
-  for (const [name, args, readOnly] of cases) {
-    const tool = bridge.issueTools.find((candidate) => candidate.name === name);
-    assert.equal(tool.annotations.readOnlyHint, readOnly);
+  for (const [name, args, readOnly] of cases as [string, Record<string, unknown>, boolean][]) {
+    const tool = bridge.issueTools.find((candidate) => candidate.name === name)!;
+    assert.equal(tool.annotations!.readOnlyHint, readOnly);
     const result = await tool.call(args, { signal: new AbortController().signal });
-    assert.deepEqual(JSON.parse(result.content[0].text), { key: "42" });
-    assert.equal(events.at(-1).name, name);
-    assert.deepEqual(JSON.parse(events.at(-1).argumentsJSON), args);
+    assert.deepEqual(JSON.parse((result.content[0] as TextContent).text), { key: "42" });
+    assert.equal(events.at(-1)!.name, name);
+    assert.deepEqual(JSON.parse(events.at(-1)!.argumentsJSON), args);
   }
 });

@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { startThreadMcpServers } from "./thread-mcp-servers.ts";
+import type { ThreadMcpServersOptions } from "./thread-mcp-servers.ts";
 import { connectMcpTools } from "./mcp-bridge.ts";
 import { mcpServerName, startMcpServer, toolJSON } from "./mcp-server.ts";
+import type { McpServerEntry } from "./agent-adapter.ts";
+import type { McpTool } from "./mcp-server.ts";
 
 function fixture() {
-  const calls = [];
-  let release;
-  const tools = [
+  const calls: (Record<string, unknown> | string)[] = [];
+  let release: (() => void) | undefined;
+  const tools: McpTool[] = [
     {
       name: "echo",
       title: "Echo",
@@ -36,10 +39,10 @@ function fixture() {
       }),
     },
   ];
-  return { tools, calls, release: () => release() };
+  return { tools, calls, release: () => release!() };
 }
 
-async function connect(config) {
+async function connect(config: McpServerEntry) {
   const client = new McpClient({ name: "another-agent", version: "1.0.0" });
   await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers }));
   return client;
@@ -53,7 +56,7 @@ test("any MCP client lists and calls HiveVibe Code's tools with the server's tok
   const client = await connect(server.config);
   t.after(() => client.close());
 
-  assert.equal(client.serverInfo.name, mcpServerName);
+  assert.equal(client.serverInfo!.name, mcpServerName);
   assert.deepEqual((await client.listTools()).map(({ name, annotations }) => [name, annotations]),
     [["echo", { readOnlyHint: true }], ["wait", undefined]]);
   assert.deepEqual(await client.callTool("echo", { text: "hi" }), toolJSON({ text: "hi" }));
@@ -61,7 +64,7 @@ test("any MCP client lists and calls HiveVibe Code's tools with the server's tok
   // The server checks arguments against the schema itself, and a tool that throws ends as an error result.
   const invalid = await client.callTool("echo", { text: "" });
   assert.equal(invalid.isError, true);
-  assert.match(invalid.content[0].text, /Validation failed for tool "echo"/);
+  assert.match((invalid.content[0] as { text: string }).text, /Validation failed for tool "echo"/);
   assert.deepEqual(await client.callTool("echo", { text: "fail" }),
     { content: [{ type: "text", text: "Echo failed on purpose." }], isError: true });
   await assert.rejects(client.callTool("missing", {}), /Unknown tool: missing/);
@@ -73,7 +76,7 @@ test("requests without the token, from a page or off the endpoint are refused", 
   t.after(() => server.close());
   const { url, headers } = server.config;
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
-  const post = (target, extra) => fetch(target, {
+  const post = (target: string | URL, extra: Record<string, string> | undefined) => fetch(target, {
     method: "POST", body, headers: { "content-type": "application/json", accept: "application/json", ...extra },
   });
   assert.equal((await post(url, {})).status, 401);
@@ -102,7 +105,7 @@ test("a call answers on an event stream, and a client that gives up stops the to
   assert.equal(response.headers.get("content-type"), "text/event-stream");
   release();
   const event = (await response.text()).trim().split("\n").at(-1);
-  assert.deepEqual(JSON.parse(event.slice("data: ".length)),
+  assert.deepEqual(JSON.parse(event!.slice("data: ".length)),
     { jsonrpc: "2.0", id: 7, result: toolJSON({ status: "released" }) });
 
   const client = await connect(server.config);
@@ -145,7 +148,7 @@ test("all eight thread servers advertise the HiveVibe namespaces over MCP", asyn
     threadReader: { tool: tools[0] }, secrets: { tool: tools[0] },
     pullRequests: { pullRequestTools: tools, issueTools: tools, ciTools: tools },
     delegation: { tools }, automations: { tools }, visualize: { tools },
-  });
+  } as ThreadMcpServersOptions);
   t.after(() => servers.forEach(server => server.close()));
   const names = ["hvc_threads", "hvc_secrets", "hvc_pull_requests", "hvc_issues",
     "hvc_ci", "hvc_delegation", "hvc_automations", "hvc_visualize"];
@@ -153,7 +156,7 @@ test("all eight thread servers advertise the HiveVibe namespaces over MCP", asyn
   for (const {config} of servers) {
     const client = await connect(config);
     try {
-      assert.equal(client.serverInfo.name, config.name);
+      assert.equal(client.serverInfo!.name, config.name);
       assert.equal((await client.listTools())[0].name, "echo");
       assert.deepEqual(await client.callTool("echo", {text: config.name}), toolJSON({text: config.name}));
     } finally { await client.close(); }

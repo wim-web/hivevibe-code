@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import {
   discoverClaudeSkills, parseSkillFrontmatter, planClaudeSkillDispatch, userInvocableSkills,
 } from "./claude-skills.ts";
+import type { ClaudeSkill, DiscoverClaudeSkillsOptions } from "./claude-skills.ts";
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hvc-claude-skills-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -17,23 +19,23 @@ function fixture(t) {
   return { root, home, repo, managed: join(root, "managed") };
 }
 
-function write(path, text) {
+function write(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 }
 
-function skill(folder, name, frontmatter = `description: ${name} skill`) {
+function skill(folder: string, name: string, frontmatter = `description: ${name} skill`) {
   write(join(folder, name, "SKILL.md"), `---\n${frontmatter}\n---\nDo ${name}.\n`);
 }
 
-function json(path, value) {
+function json(path: string, value: unknown) {
   write(path, JSON.stringify(value));
 }
 
-const discover = ({ home, repo, managed }, options = {}) =>
+const discover = ({ home, repo, managed }: { home: string; repo: string; managed: string }, options: DiscoverClaudeSkillsOptions = {}) =>
   discoverClaudeSkills({ cwd: repo, env: { HOME: home }, userHome: home, managed, ...options });
 
-const summary = (skills) => skills.map(({ name, scope, description, enabled, userInvocationOnly, userInvocable }) =>
+const summary = (skills: ClaudeSkill[]) => skills.map(({ name, scope, description, enabled, userInvocationOnly, userInvocable }) =>
   ({ name, scope, description, enabled, userInvocationOnly, userInvocable }));
 
 test("frontmatter reads Claude's YAML 1.1 booleans and unquoted values with a colon", () => {
@@ -81,9 +83,9 @@ test("skillOverrides turn skills off or make them the user's only, unless one va
     [["a", false, undefined], ["b", true, true], ["c", true, undefined]]);
   // An unknown value drops the file's overrides, as Claude Code does.
   json(join(repo, ".claude", "settings.local.json"), { skillOverrides: { a: "on", c: "sometimes" } });
-  assert.equal(discover(paths).find(({ name }) => name === "a").enabled, false);
+  assert.equal(discover(paths).find(({ name }) => name === "a")!.enabled, false);
   json(join(repo, ".claude", "settings.local.json"), { skillOverrides: { a: "on" } });
-  assert.equal(discover(paths).find(({ name }) => name === "a").enabled, true);
+  assert.equal(discover(paths).find(({ name }) => name === "a")!.enabled, true);
 });
 
 test("enabled plugins add their skills under the plugin's name, for this project or the user", (t) => {
@@ -170,7 +172,7 @@ test("the last skill the user typed runs as /name; earlier ones become /name in 
   const skills = new Map([
     ["review", { name: "review", path: "/s/review/SKILL.md" }],
     ["manual", { name: "manual", path: "/s/manual/SKILL.md", userInvocationOnly: true }],
-  ]);
+  ]) as Map<string, ClaudeSkill>;
   assert.deepEqual(planClaudeSkillDispatch("$review this change", skills), {
     leadingText: undefined, commandText: "/review this change",
   });

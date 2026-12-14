@@ -6,14 +6,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import {
   authorizationCode, callbackURL, codexCredential, codexDeviceCode, copilotDeviceCode, copilotDeviceToken, rejection,
 } from "./fixtures/login-upstream.ts";
 
+interface LoginEvent {
+  type: string;
+  step: string;
+  id: number;
+  kind: string;
+  url: string;
+  message: string;
+  options: { id: string; label: string }[];
+  links: { url: string }[];
+}
+
 const existing = { "other-provider": { type: "api_key", key: "fixture-existing-key" } };
 
-function fixture(t) {
+function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pi-native-login-"));
   const loginDir = join(root, "login");
   const agentDir = join(root, "agent");
@@ -25,7 +37,7 @@ function fixture(t) {
     rmSync(root, { recursive: true, force: true });
   });
 
-  function start(provider, { method, auth, env } = {}) {
+  function start(provider: string, { method, auth, env }: { method?: string; auth?: string; env?: NodeJS.ProcessEnv } = {}) {
     const child = spawn(process.execPath, ["--import", "./fixtures/login-upstream.ts", "./login.ts"], {
       cwd: import.meta.dirname,
       env: {
@@ -44,21 +56,21 @@ function fixture(t) {
     });
     const events = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (line) => { stderr += line; });
-    function send(command) { child.stdin.write(JSON.stringify(command) + "\n"); }
-    async function receive(step) {
+    child.stderr.setEncoding("utf8").on("data", (line: string) => { stderr += line; });
+    function send(command: object) { child.stdin.write(JSON.stringify(command) + "\n"); }
+    async function receive(step: string): Promise<LoginEvent> {
       const { value, done } = await events.next();
       assert(!done, `Expected login step ${step}. ${stderr}`);
       for (const secret of [authorizationCode, codexCredential().access, codexCredential().refresh,
         rejection, copilotDeviceToken, "fixture-existing-key", "fixture-claude-access", "fixture-claude-refresh", "fixture-copilot-access", "fixture-github-access"]) {
-        assert(!value.includes(secret), "A private login value crossed IPC");
+        assert(!value!.includes(secret), "A private login value crossed IPC");
       }
-      const event = JSON.parse(value);
+      const event: LoginEvent = JSON.parse(value);
       assert.equal(event.type, "login");
       assert.equal(event.step, step, JSON.stringify(event));
       return event;
     }
-    async function finish(message) {
+    async function finish(message?: string) {
       const event = await receive(message ? "error" : "complete");
       assert.equal(event.message, message);
       assert.deepEqual(await closed, [0, null]);
@@ -71,7 +83,7 @@ function fixture(t) {
 
   return {
     start, authPath, loginDir, callbackFile, requests,
-    seed(data) {
+    seed(data: unknown) {
       mkdirSync(loginDir, { mode: 0o700 });
       writeFileSync(authPath, JSON.stringify(data), { mode: 0o600 });
     },
@@ -79,7 +91,7 @@ function fixture(t) {
   };
 }
 
-function loopback(callback) {
+function loopback(callback: URL) {
   assert(["localhost", "127.0.0.1"].includes(callback.hostname));
   callback.hostname = "127.0.0.1";
   return fetch(callback, { signal: AbortSignal.timeout(3_000), redirect: "error" });

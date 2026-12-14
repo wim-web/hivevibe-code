@@ -4,6 +4,10 @@ import {
   contextCompactionEvent, contextUsageEvent, createContextUsageReporter, piCompaction, piContextUsage,
   piLiveContextUsage, tokenCount,
 } from "./context-usage.ts";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { WorkerEvent } from "./worker-output.ts";
+
+type PiSession = NonNullable<Parameters<typeof piContextUsage>[0]> & NonNullable<Parameters<typeof piLiveContextUsage>[1]>;
 
 test("a reading keeps only real counts, and an unknown one clears the row", () => {
   assert.deepEqual(contextUsageEvent({ usedTokens: 84_213.4, maxTokens: 200_000, autoCompactThreshold: 160_000 }), {
@@ -31,7 +35,7 @@ test("a reading carries Claude's prompt cache, and its end only beside a known l
 });
 
 test("the reporter sends each reading once, and the same reading again after a compaction", () => {
-  const sent = [];
+  const sent: unknown[] = [];
   const report = createContextUsageReporter((event) =>
     sent.push(event.type === "contextCompaction" ? { compacted: event.afterTokens } : event.usage));
   report.usage({ usedTokens: 10, maxTokens: 100 });
@@ -48,11 +52,11 @@ test("the reporter sends each reading once, and the same reading again after a c
 });
 
 test("Pi's readings are T3 Code's: the turn's reading against the model window, never a threshold", () => {
-  const session = (usage) => ({
-    model: { id: "m", contextWindow: 200_000 },
+  const session = (usage?: unknown) => ({
+    model: { id: "m", contextWindow: 200_000 } as PiSession["model"],
     getContextUsage: () => usage,
     settingsManager: { getCompactionSettings: () => ({ enabled: true, reserveTokens: 16_384 }) },
-  });
+  }) as PiSession;
   assert.deepEqual(piContextUsage(session({ tokens: 84_213, contextWindow: 200_000, percent: 42.1 })),
     { usedTokens: 84_213, maxTokens: 200_000 });
   // Right after a compaction Pi does not know the count: the turn's compaction stands in for it.
@@ -66,19 +70,19 @@ test("Pi's readings are T3 Code's: the turn's reading against the model window, 
   assert.equal(piContextUsage(session(undefined)), undefined);
   assert.equal(piContextUsage({ getContextUsage: () => { throw new Error("no model"); } }), undefined);
 
-  const update = (usage, role = "assistant") => ({ type: "message_update", message: { role, usage } });
+  const update = (usage: unknown, role = "assistant") => ({ type: "message_update", message: { role, usage } }) as AgentSessionEvent;
   assert.deepEqual(piLiveContextUsage(update({ input: 10, output: 5, totalTokens: 52_000 }), session()),
     { usedTokens: 52_000, maxTokens: 200_000 });
   assert.equal(piLiveContextUsage(update({ totalTokens: 0 }), session()), undefined);
   assert.equal(piLiveContextUsage(update({ totalTokens: 9 }, "user"), session()), undefined);
-  assert.equal(piLiveContextUsage(update({ totalTokens: 9 }), { model: { contextWindow: 0 } }), undefined);
-  assert.equal(piLiveContextUsage({ type: "message_end", message: { role: "assistant", usage: { totalTokens: 9 } } },
+  assert.equal(piLiveContextUsage(update({ totalTokens: 9 }), { model: { contextWindow: 0 } } as PiSession), undefined);
+  assert.equal(piLiveContextUsage({ type: "message_end", message: { role: "assistant", usage: { totalTokens: 9 } } } as AgentSessionEvent,
     session()), undefined);
 
-  assert.deepEqual(piCompaction({ type: "compaction_end", result: { tokensBefore: 190_000, estimatedTokensAfter: 31_000 } }),
+  assert.deepEqual(piCompaction({ type: "compaction_end", result: { tokensBefore: 190_000, estimatedTokensAfter: 31_000 } } as AgentSessionEvent),
     { afterTokens: 31_000 });
-  assert.deepEqual(piCompaction({ type: "compaction_end", result: { tokensBefore: 190_000 } }), { afterTokens: undefined });
-  assert.equal(piCompaction({ type: "compaction_end", result: undefined, aborted: true }), undefined);
-  assert.equal(piCompaction({ type: "compaction_end", result: null, errorMessage: "failed" }), undefined);
-  assert.equal(piCompaction({ type: "compaction_start" }), undefined);
+  assert.deepEqual(piCompaction({ type: "compaction_end", result: { tokensBefore: 190_000 } } as AgentSessionEvent), { afterTokens: undefined });
+  assert.equal(piCompaction({ type: "compaction_end", result: undefined, aborted: true } as AgentSessionEvent), undefined);
+  assert.equal(piCompaction({ type: "compaction_end", result: null, errorMessage: "failed" } as unknown as AgentSessionEvent), undefined);
+  assert.equal(piCompaction({ type: "compaction_start" } as AgentSessionEvent), undefined);
 });
