@@ -74,7 +74,7 @@ beforeEach(() => {
   ]) write(path);
   write("Desktop/node_modules/electron/dist/LICENSES.chromium.html",
     '<span class="title">Node.js</span><div class="license"><pre>Node &amp; contributors</pre></div>');
-  write("Remote/dist/bundled-packages.json", ["node_modules/bundled-remote"]);
+  write("Remote/dist/bundled-packages.json", ["node_modules/bundled-remote", "../Desktop/node_modules/bundled-ui"]);
 });
 
 afterEach(() => rmSync(repository, { recursive: true, force: true }));
@@ -110,6 +110,8 @@ test("stages the compiled application, pinned runtime dependencies, and license 
     "desktop/node_modules/@napi-rs/native-optional", "server/node_modules/pi", "remote/node_modules/bundled-remote",
   ]) expect(notices.find(entry => entry.id === id)?.texts[0]?.text, id).toBeTruthy();
   expect(notices.filter(entry => entry.id === "desktop/node_modules/bundled-ui")).toHaveLength(1);
+  // The remote page's build of the composer's parts uses the desktop's packages, which are listed once.
+  expect(notices.filter(entry => entry.id.startsWith("remote/"))).toHaveLength(1);
   expect(notices.filter(entry => entry.id === "node")).toMatchObject([
     { version: "24.22.1", texts: [{text: "Node & contributors"}] },
   ]);

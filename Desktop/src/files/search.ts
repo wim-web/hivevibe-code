@@ -89,39 +89,52 @@ function pathRank(entry: FileEntry, term: string, fuzzy: string): number {
   return Infinity;
 }
 
+const empty = (): SearchResponse => ({ kind: "search", entries: [], limited: false, invalidRegex: false });
+
+async function sortedListing(disk: WorkspaceDisk, signal?: AbortSignal) {
+  const found = await listing(disk, signal);
+  return { limited: found.limited, entries: found.entries.sort((left, right) => compare(left.path, right.path)) };
+}
+
+/** The files and folders whose path matches what was typed, the closest first. */
+export async function searchPaths(
+  disk: WorkspaceDisk,
+  request: Pick<SearchRequest, "query" | "includeDirectories">,
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const found = await sortedListing(disk, signal);
+  const term = request.query.trim().toLowerCase();
+  const fuzzy = term.replace(/^[@./]+/, "").replace(/\s/g, "");
+  const folders = request.includeDirectories !== false;
+  const limit = folders ? 80 : 200;
+  const ranked = found.entries.filter((entry) => folders || entry.kind === "file")
+    .map((entry) => ({ entry, rank: pathRank(entry, term, fuzzy) }))
+    .filter(({ rank }) => Number.isFinite(rank))
+    .sort((left, right) => left.rank - right.rank);
+  const result: SearchResponse = { ...empty(), limited: found.limited };
+  for (const { entry } of ranked) {
+    signal?.throwIfAborted();
+    try {
+      if (disk.item(entry.path).kind !== entry.kind) continue;
+    } catch (error) {
+      if (error instanceof FileError && error.code === "changed") throw error;
+      continue;
+    }
+    if (result.entries.length >= limit) return { ...result, limited: true };
+    result.entries.push(entry);
+  }
+  return result;
+}
+
 export async function searchWorkspace(
   disk: WorkspaceDisk,
   request: SearchRequest,
   analyze: (input: AnalysisInput, signal?: AbortSignal) => Promise<AnalysisOutput>,
   signal?: AbortSignal,
 ): Promise<SearchResponse> {
-  const empty: SearchResponse = { kind: "search", entries: [], limited: false, invalidRegex: false };
-  if (request.mode === "content" && !request.query.trim()) return empty;
-  const found = await listing(disk, signal);
-  const entries = found.entries.sort((left, right) => compare(left.path, right.path));
-  if (request.mode !== "content") {
-    const term = request.query.trim().toLowerCase();
-    const fuzzy = term.replace(/^[@./]+/, "").replace(/\s/g, "");
-    const folders = request.includeDirectories !== false;
-    const limit = folders ? 80 : 200;
-    const ranked = entries.filter((entry) => folders || entry.kind === "file")
-      .map((entry) => ({ entry, rank: pathRank(entry, term, fuzzy) }))
-      .filter(({ rank }) => Number.isFinite(rank))
-      .sort((left, right) => left.rank - right.rank);
-    const result: SearchResponse = { ...empty, limited: found.limited };
-    for (const { entry } of ranked) {
-      signal?.throwIfAborted();
-      try {
-        if (disk.item(entry.path).kind !== entry.kind) continue;
-      } catch (error) {
-        if (error instanceof FileError && error.code === "changed") throw error;
-        continue;
-      }
-      if (result.entries.length >= limit) return { ...result, limited: true };
-      result.entries.push(entry);
-    }
-    return result;
-  }
+  if (request.mode !== "content") return searchPaths(disk, request, signal);
+  if (!request.query.trim()) return empty();
+  const { entries, ...found } = await sortedListing(disk, signal);
 
   let budget = byteBudget;
   let limited = found.limited;

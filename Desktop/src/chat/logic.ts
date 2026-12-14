@@ -65,8 +65,8 @@ export function markdownLink(label: string, destination: string) {
     `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`)})`;
 }
 
-export function threadURL(workspace: string, projectID: string, threadID: string) {
-  return workspaceLinkText({ kind: "thread", workspace, projectID, threadID }, globalThis.window?.hvc?.linkScheme);
+export function threadURL(workspace: string, projectID: string, threadID: string, scheme = globalThis.window?.hvc?.linkScheme) {
+  return workspaceLinkText({ kind: "thread", workspace, projectID, threadID }, scheme);
 }
 
 export function sharedPromptURL(prompt: string) {

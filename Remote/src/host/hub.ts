@@ -318,7 +318,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
    */
   function request(device: Device, wanted: AppRequest, { patient = false, id = randomUUID() } = {}): Promise<Outcome> {
     let asked: AppRequest;
-    if (wanted.type === "create" || wanted.type === "draftModel" || wanted.type === "draftPermission") {
+    if (wanted.type === "create" || wanted.type === "draftModel" || wanted.type === "draftPermission" || wanted.type === "draftSuggestions") {
       if (wanted.projectID !== null && !threadIDPattern.test(wanted.projectID)) return Promise.resolve({ ok: false, error: "project" });
       asked = { ...wanted, projectID: wanted.projectID?.toUpperCase() ?? null };
     } else if (wanted.type === "draftWorkspace") {
@@ -481,7 +481,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
         return settle(command.id, command.error ? { ok: false, error: command.error }
           : { ok: true, ...(command.threadID ? { threadID: command.threadID } : {}), ...(command.picker ? { picker: command.picker } : {}),
               ...(command.workspace ? { workspace: command.workspace } : {}), ...(command.permission ? { permission: command.permission } : {}),
-              ...(command.snoozes ? { snoozes: command.snoozes } : {}) });
+              ...(command.snoozes ? { snoozes: command.snoozes } : {}), ...(command.suggestions ? { suggestions: command.suggestions } : {}) });
     }
   }
 

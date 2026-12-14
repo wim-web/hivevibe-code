@@ -1,9 +1,9 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { createThread, draftModel, draftPermission, draftWorkspace } from "../api";
-import type { ModelChange, ModelChoice, ModelName, Outcome, PermissionChange, PermissionName, PermissionPicker, ThreadList, Upload,
-  WorkspaceChoice, WorkspacePicker } from "../shared/protocol";
+import { createThread, draftModel, draftPermission, draftSuggestions, draftWorkspace } from "../api";
+import type { ModelChange, ModelChoice, ModelName, Outcome, PermissionChange, PermissionName, PermissionPicker, SuggestionTrigger,
+  ThreadList, Upload, WorkspaceChoice, WorkspacePicker } from "../shared/protocol";
 import { attempt, Composer } from "./Composer";
 import { Icon } from "./icons";
 import { emptyLive, live } from "./live";
@@ -50,6 +50,7 @@ export function NewThread({ project }: { project?: string | null }) {
   const picker = useServerFn(draftModel);
   const places = useServerFn(draftWorkspace);
   const modes = useServerFn(draftPermission);
+  const menu = useServerFn(draftSuggestions);
   useEffect(() => live.connect(null), []);
   const start = async (projectID: string | null, text: string, attachments: Upload[], key: string, model?: ModelChoice,
     workspace?: WorkspaceChoice): Promise<Outcome> => {
@@ -67,11 +68,12 @@ export function NewThread({ project }: { project?: string | null }) {
     <NewThreadView list={list} online={online} start={start} project={project}
       models={(projectID, choice, change) => picker({ data: { projectID, choice, change } })}
       workspaces={(projectID) => places({ data: { projectID } })}
-      permissions={(projectID, choice, change) => modes({ data: { projectID, choice, change } })} />
+      permissions={(projectID, choice, change) => modes({ data: { projectID, choice, change } })}
+      suggestions={(projectID, trigger, model, workspace) => menu({ data: { projectID, trigger, model, workspace } })} />
   );
 }
 
-export function NewThreadView({ list, online, start, models, workspaces, permissions, project: initialProject, picking = false, shown }: {
+export function NewThreadView({ list, online, start, models, workspaces, permissions, suggestions, project: initialProject, picking = false, shown }: {
   list: ThreadList | null; online: boolean;
   start: (projectID: string | null, text: string, attachments: Upload[], key: string, model?: ModelChoice,
     workspace?: WorkspaceChoice) => Promise<Outcome>;
@@ -82,6 +84,8 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
   /** Asks the Mac for the permissions of a thread in the project on the model chosen so far, after `change`. */
   permissions?: (projectID: string | null, choice?: ModelChoice, change?: PermissionChange) => Promise<Outcome>;
   project?: string | null; picking?: boolean;
+  /** Asks the Mac what its composer's menu lists for what is typed, in a thread that would start as chosen here. */
+  suggestions?: (projectID: string | null, trigger: SuggestionTrigger, model?: ModelChoice, workspace?: WorkspaceChoice) => Promise<Outcome>;
   /** What the Mac would say, and the sheet that is open, for a preview or a test. */
   shown?: { workspace?: WorkspacePicker; permission?: PermissionPicker; sheet?: "workspace" | "permission" };
 }) {
@@ -199,7 +203,9 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
       {list !== null ? (
         <div className="dock">
           {failure ? <p className="error" role="alert">{failure}</p> : null}
-          <Composer draft={draft} target={`${picked ?? ""} ${choiceKey} ${startsIn ?? ""}`} send={send} fail={setFailure} t={t} />
+          <Composer draft={draft} target={`${picked ?? ""} ${choiceKey} ${startsIn ?? ""}`} send={send} fail={setFailure} t={t}
+            suggest={suggestions && ((trigger) => suggestions(picked ?? null, trigger, chosen?.choice, placeSent))}
+            chooseModel={models ? sheet.show : undefined} />
           <ContextStrip t={t} model={model} chooseModel={models ? sheet.show : undefined}
             permission={permission ?? undefined} choosePermission={permissions ? permissionSheet.show : undefined}
             workspace={project && workspace && startsIn

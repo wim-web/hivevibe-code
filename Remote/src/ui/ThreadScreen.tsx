@@ -1,7 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { answerApproval, sendMessage, stopTurn, threadModel, threadPermission } from "../api";
+import { answerApproval, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
 import type { Message, ThreadList, ThreadState } from "../shared/protocol";
 import { attempt, Composer, problem } from "./Composer";
 import { Icon } from "./icons";
@@ -248,6 +248,7 @@ function ThreadComposer({ threadID, state, t, fail }: { threadID: string; state:
   const send = useServerFn(sendMessage);
   const stop = useServerFn(stopTurn);
   const model = useServerFn(threadModel);
+  const suggestions = useServerFn(threadSuggestions);
   // The Mac saves each pick for the thread, and the thread's news then names the model it runs on.
   const sheet = useModelSheet(threadID, (change) => model({ data: { threadID, change } }), t);
   // Whether the Mac takes a pick depends on what the thread is doing, an agent that opens for a message takes
@@ -261,7 +262,8 @@ function ThreadComposer({ threadID, state, t, fail }: { threadID: string; state:
     <>
       <Composer draft={threadID} running={runningPhases.has(state.phase)}
         stopping={state.phase === "stopping"} send={(text, attachments, key) => send({ data: { threadID, text, attachments, key } })}
-        stop={() => stop({ data: { threadID } })} fail={fail} t={t} />
+        stop={() => stop({ data: { threadID } })} suggest={(trigger) => suggestions({ data: { threadID, trigger } })}
+        chooseModel={sheet.show} fail={fail} t={t} />
       <ContextStrip model={state.model} chooseModel={sheet.show} permission={state.permission} choosePermission={modes.show} t={t} />
       {sheet.open ? (
         <ModelSheet picker={sheet.picker} failure={sheet.failure} busy={sheet.busy} change={sheet.change} close={sheet.close} t={t} />

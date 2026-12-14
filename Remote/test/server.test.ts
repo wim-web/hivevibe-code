@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { maxBodyBytes } from "../src/host/gate";
 import { patientRequestFactor } from "../src/host/hub";
 import { createUploads } from "../src/host/uploads";
-import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, type ModelPicker, type Outcome, type PermissionPicker,
+import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, type ModelPicker, type Outcome, type PermissionPicker, type Suggestion,
   type ThreadUpdate, type WorkspacePicker } from "../src/shared/protocol";
 import { Browser, host, origin, pair, startHost, threadID } from "./harness";
 
@@ -842,6 +842,53 @@ describe("a paired device", () => {
     expect(server.heard("row")).toHaveLength(2);
     expect(server.heard("snoozeOptions")).toHaveLength(1);
     expect(server.heard("snooze")).toHaveLength(1);
+  });
+
+  test("asks the Mac what the composer's menu lists in a thread and in one about to start", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const device = await pair(server, browser);
+    const projectID = "9B2C3D4E-0000-4000-8000-00000000ABCD";
+    const suggestions: Suggestion[] = [
+      { id: "file:Server/json-rpc.mjs", kind: "file", label: "json-rpc.mjs", detail: "Server/json-rpc.mjs", replacement: "[json-rpc.mjs](Server/json-rpc.mjs)" },
+      { id: "thread:c", kind: "thread", label: "JSON-RPC", detail: "HiveVibe Code", replacement: "[JSON-RPC](hvc://thread/v1/a/b/c)" },
+    ];
+    const answer = async (type: "suggestions" | "draftSuggestions", count: number, result: object) => {
+      await expect.poll(() => server.heard(type).length).toBe(count);
+      const heard = server.heard(type)[count - 1] as ({ id: string } & Record<string, unknown>) | undefined;
+      server.hub.handle({ type: "result", id: heard?.id ?? "", ...result });
+      return heard;
+    };
+
+    const path = { kind: "path", query: "js", atStart: false };
+    const typing = browser.call<Outcome>("threadSuggestions", "POST", { threadID: threadID.toLowerCase(), trigger: path });
+    expect(await answer("suggestions", 1, { suggestions })).toMatchObject({ threadID, trigger: path, device: device.id });
+    expect(await typing).toEqual({ ok: true, suggestions });
+    // A thread about to start says where it would run and with which model; a trigger says where it is, or is not at the start.
+    const model = { account: "claude", model: "fable" };
+    const drafting = browser.call<Outcome>("draftSuggestions", "POST",
+      { projectID: projectID.toLowerCase(), workspace: "previous", model, trigger: { kind: "skill", query: "", atStart: true } });
+    expect(await answer("draftSuggestions", 1, { suggestions: [] }))
+      .toMatchObject({ projectID, workspace: "previous", model, trigger: { kind: "skill", query: "", atStart: true }, device: device.id });
+    expect(await drafting).toEqual({ ok: true, suggestions: [] });
+    const scratch = browser.call<Outcome>("draftSuggestions", "POST", { projectID: null, trigger: { kind: "pull-request", query: "12" } });
+    const asked = await answer("draftSuggestions", 2, { error: "This project is no longer available." });
+    expect(asked).toMatchObject({ projectID: null, trigger: { kind: "pull-request", query: "12", atStart: false } });
+    expect(asked).not.toHaveProperty("workspace");
+    expect(asked).not.toHaveProperty("model");
+    expect(await scratch).toEqual({ ok: false, error: "This project is no longer available." });
+
+    // What is no trigger and no place never reaches the Mac, and neither does a device that is not paired.
+    for (const trigger of [{ ...path, query: "x".repeat(257) }, { ...path, query: 3 }, { ...path, kind: "emoji" }, "js", undefined]) {
+      await expect(browser.call("threadSuggestions", "POST", { threadID, trigger })).rejects.toBeTruthy();
+    }
+    await expect(browser.call("threadSuggestions", "POST", { threadID: "not-a-thread", trigger: path })).rejects.toBeTruthy();
+    await expect(browser.call("draftSuggestions", "POST", { projectID, workspace: "elsewhere", trigger: path })).rejects.toBeTruthy();
+    const stranger = server.browser();
+    expect(await stranger.call<Outcome>("threadSuggestions", "POST", { threadID, trigger: path })).toEqual({ ok: false, error: "unpaired" });
+    expect(await stranger.call<Outcome>("draftSuggestions", "POST", { projectID, trigger: path })).toEqual({ ok: false, error: "unpaired" });
+    expect(server.heard("suggestions")).toHaveLength(1);
+    expect(server.heard("draftSuggestions")).toHaveLength(2);
   });
 
   test("passes the sidebar's layout on as the Mac sent it", async () => {

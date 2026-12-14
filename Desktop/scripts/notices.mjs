@@ -128,7 +128,9 @@ export function writeNotices({ desktopPackages = [], repository = repositoryRoot
     },
     ...[...packages].map(path => packageEntry(`desktop/${relative(desktop, path)}`, path)),
     ...serverRuntimePackages(serverDir).map(path => packageEntry(`server/${path}`, join(serverDir, path))),
-    ...(existsSync(remotePackages) ? readJSON(remotePackages) : []).map(path => packageEntry(`remote/${path}`, join(remote, path))),
+    // The remote page shows the composer's own parts, built from this package's sources and packages: those are listed above.
+    ...(existsSync(remotePackages) ? readJSON(remotePackages) : []).filter(path => !packages.has(join(remote, path)))
+      .map(path => packageEntry(`remote/${path}`, join(remote, path))),
   ];
   entries.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const dist = join(desktop, "dist");
