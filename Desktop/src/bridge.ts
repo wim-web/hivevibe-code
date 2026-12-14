@@ -18,13 +18,6 @@ import type { UpdateAction, UpdateState } from "./update/updater";
 export type Startup =
   | { status: "ready"; update?: UpdateState; snapshot: Snapshot; name: string; version: string; machine: string; editors: import("./details/editors").EditorChoice[] }
   | { status: "failed"; message: string; path: string; canRestore: boolean };
-export interface Notice {
-  id: string;
-  name: string;
-  version?: string;
-  license?: string;
-  texts: { file: string; text: string }[];
-}
 
 export interface DesktopCommands {
   load: (action?: "retry" | "restore") => Promise<Startup>;
@@ -42,7 +35,6 @@ export interface DesktopCommands {
   tasks: (request: TaskRequest) => Promise<TaskResponse>;
   keys: KeyInvoke;
   link: LinkInvoke;
-  notices: () => Promise<Notice[]>;
 }
 
 export type Changes = Omit<Partial<Snapshot>, "threads" | "revision"> & {

@@ -31,7 +31,7 @@ test("settings links resolve pages, anchors and a scoped project", () => {
   expect(parseLink("HVC-PREVIEW://SETTINGS")).toEqual({ type: "settings", page: "general" });
   expect(parseLink("hvc://usage/")).toEqual({ type: "settings", page: "usage" });
   expect(parseLink("hvc://settings/appearance#word-wrap")).toEqual({ type: "settings", page: "appearance", anchor: "word-wrap" });
-  expect(parseLink("hvc://settings/open-source-licenses")).toEqual({ type: "settings", page: "about", anchor: "licenses-search" });
+  expect(parseLink("hvc://settings/about#app-version")).toEqual({ type: "settings", page: "about", anchor: "app-version" });
   expect(parseLink(`hvc://projects/${projectID}`)).toEqual({ type: "settings", page: "project", projectID });
   expect(parseLink(`hvc://settings/projects?project=${projectID}`)).toEqual({ type: "settings", page: "project", projectID });
   expect(parseLink(`hvc://settings/threads?project=${projectID}#project-permissions`)).toEqual({ type: "settings", page: "threads", projectID, anchor: "project-permissions" });

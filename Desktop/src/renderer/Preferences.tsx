@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Desktop, Notice, Startup } from "../bridge";
+import type { Desktop, Startup } from "../bridge";
 import { BrowserSettings } from "../browser/BrowserSettings";
 import { buildKeybindingSearchRows } from "../keys/rows";
 import { keyCommands } from "../keys/commands";
@@ -35,10 +35,8 @@ export function Preferences({ update, startup, desktop, device, destination, onN
   const { page, projectID, anchor, providerID } = destination;
   const { snapshot, name, version, machine } = startup;
   const { workspace } = snapshot;
-  const [notices, setNotices] = useState<Notice[]>();
   const [remoteEnabled, setRemoteEnabled] = useState(false);
   useEffect(() => {
-    if (page === "about" && !notices) void desktop.notices().then(setNotices);
     void desktop.remote({ type: "status" }).then(response => setRemoteEnabled(response.enabled));
   }, [page, desktop]);
   return <SettingsDialog snapshot={snapshot} page={page} projectID={projectID} providerID={providerID}
@@ -46,7 +44,7 @@ export function Preferences({ update, startup, desktop, device, destination, onN
     onPage={(next, key) => onNavigate({ page: next, projectID, anchor: key })}
     onProject={id => onNavigate({ ...destination, projectID: id })} onClose={close}
     onWelcome={welcome} machineName={machine} providerInvoke={desktop.provider} stage={appStage(version)}
-    about={{ name, version, notices, update }} remoteEnabled={remoteEnabled}
+    about={{ name, version, update }} remoteEnabled={remoteEnabled}
     keybindingSearch={buildKeybindingSearchRows(keys)}
     slots={{
       model: <ProvidersSettings workspace={workspace} invoke={desktop.provider} providerID={providerID}

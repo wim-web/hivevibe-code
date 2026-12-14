@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, protocol, session, shell,
   type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -243,10 +243,6 @@ function installIPC() {
     // The sidebar confirms the restart in its own dialog before it asks for the install.
     await updater.requestInstall(async () => !closing, () => main.close());
   });
-  ipcMain.handle("tn:notices", async event => {
-    assertSender(event);
-    return JSON.parse(await readFile(join(app.isPackaged ? resources : __dirname, "ThirdPartyNotices.json"), "utf8"));
-  });
   ipcMain.handle("tn:context-menu", (event, request: unknown) => {
     assertSender(event);
     if (!window || closing) return null;
@@ -264,7 +260,7 @@ function installIPC() {
     if (!browser) throw new Error("The workspace is closed.");
     return browser.handle(browserRequest.parse(request));
   });
-  const handles: Record<Exclude<keyof DesktopCommands, "load" | "notices" | "browser">, true> = {
+  const handles: Record<Exclude<keyof DesktopCommands, "load" | "browser">, true> = {
     chat: true, workspace: true, project: true, terminal: true, git: true, github: true, files: true,
     provider: true, tasks: true, remote: true, settings: true, keys: true, link: true,
   };

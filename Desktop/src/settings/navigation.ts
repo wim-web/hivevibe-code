@@ -106,7 +106,6 @@ const rows: readonly (readonly [SettingsPage, string, string, string, string?])[
   ["archived", "archive", "Archived threads", "アーカイブ済みのスレッド", "restore unarchive"],
   ["about", "app-version", "Version", "バージョン"],
   ["about", "welcome-page", "Welcome page", "ようこそページ"],
-  ["about", "licenses-search", "Open source licenses", "オープンソースライセンス", "third party notices"],
 ];
 
 export interface SettingsSearchRow {

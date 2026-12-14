@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addNodeNotice } from "./notices.mjs";
 
 export function electronBundle(desktop) {
   const app = join(desktop, "node_modules/electron/dist/Electron.app");
@@ -30,10 +29,6 @@ export function buildRuntime(desktop, contents) {
   const output = contents ?? join(desktop, "dist");
   const launcher = join(output, "Helpers/node");
   compileLauncher(desktop, launcher, contents);
-  const version = execFileSync(launcher, ["-p", "process.versions.node"], {encoding: "utf8"}).trim();
-  const license = join(desktop, "node_modules/electron/dist/LICENSES.chromium.html");
-  const notices = contents ? join(contents, "Resources/ThirdPartyNotices.json") : join(output, "ThirdPartyNotices.json");
-  addNodeNotice(notices, license, version);
   return launcher;
 }
 

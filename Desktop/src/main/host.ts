@@ -175,7 +175,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     async addProject(path) { addFolder(state, path, !!selected(workspace()).thread?.isDraft); },
   });
 
-  const api: Omit<DesktopCommands, "load" | "notices" | "browser"> = {
+  const api: Omit<DesktopCommands, "load" | "browser"> = {
     async workspace(value) {
       const request = workspaceRequest.parse(value);
       if (request.action === "link") {
