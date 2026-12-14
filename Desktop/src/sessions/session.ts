@@ -34,7 +34,7 @@ type RunningTool = { event: SessionToolRequest; abort: AbortController };
 const openTimeoutMs = 90_000;
 const replyTimeoutMs = 15_000;
 const stopTimeoutMs = 10_000;
-const disconnected = "The Sidecar helper is disconnected.";
+const disconnected = "The server is disconnected.";
 const key = (value: string) => value.toLowerCase();
 const sameID = (left: string | undefined, right: string) => left !== undefined && key(left) === key(right);
 
@@ -93,7 +93,7 @@ export class Session {
         (event) => { if (this.#worker === worker) this.#receive(event); },
         (error) => { if (this.#worker === worker) this.#disconnect(error); });
       this.#worker = worker;
-      this.#openTimer = setTimeout(() => this.#disconnect(new Error("The Sidecar helper took too long to open the conversation.")), openTimeoutMs);
+      this.#openTimer = setTimeout(() => this.#disconnect(new Error("The server took too long to open the conversation.")), openTimeoutMs);
       this.#openTimer.unref();
       worker.send({ ...command, type: "open" });
     } catch (error) {
@@ -295,7 +295,7 @@ export class Session {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#replies.delete(requestKey);
-        reject(new Error("The Sidecar helper took too long to answer."));
+        reject(new Error("The server took too long to answer."));
       }, replyTimeoutMs);
       timer.unref();
       this.#replies.set(requestKey, { timer, resolve, reject });

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 export const nativePackages = ["koffi", "node-pty", "@napi-rs/keyring", "@resvg/resvg-js"];
 const noticeName = /^(?:licen[cs]e|copying|copyright(?:notice)?|notice|third[-_ ]party[-_ ](?:licen[cs]es|notices))(?:$|[._ -])/i;
-const sidecarOmissions = new Set(["effect", "@opencode/protocol", "@opencode/schema"]);
+const serverOmissions = new Set(["effect", "@opencode/protocol", "@opencode/schema"]);
 const readJSON = path => JSON.parse(readFileSync(path, "utf8"));
 
 function supports(values, value) {
@@ -57,9 +57,9 @@ export function desktopRuntimePackages(root) {
   return dependencyPaths(root, nativePackages, { optional: true });
 }
 
-export function sidecarRuntimePackages(root) {
+export function serverRuntimePackages(root) {
   // Claude uses the user's CLI, and OpenCode's bundled promise client does not use its Effect API.
-  return dependencyPaths(root, Object.keys(readJSON(join(root, "package.json")).dependencies), { omit: sidecarOmissions });
+  return dependencyPaths(root, Object.keys(readJSON(join(root, "package.json")).dependencies), { omit: serverOmissions });
 }
 
 function readNotice(path, file = basename(path)) {
@@ -110,7 +110,7 @@ export function addNodeNotice(path, license, version) {
 
 export function writeNotices({ desktopPackages = [], repository = repositoryRoot } = {}) {
   const desktop = join(repository, "Desktop");
-  const sidecar = join(repository, "Sidecar");
+  const serverDir = join(repository, "Server");
   const remote = join(repository, "Remote");
   const native = desktopRuntimePackages(desktop).map(path => join(desktop, path));
   const bundled = [...desktopPackages].map(input => desktopPackagePath(desktop, input)).filter(Boolean);
@@ -127,7 +127,7 @@ export function writeNotices({ desktopPackages = [], repository = repositoryRoot
       texts: readNotice(join(electron, "LICENSE")),
     },
     ...[...packages].map(path => packageEntry(`desktop/${relative(desktop, path)}`, path)),
-    ...sidecarRuntimePackages(sidecar).map(path => packageEntry(`sidecar/${path}`, join(sidecar, path))),
+    ...serverRuntimePackages(serverDir).map(path => packageEntry(`server/${path}`, join(serverDir, path))),
     ...(existsSync(remotePackages) ? readJSON(remotePackages) : []).map(path => packageEntry(`remote/${path}`, join(remote, path))),
   ];
   entries.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

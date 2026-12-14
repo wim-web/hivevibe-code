@@ -7,8 +7,8 @@ import { product as appName, releaseID, validBuild } from "../src/update/release
 import { appID } from "../src/keychain/protocol.ts";
 import { signMacApp, signingIdentity, signingTool } from "./keychain.mjs";
 import { buildRuntime, electronBundle } from "./runtime.mjs";
-import { sidecarRuntimeFiles } from "../../scripts/fixtures/sidecar-files.mjs";
-import { desktopRuntimePackages, nativePackages, sidecarRuntimePackages } from "./notices.mjs";
+import { serverRuntimeFiles } from "../../scripts/fixtures/server-files.mjs";
+import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from "./notices.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -38,11 +38,11 @@ function copyPackages(root, destination, paths) {
 
 export function stageRuntime({ repository = repositoryRoot, contents, release }) {
   const desktop = join(repository, "Desktop");
-  const sidecar = join(repository, "Sidecar");
+  const serverDir = join(repository, "Server");
   const remoteDist = join(repository, "Remote/dist");
   const resources = join(contents, "Resources");
   const app = join(resources, "app");
-  const packagedSidecar = join(resources, "Sidecar");
+  const packagedServer = join(resources, "Server");
   const electron = join(desktop, "node_modules/electron/dist");
   const version = release?.version ?? readJSON(join(desktop, "package.json")).version;
 
@@ -52,10 +52,10 @@ export function stageRuntime({ repository = repositoryRoot, contents, release })
   }, null, 2)}\n`);
   copyPackages(desktop, app, desktopRuntimePackages(desktop));
 
-  for (const file of sidecarRuntimeFiles(sidecar)) copy(join(sidecar, file), join(packagedSidecar, file));
-  copy(join(sidecar, "package.json"), join(packagedSidecar, "package.json"));
-  copy(join(sidecar, "package-lock.json"), join(packagedSidecar, "package-lock.json"));
-  copyPackages(sidecar, packagedSidecar, sidecarRuntimePackages(sidecar));
+  for (const file of serverRuntimeFiles(serverDir)) copy(join(serverDir, file), join(packagedServer, file));
+  copy(join(serverDir, "package.json"), join(packagedServer, "package.json"));
+  copy(join(serverDir, "package-lock.json"), join(packagedServer, "package-lock.json"));
+  copyPackages(serverDir, packagedServer, serverRuntimePackages(serverDir));
 
   for (const folder of ["server", "client"]) copy(join(remoteDist, folder), join(resources, "Remote", folder));
   copy(join(desktop, "dist/ThirdPartyNotices.json"), join(resources, "ThirdPartyNotices.json"));
@@ -119,8 +119,8 @@ function verifyRuntime(contents) {
   const node = join(contents, "Helpers/node");
   for (const path of [
     ...entries.filter(entry => entry !== "ui").map(entry => `app/dist/${entry}`),
-    "app/dist/ui/index.html", "Remote/server/server.js", "Sidecar/worker.mjs", "Sidecar/agent-worker.mjs",
-    "Sidecar/package-lock.json", "ThirdPartyNotices.json", "LICENSES.chromium.html",
+    "app/dist/ui/index.html", "Remote/server/server.js", "Server/worker.mjs", "Server/agent-worker.mjs",
+    "Server/package-lock.json", "ThirdPartyNotices.json", "LICENSES.chromium.html",
   ]) {
     if (!statSync(join(resources, path)).isFile()) throw new Error(`Expected a bundled file at ${path}.`);
   }
@@ -135,7 +135,7 @@ function verifyRuntime(contents) {
   accessSync(join(contents, "MacOS", appName), constants.X_OK);
   accessSync(node, constants.X_OK);
   if (!command("/usr/bin/otool", ["-L", node]).includes("@rpath/Electron Framework.framework/Electron Framework")) {
-    throw new Error("The Sidecar and Remote launcher must use the app's Electron Framework.");
+    throw new Error("The Server and Remote launcher must use the app's Electron Framework.");
   }
 
   command(node, ["--input-type=module", "-e", `
@@ -143,7 +143,7 @@ function verifyRuntime(contents) {
     import { createRequire } from 'node:module';
     import { join } from 'node:path';
     import { pathToFileURL } from 'node:url';
-    const [app, sidecar, server, ...externals] = process.argv.slice(1);
+    const [app, agent, remote, ...externals] = process.argv.slice(1);
     if (!process.versions.cldr || !new Intl.DateTimeFormat("ja-JP").format(0)) throw Error("Missing Electron ICU data");
     const require = createRequire(join(app, 'package.json'));
     const bundled = realpathSync(join(app, 'node_modules')) + '/';
@@ -151,9 +151,9 @@ function verifyRuntime(contents) {
       if (!require.resolve(name).startsWith(bundled)) throw Error('Unbundled package ' + name);
       require(name);
     }
-    await import(pathToFileURL(sidecar));
-    await import(pathToFileURL(server));
-  `, app, join(resources, "Sidecar/opencode-agent.mjs"), join(resources, "Remote/server/server.js"), ...nativePackages]);
+    await import(pathToFileURL(agent));
+    await import(pathToFileURL(remote));
+  `, app, join(resources, "Server/opencode-agent.mjs"), join(resources, "Remote/server/server.js"), ...nativePackages]);
 }
 
 function existingBundle(outputApp, bundleID) {

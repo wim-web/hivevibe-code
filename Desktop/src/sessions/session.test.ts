@@ -8,7 +8,7 @@ import {
   type SessionEvent, type SessionOptions,
 } from "./index";
 
-const sidecarPath = join(import.meta.dirname, "fixtures");
+const serverPath = join(import.meta.dirname, "fixtures");
 const nodePath = process.execPath;
 let root: string;
 let sessions: Session[];
@@ -28,7 +28,7 @@ function fixture(overrides: Partial<SessionOptions> = {}) {
   const threadID = randomUUID().toUpperCase();
   const events: SessionEvent[] = [];
   const session = new Session({
-    nodePath, sidecarPath,
+    nodePath, serverPath,
     env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root },
     secretDirectory: join(root, "secrets"),
     ...overrides,
@@ -214,7 +214,7 @@ describe("worker lifetime", () => {
 });
 
 test("generates a typed result on an isolated helper and cancels a pending generation", async () => {
-  const options = { nodePath, sidecarPath, cwd: root, env: { HOME: root, TMPDIR: root } };
+  const options = { nodePath, serverPath, cwd: root, env: { HOME: root, TMPDIR: root } };
   const config = { provider: "local", model: "fixture", endpoint: "", contextWindow: 8192 };
   const generated = await generateSessionText(options, { type: "generateThreadTitle", config, messages: ["hello"] });
   expect(generated.text).toBe("Fixture title");

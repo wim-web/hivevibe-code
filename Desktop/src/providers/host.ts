@@ -15,14 +15,14 @@ import { piLaunchArguments } from "./launchArguments";
 import { providerLogin, validateKey } from "./login";
 import { agentFamily, authKind, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
   normalizeLocalEndpoint, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
-import { sidecarTransport } from "./sidecar";
+import { serverTransport } from "./server";
 import { savedUsage } from "./usage";
 
 export interface ProviderHostOptions {
   workspace(): Workspace;
   edit(update: (workspace: Workspace) => void): void;
   nodePath: string;
-  sidecar: string;
+  server: string;
   env: NodeJS.ProcessEnv;
   root: string;
   loginDirectory?: string;
@@ -53,7 +53,7 @@ const unavailableModel = () => new Error("This model is no longer available.");
 const unsupportedPermission = () => new Error("The requested provider does not offer that runtime mode.");
 
 export function createProviderHost(options: ProviderHostOptions) {
-  const {workspace, edit, nodePath, sidecar, env, root} = options;
+  const {workspace, edit, nodePath, server, env, root} = options;
   const home = env.HOME || homedir();
   const loginDirectory = options.loginDirectory ?? piLoginDirectory(env);
   const keyring = options.vault ?? keyringVault();
@@ -71,7 +71,7 @@ export function createProviderHost(options: ProviderHostOptions) {
     async set(account, value) { await keyring.set(account, value); cache.delete(account); },
     async remove(account) { await keyring.remove(account); cache.delete(account); },
   };
-  const transport = sidecarTransport(nodePath, sidecar, home, env);
+  const transport = serverTransport(nodePath, server, home, env);
   const discovery = createDiscovery({workspace, root, loginDirectory, vault, transport, fetch: options.fetch ?? fetch});
 
   async function withSavedLogin(model: ModelSettings): Promise<ModelSettings> {

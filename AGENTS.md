@@ -13,7 +13,7 @@
 
 macOS と Node.js 26 を使い、[README](README.md) の手順で依存関係を準備する。[PR の検証](.github/workflows/verify.yml) と同じ順序で実行する。
 
-1. 静的チェック、Sidecar のテスト、Remote と Desktop の型チェック・ビルド・テストを実行する。
+1. 静的チェック、Server のテスト、Remote と Desktop の型チェック・ビルド・テストを実行する。
 
 ```sh
 node scripts/verify-headless.mjs
@@ -29,5 +29,5 @@ npm --prefix Desktop run verify:release
 
 - デスクトップの実装は `Desktop` に置く。テーマ、フォント、キーボード操作、ポップアップは共通部品と設定に従わせる。英語と日本語の表示を確認する。
 - 下書きは編集開始時点のサイドバー表示とタイトルを保ち、最初の送信で行を表示する。デバイス設定の変更検出とリセットには同じ既定値を使う。
-- Sidecar の配布対象とテストは `scripts/fixtures/sidecar-files.mjs` で列挙する。エージェントのモデル設定と利用制限はアダプターから公開状態までテストする。
+- Server の配布対象とテストは `scripts/fixtures/server-files.mjs` で列挙する。エージェントのモデル設定と利用制限はアダプターから公開状態までテストする。
 - 実機用の検証スクリプトには `scripts/fixtures/desktop-session.mjs` の `requireDedicatedDesktop()` を先頭で無条件に呼ぶガードを付ける。`scripts/check-repo.mjs` で検査する。

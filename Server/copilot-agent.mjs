@@ -233,8 +233,9 @@ async function initialize(rpc, timeoutMs) {
 }
 
 /** Runs one thread on GitHub Copilot. */
-export async function open(options) {
+export async function open(options, overrides = {}) {
   const { cwd, model, effort, modelOptions = {}, permission, mcp, runtime = {}, host } = options;
+  const cancelWait = overrides.cancelWaitMs ?? cancelWaitMs;
   let sessionId = typeof options.session === "string" && options.session ? options.session : undefined;
   let conn;
   let restart = false;
@@ -457,7 +458,15 @@ export async function open(options) {
       }
       return;
     }
-    if (event.type === "session.compaction_complete" && !subagent) next.instructed = false;
+    if (event.type === "session.compaction_complete" && !subagent) {
+      next.instructed = false;
+      // Copilot compacted on its own, which ACP has no update for. As T3 Code reads it, only one that succeeded and
+      // was applied counts; older Copilots say so without `outcome`.
+      if (conn === next && data.success === true && (data.outcome === undefined || data.outcome === "applied")) {
+        if (run) run.compacted = true;
+        host.contextCompaction?.();
+      }
+    }
     if (conn === next) subagents.sessionEvent(event);
   }
 
@@ -527,8 +536,15 @@ export async function open(options) {
     let cancelTimer;
     const cancel = () => {
       void active.rpc.notify("session/cancel", { sessionId: active.sessionId }).catch(() => {});
-      // Copilot ends the prompt as "cancelled"; T3 Code stops waiting for it after 15 seconds.
-      cancelTimer = setTimeout(() => state.end({ cancelled: true }), cancelWaitMs);
+      // Copilot ends the prompt as "cancelled"; T3 Code stops waiting for it after 15 seconds. A Copilot that never
+      // confirmed may still be working, and what it says later would join the next turn, so its process ends here
+      // and the next turn loads the session in a new one.
+      cancelTimer = setTimeout(() => {
+        state.end({ cancelled: true });
+        restart = true;
+        subagents.settleWorking("cancelled");
+        void active.rpc.close();
+      }, cancelWait);
     };
     state.signal.addEventListener("abort", cancel, { once: true });
     let outcome;
@@ -560,7 +576,7 @@ export async function open(options) {
     // again, and a compaction stands in its place.
     if (text.trim() === "/compact" && !images?.length) {
       active.instructed = false;
-      host.contextCompaction?.();
+      if (!state.compacted) host.contextCompaction?.();
     }
     return { text: reply };
   }

@@ -280,7 +280,7 @@ describe("GitHub subprocess service", () => {
     expect(await writes()).toHaveLength(0);
   });
 
-  it("checks Sidecar link, read, list, and revision-bound continuation semantics", async () => {
+  it("checks Server link, read, list, and revision-bound continuation semantics", async () => {
     await expect(tool("pull_request_read", { number: 42, include: ["files", "threads"] })).resolves.toMatchObject({
       number: 42, headSha: sha, files: [{ filename: "widget.txt" }], threads: [{ id: "R-thread" }], unresolvedThreads: 1,
     });

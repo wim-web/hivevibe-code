@@ -1,6 +1,6 @@
 # HiveVibe Code のビルドと配布
 
-[手元でビルドする手順](../README.md#開発者向け)で `dist/HiveVibe Code.app` を作成する。デスクトップの実装は [Desktop](../Desktop)、エージェントとの通信は [Sidecar](../Sidecar)、スマートフォン用の画面は [Remote](../Remote) にある。
+[手元でビルドする手順](../README.md#開発者向け)で `dist/HiveVibe Code.app` を作成する。デスクトップの実装は [Desktop](../Desktop)、エージェントとの通信は [Server](../Server)、スマートフォン用の画面は [Remote](../Remote) にある。
 
 ## 正式版の出荷
 
@@ -12,9 +12,9 @@ GitHub Actions の既存のシークレット `TNCODE_CERTIFICATE_P12` と `TNCO
 
 ### 同梱する実行環境
 
-アプリ本体、Sidecar、Remote は Electron Framework に入っている 1 つの Node.js を使う。開発時もパッケージ版も、Sidecar と Remote は標準入出力で本体と通信する別プロセスとして動く。`Helpers/node` は同じフレームワークから Node.js と国際化用の ICU データを読み込む[小さな起動プログラム](../Desktop/native/runtime.cc)。子プロセスが `process.execPath` や `/usr/bin/env node` で再起動できるようにファイル名を保っている。パッケージ版では Electron 本体の RunAsNode は無効にしている。
+アプリ本体、Server、Remote は Electron Framework に入っている 1 つの Node.js を使う。開発時もパッケージ版も、Server と Remote は標準入出力で本体と通信する別プロセスとして動く。`Helpers/node` は同じフレームワークから Node.js と国際化用の ICU データを読み込む[小さな起動プログラム](../Desktop/native/runtime.cc)。子プロセスが `process.execPath` や `/usr/bin/env node` で再起動できるようにファイル名を保っている。パッケージ版では Electron 本体の RunAsNode は無効にしている。
 
-Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-mac.mjs)でフレームワークが公開する関数へのリンク、日付の書式設定、ネイティブモジュール、Sidecar と Remote の読み込みを確認する。ライセンス画面の Node.js のバージョンとライセンス文は、このフレームワークと Electron の配布物から取得する。
+Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-mac.mjs)でフレームワークが公開する関数へのリンク、日付の書式設定、ネイティブモジュール、Server と Remote の読み込みを確認する。ライセンス画面の Node.js のバージョンとライセンス文は、このフレームワークと Electron の配布物から取得する。
 
 ## 保存先
 
@@ -27,7 +27,7 @@ Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-ma
 
 ### エージェントと MCP
 
-スレッドで使う MCP サーバーの名前は `hvc_threads`、`hvc_secrets`、`hvc_pull_requests`、`hvc_issues`、`hvc_ci`、`hvc_delegation`、`hvc_automations`、`hvc_visualize`。[サーバーの起動処理](../Sidecar/thread-mcp-servers.mjs)は、そのスレッドで使えるツールがあるものだけを起動する。Pi のツール指定には `mcp__hvc_threads__read_thread` のような完全名を使う。OpenCode では共有サーバー上でほかのスレッドと混ざらないように、接続ごとの識別子を付ける。
+スレッドで使う MCP サーバーの名前は `hvc_threads`、`hvc_secrets`、`hvc_pull_requests`、`hvc_issues`、`hvc_ci`、`hvc_delegation`、`hvc_automations`、`hvc_visualize`。[サーバーの起動処理](../Server/thread-mcp-servers.mjs)は、そのスレッドで使えるツールがあるものだけを起動する。Pi のツール指定には `mcp__hvc_threads__read_thread` のような完全名を使う。OpenCode では共有サーバー上でほかのスレッドと混ざらないように、接続ごとの識別子を付ける。
 
 アプリから補助プロセスに渡す内部環境変数には `HVC_` を使う。ログインシェルや親プロセスから継承した `HVC_` と旧 `TNCODE_` はエージェントへの引き渡し前に除外する。
 
@@ -68,13 +68,13 @@ Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-ma
 npm --prefix Desktop run check
 ```
 
-PR と同じヘッドレス検証では、Sidecar、Remote、Desktop の順でテストを実行する。
+PR と同じヘッドレス検証では、Server、Remote、Desktop の順でテストを実行する。
 
 ```sh
 node scripts/verify-headless.mjs
 ```
 
-- [flows](../Desktop/test/flows) は一時リポジトリ、模擬 Codex CLI、Pi 用のローカルモデルサーバーを使い、React 画面、メインプロセスの処理、実際の Sidecar を通して保存や復元を調べる。
+- [flows](../Desktop/test/flows) は一時リポジトリ、模擬 Codex CLI、Pi 用のローカルモデルサーバーを使い、React 画面、メインプロセスの処理、実際の Server を通して保存や復元を調べる。
 - [boot.test.ts](../Desktop/test/boot.test.ts) は Electron のウィンドウと IPC をテスト用の実装に置き換え、起動中の更新や古い画面からの通知を調べる。
 
 キーチェーンの更新テストは別に実行する。一時証明書で署名した 2 つの CLI と XPC サービスを使い、macOS の確認画面を無効にした状態でランダムなテスト用アカウントの作成、更新後の読み書き、署名の不一致と改変の拒否、削除を確認する。

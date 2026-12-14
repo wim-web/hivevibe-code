@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { outputTail } from "./agent-failure.mjs";
 
 // Finding and starting an agent's own program (codex, claude, copilot), as T3 Code runs each provider's CLI.
 
@@ -245,15 +246,25 @@ export function programVersion(path, { env, args = ["--version"] } = {}) {
 
 /**
  * Starts the program in its own process group with piped stdin/stdout, so closing it ends everything it started.
- * `kill()` signals the group; the group is also killed when this process exits.
+ * `kill()` signals the group; the group is also killed when this process exits. `stderr()` is the end of what the
+ * program wrote there, and `exit()` how it ended ({ code, signal }) once it has.
  */
 export function spawnAgent(path, args, { cwd, env }) {
   let child;
   try {
-    child = spawn(path, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "ignore"] });
+    child = spawn(path, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   } catch {
     throw new AgentError("unavailable", `Could not start ${basename(path)}.`);
   }
+  // Always drained, so a chatty program never blocks on a full pipe.
+  const tail = outputTail();
+  child.stderr.setEncoding("utf8").on("data", tail.add).on("error", () => {});
+  let exit;
+  child.once("exit", (code, signal) => {
+    exit = { code, signal };
+    // Something the program left running may hold stderr open; the program's own words have arrived by now.
+    setTimeout(() => child.stderr.destroy(), 200).unref();
+  });
   const signal = (name) => {
     if (!child.pid) return;
     try { process.kill(-child.pid, name); } catch { /* the group has exited */ }
@@ -267,6 +278,8 @@ export function spawnAgent(path, args, { cwd, env }) {
   return {
     child,
     exited,
+    stderr: tail.read,
+    exit: () => exit,
     async kill() {
       child.stdin.destroy();
       signal("SIGTERM");

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ModelSettings } from "../domain";
 import { generateSessionText, Session, sideChatContext, type OpenSession, type SessionEvent, type SessionOptions } from "./index";
 
-const sidecarPath = join(import.meta.dirname, "../../../Sidecar");
+const serverPath = join(import.meta.dirname, "../../../Server");
 const agentModel: ModelSettings = { provider: "codex", model: "gpt-forks", endpoint: "", contextWindow: 8192 };
 const nodePath = process.execPath;
 
@@ -30,7 +30,7 @@ function environment() {
     HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin",
     PI_CODING_AGENT_DIR: join(root, "pi"), HVC_PI_HOME: join(root, "pi-home"),
     PI_OFFLINE: "1", PI_TELEMETRY: "0",
-    HVC_TEST_AGENT_ADAPTER: join(sidecarPath, "fixtures/fake-agent.mjs"),
+    HVC_TEST_AGENT_ADAPTER: join(serverPath, "fixtures/fake-agent.mjs"),
   };
 }
 
@@ -42,7 +42,7 @@ function makeSession(overrides: Partial<OpenSession> = {}, options: Partial<Sess
     config: agentModel, toolPermission: "auto", ...overrides,
   };
   const session = new Session({
-    nodePath, sidecarPath, env: environment(), open, ...options,
+    nodePath, serverPath, env: environment(), open, ...options,
     onEvent: (event) => { events.push(event); options.onEvent?.(event); },
   });
   sessions.push(session);
@@ -61,6 +61,13 @@ async function loopbackAvailable(): Promise<boolean> {
 }
 
 const hasLoopback = await loopbackAvailable();
+
+test("a thread whose folder is gone says so instead of blaming the helper", async () => {
+  const cwd = join(root, "deleted-project");
+  const { session } = makeSession({ cwd });
+  await expect(session.open()).rejects.toThrow(
+    `This thread’s folder is missing: ${cwd}. Restore it or move it back, or start a new thread in another folder.`);
+});
 
 test("opens a read-only Pi JSONL transcript with the unchanged worker", async () => {
   const { session, open } = makeSession({ config: undefined, requireHistory: true });
@@ -99,7 +106,7 @@ const path = args[args.indexOf("--output-last-message") + 1];
 if (!args.includes("--ephemeral") || process.env.T3CODE_THREAD_ID || !readFileSync(0,"utf8").includes("fixture question")) process.exit(2);
 writeFileSync(path, '{"title":"調査した内容"}');
 `, { mode: 0o700 });
-    const result = await generateSessionText({ nodePath, sidecarPath, cwd: root, env: environment() }, {
+    const result = await generateSessionText({ nodePath, serverPath, cwd: root, env: environment() }, {
       type: "generateThreadTitle", config: agentModel, messages: ["fixture question"], runtime: { binaryPath: codex },
     });
     expect(result.text).toBe("調査した内容");

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
@@ -7,7 +8,7 @@ import { wireEvent, type CredentialRequest, type WireCommand, type WireEvent } f
 
 export interface WorkerOptions {
   nodePath: string;
-  sidecarPath: string;
+  serverPath: string;
   env?: NodeJS.ProcessEnv;
   credential?: (model: ModelSettings, read: boolean) => Promise<CredentialResult>;
 }
@@ -49,7 +50,7 @@ export class WorkerTransport {
     delete env.T3CODE_THREAD_ID;
     if (threadID) env.T3CODE_THREAD_ID = threadID;
     const script = nativeAgent(model?.provider) ? "agent-worker.mjs" : "worker.mjs";
-    const child = spawn(options.nodePath, [join(options.sidecarPath, script)], {
+    const child = spawn(options.nodePath, [join(options.serverPath, script)], {
       cwd, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
     });
     this.#child = child;
@@ -58,11 +59,14 @@ export class WorkerTransport {
       this.#ended = true;
       if (!this.#stopping) onDisconnect(new Error(message));
     };
-    child.on("error", () => disconnect("Could not start the Sidecar helper."));
-    child.stdin.on("error", () => disconnect("The Sidecar helper disconnected while receiving a request."));
-    child.stdout.on("error", () => disconnect("The Sidecar helper disconnected while sending a response."));
+    // A folder that was deleted or moved fails the start the same way a missing program does.
+    child.on("error", () => disconnect(existsSync(cwd)
+      ? "Could not start the server."
+      : `This thread’s folder is missing: ${cwd}. Restore it or move it back, or start a new thread in another folder.`));
+    child.stdin.on("error", () => disconnect("The server disconnected while receiving a request."));
+    child.stdout.on("error", () => disconnect("The server disconnected while sending a response."));
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    lines.on("error", () => disconnect("The Sidecar helper output could not be read."));
+    lines.on("error", () => disconnect("The server output could not be read."));
     lines.on("line", (line) => {
       if (this.#ended || this.#stopping) return;
       let data: unknown;
@@ -87,7 +91,7 @@ export class WorkerTransport {
 
   send(command: WireCommand): void {
     if (this.#ended || this.#stopping || !this.#child.stdin.writable) {
-      throw new Error("The Sidecar helper is disconnected.");
+      throw new Error("The server is disconnected.");
     }
     this.#child.stdin.write(JSON.stringify(command) + "\n");
   }

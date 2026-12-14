@@ -360,7 +360,7 @@ export function prepareAgentRewind({ transcript, sessionDir, agent, messageID })
   const index = records.findIndex(({ id, role }) => role === "user" && id === messageID);
   const message = records[index];
   if (!message || message.steered || (message.queuedID && !message.model && !message.submissionID)) return;
-  // A sidecar must still own the history it opened before the app can replace it.
+  // A server must still own the history it opened before the app can replace it.
   const saved = readAgentRecords(sessionDir);
   if (JSON.stringify(saved) !== JSON.stringify(records)) throw new Error("Conversation history changed.");
   if (boundary === 0) return () => {};

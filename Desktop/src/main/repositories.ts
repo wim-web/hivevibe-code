@@ -129,7 +129,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
     return {
       config, runtime: launch.runtime,
       options: {
-        cwd, nodePath: runtime.nodePath, sidecarPath: runtime.sidecarPath, signal,
+        cwd, nodePath: runtime.nodePath, serverPath: runtime.serverPath, signal,
         env: workerEnvironment(runtime.env, state.store.root, config, launch.loginDirectory),
         credential: runtime.providers.credential,
       },

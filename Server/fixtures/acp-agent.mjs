@@ -190,6 +190,11 @@ async function prompt(id, { sessionId, prompt: blocks }) {
     await new Promise((resolve) => { stop.resolve = resolve; });
     return answer("cancelled");
   }
+  // A Copilot that goes on working and never answers a cancel.
+  if (word === "stuck") {
+    say("partial");
+    return;
+  }
   if (word === "async") {
     say("Waiting for the build.");
     event(sessionId, "assistant.idle", {});
@@ -204,8 +209,9 @@ async function prompt(id, { sessionId, prompt: blocks }) {
   if (word === "refuse") return answer("refusal");
   if (word === "compacted") {
     // Copilot compacted the session on its own; a subagent's compaction is its own.
-    event(sessionId, "session.compaction_complete", {}, "agent-1");
-    event(sessionId, "session.compaction_complete");
+    event(sessionId, "session.compaction_complete", { success: true }, "agent-1");
+    event(sessionId, "session.compaction_complete", { success: false });
+    event(sessionId, "session.compaction_complete", { success: true, outcome: "applied" });
     say("compacted");
     return answer();
   }

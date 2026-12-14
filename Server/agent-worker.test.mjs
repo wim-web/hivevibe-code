@@ -39,6 +39,7 @@ function startWorker(t, home, adapterEnv = { HVC_TEST_AGENT_ADAPTER: join(import
     },
     exited: new Promise((resolve) => child.once("exit", resolve)),
     close: () => child.stdin.end(),
+    signal: (name) => child.kill(name),
   };
 }
 
@@ -54,6 +55,59 @@ function openCommand(home, threadID, overrides = {}) {
     ...overrides,
   };
 }
+
+test("a worker the app ends with SIGTERM still runs the cleanup that ends the agent's processes", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const worker = startWorker(t, home);
+  worker.send(openCommand(home, randomUUID(), { config: { provider: "codex", model: "gpt-slow-close" } }));
+  await worker.next((event) => event.type === "ready");
+  // The agent is slow to close, so the app stops waiting and signals the worker.
+  worker.close();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(existsSync(join(home, "cleanup-ran")), false);
+  worker.signal("SIGTERM");
+  await worker.exited;
+  assert.equal(existsSync(join(home, "cleanup-ran")), true);
+});
+
+test("a worker ended while its agent still holds the turn keeps the reply shown so far", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const open = openCommand(home, randomUUID(), { config: { provider: "codex", model: "gpt-slow-close" } });
+  const worker = startWorker(t, home);
+  worker.send(open);
+  await worker.next((event) => event.type === "ready");
+  worker.send({ type: "prompt", turnID: randomUUID(), text: "deaf to Stop" });
+  await worker.next((event) => event.type === "partial");
+  worker.close();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  worker.signal("SIGTERM");
+  await worker.exited;
+
+  const reopened = startWorker(t, home);
+  reopened.send(open);
+  const { messages } = await reopened.next((event) => event.type === "ready");
+  assert.deepEqual(messages.map(({ role, text, incompleteReply }) => [role, text, incompleteReply]), [
+    ["user", "deaf to Stop", undefined], ["assistant", "half a reply", "interrupted"],
+  ]);
+  reopened.close();
+  reopened.signal("SIGTERM");
+});
+
+test("a request the provider calls too large says what to do instead of the gateway's error", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const worker = startWorker(t, home);
+  worker.send(openCommand(home, randomUUID()));
+  await worker.next((event) => event.type === "ready");
+  worker.send({ type: "prompt", turnID: randomUUID(), text: "413" });
+  assert.equal((await worker.next((event) => event.type === "finished")).error, "This thread's request is too large " +
+    "for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in " +
+    "a new thread.");
+  worker.send({ type: "prompt", turnID: randomUUID(), text: "fail" });
+  assert.equal((await worker.next((event) => event.type === "finished")).error, "The agent failed on purpose.");
+});
 
 test("progress reopens separately from the final reply", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));

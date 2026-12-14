@@ -8,7 +8,7 @@ export interface HistoryOptions {
   imported?: boolean;
 }
 
-type HistoryLocation = { sidecarPath: string; sessionDir: string; options: HistoryOptions };
+type HistoryLocation = { serverPath: string; sessionDir: string; options: HistoryOptions };
 export type HistoryRequest = HistoryLocation & (
   | { kind: "history" }
   | { kind: "attachment"; messageID: string; attachmentID: string }
@@ -69,14 +69,14 @@ export function createHistoryReader(workerPath: string) {
   }
 
   return {
-    async readHistory(sidecarPath: string, sessionDir: string, options: HistoryOptions = {}): Promise<ChatMessage[]> {
-      const result = await send({ kind: "history", sidecarPath, sessionDir, options });
+    async readHistory(serverPath: string, sessionDir: string, options: HistoryOptions = {}): Promise<ChatMessage[]> {
+      const result = await send({ kind: "history", serverPath, sessionDir, options });
       return Array.isArray(result) ? result : [];
     },
     async readAttachment(
-      sidecarPath: string, sessionDir: string, messageID: string, attachmentID: string, options: HistoryOptions = {},
+      serverPath: string, sessionDir: string, messageID: string, attachmentID: string, options: HistoryOptions = {},
     ): Promise<AttachmentPayload | undefined> {
-      const result = await send({ kind: "attachment", sidecarPath, sessionDir, messageID, attachmentID, options });
+      const result = await send({ kind: "attachment", serverPath, sessionDir, messageID, attachmentID, options });
       if (!Array.isArray(result)) return result;
     },
     async close(): Promise<void> {
@@ -91,14 +91,14 @@ export function createHistoryReader(workerPath: string) {
 let reader: ReturnType<typeof createHistoryReader> | undefined;
 const sharedReader = () => reader ??= createHistoryReader(join(__dirname, "history-worker.cjs"));
 
-export function readHistory(sidecarPath: string, sessionDir: string, options?: HistoryOptions): Promise<ChatMessage[]> {
-  return sharedReader().readHistory(sidecarPath, sessionDir, options);
+export function readHistory(serverPath: string, sessionDir: string, options?: HistoryOptions): Promise<ChatMessage[]> {
+  return sharedReader().readHistory(serverPath, sessionDir, options);
 }
 
 export function readAttachment(
-  sidecarPath: string, sessionDir: string, messageID: string, attachmentID: string, options?: HistoryOptions,
+  serverPath: string, sessionDir: string, messageID: string, attachmentID: string, options?: HistoryOptions,
 ): Promise<AttachmentPayload | undefined> {
-  return sharedReader().readAttachment(sidecarPath, sessionDir, messageID, attachmentID, options);
+  return sharedReader().readAttachment(serverPath, sessionDir, messageID, attachmentID, options);
 }
 
 export async function closeHistoryReader(): Promise<void> {

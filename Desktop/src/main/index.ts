@@ -128,7 +128,7 @@ async function openWorkspace(restoring: boolean): Promise<Startup> {
         vault: keyringVault(options.custom ? keychainService + "." + workspaceKey : keychainService, app.isPackaged),
         linkedVault,
         nodePath: join(app.isPackaged ? join(resources, "..") : __dirname, "Helpers/node"),
-        sidecar: join(resources, "Sidecar"),
+        server: join(resources, "Server"),
         remoteEntry: join(resources, app.isPackaged ? "Remote" : "Remote/dist", "server/server.js"),
         chooseFolder,
         async confirmTerminalClose() {

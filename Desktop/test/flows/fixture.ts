@@ -14,7 +14,7 @@ import type { DesktopHost, HostOptions, createHost as createDesktopHost } from "
 import { WorkspaceStore } from "../../src/workspace/store";
 
 const desktop = join(import.meta.dirname, "../..");
-const sidecar = join(desktop, "../Sidecar");
+const server = join(desktop, "../Server");
 const require = createRequire(import.meta.url);
 
 function temporaryDirectory(prefix: string) {
@@ -110,7 +110,7 @@ export function fixture(bundle: HostBundle) {
     const store = new WorkspaceStore(target);
     try {
       const options: HostOptions = {
-        nodePath: process.execPath, sidecar, env, language: "en", remoteEntry: join(bundle.directory, "unused-remote.cjs"),
+        nodePath: process.execPath, server, env, language: "en", remoteEntry: join(bundle.directory, "unused-remote.cjs"),
         vault: {
           exists: async account => keys.has(account),
           get: readKey,
@@ -149,7 +149,7 @@ export function fixture(bundle: HostBundle) {
 
   try {
     for (const directory of [home, bin, projectPath, savedHistory]) mkdirSync(directory, { recursive: true });
-    const fakeCodex = join(sidecar, "fixtures/codex-app-server.mjs");
+    const fakeCodex = join(server, "fixtures/codex-app-server.mjs");
     writeFileSync(binaryPath, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fakeCodex)} "$@"\n`, { mode: 0o700 });
     writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
     writeFileSync(logPath, "");

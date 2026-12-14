@@ -27,7 +27,7 @@ HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエー�
 Xcode Command Line Tools、Node.js 26、npm を用意し、リポジトリのルートで次のコマンドを順に実行します。Intel Mac では署名ツール `rcodesign` を PATH に追加してください。Apple Silicon では自動で取得します。
 
 ```sh
-npm --prefix Sidecar ci --ignore-scripts --omit=optional --omit=peer
+npm --prefix Server ci --ignore-scripts --omit=optional --omit=peer
 ```
 
 ```sh

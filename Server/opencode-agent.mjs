@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { OpenCode } from "@opencode/client";
 import { AgentError, agentEnvironment, findAgent, programVersion } from "./agent-exec.mjs";
+import { deniedAccessHelp } from "./agent-failure.mjs";
 import { chatInstructions } from "./chat-instructions.mjs";
 import { tokenCount } from "./context-usage.mjs";
 import { createSubagentRegistry } from "./provider-subagents.mjs";
@@ -514,8 +515,9 @@ function startServerAttempt({ path, env }, cwd) {
     void exited.then((code) => {
       if (ready) return;
       clearTimeout(timer);
-      const error = new AgentError("unavailable",
-        `OpenCode server exited before startup completed (code: ${code ?? "unknown"}).${tail(stderr || stdout)}`);
+      const help = deniedAccessHelp(stderr || stdout);
+      const error = new AgentError("unavailable", `OpenCode server exited before startup completed (code: ` +
+        `${code ?? "unknown"}).${tail(stderr || stdout)}${help && "\n" + help}`);
       error.databaseLocked = /SQLITE_BUSY|database is locked/i.test(stderr);
       reject(error);
     });
@@ -668,6 +670,8 @@ export async function open(options) {
   // The session as OpenCode has it: its agent, model and permission rules.
   let info;
   let catalog = new Map();
+  let catalogRead;
+  let catalogStale = false;
   let paths = new Map();
   let goal = null;
   let mcpAdded;
@@ -734,17 +738,38 @@ export async function open(options) {
     await server.stop().catch(() => {});
   }
 
+  function setCatalog(models) {
+    catalog = new Map(models.filter((entry) => typeof entry?.providerID === "string" && typeof entry.id === "string")
+      .map((entry) => [modelID(entry), entry]));
+    const entry = catalog.get(model);
+    session.supportsImages = Array.isArray(entry?.capabilities?.input) && entry.capabilities.input.includes("image");
+  }
+
+  // OpenCode changes its catalog while it runs: a sign-in adds a provider, and a cold start lists none. As in T3 Code,
+  // `model.updated` reads it again, and a change that arrives during a read starts one more.
+  function refreshCatalog(server) {
+    if (catalogRead) {
+      catalogStale = true;
+      return catalogRead;
+    }
+    catalogRead = (async () => {
+      do {
+        catalogStale = false;
+        const models = await readCatalog(server.client, { location }, { timeoutMs: inventoryTimeoutMs }).catch(() => []);
+        // An empty list is a cold or failed read, and the catalog read before is the better one.
+        if (models.length && (server === conn || server === connecting)) setCatalog(models);
+      } while (catalogStale && !server.dead);
+    })().finally(() => { catalogRead = undefined; });
+    return catalogRead;
+  }
+
   async function loadInventory(server) {
     const { client } = server;
     try {
-      const models = await readCatalog(client, { location });
-      catalog = new Map(models.filter((entry) => typeof entry?.providerID === "string" && typeof entry.id === "string")
-        .map((entry) => [modelID(entry), entry]));
+      setCatalog(await readCatalog(client, { location }));
     } catch {
-      catalog = new Map();
+      setCatalog([]);
     }
-    const entry = catalog.get(model);
-    session.supportsImages = Array.isArray(entry?.capabilities?.input) && entry.capabilities.input.includes("image");
     const [skills, commands, agents] = await Promise.all([
       client.skill.list({ location }, timeout(inventoryTimeoutMs)).then((listed) => listed?.data ?? [], () => []),
       client.command.list({ location }, timeout(inventoryTimeoutMs)).then((listed) => listed?.data ?? [], () => []),
@@ -812,6 +837,7 @@ export async function open(options) {
     const type = event?.type;
     const data = record(event?.data) ?? {};
     if (type === "shell.exited" || type === "shell.deleted") return shellEnded(data.id);
+    if (type === "model.updated") return void refreshCatalog(server);
     const target = type === "form.created" ? record(data.form)?.sessionID : data.sessionID;
     if (typeof target !== "string" || !sessionID) return;
     if (type === "session.created" && typeof data.parentID === "string" &&
@@ -1033,6 +1059,9 @@ export async function open(options) {
       sessionID: data.sessionID, requestID: data.id, decision, ...(message && { message }),
     }, timeout(replyTimeoutMs)).catch(() => {});
     if (!state || state.done || state.signal.aborted || state.awaitingStart) return void reply("reject");
+    // A request read again after a reconnect is asked once.
+    if (state.asked.has(data.id)) return;
+    state.asked.add(data.id);
     const action = typeof data.action === "string" && data.action ? data.action : "tool";
     // The card reads "Allow bash?" for a command, as other agents' cards do, and "Allow external directory?".
     const card = {
@@ -1061,6 +1090,8 @@ export async function open(options) {
       sessionID: form.sessionID, formID: form.id, ...(message && { message }),
     }, timeout(replyTimeoutMs)).catch(() => {});
     if (!state || state.done || state.signal.aborted || state.awaitingStart) return void cancel();
+    if (state.asked.has(form.id)) return;
+    state.asked.add(form.id);
     const mapped = formQuestions(form);
     if (mapped.unsupported) {
       void cancel();
@@ -1092,16 +1123,78 @@ export async function open(options) {
       lostStreamMs);
   }
 
-  // Events missed while the stream was down are not replayed: an idle session ends the turn with what arrived.
+  /**
+   * What OpenCode saved of the turn since its prompt, as T3 Code's backfill reads it after a reconnect: the text of
+   * its replies, and how its last execution ended once it has. Undefined when the prompt is not in the history read.
+   */
+  async function backfill(server, state) {
+    if (!state.promptID) return undefined;
+    const recent = [];
+    let cursor;
+    let found = false;
+    for (let page = 0; page < 20 && !found; page += 1) {
+      const listed = await server.client.message.list(
+        { sessionID, limit: 50, ...(cursor ? { cursor } : { order: "desc" }) }, timeout(inventoryTimeoutMs));
+      const data = Array.isArray(listed?.data) ? listed.data : [];
+      const at = data.findIndex((message) => message?.id === state.promptID);
+      found = at >= 0;
+      recent.push(...(found ? data.slice(0, at) : data));
+      cursor = text(listed?.cursor?.next);
+      if (!cursor || !data.length) break;
+    }
+    if (!found || run !== state || state.done) return undefined;
+    // OpenCode took the prompt, whether or not its delivery was seen.
+    state.awaitingStart = false;
+    for (const message of recent.toReversed()) {
+      if (message?.type !== "assistant") continue;
+      let ordinal = 0;
+      for (const part of Array.isArray(message.content) ? message.content : []) {
+        if (part?.type !== "text" || typeof part.text !== "string") continue;
+        const key = `${message.id}:${ordinal++}`;
+        // OpenCode saves a block's text when the block ends, so one still streaming keeps what already arrived.
+        if (part.text.length >= (state.blocks.get(key) ?? "").length) state.blocks.set(key, part.text);
+      }
+    }
+    state.onText?.(replyOf(state));
+    const idle = recent.find((message) => message?.type === "idle");
+    return { outcome: idle?.outcome, error: record(idle?.error) };
+  }
+
+  // Events missed while the stream was down are not replayed, so the turn catches up from what OpenCode saved, as
+  // T3 Code's reconcile does: the reply and how an execution that ended unseen ended, and for one still running the
+  // approvals and questions it asked meanwhile, which it would otherwise wait on for good.
   async function restored(server) {
     const state = run;
-    if (server !== conn || !state || state.done) return;
+    const current = () => server === conn && run === state && !state.done;
+    if (!state || !current()) return;
     clearTimeout(state.lostTimer);
-    if (state.awaitingStart) return;
-    const active = await server.client.session.active(timeout(inventoryTimeoutMs)).catch(() => undefined);
-    if (active && !Object.hasOwn(record(active) ?? {}, sessionID)) {
+    const { client } = server;
+    const saved = await backfill(server, state).catch(() => undefined);
+    if (!current() || state.awaitingStart) return;
+    const active = record(await client.session.active(timeout(inventoryTimeoutMs)).catch(() => undefined));
+    if (!current() || !active) return;
+    if (!Object.hasOwn(active, sessionID)) {
       rootBusy = false;
-      finish(state, {});
+      if (saved?.outcome !== "failed") return finish(state, {});
+      const error = saved.error ?? {};
+      return finish(state, {
+        error: readableProviderErrorMessage(error.message, error.status, record(error.response)?.body) ??
+          "OpenCode ended the turn with an error while HiveVibe Code was reconnecting.",
+      });
+    }
+    rootBusy = true;
+    for (const id of Object.keys(active).filter((key) => key === sessionID || children.has(key))) {
+      const [permissions, forms] = await Promise.all([
+        client.permission.list({ sessionID: id }, timeout(inventoryTimeoutMs)).catch(() => []),
+        client.session.form.list({ sessionID: id }, timeout(inventoryTimeoutMs)).catch(() => []),
+      ]);
+      if (!current()) return;
+      for (const request of Array.isArray(permissions) ? permissions : []) {
+        if (record(request) && !state.asked.has(request.id)) permissionAsked({ ...request, sessionID: id });
+      }
+      for (const form of Array.isArray(forms) ? forms : []) {
+        if (record(form) && !state.asked.has(form.id)) formCreated({ ...form, sessionID: id });
+      }
     }
   }
 
@@ -1156,6 +1249,8 @@ export async function open(options) {
   async function prepareSession() {
     const { client } = conn;
     const agent = interactionMode === "plan" ? "plan" : "build";
+    // A start that listed no models leaves the turn without its model's variants and context window.
+    if (!catalog.size) await refreshCatalog(conn);
     const variant = chosenVariant(parsed, catalog.get(model), effort, modelOptions);
     const ref = { ...parsed, ...(variant && { variant }) };
     const rules = sessionRules({ permission, agent, paths: paths.get(agent) ?? [], mcpNames: servers.map(({ as }) => as) });
@@ -1196,9 +1291,12 @@ export async function open(options) {
       timeout(inventoryTimeoutMs)).catch(() => {});
   }
 
+  // Every turn, as T3 Code does: OpenCode drops a location it has not used for a while, and the tools added to it go
+  // with it. Adding a server again with the same settings keeps its connection.
   async function addMcp() {
     const server = conn;
-    if (!mcpWanted(server) || mcpAdded === server) return;
+    if (!mcpWanted(server)) return;
+    const first = mcpAdded !== server;
     mcpAdded = server;
     try {
       for (const { as, url, headers } of servers) {
@@ -1207,7 +1305,7 @@ export async function open(options) {
         }, timeout(inventoryTimeoutMs));
       }
       // OpenCode before 2.2.6 reloads an added server's tools after a moment.
-      if (compareVersions(server.version, "2.2.6") < 0) await sleep(250);
+      if (first && compareVersions(server.version, "2.2.6") < 0) await sleep(250);
     } catch {
       host.notice?.("warning", "OpenCode could not add HiveVibe Code's tools, so this thread runs without them.");
     }
@@ -1304,7 +1402,7 @@ export async function open(options) {
     if (run) return { text: "", error: "OpenCode is still answering." };
     if (closed) return { text: "", error: "This conversation is closed." };
     const state = {
-      blocks: new Map(), tools: new Map(), steers: new Map(), background: new Set(), reports: new Set(),
+      blocks: new Map(), tools: new Map(), steers: new Map(), background: new Set(), reports: new Set(), asked: new Set(),
       onText, onActivity, signal: signal ?? new AbortController().signal, done: false, held: false, sent: false,
       awaitingStart: false, busyAtSend: false, executions: 0, retried: false,
       compacts: compacts(prompt) && !images?.length,

@@ -108,6 +108,20 @@ async function until(check, timeoutMs = 3000) {
   }
 }
 
+test("a turn catches up after its event stream drops: the reply, a failure and a card asked meanwhile", async (t) => {
+  const fake = fakeOpenCode(t);
+  const { host, seen } = fakeHost();
+  const agent = await openOpenCode(t, fake, { host });
+  // The execution failed while nobody listened: the saved reply and the failure still reach the turn.
+  const failed = await turn(agent, "DROP-FAIL");
+  assert.deepEqual([failed.text, failed.error], ["Half done", "Upstream unavailable"]);
+  // An approval asked while the stream was down shows once it is back, instead of holding the turn for good.
+  const asked = await turn(agent, "DROP-ASK");
+  assert.deepEqual([asked.text, asked.error], ["Ran ls.", undefined]);
+  assert.deepEqual(seen.cards, [{ tool: "bash", details: "ls -la" }]);
+  assert.equal(fake.requests("GET", "/api/event").length, 3);
+});
+
 test("variants become HiveVibe Code's efforts with T3 Code's default, or a Reasoning option where they do not fit", () => {
   assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [] }), {});
   assert.deepEqual(modelReasoning({ providerID: "opencode", variants: [{ id: "none" }, { id: "high" }] }),
@@ -350,7 +364,16 @@ test("a new thread starts a session with its model, rules and HiveVibe Code's MC
   assert.equal(fake.requests("POST", "/api/session").length, 1);
   assert.equal(fake.requests("PATCH", /^\/api\/session\//).length, 0);
   assert.equal(fake.requests("POST", /\/model$/).length, 0);
-  assert.equal(fake.requests("PUT", /^\/api\/experimental\/mcp\//).length, 2);
+  // OpenCode drops the tools of a location it left idle, so every turn adds them again.
+  assert.equal(fake.requests("PUT", /^\/api\/experimental\/mcp\//).length, 4);
+
+  // A catalog OpenCode changes while it runs is read again.
+  await turn(agent, "RESIZE the model");
+  for (let tries = 0; tries < 40 && seen.usage.at(-1).maxTokens !== 100_000; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await turn(agent, "again");
+  }
+  assert.deepEqual(seen.usage.at(-1), { usedTokens: 1500, maxTokens: 100_000 });
 });
 
 test("approvals answer OpenCode's permission requests, and a declined one tells OpenCode not to retry", async (t) => {
