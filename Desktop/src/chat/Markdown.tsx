@@ -11,6 +11,7 @@ import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { syntheticFileNameForLanguageId } from "../ui/pierre-icons";
 import { CodeTokens } from "../ui/CodeTokens";
 import { Button } from "../ui/button";
+import { writeClipboard } from "../ui/clipboard";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWordWrap } from "../settings/wordWrap";
 import { parseLink } from "../links/parse";
@@ -41,7 +42,7 @@ export function CopyButton({ text, label, write, icon: Icon = Copy, size = "icon
   return <Tooltip><TooltipTrigger render={<Button type="button" variant="ghost-muted" size={size} aria-label={title} onClick={async () => {
     clearTimeout(reset.current);
     try {
-      await (write ? write(text) : navigator.clipboard.writeText(text));
+      await (write ?? writeClipboard)(text);
       setStatus("copied");
     } catch {
       setStatus("error");

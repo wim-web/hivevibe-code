@@ -17,6 +17,7 @@ import { FileSourceEditor, type SourceProps } from "./FileSourceEditor";
 import { CodeTokens } from "../ui/CodeTokens";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { WordWrapDefault } from "../settings/wordWrap";
+import { writeClipboard } from "../ui/clipboard";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { FileEntry, FileErrorCode, FileInvoker, FileLocation, FileRequest, FileResponse } from "./contract";
 import {
@@ -389,7 +390,7 @@ function FilesPane({
     void flushFileEdit(threadID, location.path).catch(() => {});
   };
   const clipboard = async (value: string) => {
-    try { await navigator.clipboard.writeText(value); return true; } catch { setNotice("failed"); return false; }
+    try { await writeClipboard(value); return true; } catch { setNotice("failed"); return false; }
   };
   const nativeAction = (action: "open" | "reveal" | "copyPath", path: string) => {
     setMenu(undefined);
