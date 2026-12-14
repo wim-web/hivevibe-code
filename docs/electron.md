@@ -1,6 +1,6 @@
 # HiveVibe Code のビルドと配布
 
-[手元でビルドする手順](../README.md#electron-版をビルドする)で `dist/HiveVibe Code.app` を作成する。デスクトップの実装は [Desktop](../Desktop)、エージェントとの通信は [Sidecar](../Sidecar)、スマートフォン用の画面は [Remote](../Remote) にある。
+[手元でビルドする手順](../README.md#開発者向け)で `dist/HiveVibe Code.app` を作成する。デスクトップの実装は [Desktop](../Desktop)、エージェントとの通信は [Sidecar](../Sidecar)、スマートフォン用の画面は [Remote](../Remote) にある。
 
 ## 正式版の出荷
 
@@ -62,7 +62,7 @@ Electron の更新時は、[パッケージ作成](../Desktop/scripts/package-ma
 
 ## ウィンドウを出さずに確認する
 
-先に [依存パッケージのインストール](../README.md#electron-版をビルドする) を済ませる。次のコマンドは Electron 版の型チェック、ビルド、テストを実行する。テスト用のループバック通信を使用する。
+先に [依存パッケージのインストール](../README.md#開発者向け) を済ませる。次のコマンドは Electron 版の型チェック、ビルド、テストを実行する。テスト用のループバック通信を使用する。
 
 ```sh
 npm --prefix Desktop run check
