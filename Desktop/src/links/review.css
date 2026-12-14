@@ -11,7 +11,7 @@
   font-size: var(--font-size);
 }
 .tn-link-review::backdrop { background: #0005; }
-.tn-link-review h2 { margin: 0 0 13px; font-size: 1.16em; font-weight: 650; }
+.tn-link-review h2 { margin: 0 0 13px; font-size: 1.16em; font-weight: 600; }
 .tn-link-review p, .tn-link-review dl { margin: 0; }
 .tn-link-review-content { display: grid; gap: 11px; overflow-wrap: anywhere; }
 .tn-link-review footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 16px; }
@@ -36,7 +36,7 @@
 .tn-link-project-list button { display: grid; gap: 3px; justify-items: start; width: 100%; text-align: start; }
 .tn-link-review .tn-link-path { font: 0.91em var(--mono); user-select: text; }
 .tn-link-project-list small, .tn-link-muted, .tn-link-details dd { color: var(--muted); }
-.tn-link-details dt { font-weight: 550; }
+.tn-link-details dt { font-weight: 500; }
 .tn-link-details dd { margin: 4px 0 0; }
 .tn-link-progress, .tn-link-warning { display: flex; align-items: center; gap: 7px; }
 .tn-link-progress { color: var(--muted); }

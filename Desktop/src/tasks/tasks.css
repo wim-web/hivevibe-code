@@ -93,7 +93,6 @@ button.tasks-entry { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tasks-entry-content strong { font-weight: 550; }
 .tasks-entry-content small, .tasks-muted { color: var(--muted); }
 .tasks-entry-icon {
   position: relative;

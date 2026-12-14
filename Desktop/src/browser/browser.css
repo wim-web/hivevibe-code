@@ -128,7 +128,6 @@
 }
 .browser-server-open > svg { color: var(--muted); flex: none; }
 .browser-server-open > span { display: grid; gap: 2px; min-width: 0; }
-.browser-server-open strong { font-weight: 550; }
 .browser-server-open small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-servers .browser-server-stop { color: var(--danger); opacity: 0; }
 .browser-server-row:hover .browser-server-stop, .browser-server-stop:focus-visible, .browser-server-stop[data-stopping="true"] { opacity: 1; }
