@@ -3,11 +3,11 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { LinkItemDialog, linkTitle } from "./LinkItemDialog";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, Link, Link2, MoreHorizontal, Plus, RefreshCw, Unlink2, Eye, EyeOff } from "lucide-react";
 import { t } from "../i18n";
 import {
-  parseGithubLocation, type GithubInvoke, type GithubKind, type GithubLink, type GithubLocation,
+  parseGithubLocation, type GithubInvoke, type GithubKind, type GithubLink, type GithubLocation, type GithubObservation,
 } from "./contract";
 import { ItemDetail } from "./ItemDetail";
 import { Notice, StateIcon, githubResult, useAction, useResource } from "./ui";
@@ -24,14 +24,24 @@ export type GithubPanelProps = {
   onAsk?: (prompt: string) => void;
   showGuide?: boolean;
   trackingRevision?: number;
+  observation?: GithubObservation;
 };
 
 export function GithubPanel(props: GithubPanelProps) {
   const {scope, location, invoke, openExternal, openLocation, onAsk, showGuide, visible = true} = props;
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(previous => previous + 1);
+  const target = visible && location?.ref.kind === "pullRequest" ? location.ref.url : undefined;
+  const threadId = scope.threadId;
+  useEffect(() => {
+    if (!target) return;
+    const view = (visible: boolean) => invoke({ op: "viewPullRequest", scope: {threadId}, target, visible }).catch(() => {});
+    void view(true);
+    return () => { void view(false); };
+  }, [invoke, target, threadId]);
+  const live = target && props.observation?.detail.ref.url === target ? props.observation.detail : undefined;
   return <section className="gh-panel" hidden={!visible} aria-label={t("GitHub", "GitHub")}>
-    {location ? <ItemDetail key={location.ref.url} location={location} scope={scope} threadScope={scope}
+    {location ? <ItemDetail live={live} key={location.ref.url} location={location} scope={scope} threadScope={scope}
       invoke={invoke} revision={revision} refresh={refresh} showGuide={showGuide} visible={visible}
       nav={{openExternal, openLocation}} onAsk={onAsk} />
       : <LinkedItems {...props} revision={revision} refresh={refresh} />}

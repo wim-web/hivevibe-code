@@ -1,27 +1,10 @@
 import { type Conversation, type Snapshot, type Workspace } from "../domain";
-import type { GithubDetail, GithubLink, GithubLinkSnapshot } from "../github/contract";
+import type { GithubLink, GithubLinkSnapshot } from "../github/contract";
 import { needsDelivery, terminal as finishedDelegation } from "../tasks/contract";
-import { githubTime } from "./watch";
 
 type Preferences = Workspace["threadPullRequestPreferences"];
 export const isTerminal = (snapshot?: GithubLinkSnapshot) => snapshot?.state === "closed" || snapshot?.state === "merged";
 export const automaticSettlement = (preferences: Preferences) => preferences?.settleOnMerge !== false || preferences?.inactivityDays != null;
-
-export function pullRequestSnapshot(detail: GithubDetail, time: number): GithubLinkSnapshot {
-  const head = /^[a-f0-9]{40}$/.test(detail.headSha ?? "") ? detail.headSha : undefined;
-  const state = detail.state === "open" && detail.draft ? "draft" : detail.state;
-  let checks: GithubLinkSnapshot["checks"] = "unknown";
-  if (head && detail.checksAvailable) {
-    if (!detail.checks.length) checks = "none";
-    else if (detail.checks.some(check => check.phase === "failed" || check.phase === "actionRequired")) checks = "failed";
-    else if (detail.checks.some(check => check.phase === "pending")) checks = "pending";
-    else if (detail.checks.every(check => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(check.status))) checks = "passed";
-  }
-  return {
-    title: detail.title, state, head, checks, headBranch: detail.headBranch, baseBranch: detail.baseBranch,
-    terminalAt: githubTime(state === "merged" ? detail.mergedAt : state === "closed" ? detail.closedAt : undefined), readAt: time,
-  };
-}
 
 export function ownsBranchPullRequest(thread: Conversation, snapshot: GithubLinkSnapshot) {
   const started = thread.sidebarAnchorAt ?? thread.lastActiveAt;
@@ -30,7 +13,7 @@ export function ownsBranchPullRequest(thread: Conversation, snapshot: GithubLink
 
 export function sameStatus(previous: GithubLinkSnapshot | undefined, next: GithubLinkSnapshot) {
   return previous?.title === next.title && previous.state === next.state && previous.head === next.head
-    && previous.checks === next.checks && previous.headBranch === next.headBranch
+    && previous.checks === next.checks && previous.running === next.running && previous.headBranch === next.headBranch
     && previous.baseBranch === next.baseBranch && previous.terminalAt === next.terminalAt;
 }
 

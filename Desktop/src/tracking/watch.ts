@@ -2,6 +2,7 @@ import { z } from "zod";
 import { newID, type Conversation, type Workspace } from "../domain";
 import type { GithubCLI } from "../github/cli";
 import { githubRepository, type GithubCheck, type GithubDetail, type GithubLinkSnapshot, type GithubWatch } from "../github/contract";
+import { githubTime } from "../github/checks";
 import { itemPath, repositoryVars } from "../github/read";
 
 type Cursor = GithubWatch["cursor"];
@@ -81,12 +82,6 @@ const mergeQueueQuery = `query PullRequestWatchMergeQueue($owner: String!, $name
     }
   }
 }`;
-
-export function githubTime(value?: string | null): number | undefined {
-  if (!value) return;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? (parsed - Date.UTC(2001, 0, 1)) / 1000 : undefined;
-}
 
 async function feedback(cli: GithubCLI, detail: GithubDetail) {
   const viewer = viewerLogin.parse((await cli.exec("gh", ["api", "user", "--hostname", "github.com", "--jq", ".login"])).stdout.trim()).toLowerCase();

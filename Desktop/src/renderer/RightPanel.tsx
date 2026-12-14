@@ -309,7 +309,7 @@ export function RightPanel(props: Props) {
           copyLink={text => { void bridge.workspace({action: "copy", text}).catch(report); }}
           openLocation={location => show({kind: "github", sourceThreadID: panel.sourceThreadID, location})}
           onAsk={canAsk ? text => updateDraft(owner.thread, draft => [draft.trimEnd(), text].filter(Boolean).join("\n\n")) : undefined}
-          trackingRevision={snapshot.githubLinkRevision} showGuide={snapshot.workspace.pullRequestGuide?.isEnabled} />;
+          observation={snapshot.githubPullRequest} trackingRevision={snapshot.githubLinkRevision} showGuide={snapshot.workspace.pullRequestGuide?.isEnabled} />;
       })}
     </Suspense>
     {active?.kind === "terminal" && <TerminalDrawer threadID={threadID} surface={active.surface}

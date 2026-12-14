@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { effectiveModel, locate, newID, now, selected, workingDirectory, type Conversation, type Project, type Snapshot } from "../domain";
-import { parseGithubLocation, type GithubDetail, type GithubLink, type GithubLinks, type GithubLinkSnapshot } from "../github/contract";
+import { parseGithubLocation, type GithubDetail, type GithubItemRef, type GithubObservation as Observation, type GithubLink, type GithubLinks, type GithubLinkSnapshot } from "../github/contract";
+import { pullRequestSnapshot } from "../github/checks";
+import { GithubCLI } from "../github/cli";
 import { readDetail } from "../github/read";
 import type { GithubService, GithubServiceOptions } from "../github/service";
 import { readStack, stackLayers } from "../github/write";
@@ -10,13 +12,12 @@ import type { Turns } from "../main/turns";
 import { setShelf } from "../remote/threadRows";
 import { readBranchPullRequest } from "./branch";
 import { createGuideStore, generateGuide, type GuideWriter } from "./guide";
-import { automaticSettlement, canSettle, isTerminal, ownsBranchPullRequest, pullRequestSnapshot, sameStatus, shouldSettle } from "./status";
+import { automaticSettlement, canSettle, isTerminal, ownsBranchPullRequest, sameStatus, shouldSettle } from "./status";
 import { advanceWatch, makeWatchCursor, readWatchSnapshot, wakePrompt } from "./watch";
 
 const refreshInterval = 45_000;
 type TrackedThread = { project: Project; thread: Conversation };
 type Github = Pick<GithubService, "context" | "trackPullRequest">;
-type Observation = { detail: GithubDetail; snapshot: GithubLinkSnapshot };
 type ReadStatus = { checkedAt: number; snapshot?: GithubLinkSnapshot; failed: boolean };
 
 function linksOf(thread: Conversation): GithubLinks {
@@ -71,6 +72,72 @@ export function createTracking(
   const checkedStacks = new Set<string>();
   const previousBusy = new Set<string>();
   const statuses = new Map<string, ReadStatus>();
+  const pendingReads = new Map<string, Promise<Observation>>();
+  let pollReads: Map<string, Observation> | undefined;
+  let viewed: { id: string; ref: GithubItemRef } | undefined;
+
+  // Polls and panel requests share one read. Individual agent requests keep their own cancellation.
+  function observe(cli: GithubCLI, ref: GithubItemRef) {
+    const url = ref.url;
+    let pending = pendingReads.get(url);
+    if (!pending) {
+      const shared = new GithubCLI(cli.cwd, cli.env, cli.run, signal);
+      pending = readDetail(shared, ref).then(detail => {
+        signal.throwIfAborted();
+        const snapshot = pullRequestSnapshot(detail, clock());
+        const observation = { detail, snapshot };
+        pollReads?.set(url, observation);
+        statuses.set(url, { checkedAt: snapshot.readAt, snapshot, failed: false });
+        if (viewed?.ref.url === url && !isDeepStrictEqual(state.snapshot().githubPullRequest?.detail, detail)) {
+          state.publish({ githubPullRequest: observation });
+        }
+        return observation;
+      }).finally(() => pendingReads.delete(url));
+      pendingReads.set(url, pending);
+    }
+    return pending;
+  }
+
+  function* matchingLinks(workspace: Snapshot["workspace"], url: string) {
+    for (const project of workspace.projects) {
+      if (project.detached) continue;
+      for (const thread of project.conversations) {
+        if (thread.archived) continue;
+        for (const link of thread.linkedPullRequests ?? []) {
+          if (link.reference === url) yield link;
+        }
+      }
+    }
+  }
+
+  async function readPullRequest(cli: GithubCLI, ref: GithubItemRef) {
+    const { detail, snapshot } = await observe(cli, ref);
+    // Keep the last known badge when the panel closes, including links in other threads.
+    if (statuses.get(ref.url)?.snapshot !== snapshot) return detail;
+    const outdated = (link: GithubLink) => !link.snapshot ||
+      (link.snapshot.readAt <= snapshot.readAt && !sameStatus(link.snapshot, snapshot));
+    if ([...matchingLinks(state.workspace(), ref.url)].some(outdated)) {
+      state.edit(workspace => {
+        for (const link of matchingLinks(workspace, ref.url)) {
+          if (outdated(link)) {
+            link.title = detail.title;
+            link.snapshot = snapshot;
+          }
+        }
+      });
+    }
+    publishVisibleLinks();
+    return detail;
+  }
+
+  function viewPullRequest(id: string, ref: GithubItemRef, visible: boolean) {
+    if (!visible && (viewed?.id !== id || viewed.ref.url !== ref.url)) return;
+    viewed = visible ? { id, ref } : undefined;
+    if (state.snapshot().githubPullRequest?.detail.ref.url !== viewed?.ref.url) {
+      state.publish({ githubPullRequest: undefined });
+    }
+    if (visible) schedule(refreshInterval);
+  }
 
   function live(id: string): TrackedThread | undefined {
     const project = state.workspace().projects.find(project => !project.detached
@@ -155,8 +222,10 @@ export function createTracking(
     const exact = Boolean(item.thread.location && "worktree" in item.thread.location);
     let lookup = lookups.get(key);
     if (!lookup) {
-      lookup = readBranchPullRequest(github.context({ threadId: id }, signal).cli, exact)
-        .finally(() => { lookups.delete(key); });
+      lookup = readBranchPullRequest(github.context({ threadId: id }, signal).cli, exact, async (cli, ref) => {
+        const observation = pollReads?.get(ref.url) ?? await observe(cli, ref);
+        return observation.detail;
+      }).finally(() => { lookups.delete(key); });
       lookups.set(key, lookup);
     }
     const detail = await lookup;
@@ -186,19 +255,15 @@ export function createTracking(
   }
 
   async function readObservation(
-    id: string, ref: NonNullable<ReturnType<typeof parseGithubLocation>>["ref"],
-    observations: Map<string, Observation>, failed: Set<string>,
+    id: string, ref: GithubItemRef, failed: Set<string>,
   ) {
     if (!github) return;
     const { cli } = github.context({ threadId: id }, signal);
     const failedKey = cli.cwd + "\0" + ref.url;
-    let observation = observations.get(ref.url);
+    let observation = pollReads?.get(ref.url);
     if (!observation && !failed.has(failedKey)) {
       try {
-        const detail = await readDetail(cli, ref);
-        observation = { detail, snapshot: pullRequestSnapshot(detail, clock()) };
-        observations.set(ref.url, observation);
-        statuses.set(ref.url, { checkedAt: observation.snapshot.readAt, snapshot: observation.snapshot, failed: false });
+        observation = await observe(cli, ref);
       } catch {
         signal.throwIfAborted();
         failed.add(failedKey);
@@ -258,7 +323,7 @@ export function createTracking(
   }
 
   async function refreshThread(
-    item: TrackedThread, observations: Map<string, Observation>, failed: Set<string>, watches: Map<string, Awaited<ReturnType<typeof readWatchSnapshot>>>,
+    item: TrackedThread, failed: Set<string>, watches: Map<string, Awaited<ReturnType<typeof readWatchSnapshot>>>,
   ) {
     if (!github) return;
     const { thread } = item;
@@ -283,7 +348,7 @@ export function createTracking(
       if (!selected && !settle && !watch && !pending && !(sidebar && !isTerminal(link.snapshot))) continue;
       const ref = parseGithubLocation(link.reference)?.ref;
       if (ref?.kind !== "pullRequest") continue;
-      const result = await readObservation(id, ref, observations, failed);
+      const result = await readObservation(id, ref, failed);
       if (!result) return;
       const { cli, observation } = result;
       if (!observation || !current()?.thread.linkedPullRequests?.some(candidate => sameRegistration(candidate, link))) continue;
@@ -298,6 +363,7 @@ export function createTracking(
         }
         signal.throwIfAborted();
         if (!current()) return;
+        if (observation.snapshot !== statuses.get(ref.url)?.snapshot) continue;
         saveLinks(id, latest => {
           const registration = latest.pullRequests.find(candidate => sameRegistration(candidate, link));
           if (!registration) return latest;
@@ -330,7 +396,7 @@ export function createTracking(
     const next = saved.map(link => {
       if (!links.pullRequests.some(before => sameRegistration(before, link))) return link;
       const snapshot = observed.get(link.reference);
-      if (!snapshot || link.snapshot && link.snapshot.readAt > snapshot.readAt) return link;
+      if (!snapshot || snapshot !== statuses.get(link.reference)?.snapshot || link.snapshot && link.snapshot.readAt > snapshot.readAt) return link;
       const baseline = link.linkedAt === undefined && (snapshot.state === "open" || snapshot.state === "draft");
       if (!baseline && sameStatus(link.snapshot, snapshot)) return link;
       return {
@@ -342,6 +408,7 @@ export function createTracking(
     const canAutoSettle = automaticSettlement(currentPreferences) && canSettle(latest, state.snapshot(), clock())
       && (id !== chosen?.id || turns.canNavigateLinks())
       && saved.every(link => links.pullRequests.some(before => sameRegistration(before, link) && isDeepStrictEqual(before.snapshot, link.snapshot)))
+      && saved.every(link => observed.get(link.reference) === statuses.get(link.reference)?.snapshot)
       && shouldSettle(latest, currentPreferences, observed, clock());
     if (canAutoSettle || next.some((link, i) => link !== saved[i])) {
       state.edit(workspace => {
@@ -389,7 +456,7 @@ export function createTracking(
 
   function needsPolling() {
     const { projects, threadPullRequestPreferences: preferences } = state.workspace();
-    return !!inferred?.links.length || projects.some(project => !project.detached && project.conversations.some(thread => {
+    return !!viewed || !!inferred?.links.length || projects.some(project => !project.detached && project.conversations.some(thread => {
       if (thread.archived) return false;
       const links = thread.linkedPullRequests ?? [];
       return thread.id === chosen?.id && !!links.length
@@ -419,18 +486,22 @@ export function createTracking(
     if (polling) return polling;
     if (signal.aborted || !github) return Promise.resolve();
     polling = Promise.resolve().then(async () => {
+      pollReads = new Map();
+      const failed = new Set<string>();
       const batch = [...discoveries];
       discoveries.clear();
       for (const [id, afterTurn] of batch) {
         try { await discover(id, afterTurn); }
         catch { signal.throwIfAborted(); }
       }
+      if (viewed && live(viewed.id)) {
+        try { await readObservation(viewed.id, viewed.ref, failed); }
+        catch { signal.throwIfAborted(); }
+      }
       if (chosen) {
         try { await discoverStacks(chosen.id); }
         catch { signal.throwIfAborted(); }
       }
-      const observations = new Map<string, Observation>();
-      const failed = new Set<string>();
       const watches = new Map<string, Awaited<ReturnType<typeof readWatchSnapshot>>>();
       for (const project of state.workspace().projects) {
         if (project.detached) continue;
@@ -438,7 +509,7 @@ export function createTracking(
           signal.throwIfAborted();
           const item = live(thread.id);
           if (!item) continue;
-          try { await refreshThread(item, observations, failed, watches); }
+          try { await refreshThread(item, failed, watches); }
           catch { signal.throwIfAborted(); }
         }
       }
@@ -448,7 +519,7 @@ export function createTracking(
         for (const link of displayed.links) {
           const ref = parseGithubLocation(link.reference)?.ref;
           if (ref?.kind !== "pullRequest") continue;
-          const read = await readObservation(displayed.id, ref, observations, failed);
+          const read = await readObservation(displayed.id, ref, failed);
           const snapshot = read?.observation?.snapshot;
           links.push(snapshot ? { ...link, title: snapshot.title, snapshot } : link);
           if (inferred !== displayed) break;
@@ -457,6 +528,7 @@ export function createTracking(
       }
       publishVisibleLinks();
     }).catch(() => {}).finally(() => {
+      pollReads = undefined;
       polling = undefined;
       if (requested || discoveries.size) {
         requested = false;
@@ -483,6 +555,7 @@ export function createTracking(
     let selectionChanged = false;
     if (workspaceChanged) {
       observedWorkspace = snapshot.workspace;
+      if (viewed && !live(viewed.id)) viewPullRequest(viewed.id, viewed.ref, false);
       const { thread, project } = selected(snapshot.workspace);
       const next = thread && project ? { id: thread.id, checkout: checkout({ project, thread }) } : undefined;
       selectionChanged = !isDeepStrictEqual(chosen, next);
@@ -500,7 +573,7 @@ export function createTracking(
 
   const options = {
     links: id => structuredClone(linksOf(locate(state.workspace(), id).thread)), readLinks, saveLinks,
-    now: clock,
+    now: clock, readPullRequest, viewPullRequest,
     shouldWatch(id) {
       const item = live(id);
       return state.workspace().threadPullRequestPreferences?.watchNewLinksEnabled === true && !!item && canWatch(item);

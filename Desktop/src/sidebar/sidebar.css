@@ -296,7 +296,7 @@ button.tn-sidebar-link-badge:hover { background: var(--hover); }
 .tn-sidebar-link-badge[data-pr-state="open"], .tn-sidebar-link-badge [data-check="passed"] { color: var(--tn-sidebar-profit); }
 .tn-sidebar-link-badge[data-pr-state="merged"] { color: var(--tn-sidebar-purple); }
 .tn-sidebar-link-badge[data-pr-state="closed"], .tn-sidebar-link-badge [data-check="failed"] { color: var(--danger); }
-.tn-sidebar-link-badge [data-check="pending"] { color: var(--tn-sidebar-warn); }
+.tn-sidebar-link-badge :is([data-check="pending"], [data-check="running"]) { color: var(--tn-sidebar-warn); }
 @keyframes tn-sidebar-spin { to { transform: rotate(360deg); } }
 @keyframes tn-sidebar-pulse { 50% { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .tn-sidebar-status > svg, .tn-sidebar-terminal { animation: none !important; } }

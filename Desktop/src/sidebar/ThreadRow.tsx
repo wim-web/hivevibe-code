@@ -9,6 +9,7 @@ import { ProviderMark } from "../providers/ProviderMark";
 import { providerName } from "../providers/model";
 import type { GitInvoke } from "../git/contract";
 import { useGitStatus } from "../git/rendererState";
+import { RefreshIcon } from "../ui/refresh-icon";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemDetail, MenuSeparator } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { Row } from "../threads";
@@ -32,9 +33,14 @@ const prGlyphs = {
   unknown: [GitPullRequestArrow, "Unknown status", "状態不明"],
 } as const;
 const checkGlyphs = {
+  running: [RunningCheck, "Checks running", "チェック実行中"],
   failed: [CircleX, "Checks failing", "チェック失敗"], pending: [Clock, "Checks pending", "チェック待ち"],
   passed: [CircleCheck, "Checks passing", "チェック成功"],
 } as const;
+
+function RunningCheck() {
+  return <RefreshIcon refreshing size="xs" data-check="running" />;
+}
 
 function WorkingDuration({ since }: { since: number }) {
   const [clock, setClock] = useState(now);
@@ -137,7 +143,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const state = threadRowState(snapshot, thread, clock, childrenRunning);
   const recedes = shouldRecedeSidebarThread({ ...state, selected });
   const multiline = variant === "card" && !draft || variant === "folder" && snapshot.deviceSettings?.sidebarFolderRowsMultiline;
-  const pr = !draft && pullRequestBadge(thread.linkedPullRequests ?? []);
+  const pr = !draft && pullRequestBadge(thread.linkedPullRequests ?? [], snapshot.githubPullRequest);
   const issue = !draft && issueBadge(thread.linkedIssues ?? []);
   const working = state.status === "preparing" || state.status === "working";
   const terminals = snapshot.terminalJobs?.[thread.id] ?? 0;

@@ -2,7 +2,7 @@ import { fromUnixMillis, workspaceDate } from "./workspace/time";
 import { z } from "zod";
 import { snoozeOptionSchema } from "./remote/snoozeOption";
 import { chatAttachmentSchema } from "./chat/contract";
-import { githubLinkSchema, githubWatchSchema } from "./github/contract";
+import { githubLinkSchema, githubWatchSchema, type GithubObservation } from "./github/contract";
 import { automationRunSchema, automationTaskSchema, delegatedTaskSchema } from "./tasks/contract";
 import { contextUsage, type SessionEvent } from "./sessions/protocol";
 
@@ -195,6 +195,7 @@ export type Snapshot = {
   revision: number;
   snoozeUndoCount?: number;
   githubLinkRevision?: number;
+  githubPullRequest?: GithubObservation;
   terminalJobs?: Record<string, number>;
   deviceSettings?: import("./settings/contract").DeviceSettings;
   threadLinkScope?: string;

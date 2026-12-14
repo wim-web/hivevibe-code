@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInvoke } from "../commands";
 import { now, type Conversation, type Project, type Snapshot } from "../domain";
+import { githubRef, type GithubDetail } from "../github/contract";
+import { pullRequestSnapshot } from "../github/checks";
 import { setLanguage } from "../i18n";
 import { defaultDeviceSettings } from "../settings/contract";
 import { adjacentSidebarRow, Sidebar, visibleSidebarRows, type SidebarProps } from "./Sidebar";
@@ -418,6 +420,26 @@ it("opens a row's pull request in the panel, with a modifier for the browser", a
   expect(props.openPullRequest).toHaveBeenLastCalledWith(b, url);
   await useClick(pr, { metaKey: true });
   expect(props.invoke).toHaveBeenLastCalledWith({ action: "external", url });
+});
+
+it.each([["en", "Checks running"], ["ja", "チェック実行中"]] as const)("shows the open panel's running check only on matching rows in %s", async (language, label) => {
+  setLanguage(language);
+  const snapshot = fixture();
+  const ref = githubRef("pullRequest", "example/repo", 4);
+  const detail: GithubDetail = {
+    ref, title: "Fix docs", state: "open", headSha: "a".repeat(40), body: "", draft: false, labels: [], assignees: [], reviewers: [],
+    checksAvailable: true, checks: [{name: "Build", status: "IN_PROGRESS", phase: "pending"}],
+  };
+  const status = pullRequestSnapshot(detail, clock);
+  snapshot.githubPullRequest = {detail, snapshot: status};
+  const link = { reference: ref.url, title: detail.title, snapshot: {...status, running: undefined} };
+  snapshot.workspace.projects[1]!.conversations[0]!.linkedPullRequests = [link];
+  await render(<Sidebar {...attributes(snapshot)} />);
+  const pr = testID(`thread-row-pull-request-${b}`);
+  expect(pr.title).toContain(label);
+  expect(pr.querySelector('[data-check="running"]')).toBeTruthy();
+  expect(pullRequestBadge([{...link, reference: ref.url + "2"}], snapshot.githubPullRequest)?.check).toBe("pending");
+  expect(pullRequestBadge([{...link, snapshot: {...link.snapshot, checks: "none"}}])?.check).toBeUndefined();
 });
 
 it("renders localized controls, draft state, and priority badges", async () => {
