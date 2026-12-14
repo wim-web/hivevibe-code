@@ -127,6 +127,23 @@ export function formatDate(value: string | undefined) {
   return Number.isNaN(date.valueOf()) ? null : <time dateTime={value} title={date.toLocaleString()}>{date.toLocaleDateString()}</time>;
 }
 
+const relativeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31_536_000_000], ["month", 2_592_000_000], ["week", 604_800_000], ["day", 86_400_000], ["hour", 3_600_000], ["minute", 60_000],
+];
+export function relativeTime(value: string | undefined, now = Date.now()) {
+  const time = value ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(time)) return;
+  const elapsed = time - now;
+  const [unit, size] = relativeUnits.find(([, size]) => Math.abs(elapsed) >= size) ?? ["minute", 60_000];
+  if (Math.abs(elapsed) < 60_000) return t("now", "たった今");
+  return new Intl.RelativeTimeFormat(t("en", "ja"), { numeric: "always", style: "short" }).format(Math.trunc(elapsed / size), unit);
+}
+
+export function RelativeTime({ value, className }: { value: string | undefined; className?: string }) {
+  const text = relativeTime(value);
+  return text && value ? <time className={className} dateTime={value} title={new Date(value).toLocaleString(t("en", "ja"))}>{text}</time> : null;
+}
+
 export async function findGithubPullRequests(invoke: GithubInvoke, scope: GithubScope, query: string) {
   const text = query.trim();
   if (/^#?[1-9][0-9]*$/.test(text)) {

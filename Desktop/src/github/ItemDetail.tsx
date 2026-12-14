@@ -7,20 +7,21 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Check, ChevronDown, CircleAlert, CircleDot, ExternalLink, FileCode2, FileDiff, GitMerge, GitPullRequestArrow, History,
-  Link2, MessageSquare, Pencil, SmilePlus, X,
+  ArrowLeft, ArrowUpDown, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleAlert, CircleDot, ExternalLink, FileCode2, FileDiff, GitCommitHorizontal, GitMerge,
+  GitPullRequestArrow, GitPullRequestClosed, History, Link2, MessageSquare, Pencil, Plus, SmilePlus, Tag, Users, X,
 } from "lucide-react";
 import { z } from "zod";
 import { t } from "../i18n";
 import {
-  githubReaction, parseGithubLocation, type GithubReaction, type GithubReactionGroup, type GithubActivity, type GithubCheck, type GithubComment, type GithubDetail, type GithubInvoke,
+  githubReaction, type GithubReaction, type GithubReactionGroup, type GithubActivity, type GithubCheck, type GithubComment, type GithubDetail, type GithubInvoke,
   type GithubLocation, type GithubOverview, type GithubRequest, type GithubResponse, type GithubReviewThread, type GithubScope,
 } from "./contract";
 import { CodeView } from "./CodeView";
+import { commentAnchor, timelineCounts, timelineEntries, timelineRows, type TimelineEvent, type TimelineRow } from "./timelineRows";
 import {
-  GithubIconButton, GithubMarkdown, Notice, StateIcon, formatDate, githubResult, scopeKey, stateName, useAction, useResource, useStored,
+  GithubIconButton, GithubMarkdown, Notice, RelativeTime, StateIcon, githubResult, scopeKey, stateName, useAction, useResource, useStored,
   type GithubNavigation,
 } from "./ui";
 
@@ -62,7 +63,15 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
   const access = useResource(key, () => githubResult(invoke, { op: "overview", scope, kind: location.ref.kind, target }, "overview"));
   const overview = access.value?.overview;
   const guide = useResource(showGuide && pr ? key : undefined, () => githubResult(invoke, { op: "guide", scope, target }, "guide"));
-  const activity = useResource(key, () => githubResult(invoke, { op: "activity", scope, kind: location.ref.kind, target }, "activity"));
+  const activity = useActivityFeed(
+    useResource(key, () => githubResult(invoke, { op: "activity", scope, kind: location.ref.kind, target }, "activity")), revision,
+    async (cursor) => (await githubResult(invoke, { op: "activity", scope, kind: location.ref.kind, target, cursor }, "activity")).activity,
+  );
+  const [newestFirst, setNewestFirst] = useStored("hvc:github:timeline-newest-first", true, (value) => value !== false);
+  const order = <Button size="xs" variant="ghost-muted" className="-mr-1.5 shrink-0" title={t("Timeline order", "タイムラインの表示順")}
+    onClick={() => setNewestFirst(!newestFirst)}>
+    <ArrowUpDown className="size-3"/>{newestFirst ? t("Newest first", "新しい順") : t("Oldest first", "古い順")}
+  </Button>;
   const link = useAction(refresh);
   useEffect(() => {
     if (info.value?.detail) {
@@ -97,6 +106,7 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
   const passing = detail.checks.filter(item => item.phase === "passed").length;
   const summary = !detail.checks.length ? t("No checks", "チェックなし")
     : failed ? t(failed + " failed", failed + " 件失敗") : t(passing + "/" + detail.checks.length + " passed", passing + "/" + detail.checks.length + " 件成功");
+  const counts = timelineCounts(activity.activity);
   const linkItem = () => {
     if (!threadScope) return;
     void link.run(async () => {
@@ -125,19 +135,23 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
         </GithubIconButton>}
         {pr && overview && <PullActions {...props} overview={overview} />}
       </div>
-      <div className="col-span-2 mt-1 min-w-0 px-4 pb-4">
+      <div className="col-span-2 mt-1 min-w-0 px-4 pb-3">
         <h2>{detail.title}</h2>
-        <div className="mt-2 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {detail.author && <span className="truncate">@{detail.author}</span>}
-          {formatDate(detail.createdAt)}
+        <div className="mt-1.5 flex min-h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          {detail.author && <span className="truncate font-medium text-foreground">{detail.author}</span>}
+          {detail.author && <span aria-hidden className="opacity-50">·</span>}
+          {detail.updatedAt
+            ? <span className="shrink-0">{t("updated", "更新")} <RelativeTime value={detail.updatedAt}/></span>
+            : <RelativeTime className="shrink-0" value={detail.createdAt}/>}
         </div>
-        {pr && detail.headBranch && <div className="mt-4 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs text-muted-foreground/70" title={detail.headSha}>
-            <span className="truncate">{detail.baseBranch}</span><ArrowLeft className="size-3.5 shrink-0 opacity-60"/>
+        {pr && detail.headBranch && <div className="mt-2 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs" title={detail.headSha}>
+            <span className="max-w-[40%] shrink-0 truncate">{detail.baseBranch}</span><ArrowLeft className="size-3.5 shrink-0 opacity-60"/>
             <span className="truncate">{detail.headBranch}</span>
           </span>
-          {detail.changedFiles != null && <span className="ml-auto inline-flex items-center gap-1.5 tabular-nums">
-            <FileDiff className="size-3.5"/>{detail.changedFiles}
+          {detail.changedFiles != null && <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 tabular-nums"
+            title={t("Files changed", "変更されたファイル")}>
+            <FileDiff className="size-3.5"/>{t(detail.changedFiles === 1 ? "1 file" : detail.changedFiles + " files", detail.changedFiles + " ファイル")}
           </span>}
         </div>}
         {link.error && <Notice error={link.error} />}
@@ -165,37 +179,68 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
         </Popover>
         <span className="whitespace-nowrap">{summary}</span>
       </div>}
+      {tab === "timeline" && <div className="ml-auto flex h-6 shrink-0 items-center gap-2.5 text-xs text-muted-foreground tabular-nums">
+        <span className="inline-flex items-center gap-1" title={t("Comments", "コメント")}>
+          <MessageSquare className="size-3" role="img" aria-label={t("Comments", "コメント")}/>{counts ? counts.comments + (counts.partial ? "+" : "") : "…"}
+        </span>
+        {pr && <span className="inline-flex items-center gap-1" title={t("Commits", "コミット")}>
+          <GitCommitHorizontal className="size-3" role="img" aria-label={t("Commits", "コミット")}/>{counts ? counts.commits + (counts.partial ? "+" : "") : "…"}
+        </span>}
+        {order}
+      </div>}
     </div>
     <div className="gh-detail-scroll">
       {info.error && <Notice error={info.error} retry={refresh} />}
       {access.error && tab === "summary" && <Notice error={access.error} retry={refresh} />}
-      {opened.has("summary") && <div role="tabpanel" hidden={tab !== "summary"}><Summary {...props} activity={activity} revision={revision} select={select} /></div>}
+      {opened.has("summary") && <div role="tabpanel" hidden={tab !== "summary"}>
+        <Summary {...props} activity={activity} order={order} newestFirst={newestFirst} />
+      </div>}
       {opened.has("timeline") && <div role="tabpanel" hidden={tab !== "timeline"}>
-        <Timeline {...props} initial={activity} revision={revision} anchor={location.anchor} visible={visible && tab === "timeline"} />
+        <Timeline {...props} feed={activity} anchor={location.anchor} visible={visible && tab === "timeline"} newestFirst={newestFirst} grouped />
       </div>}
       {pr && opened.has("code") && <div role="tabpanel" hidden={tab !== "code"}>
         <CodeView {...props} revision={revision} location={location} visible={visible && tab === "code"} onAsk={onAsk}
           renderComment={(done) => <CommentForm {...props} onDone={done} />}
-          threads={activity.value?.activity.threads} renderThread={(thread) => <ReviewThread key={thread.id} thread={thread} {...props} />} />
+          threads={activity.activity?.threads} renderThread={(thread) => <ReviewThread key={thread.id} thread={thread} {...props} />} />
       </div>}
       {pr && opened.has("guide") && <div role="tabpanel" hidden={tab !== "guide"}>
         <Guide {...props} value={guide.value} onAsk={onAsk} review={() => select("code")} />
       </div>}
     </div>
     {tab !== "code" && overview?.permissions.comment && <div className="gh-comment-dock">
-      {commentOpen && <CommentForm {...props} onDone={() => setCommentOpen(false)} />}
-      <Button size={commentOpen ? "icon-xs" : "sm"} variant={commentOpen ? "ghost-muted" : "default"} aria-expanded={commentOpen}
+      {commentOpen && <div className="gh-comment-popup"><CommentForm {...props} onDone={() => setCommentOpen(false)} /></div>}
+      <Button size="icon-sm-pill" variant="outline" className="gh-comment-toggle" aria-expanded={commentOpen}
         aria-label={commentOpen ? t("Hide comment composer", "コメント入力欄を閉じる") : t("Write a comment", "コメントを書く")}
         title={commentOpen ? t("Hide comment composer", "コメント入力欄を閉じる") : t("Write a comment", "コメントを書く")}
-        onClick={() => setCommentOpen(!commentOpen)}>{commentOpen ? <X size={16} /> : <><MessageSquare size={15} /> {t("Comment", "コメント")}</>}</Button>
+        onClick={() => setCommentOpen(!commentOpen)}>{commentOpen ? <X /> : <MessageSquare />}</Button>
     </div>}
   </article>;
+}
+
+type ActivityFeed = { activity?: GithubActivity; revision: number; loading: boolean; error?: string; more?: () => void; busy: boolean; moreError?: string };
+// Older pages append to the first page until the item is refreshed.
+function useActivityFeed(base: ActivityResource, revision: number, load: (cursor: string) => Promise<GithubActivity>): ActivityFeed {
+  const [pages, setPages] = useState<{ revision: number; activity: GithubActivity }>();
+  const action = useAction();
+  const currentRevision = useRef(revision);
+  currentRevision.current = revision;
+  const activity = pages?.revision === revision ? pages.activity : base.value?.activity;
+  const cursor = activity?.nextCursor;
+  const more = activity && cursor ? () => void action.run(async () => {
+    const next = await load(cursor);
+    if (currentRevision.current === revision) setPages({ revision, activity: {
+      comments: [...activity.comments, ...next.comments], threads: [...activity.threads, ...next.threads],
+      events: [...activity.events, ...next.events], nextCursor: next.nextCursor, viewer: activity.viewer,
+    } });
+  }, false) : undefined;
+  return { activity, revision, loading: base.loading, error: base.error, more, busy: action.busy, moreError: action.error };
 }
 
 const expectedRevision = (detail: GithubDetail) => ({ expectedHeadSha: detail.headSha!, expectedBase: detail.baseBranch, expectedBaseSha: detail.baseSha });
 type ActivityResource = { value?: Extract<GithubResponse, { type: "activity" }>; loading: boolean; error?: string };
 
-function Summary({ detail, overview, scope, invoke, refresh, nav, revision, activity, select }: DetailProps & { revision: number; activity: ActivityResource; select: (tab: DetailTab) => void }) {
+function Summary({ detail, overview, scope, invoke, refresh, nav, activity, order, newestFirst }: DetailProps &
+  { activity: ActivityFeed; order: ReactNode; newestFirst: boolean }) {
   const [editing, setEditing] = useState(false);
   const pr = detail.ref.kind === "pullRequest";
   const status = overview?.issueStatus;
@@ -203,60 +248,58 @@ function Summary({ detail, overview, scope, invoke, refresh, nav, revision, acti
   const updateState = (state: string) => void action.run(async () => {
     await githubResult(invoke, { op: "updateIssue", scope, target: detail.ref.url, state }, "updated");
   });
-  const threads = activity.value?.activity.threads ?? [];
+  const reactions = useReactions({ detail, scope, invoke, refresh, groups: overview?.bodyReactions, enabled: overview?.canReact });
   return <div className="gh-summary">
-    <section className="gh-detail-box">
+    <div className="gh-meta">
+      <Members {...{ detail, overview, scope, invoke, refresh, nav }} field={pr ? "reviewers" : "assignees"} />
+      <Members {...{ detail, overview, scope, invoke, refresh, nav }} field="labels" />
+      {!pr && overview && <div className="gh-meta-row">
+        <span className="gh-meta-label"><CircleDot aria-hidden />{t("Status", "ステータス")}</span>
+        <div className="gh-meta-value">
+          {overview.permissions.close || overview.permissions.reopen || overview.permissions.update ? <FieldSelect aria-label={t("Issue status", "Issue のステータス")} className="justify-self-start"
+            value={status?.value ?? detail.state} disabled={action.busy} onValueChange={picked => updateState(picked)}>
+            {status && !overview.issueStates?.some((item) => item.value === status.value) && <SelectItem value={status.value}>{status.name}</SelectItem>}
+            {overview.issueStates?.map((item) => <SelectItem value={item.value} key={item.value}>{issueStateLabel(item.name)}</SelectItem>)}
+          </FieldSelect> : <span>{issueStateLabel(status?.name ?? stateName(detail.state))}</span>}
+          {action.error && <Notice error={action.error} />}
+        </div>
+      </div>}
+    </div>
+
+    <section className="gh-section">
       <header className="gh-section-head">
         <h3>{t("Description", "説明")}</h3>
-        {overview?.permissions.update && <GithubIconButton aria-label={t("Edit title and description", "タイトルと説明を編集")}
-          title={t("Edit title and description", "タイトルと説明を編集")} onClick={() => setEditing(!editing)}><Pencil size={15} /></GithubIconButton>}
+        <span className="gh-tools">
+          {reactions.button}
+          {overview?.permissions.update && <GithubIconButton aria-label={t("Edit title and description", "タイトルと説明を編集")}
+            title={t("Edit title and description", "タイトルと説明を編集")} onClick={() => setEditing(!editing)}><Pencil /></GithubIconButton>}
+        </span>
       </header>
       {editing ? <EditDescription key={detail.ref.url} detail={detail} scope={scope} invoke={invoke} refresh={refresh} onClose={() => setEditing(false)} />
         : detail.body ? <GithubMarkdown text={detail.body} base={detail.ref.url} nav={nav} detail={detail} scope={scope} invoke={invoke} />
           : <p className="gh-muted">{t("No description.", "説明がありません。")}</p>}
-      <ReactionBar detail={detail} scope={scope} invoke={invoke} refresh={refresh} groups={overview?.bodyReactions} enabled={overview?.canReact} />
+      {reactions.bar}
     </section>
 
-    <div className="gh-meta-grid">
-      <Members {...{ detail, overview, scope, invoke, refresh, nav }} field="labels" />
-      <Members {...{ detail, overview, scope, invoke, refresh, nav }} field={pr ? "reviewers" : "assignees"} />
-      {!pr && overview && <section className="gh-detail-box">
-        <header className="gh-section-head"><h3>{t("Status", "ステータス")}</h3></header>
-        {overview.permissions.close || overview.permissions.reopen || overview.permissions.update ? <FieldSelect aria-label={t("Issue status", "Issue のステータス")}
-          value={status?.value ?? detail.state} disabled={action.busy} onValueChange={picked => updateState(picked)}>
-          {status && !overview.issueStates?.some((item) => item.value === status.value) && <SelectItem value={status.value}>{status.name}</SelectItem>}
-          {overview.issueStates?.map((item) => <SelectItem value={item.value} key={item.value}>{issueStateLabel(item.name)}</SelectItem>)}
-        </FieldSelect> : <span>{issueStateLabel(status?.name ?? stateName(detail.state))}</span>}
-        {action.error && <Notice error={action.error} />}
-      </section>}
-    </div>
-
-    {!pr && overview && overview.linkedPullRequests.length > 0 && <section className="gh-detail-box">
+    {!pr && overview && overview.linkedPullRequests.length > 0 && <section className="gh-section">
       <header className="gh-section-head"><h3>{t("Linked pull requests", "リンクされたプルリクエスト")}</h3></header>
-      {overview.linkedPullRequests.map((row) => <button className="gh-text-link" key={row.ref.url} onClick={() => nav.openLocation({ ref: row.ref, tab: "summary" })}>
-        <StateIcon kind={row.ref.kind} state={row.state} /> #{row.ref.number} {row.title}
-      </button>)}
+      <div className="gh-link-list">{overview.linkedPullRequests.map((row) => <button className="gh-text-link" key={row.ref.url} onClick={() => nav.openLocation({ ref: row.ref, tab: "summary" })}>
+        <StateIcon kind={row.ref.kind} state={row.state} /><span className="gh-muted">#{row.ref.number}</span><span>{row.title}</span>
+      </button>)}</div>
     </section>}
-    {pr && <>
-      {overview?.stack && <section className="gh-detail-box">
-        <header className="gh-section-head"><h3>{t(`Stack #${overview.stack.number}`, `スタック #${overview.stack.number}`)}</h3></header>
-        <ol className="gh-stack-list">{overview.stack.layers.map((row) => <li key={row.ref.url}>
-          <button className="gh-text-link" aria-current={row.ref.url === detail.ref.url ? "true" : undefined}
-            onClick={() => nav.openLocation({ ref: row.ref, tab: "summary" })}><StateIcon kind="pullRequest" state={row.state} /> #{row.ref.number} {row.title}</button>
-        </li>)}</ol>
-      </section>}
-      {threads.length > 0 && <section className="gh-detail-box">
-        <header className="gh-section-head"><h3>{t("Review threads", "レビュースレッド")}</h3><Button size="xs" variant="outline" onClick={() => select("timeline")}>{t("Open timeline", "タイムラインを開く")}</Button></header>
-        {threads.slice(0, 8).map((thread) => <button className="gh-text-link" key={thread.id} onClick={() => {
-          const url = thread.comments[0]?.url;
-          const location = url ? parseGithubLocation(url) : undefined;
-          if (location) nav.openLocation(location);
-          else select("timeline");
-        }}><MessageSquare size={15} /> <code>{thread.path}{thread.line ? `:${thread.line}` : ""}</code>
-          {thread.isResolved && <span className="gh-muted">{t("Resolved", "解決済み")}</span>}</button>)}
-      </section>}
-    </>}
-    {!pr && <Timeline {...{ detail, overview, scope, invoke, refresh, nav }} initial={activity} revision={revision} visible />}
+    {pr && overview?.stack && <section className="gh-section">
+      <header className="gh-section-head"><h3>{t(`Stack #${overview.stack.number}`, `スタック #${overview.stack.number}`)}</h3></header>
+      <ol className="gh-link-list">{overview.stack.layers.map((row) => <li key={row.ref.url}>
+        <button className="gh-text-link" aria-current={row.ref.url === detail.ref.url ? "true" : undefined}
+          onClick={() => nav.openLocation({ ref: row.ref, tab: "summary" })}>
+          <StateIcon kind="pullRequest" state={row.state} /><span className="gh-muted">#{row.ref.number}</span><span>{row.title}</span>
+        </button>
+      </li>)}</ol>
+    </section>}
+    <section className="gh-section">
+      <header className="gh-section-head"><h3>{pr ? t("Discussion", "ディスカッション") : t("Activity", "アクティビティ")}</h3>{order}</header>
+      <Timeline {...{ detail, overview, scope, invoke, refresh, nav }} feed={activity} visible newestFirst={newestFirst} />
+    </section>
   </div>;
 }
 
@@ -291,6 +334,7 @@ function EditDescription({ detail, scope, invoke, refresh, onClose }: Pick<Detai
 type Field = "labels" | "reviewers" | "assignees";
 function Members({ detail, overview, scope, invoke, refresh, field }: DetailProps & { field: Field }) {
   const [value, setValue] = useState("");
+  const [adding, setAdding] = useState(false);
   const action = useAction(refresh);
   const item = field === "labels" ? t("Labels", "ラベル") : field === "reviewers" ? t("Reviewers", "レビュアー") : t("Assignees", "担当者");
   const editable = field === "reviewers" ? overview?.permissions.update || overview?.permissions.triage : overview?.permissions.triage;
@@ -305,20 +349,30 @@ function Members({ detail, overview, scope, invoke, refresh, field }: DetailProp
     await githubResult(invoke, request, "updated");
     if (add) setValue("");
   });
-  return <section className="gh-detail-box">
-    <header className="gh-section-head"><h3>{item}</h3></header>
-    <div className="gh-labels">{detail[field].map((name, index) => <span className="gh-chip" key={name + index}>
-      {field !== "labels" && "@"}{name}
-      {editable && <GithubIconButton type="button" disabled={action.busy} onClick={() => save(name, false)}
-        aria-label={t(`Remove ${name}`, `${name} を削除`)} title={t(`Remove ${name}`, `${name} を削除`)}><X size={13} /></GithubIconButton>}
-    </span>)}</div>
-    {editable && <form className="gh-inline-form" onSubmit={(event) => { event.preventDefault(); if (value.trim()) save(value.trim(), true); }}>
-      <Input nativeInput size="sm" value={value} maxLength={256} onChange={(event) => setValue(event.target.value)}
-        aria-label={t(`Add to ${item.toLowerCase()}`, `${item}に追加`)} placeholder={field === "labels" ? t("Label name", "ラベル名") : t("GitHub login", "GitHub ログイン名")} />
-      <Button size="sm" variant="outline" type="submit" disabled={!value.trim() || action.busy}>{t("Add", "追加")}</Button>
-    </form>}
-    {action.error && <Notice error={action.error} />}
-  </section>;
+  const Glyph = field === "labels" ? Tag : Users;
+  const add = t(`Add to ${item.toLowerCase()}`, `${item}に追加`);
+  return <div className="gh-meta-row">
+    <span className="gh-meta-label"><Glyph aria-hidden />{item}</span>
+    <div className="gh-meta-value">
+      <div className="gh-labels">
+        {!detail[field].length && <span className="gh-muted">{t("None", "なし")}</span>}
+        {detail[field].map((name, index) => <span className="gh-chip" key={name + index}>
+          {field !== "labels" && "@"}{name}
+          {editable && <GithubIconButton type="button" disabled={action.busy} onClick={() => save(name, false)}
+            aria-label={t(`Remove ${name}`, `${name} を削除`)} title={t(`Remove ${name}`, `${name} を削除`)}><X /></GithubIconButton>}
+        </span>)}
+        {editable && <GithubIconButton type="button" aria-label={add} title={add} aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          {adding ? <X /> : <Plus />}
+        </GithubIconButton>}
+      </div>
+      {editable && adding && <form className="gh-inline-form" onSubmit={(event) => { event.preventDefault(); if (value.trim()) save(value.trim(), true); }}>
+        <Input nativeInput size="sm" autoFocus value={value} maxLength={256} onChange={(event) => setValue(event.target.value)}
+          aria-label={add} placeholder={field === "labels" ? t("Label name", "ラベル名") : t("GitHub login", "GitHub ログイン名")} />
+        <Button size="xs" variant="outline" type="submit" disabled={!value.trim() || action.busy}>{t("Add", "追加")}</Button>
+      </form>}
+      {action.error && <Notice error={action.error} />}
+    </div>
+  </div>;
 }
 
 function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailProps & { overview: GithubOverview }) {
@@ -422,35 +476,26 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav }: DetailPr
   </Popover>;
 }
 
-function Timeline({ detail, overview, invoke, scope, refresh, nav, revision, anchor, visible, initial: base }: DetailProps &
-  { revision: number; anchor?: string; visible: boolean; initial: ActivityResource }) {
+// The rail, the opening row and the folded comment groups follow the Swift pull request timeline.
+function Timeline({ detail, overview, invoke, scope, refresh, nav, feed, anchor, visible, newestFirst, grouped = false }: DetailProps &
+  { feed: ActivityFeed; anchor?: string; visible: boolean; newestFirst: boolean; grouped?: boolean }) {
   const { ref } = detail;
-  const [pages, setPages] = useState<{ revision: number; activity: GithubActivity }>();
-  const activity = pages?.revision === revision ? pages.activity : base.value?.activity;
-  const action = useAction();
+  const { activity, more } = feed;
+  const pr = ref.kind === "pullRequest";
   const container = useRef<HTMLDivElement>(null);
-  const currentRevision = useRef(revision);
   const deepLinkPages = useRef(0);
-  useEffect(() => { deepLinkPages.current = 0; }, [anchor, revision]);
-  currentRevision.current = revision;
-  function more() {
-    if (!activity?.nextCursor) return;
-    const cursor = activity.nextCursor;
-    void action.run(async () => {
-      const next = await githubResult(invoke, { op: "activity", scope, kind: ref.kind, target: ref.url, cursor }, "activity");
-      if (currentRevision.current === revision) setPages({ revision, activity: {
-        comments: [...activity.comments, ...next.activity.comments],
-        threads: [...activity.threads, ...next.activity.threads], events: [...activity.events, ...next.activity.events],
-        nextCursor: next.activity.nextCursor,
-      } });
-    }, false);
-  }
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [folded, setFolded] = useState<string>();
+  useEffect(() => {
+    deepLinkPages.current = 0;
+    setFolded(undefined);
+  }, [anchor, feed.revision]);
   useEffect(() => {
     if (!anchor || !visible || !activity || !container.current) return;
     const item = Array.from(container.current.querySelectorAll<HTMLElement>("[data-gh-anchor]"))
       .find((node) => node.dataset.ghAnchor === anchor);
     if (!item) {
-      if (activity.nextCursor && deepLinkPages.current++ < 20) more();
+      if (!folded && more && deepLinkPages.current++ < 20) more();
       return;
     }
     const disclosure = item.closest("details");
@@ -458,25 +503,105 @@ function Timeline({ detail, overview, invoke, scope, refresh, nav, revision, anc
     item.scrollIntoView?.({ block: "nearest" });
   }, [anchor, visible, activity]);
 
-  const entries = [
-    ...(activity?.comments ?? []).map((comment) => ({ type: "comment" as const, date: comment.createdAt, key: comment.id, comment })),
-    ...(activity?.threads ?? []).map((thread) => ({ type: "thread" as const, date: thread.comments.at(-1)?.createdAt ?? "", key: thread.id, thread })),
-    ...(activity?.events ?? []).map((event) => ({ type: "event" as const, date: event.createdAt, key: event.id, event })),
-  ].sort((left, right) => right.date.localeCompare(left.date));
+  const entries = useMemo(() => timelineEntries(activity), [activity]);
+  const complete = Boolean(activity && !activity.nextCursor);
+  const rows = useMemo(() => timelineRows(entries, { openedAt: complete ? detail.createdAt : undefined, newestFirst, grouped }),
+    [entries, complete, detail.createdAt, newestFirst, grouped]);
+  const props = { detail, overview, scope, invoke, refresh, nav };
+  const older = more && <Button size="xs" variant="outline" className="gh-more" disabled={feed.busy} onClick={more}>
+    {t("Load older activity", "以前のアクティビティを読み込む")}
+  </Button>;
+
+  function content(row: TimelineRow) {
+    if (row.type === "opened") return <>
+      <p className="gh-rail-title">{detail.author && <strong>{detail.author}</strong>}
+        {pr ? t("opened the pull request", "プルリクエストを作成") : t("opened the issue", "Issue を作成")}</p>
+      <RelativeTime className="gh-time" value={detail.createdAt} />
+    </>;
+    if (row.type === "group") {
+      const count = row.comments.length;
+      const authors = new Set(row.comments.map((comment) => comment.author)).size;
+      const anchored = Boolean(anchor && row.comments.some((comment) => commentAnchor(comment) === anchor));
+      const open = expanded.has(row.key) || anchored && folded !== row.key;
+      return <>
+        <button type="button" className="gh-group-toggle" aria-expanded={open} onClick={() => {
+          const next = new Set(expanded);
+          if (open) next.delete(row.key);
+          else next.add(row.key);
+          setExpanded(next);
+          if (anchored) setFolded(open ? row.key : undefined);
+        }}>
+          <span>
+            <strong>{count === 1 ? t("1 comment", "コメント 1 件") : t(count + " comments", "コメント " + count + " 件")}</strong>
+            <span className="gh-time">{authors === 1 ? t("1 author", "投稿者 1 人") : t(authors + " authors", "投稿者 " + authors + " 人")}
+              <span aria-hidden>·</span><RelativeTime value={row.comments[0]?.createdAt} /></span>
+          </span>
+          {open ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+        </button>
+        {open && <div className="gh-comment-list">{row.comments.map((comment) =>
+          <CommentCard key={comment.id} comment={comment} highlighted={Boolean(anchor) && commentAnchor(comment) === anchor} {...props} />)}</div>}
+      </>;
+    }
+    const { entry } = row;
+    if (entry.type === "comment") return <CommentCard comment={entry.comment}
+      highlighted={Boolean(anchor) && commentAnchor(entry.comment) === anchor} {...props} />;
+    if (entry.type === "thread") return <ReviewThread thread={entry.thread} anchor={anchor} defaultOpen={!entry.thread.isResolved} {...props} />;
+    const { event } = entry;
+    if (event.commit) {
+      const { sha, title } = event.commit;
+      return <button type="button" className="gh-commit-row" onClick={() => nav.openLocation({ ref, tab: "code", commit: sha })}>
+        <strong>{title}</strong>
+        <span className="gh-time"><code>{sha.slice(0, 7)}</code>{event.author && <span>{event.author}</span>}<RelativeTime value={entry.date} /></span>
+      </button>;
+    }
+    return <>
+      <p className="gh-rail-title"><strong>{event.author ?? "GitHub"}</strong>{eventLabel(event.type)}</p>
+      <RelativeTime className="gh-time" value={entry.date} />
+    </>;
+  }
+
   return <div className="gh-timeline" ref={container}>
-    {base.loading && <Notice>{t("Loading activity…", "アクティビティを読み込み中…")}</Notice>}
-    {base.error && <Notice error={base.error} retry={refresh} />}
+    {feed.loading && <Notice>{t("Loading activity…", "アクティビティを読み込み中…")}</Notice>}
+    {feed.error && <Notice error={feed.error} retry={refresh} />}
     {activity && !entries.length && <Notice>{t("No activity yet.", "アクティビティはありません。")}</Notice>}
-    {entries.map((entry) => entry.type === "comment"
-      ? <CommentCard key={entry.key} comment={entry.comment} {...{ detail, overview, scope, invoke, refresh, nav }} />
-      : entry.type === "thread" ? <ReviewThread key={entry.key} thread={entry.thread} anchor={anchor} {...{ detail, overview, scope, invoke, refresh, nav }} />
-        : <div className="gh-timeline-event" key={entry.key}><History size={14} /> <span>{entry.event.author ? `@${entry.event.author}` : "GitHub"}</span>
-          {entry.event.commit ? <button className="gh-text-link" onClick={() => nav.openLocation({ ref, tab: "code", commit: entry.event.commit!.sha })}>
-            <code>{entry.event.commit.sha.slice(0, 8)}</code> {entry.event.commit.title}
-          </button> : <span>{eventLabel(entry.event.type)}</span>}{formatDate(entry.date)}</div>)}
-    {action.error && <Notice error={action.error} />}
-    {activity?.nextCursor && <Button size="xs" variant="outline" className="gh-more" disabled={action.busy} onClick={more}>{t("Load older activity", "以前のアクティビティを読み込む")}</Button>}
+    {!newestFirst && older}
+    {entries.length > 0 && <ol className="gh-rail">{rows.map((row) => <li key={row.key}>
+      <TimelineMarker row={row} pr={pr} />
+      <div className="gh-rail-body">{content(row)}</div>
+    </li>)}</ol>}
+    {feed.moreError && <Notice error={feed.moreError} />}
+    {newestFirst && older}
   </div>;
+}
+
+function eventIcon(event: TimelineEvent) {
+  if (event.commit) return <GitCommitHorizontal />;
+  switch (event.type) {
+    case "ClosedEvent": return <GitPullRequestClosed />;
+    case "ReopenedEvent": return <GitPullRequestArrow />;
+    case "MergedEvent": return <GitMerge />;
+    case "LabeledEvent": case "UnlabeledEvent": return <Tag />;
+    case "AssignedEvent": case "UnassignedEvent": case "ReviewRequestedEvent": case "ReviewRequestRemovedEvent": return <Users />;
+    case "RenamedTitleEvent": return <Pencil />;
+    default: return <History />;
+  }
+}
+
+function TimelineMarker({ row, pr }: { row: TimelineRow; pr: boolean }) {
+  let author: string | undefined;
+  let icon: ReactNode;
+  let tone: string | undefined;
+  if (row.type === "opened") icon = pr ? <GitPullRequestArrow /> : <CircleDot />;
+  else if (row.type === "group") author = row.comments[0]?.author;
+  else if (row.entry.type === "thread") author = row.entry.thread.comments[0]?.author;
+  else if (row.entry.type === "event") icon = eventIcon(row.entry.event);
+  else if (row.entry.comment.reviewState === "APPROVED") [icon, tone] = [<Check />, "approved"];
+  else if (row.entry.comment.reviewState === "CHANGES_REQUESTED") [icon, tone] = [<CircleAlert />, "changes"];
+  else author = row.entry.comment.author;
+  const initial = author && Array.from(author)[0]?.toUpperCase();
+  return <span className="gh-rail-marker" data-tone={tone} aria-hidden>
+    {icon ?? (initial ? <span className="gh-avatar">{initial}</span> : <MessageSquare />)}
+  </span>;
 }
 
 function eventLabel(type: string) {
@@ -499,20 +624,26 @@ function eventLabel(type: string) {
   return labels[type] ?? type;
 }
 
-function CommentCard({ comment, detail, overview, scope, invoke, refresh, nav }: DetailProps & { comment: GithubComment }) {
+function CommentCard({ comment, highlighted, detail, overview, scope, invoke, refresh, nav }: DetailProps & { comment: GithubComment; highlighted?: boolean }) {
   const [edit, setEdit] = useState(false);
   const [body, setBody] = useState(comment.body);
   const action = useAction(refresh);
-  const anchor = comment.url && parseGithubLocation(comment.url)?.anchor;
-  return <article className="gh-comment-card" data-gh-anchor={anchor || undefined}>
+  const reactions = useReactions({ detail, scope, invoke, refresh, groups: comment.reactions,
+    enabled: comment.canReact && overview?.permissions.comment, subject: { id: comment.id, kind: comment.kind } });
+  return <article className="gh-comment" data-gh-anchor={commentAnchor(comment) || undefined} data-highlighted={highlighted || undefined}>
     <header>
-      <strong>{comment.author ? "@" + comment.author : t("Unknown author", "不明な作成者")}</strong>
-      {comment.reviewState && <span className="gh-chip">{reviewLabel(comment.reviewState)}</span>}
-      {formatDate(comment.createdAt)}
-      {comment.url && <GithubIconButton aria-label={t("Open comment on GitHub", "GitHub でコメントを開く")}
-        onClick={() => void nav.openExternal(comment.url!)}><ArrowUpRight size={14} /></GithubIconButton>}
-      {comment.canEdit && <GithubIconButton title={t("Edit comment", "コメントを編集")} aria-label={t("Edit comment", "コメントを編集")}
-        onClick={() => { setBody(comment.body); setEdit(!edit); }}><Pencil size={14} /></GithubIconButton>}
+      <span className="gh-byline">
+        <strong>{comment.author ?? t("Unknown author", "不明な作成者")}</strong>
+        {comment.reviewState && <span className="gh-chip" data-review={comment.reviewState}>{reviewLabel(comment.reviewState)}</span>}
+        <RelativeTime className="gh-time" value={comment.createdAt} />
+      </span>
+      <span className="gh-tools">
+        {reactions.button}
+        {comment.url && <GithubIconButton aria-label={t("Open comment on GitHub", "GitHub でコメントを開く")}
+          onClick={() => void nav.openExternal(comment.url!)}><ArrowUpRight /></GithubIconButton>}
+        {comment.canEdit && <GithubIconButton title={t("Edit comment", "コメントを編集")} aria-label={t("Edit comment", "コメントを編集")}
+          onClick={() => { setBody(comment.body); setEdit(!edit); }}><Pencil /></GithubIconButton>}
+      </span>
     </header>
     {edit ? <form className="gh-form" onSubmit={(event) => {
       event.preventDefault();
@@ -523,13 +654,12 @@ function CommentCard({ comment, detail, overview, scope, invoke, refresh, nav }:
     }}>
       <Textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} maxLength={65_536} aria-label={t("Edit comment", "コメントを編集")} />
       {action.error && <Notice error={action.error} />}
-      <div className="gh-actions"><Button size="sm" variant="outline" type="button" onClick={() => setEdit(false)}>{t("Cancel", "キャンセル")}</Button>
-        <Button size="sm" type="submit" disabled={action.busy || !body.trim() || body === comment.body}>{t("Save", "保存")}</Button></div>
+      <div className="gh-actions"><Button size="xs" variant="outline" type="button" onClick={() => setEdit(false)}>{t("Cancel", "キャンセル")}</Button>
+        <Button size="xs" type="submit" disabled={action.busy || !body.trim() || body === comment.body}>{t("Save", "保存")}</Button></div>
     </form> : comment.body && (comment.minimized
       ? <details><summary>{t("Minimized comment", "非表示のコメント")}</summary><GithubMarkdown text={comment.body} base={detail.ref.url} nav={nav} detail={detail} scope={scope} invoke={invoke} /></details>
       : <GithubMarkdown text={comment.body} base={detail.ref.url} nav={nav} detail={detail} scope={scope} invoke={invoke} />)}
-    <ReactionBar detail={detail} scope={scope} invoke={invoke} refresh={refresh} groups={comment.reactions}
-      enabled={comment.canReact && overview?.permissions.comment} subject={{ id: comment.id, kind: comment.kind }} />
+    {reactions.bar}
   </article>;
 }
 
@@ -543,13 +673,14 @@ function reactionLabel(reaction: GithubReaction) {
     ROCKET: t("Rocket", "ロケット"), EYES: t("Eyes", "注目"),
   }[reaction];
 }
-function ReactionBar({ detail, scope, invoke, refresh, groups = [], enabled, subject }:
+// The add button sits with the other tools of a comment. The bar appears once there is a reaction to show or pick.
+function useReactions({ detail, scope, invoke, refresh, groups = [], enabled, subject }:
   Pick<DetailProps, "detail" | "scope" | "invoke" | "refresh"> & {
     groups?: GithubReactionGroup[]; enabled?: boolean; subject?: Extract<GithubRequest, { op: "react" }>["subject"];
   }) {
   const [open, setOpen] = useState(false);
   const action = useAction(refresh);
-  if (!enabled && !groups.some((group) => group.count)) return null;
+  const shown = groups.filter((group) => group.count > 0);
   function toggle(reaction: GithubReaction) {
     void action.run(async () => {
       const selected = groups.some((group) => group.reaction === reaction && group.selected);
@@ -558,22 +689,23 @@ function ReactionBar({ detail, scope, invoke, refresh, groups = [], enabled, sub
       setOpen(false);
     });
   }
-  return <>
-    <div className="gh-reactions">
-      {groups.filter((group) => group.count > 0).map((group) => <button className="gh-chip" key={group.reaction}
+  const button = enabled ? <GithubIconButton title={t("Add reaction", "リアクションを追加")} aria-label={t("Add reaction", "リアクションを追加")}
+    aria-expanded={open} onClick={() => setOpen(!open)}><SmilePlus /></GithubIconButton> : null;
+  const bar = shown.length > 0 || enabled && open || action.error ? <>
+    {(shown.length > 0 || enabled && open) && <div className="gh-reactions">
+      {shown.map((group) => <button className="gh-chip" key={group.reaction}
         disabled={!enabled || action.busy} aria-pressed={group.selected} aria-label={reactionLabel(group.reaction)} onClick={() => toggle(group.reaction)}>
         {emoji[group.reaction]} {group.count}
       </button>)}
-      {enabled && <GithubIconButton title={t("Add reaction", "リアクションを追加")} aria-label={t("Add reaction", "リアクションを追加")}
-        aria-expanded={open} onClick={() => setOpen(!open)}><SmilePlus size={15} /></GithubIconButton>}
       {enabled && open && <div className="gh-reaction-picker" aria-label={t("Reactions", "リアクション")}>
         {githubReaction.options.map((reaction) => <GithubIconButton key={reaction} disabled={action.busy}
           title={reactionLabel(reaction)} aria-pressed={groups.some((group) => group.reaction === reaction && group.selected)}
           aria-label={reactionLabel(reaction)} onClick={() => toggle(reaction)}>{emoji[reaction]}</GithubIconButton>)}
       </div>}
-    </div>
+    </div>}
     {action.error && <Notice error={action.error} />}
-  </>;
+  </> : null;
+  return { button, bar };
 }
 
 function reviewLabel(state: string) {
@@ -584,18 +716,20 @@ function reviewLabel(state: string) {
   return state;
 }
 
-export function ReviewThread({ thread, anchor, ...props }: DetailProps & { thread: GithubReviewThread; anchor?: string }) {
+export function ReviewThread({ thread, anchor, defaultOpen, ...props }: DetailProps & { thread: GithubReviewThread; anchor?: string; defaultOpen?: boolean }) {
   const { detail, invoke, scope, refresh } = props;
   const action = useAction(refresh);
   const [reply, setReply] = useState(false);
-  const shouldOpen = Boolean(anchor && thread.comments.some((comment) => comment.url && parseGithubLocation(comment.url)?.anchor === anchor));
-  return <details className="gh-review-thread" open={shouldOpen || undefined}>
-    <summary><MessageSquare size={14} /><code>{thread.path}{thread.line ? ":" + thread.line : ""}</code>
-      {thread.isResolved ? <span className="gh-chip">{t("Resolved", "解決済み")}</span> : null}
-      {thread.isOutdated ? <span className="gh-chip">{t("Outdated", "古い差分")}</span> : null}
+  const shouldOpen = Boolean(anchor && thread.comments.some((comment) => commentAnchor(comment) === anchor));
+  return <details className="gh-review-thread" open={shouldOpen || defaultOpen || undefined}>
+    <summary><MessageSquare aria-hidden />
+      <span className="gh-thread-title"><code>{thread.path}{thread.line ? ":" + thread.line : ""}</code>
+        {thread.isResolved ? <span className="gh-chip">{t("Resolved", "解決済み")}</span> : null}
+        {thread.isOutdated ? <span className="gh-chip">{t("Outdated", "古い差分")}</span> : null}</span>
       <span className="gh-muted">{thread.comments.length}</span></summary>
     <div className="gh-thread-content">
-      {thread.comments.map((comment) => <CommentCard key={comment.id} comment={comment} {...props} />)}
+      {thread.comments.map((comment) => <CommentCard key={comment.id} comment={comment}
+        highlighted={Boolean(anchor) && commentAnchor(comment) === anchor} {...props} />)}
       <div className="gh-actions">
         {thread.canReply && <Button size="xs" variant="outline" type="button" onClick={() => setReply(!reply)}>{t("Reply", "返信")}</Button>}
         {(thread.isResolved ? thread.canUnresolve : thread.canResolve) && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => void action.run(async () => {
