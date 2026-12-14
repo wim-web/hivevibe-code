@@ -8,7 +8,7 @@ import { appID } from "../src/keychain/protocol.ts";
 import { signMacApp, signingIdentity, signingTool } from "./keychain.mjs";
 import { buildRuntime, electronBundle } from "./runtime.mjs";
 import { serverRuntimeFiles } from "../../scripts/fixtures/server-files.mjs";
-import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from "./notices.mjs";
+import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from "./runtime-packages.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -43,23 +43,23 @@ export function stageRuntime({ repository = repositoryRoot, contents, release })
   const resources = join(contents, "Resources");
   const app = join(resources, "app");
   const packagedServer = join(resources, "Server");
-  const electron = join(desktop, "node_modules/electron/dist");
   const version = release?.version ?? readJSON(join(desktop, "package.json")).version;
+  const desktopPackages = desktopRuntimePackages(desktop);
+  const serverPackages = serverRuntimePackages(serverDir);
 
   for (const entry of entries) copy(join(desktop, "dist", entry), join(app, "dist", entry));
   writeFileSync(join(app, "package.json"), `${JSON.stringify({
     name: release ? "hivevibe-code" : "hivevibe-code-preview", productName: appName, version, main: "dist/main.cjs",
   }, null, 2)}\n`);
-  copyPackages(desktop, app, desktopRuntimePackages(desktop));
+  copyPackages(desktop, app, desktopPackages);
 
   for (const file of serverRuntimeFiles(serverDir)) copy(join(serverDir, file), join(packagedServer, file));
   copy(join(serverDir, "package.json"), join(packagedServer, "package.json"));
   copy(join(serverDir, "package-lock.json"), join(packagedServer, "package-lock.json"));
-  copyPackages(serverDir, packagedServer, serverRuntimePackages(serverDir));
+  copyPackages(serverDir, packagedServer, serverPackages);
 
   for (const folder of ["server", "client"]) copy(join(remoteDist, folder), join(resources, "Remote", folder));
-  copy(join(desktop, "dist/ThirdPartyNotices.json"), join(resources, "ThirdPartyNotices.json"));
-  copy(join(electron, "LICENSES.chromium.html"), join(resources, "LICENSES.chromium.html"));
+  copy(join(repository, "LICENSE-T3-Code"), join(resources, "LICENSE-T3-Code"));
   return version;
 }
 
@@ -120,16 +120,12 @@ function verifyRuntime(contents) {
   for (const path of [
     ...entries.filter(entry => entry !== "ui").map(entry => `app/dist/${entry}`),
     "app/dist/ui/index.html", "Remote/server/server.js", "Server/worker.ts", "Server/agent-worker.ts",
-    "Server/package-lock.json", "ThirdPartyNotices.json", "LICENSES.chromium.html",
+    "Server/package-lock.json",
   ]) {
     if (!statSync(join(resources, path)).isFile()) throw new Error(`Expected a bundled file at ${path}.`);
   }
   for (const folder of ["app/dist/ui/assets", "app/dist/ui/pdfjs/cmaps", "app/dist/ui/pdfjs/standard_fonts", "app/dist/ui/pdfjs/wasm", "Remote/client/assets"]) {
     if (!readdirSync(join(resources, folder)).length) throw new Error(`Empty bundle directory ${folder}.`);
-  }
-  const noticeIDs = new Set(readJSON(join(resources, "ThirdPartyNotices.json")).map(entry => entry.id));
-  if (!noticeIDs.has("node") || !noticeIDs.has("t3code") || ![...noticeIDs].some(id => id.startsWith("remote/"))) {
-    throw new Error("Expected T3 Code and Remote notices. Build Remote before Desktop.");
   }
   accessSync(join(app, "node_modules/node-pty/prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"), constants.X_OK);
   accessSync(join(contents, "MacOS", appName), constants.X_OK);

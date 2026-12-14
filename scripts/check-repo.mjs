@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { globSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const usage = `Usage: node scripts/check-repo.mjs [--root PATH]
 Runs fast static repository checks that enforce project invariants.
@@ -75,6 +75,10 @@ function checkDesktopScripts(root, errors) {
 export function checkRepo(root = resolve(import.meta.dirname, "..")) {
   const errors = [];
   checkDesktopScripts(root, errors);
+  for (const path of globSync("Server/*/**/*.ts", { cwd: root, exclude: ["Server/node_modules/**"] })) {
+    if (dirname(path) === "Server/fixtures" && !path.endsWith(".test.ts")) continue;
+    errors.push(`${path}: put runtime and *.test.ts files directly in Server/ and test helpers in Server/fixtures/.`);
+  }
   return errors;
 }
 

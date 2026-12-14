@@ -174,7 +174,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const device = props.device ?? snapshot.deviceSettings ?? deviceFallback;
   const [error, setError] = useState("");
   const [resetting, setResetting] = useState(false);
-  const licenses = anchor === "licenses-search" || anchor === "open-source-licenses";
   const detail = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLSpanElement>(null);
   const available = (p: SettingsPage) => slots?.[p] != null || !["model", "remote-access", "scheduled-tasks", "browser", "keybindings", "usage"].includes(p);
@@ -252,11 +251,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
       case "source-control": return <SourceControlSettings workspace={workspace} save={save} providerInvoke={providerInvoke}/>;
       case "worktrees": return <Worktrees snapshot={snapshot} set={setWorkspace} placeholder={props.worktreePath}/>;
       case "archived": return <ArchiveSettings key={projectID} snapshot={snapshot} projectID={projectID} run={run}/>;
-      case "about": return <About about={props.about} run={run} onWelcome={props.onWelcome}
-        licenses={licenses} showLicenses={() => onPage("about", "open-source-licenses")} focusSearch={anchor === "licenses-search"} />;
+      case "about": return <About about={props.about} run={run} onWelcome={props.onWelcome} />;
     }
   };
-  const title = licenses && page === "about" ? t("Open source licenses", "オープンソースライセンス") : pageTitle(page);
   const showScope = page === "threads" || page === "project" || page === "archived";
   return <AppRouteModal className={page === "usage" ? "settings-dialog settings-usage-dialog" : "settings-dialog"}
     label={page === "usage" ? t("Usage", "使用量") : t("Settings", "設定")} onClose={onClose}>
@@ -268,7 +265,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <WorkspaceBreadcrumbItem>{t("Settings", "設定")}</WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator/>
             <WorkspaceBreadcrumbItem current className="truncate">
-              <span ref={heading} tabIndex={-1} className="settings-heading truncate outline-none">{title}</span>
+              <span ref={heading} tabIndex={-1} className="settings-heading truncate outline-none">{pageTitle(page)}</span>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           <div className="ms-auto flex shrink-0 items-center gap-1">

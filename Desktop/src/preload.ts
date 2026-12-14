@@ -29,7 +29,6 @@ const bridge: Desktop = {
   tasks: invoke("tasks"),
   keys: invoke("keys"),
   link: invoke("link"),
-  notices: invoke("notices"),
   on(channel, callback) {
     if (!available.has(channel)) throw new Error("Unknown event.");
     const receive = (_event: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) => callback(data);

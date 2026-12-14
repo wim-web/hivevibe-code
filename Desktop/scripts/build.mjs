@@ -1,4 +1,4 @@
-import { nativePackages, writeNotices } from "./notices.mjs";
+import { nativePackages } from "./runtime-packages.mjs";
 import { cp } from "node:fs/promises";
 import { build as bundle } from "esbuild";
 import { build as buildUI } from "vite";
@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
-const { metafile } = await bundle({
-  metafile: true,
+await bundle({
   entryPoints: {
     main: "src/main/index.ts",
     preload: "src/preload.ts",
@@ -24,9 +23,8 @@ const { metafile } = await bundle({
   external: ["electron", ...nativePackages],
 });
 
-const desktopPackages = new Set(Object.keys(metafile.inputs));
 await buildUI({
-  plugins: [tailwindcss(), { name: "hvc-notices", moduleParsed(module) { desktopPackages.add(module.id); } }],
+  plugins: [tailwindcss()],
   configFile: false,
   base: "./",
   build: { outDir: "dist/ui", target: "chrome140", emptyOutDir: true },
@@ -36,4 +34,3 @@ await buildUI({
 for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
   await cp("node_modules/pdfjs-dist/" + folder, "dist/ui/pdfjs/" + folder, { recursive: true });
 }
-writeNotices({ desktopPackages });

@@ -50,7 +50,7 @@ beforeEach(async () => {
     browser: async request => request.type === "state"
       ? { type: "state", state: { threadID: request.threadID, revision: 0, tabs: [] } }
       : request.type === "servers" ? { type: "servers", servers: [] } : { type: "ok" },
-    preview: vi.fn(), releasePreview: vi.fn(), notices: vi.fn(), droppedPaths: vi.fn(),
+    preview: vi.fn(), releasePreview: vi.fn(), droppedPaths: vi.fn(),
     ready: vi.fn(), finishClose: vi.fn(),
     on(channel, callback) {
       const listener = (e: Event) => callback((e as CustomEvent).detail);

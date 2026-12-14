@@ -90,7 +90,6 @@ const pages: Record<string, SettingsLink["page"]> = {
   "/archived": "archived", "/about": "about", "/remote-access": "remote-access",
 };
 const anchors: Record<string, Pick<SettingsLink, "page" | "anchor">> = {
-  "/open-source-licenses": { page: "about", anchor: "licenses-search" },
   "/about#app-version": { page: "about", anchor: "app-version" },
   "/general#archive-confirmation": { page: "general", anchor: "archive-confirmation" },
   "/general#terminal-close-confirmation": { page: "general", anchor: "terminal-close-confirmation" },

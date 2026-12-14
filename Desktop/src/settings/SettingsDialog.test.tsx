@@ -160,19 +160,13 @@ test("restoring defaults requires confirmation and cancel preserves the state", 
   expect(invoke).toHaveBeenCalledWith({ action: "resetDefaults" });
 });
 
-test("archive restore uses the archived thread identifier and About lists searchable bundled notices", async () => {
+test("archive restore uses the archived thread identifier and About shows the app version", async () => {
   const { workspace } = install(baseline, "archived");
   await act(async () => button("Unarchive Saved archive").click());
   expect(workspace).toHaveBeenCalledWith({ action: "archive", threadID, archived: false });
   act(() => button("About").click());
-  act(() => button("View licenses").click());
-  expect(container.textContent).toContain("T3 Code");
-  expect(container.textContent).toContain("Lucide");
-  act(() => button("Search open-source licenses").click());
-  const licenses = input("Search open-source licenses");
-  expect(document.activeElement).toBe(licenses);
-  await act(async () => { licenses.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); });
-  expect(licenses.isConnected).toBe(false);
+  expect(button("Copy version 1.2.3")).toBeTruthy();
+  expect(button("Open")).toBeTruthy();
   expect(container.querySelector("[data-app-modal]")).not.toBeNull();
 });
 
