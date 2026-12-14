@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Square } from "lucide-react";
 import type { Desktop } from "../bridge";
 import { Chat } from "../chat/Chat";
@@ -11,6 +11,7 @@ import { parseGithubLocation } from "../github/contract";
 import { findGithubPullRequests } from "../github/find";
 import { t } from "../i18n";
 import { ComposerModelPicker, ComposerPermissions, ModelPicker } from "../providers/ComposerControls";
+import type { ProviderEntry } from "../providers/contract";
 import { ComposerProviderLimits } from "../providers/LimitIndicators";
 import type { DeviceSettings, SettingsPage } from "../settings/contract";
 import { AutomationFixApproval, DelegatedChildren } from "../tasks/Tasks";
@@ -47,6 +48,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const state = snapshot.threads[sideChatID ?? threadID] ?? { phase: "idle", messages: [] };
   const busy = state.phase === "starting" || state.phase === "running" || state.phase === "stopping";
   const model = side?.model ?? effectiveModel(workspace, project, thread);
+  const [providerEntries, setProviderEntries] = useState<ProviderEntry[]>();
   const parent = useRef<HTMLDivElement>(null);
   const scope = useMemo(() => ({ threadID, sideChatID }), [threadID, sideChatID]);
   const lastActivity = thread.lastActiveAt && date(thread.lastActiveAt).valueOf();
@@ -114,7 +116,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const canRunCode = !project.detached && !thread.archived && !thread.providerSubagent && !thread.importedPiSessionID &&
     !thread.worktreeLaunch && mode !== "newWorktree";
   return <>
-    <Chat {...{ workspace, project, thread, state, sideChatID, compact, findMessageID }}
+    <Chat {...{ workspace, project, thread, state, sideChatID, compact, findMessageID, providerEntries }}
       invoke={bridge.chat} sendShortcut={device.sendShortcut} followUp={device.followUpBehavior}
       threadLinkScope={snapshot.threadLinkScope} managedShortcuts focusComposer={!compact || !!sideChatID}
       onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={onFileLink} onThreadLink={openThread}
@@ -165,9 +167,10 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         } : undefined} />}
       onModelPicker={side ? undefined : () => parent.current?.querySelector<HTMLButtonElement>(".provider-model-chip")?.click()}
       modelPicker={<div className="tn-composer-models" ref={parent}>
-        {side ? <ModelPicker workspace={workspace} model={model} invoke={bridge.provider}
+        {side ? <ModelPicker workspace={workspace} model={model} invoke={bridge.provider} onProviders={setProviderEntries}
           target={{ scope: "side", threadID, sideChatID: side.id }} disabled={busy} onOpenSettings={onOpenSettings} />
-          : <ComposerModelPicker workspace={workspace} threadID={threadID} invoke={bridge.provider} onOpenSettings={onOpenSettings} />}
+          : <ComposerModelPicker workspace={workspace} threadID={threadID} invoke={bridge.provider}
+            onProviders={setProviderEntries} onOpenSettings={onOpenSettings} />}
       </div>}
       permissionPicker={!side && <ComposerPermissions workspace={workspace} threadID={threadID}
         invoke={bridge.provider} onOpenSettings={onOpenSettings} />}

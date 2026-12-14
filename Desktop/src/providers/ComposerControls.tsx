@@ -122,7 +122,7 @@ export function ComposerPermissions({workspace, threadID, invoke, disabled, onOp
   </div>;
 }
 
-export function ComposerModelPicker(props: ComposerProviderProps) {
+export function ComposerModelPicker(props: ComposerProviderProps & Pick<ModelPickerProps, "onProviders">) {
   const {workspace, threadID} = props;
   const {project, thread} = scopeOf(workspace, threadID);
   return <ModelPicker {...props} model={effectiveModel(workspace, project, thread)}
@@ -130,6 +130,7 @@ export function ComposerModelPicker(props: ComposerProviderProps) {
 }
 
 export interface ModelPickerProps {
+  onProviders?: (entries: ProviderEntry[]) => void;
   workspace: Workspace;
   model: ModelSettings;
   target: ModelScope;
@@ -144,7 +145,7 @@ function matches(row: {entry: ProviderEntry; model: ProviderModel}, query: strin
 
 // Picker layout and controls adapted from apps/web/src/components/chat/ProviderModelPicker.tsx,
 // ComposerModelEffort.tsx, and ComposerFooterControls.tsx; T3 Code v0.1.16 (MIT).
-export function ModelPicker({workspace, model, target, invoke, disabled, onOpenSettings}: ModelPickerProps) {
+export function ModelPicker({workspace, model, target, invoke, disabled, onOpenSettings, onProviders}: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<ProviderList>();
   const [tab, setTab] = useState(model.provider);
@@ -242,17 +243,21 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
         if (initial.type === "error") throw new Error(initial.error);
         if (initial.type !== "providers") return;
         setList(initial.list);
+        onProviders?.(initial.list.entries);
         if (open && !initial.list.checkedAt) {
           const refreshed = await invoke({type: "refreshProviders"});
           if (!alive) return;
           if (refreshed.type === "error") throw new Error(refreshed.error);
-          if (refreshed.type === "providers") setList(refreshed.list);
+          if (refreshed.type === "providers") {
+            setList(refreshed.list);
+            onProviders?.(refreshed.list.entries);
+          }
         }
       } catch (error) { if (alive) setError((error as Error).message); }
       finally { if (alive) setChecking(false); }
     })();
     return () => { alive = false; };
-  }, [open, invoke]);
+  }, [open, invoke, onProviders]);
 
   const submit = async (request: ProviderRequest) => {
     setSaving(true);
