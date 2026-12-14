@@ -59,7 +59,7 @@ type LimitsProps = {invoke: ProviderInvoke; preferences?: Workspace['providers']
 export function ComposerProviderLimits({invoke, provider, lastActivity, onOpenUsage, preferences}: LimitsProps & {provider: string}) {
   const [open, setOpen] = useState(() => readPreference(composerKey) === true);
   const relevant = !!agentFamily(provider) || ["pi:openai-codex", "pi:anthropic", "pi:github-copilot"].includes(provider);
-  const {limits, error, loading, refresh} = useLimits(invoke, open && relevant, lastActivity);
+  const {limits, error, loading, refresh} = useLimits(invoke, relevant, lastActivity);
   if (!relevant) return null;
   const limit = limits.find((limit) => limit.provider === provider);
   const names = { session: t("Session", "セッション"), weekly: t("Week", "週"), monthly: t("Month", "月"), other: t("Other", "その他") };

@@ -111,6 +111,66 @@ it("searches, chooses and stars models and changes the current model's effort", 
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
+it("keeps one rail button per agent and names the account when an agent has several", async () => {
+  const work = "claude:0f8fad5b-d9cb-469f-a165-70867728950e";
+  const models = [{id: "fixture-claude", name: "Claude Fixture"}];
+  const claude: ProviderEntry = {...entry, id: "claude", family: "claude", name: "Claude", defaultModel: "fixture-claude",
+    profiles: [modelSettings("claude", "fixture-claude")], models};
+  const second: ProviderEntry = {...claude, id: work, name: "Work", preferences: {displayName: "Work"},
+    profiles: [modelSettings(work, "fixture-claude")]};
+  const workspace: Workspace = {...fixtureWorkspace, model: modelSettings(work, "fixture-claude"),
+    favoriteModels: [{account: "claude", model: "fixture-claude"}]};
+  const invoke = vi.fn<ProviderInvoke>(async request => request.type === "providers"
+    ? {type: "providers", list: {...providers, entries: [entry, claude, second]}} : {type: "ok"});
+  await render(<KeybindingProvider state={{rules: [{key: "mod+e", command: "modelPicker.nextProvider"}]}}>
+    <ComposerModelPicker workspace={workspace} threadID={threadID} invoke={invoke}/></KeybindingProvider>);
+  const chip = container.querySelector<HTMLButtonElement>(".provider-model-chip")!;
+  expect(chip.querySelector(".provider-chip-account")?.textContent).toBe("Work");
+  expect(chip.textContent).toBe("WorkFixture");
+  await click(chip);
+  const rail = () => [...container.querySelectorAll<HTMLButtonElement>(".provider-rail button")];
+  const names = () => [...container.querySelectorAll(".provider-model-option-copy")].map(row => row.textContent);
+  const account = () => container.querySelector<HTMLElement>('.provider-account-select [data-slot="select-trigger"]');
+  expect(rail().map(item => item.getAttribute("aria-label"))).toEqual(["Favorites", "Codex", "Claude"]);
+  // Favorites span accounts, so the row says which account it is on.
+  expect(names()).toEqual(["Claude FixtureClaude"]);
+  expect(account()).toBeNull();
+
+  await click(button("Claude"));
+  expect(button("Claude").className).toBe("provider-selected");
+  expect(account()?.textContent).toBe("Work");
+  expect(names()).toEqual(["Claude Fixture"]);
+  await click(container.querySelector<HTMLButtonElement>(".provider-model-option")!);
+  expect(invoke).toHaveBeenLastCalledWith({type: "chooseModel", provider: work, target: {scope: "thread", threadID},
+    model: "fixture-claude", account: work});
+
+  const search = container.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+  const next = () => act(async () => {
+    search.dispatchEvent(new KeyboardEvent("keydown", {key: "e", metaKey: true, bubbles: true, cancelable: true}));
+  });
+  await next();
+  expect(button("Favorites").className).toBe("provider-selected");
+  await next();
+  await next();
+  expect(button("Claude").className).toBe("provider-selected");
+  expect(account()?.textContent).toBe("Work");
+
+  await act(async () => { account()!.click(); });
+  const other = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === "Claude")!;
+  await act(async () => { other.click(); });
+  expect(account()?.textContent).toBe("Claude");
+  expect(document.activeElement).toBe(search);
+  expect(button("Claude").className).toBe("provider-selected");
+  await click(container.querySelector<HTMLButtonElement>(".provider-model-option")!);
+  expect(invoke).toHaveBeenLastCalledWith({type: "chooseModel", provider: "claude", target: {scope: "thread", threadID},
+    model: "fixture-claude", account: "claude"});
+
+  await input(search, "work");
+  expect(container.querySelector(".provider-rail")).toBeNull();
+  expect(account()).toBeNull();
+  expect(names()).toEqual(["Claude FixtureWork"]);
+});
+
 it("honors remapped model and provider shortcuts inside the picker", async () => {
   const local: ProviderEntry = {
     id: "local", name: "Local", kind: "customEndpoint", enabled: true,
@@ -138,6 +198,9 @@ it("honors remapped model and provider shortcuts inside the picker", async () =>
   await press("8");
   expect(invoke).toHaveBeenLastCalledWith({ type: "chooseModel", provider: "codex", target: {scope: "thread", threadID},
     model: "fixture-second", account: "codex" });
+  // A rule separates the agents from Pi's accounts.
+  expect([...container.querySelectorAll(".provider-rail button")].map(item => item.className))
+    .toEqual(["", "provider-selected", "provider-rail-group"]);
   await press("e");
   expect(container.querySelector('.provider-model-option[title="fixture-local"]')).not.toBeNull();
   await press("Escape", { metaKey: false });
@@ -309,7 +372,11 @@ it("shows current limits in the sidebar and composer and keeps their disclosure 
   await render(<SidebarProviderLimits invoke={invoke} sidebarLimits="" onSidebarLimitsChange={vi.fn()}/>);
   await click(button("Provider limits"));
   expect(container.textContent).toContain("8% left");
+  invoke.mockClear();
   await render(<ComposerProviderLimits provider="codex" invoke={invoke}/>);
+  // The closed tab reads the limits too and shows what is left of each window.
+  expect(invoke).toHaveBeenCalledWith({type: "providerLimits", refresh: false});
+  expect(button("Limits").textContent).toBe("Week 8%");
   expect(container.textContent).not.toContain("8% left");
   await click(button("Limits"));
   expect(container.textContent).toContain("8% left");
