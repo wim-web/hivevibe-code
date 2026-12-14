@@ -56,7 +56,7 @@ async function branchPullRequests(cli: GithubCLI, repository: string, branch: Br
   });
 }
 
-export async function readBranchPullRequest(cli: GithubCLI, exactCheckout: boolean): Promise<GithubDetail | undefined> {
+export async function readBranchPullRequest(cli: GithubCLI, exactCheckout: boolean, load = readDetail): Promise<GithubDetail | undefined> {
   if (exactCheckout) {
     const root = (await cli.exec("git", ["rev-parse", "--show-toplevel"])).stdout.replace(/\r?\n$/, "");
     if (await realpath(root) !== await realpath(cli.cwd)) return;
@@ -73,7 +73,7 @@ export async function readBranchPullRequest(cli: GithubCLI, exactCheckout: boole
   const candidate = open.length === 1 ? open[0] : open.length > 1 ? undefined
     : candidates.sort((a, b) => b.updated.localeCompare(a.updated))[0];
   if (!candidate) return;
-  const detail = await readDetail(cli, candidate.ref);
+  const detail = await load(cli, candidate.ref);
   if (detail.headBranch !== branch.branch || detail.headRepository && detail.headRepository !== branch.repository) return;
   if (!isDeepStrictEqual(await trackedBranch(cli), branch)) return;
   cli.signal?.throwIfAborted();

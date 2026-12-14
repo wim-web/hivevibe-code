@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { GithubCLI, GithubCommandError, runGithubCommand, type GithubRunner } from "./cli";
+import { pullRequestSnapshot } from "./checks";
 import { loadGithubMedia, type GithubMediaFetch } from "./media";
 import { previewStackRebase, rebaseStack, sameStackRebase } from "./stackRebase";
 import {
@@ -25,6 +26,8 @@ export type GithubPublishInput = { owner: string; name: string; remote: string; 
 export type GithubServiceOptions = {
   resolve: (scope: GithubScope) => GithubContext;
   links: (threadId: string) => GithubLinks;
+  readPullRequest?: (cli: GithubCLI, ref: GithubItemRef) => Promise<GithubDetail>;
+  viewPullRequest?: (threadId: string, ref: GithubItemRef, visible: boolean) => void;
   readLinks?: (threadId: string) => GithubLinks;
   discoverPullRequest?: (threadId: string, signal?: AbortSignal) => Promise<GithubLink | undefined>;
   saveLinks: (threadId: string, update: (current: GithubLinks) => GithubLinks) => void | Promise<void>;
@@ -77,11 +80,6 @@ const issueUnconfirmed = "GitHub did not confirm issue creation. Check the repos
 const rawCreated = z.object({ number: githubNumber, html_url: z.string() });
 const repositoryName = /^[\w.-]+$/;
 const currentTime = () => Date.now() / 1000 - 978_307_200;
-const secondsSince2001 = (date: string | undefined) => {
-  if (!date) return;
-  const stamp = Date.parse(date);
-  return Number.isFinite(stamp) ? stamp / 1000 - 978_307_200 : undefined;
-};
 
 type Prepared = { cli: GithubCLI; context: GithubContext; before: (label: string) => Promise<void>; validate: () => void };
 type Target = string | number;
@@ -204,6 +202,9 @@ export class GithubService {
     const requireCheckout = execution.agent && pr;
     if (requireCheckout) await this.verifyCheckout(cli, ref.repository);
     switch (request.op) {
+      case "viewPullRequest":
+        this.options.viewPullRequest?.(this.thread(context), ref, request.visible);
+        return { type: "updated", ref };
       case "detail": return { type: "detail", detail: await this.readSharedDetail(cli, ref) };
       case "overview": {
         const detail = await this.readSharedDetail(cli, ref);
@@ -631,7 +632,8 @@ ${file.patch}`).join("\n");
     const key = cli.cwd + "\0" + ref.url;
     let pending = this.details.get(key);
     if (!pending) {
-      pending = readDetail(cli, ref).finally(() => this.details.delete(key));
+      const load = ref.kind === "pullRequest" ? this.options.readPullRequest ?? readDetail : readDetail;
+      pending = load(cli, ref).finally(() => this.details.delete(key));
       this.details.set(key, pending);
     }
     return pending;
@@ -684,7 +686,7 @@ ${file.patch}`).join("\n");
     const initial = this.options.links(threadId);
     const autoWatch = pr && !initial.pullRequests.some((link) => link.reference === detail.ref.url) && this.options.shouldWatch?.(threadId) === true;
     let cursor: GithubWatch["cursor"] | undefined;
-    const baseline = linkSnapshot(detail, time);
+    const baseline = pullRequestSnapshot(detail, time);
     if (watch && this.options.canWatch?.(threadId) === false) throw new Error("This thread cannot watch pull requests.");
     if (watch && detail.state !== "open") throw new Error("The pull request is no longer open.");
     const existingWatch = initial.watches?.find((item) => item.reference === detail.ref.url);
@@ -731,22 +733,13 @@ ${file.patch}`).join("\n");
     const key = detail.ref.kind === "pullRequest" ? "pullRequests" : "issues";
     const previous = this.options.links(threadId)[key].find((item) => item.reference === detail.ref.url);
     if (!previous) return;
-    const updated = { ...previous, title: detail.title, ...(key === "pullRequests" && { snapshot: linkSnapshot(detail, this.clock()) }) };
+    const updated = { ...previous, title: detail.title, ...(key === "pullRequests" && { snapshot: pullRequestSnapshot(detail, this.clock()) }) };
     await this.options.saveLinks(threadId, (current) => ({ ...current, [key]: current[key].map((item) =>
       item.registrationID === previous.registrationID && item.reference === previous.reference ? updated : item) }));
     if (key === "pullRequests") await this.options.onPullRequestStatus?.(threadId, updated);
   }
 
 
-}
-
-function linkSnapshot(detail: GithubDetail, time: number): GithubLinkSnapshot {
-  return {
-    title: detail.title, state: detail.state === "open" && detail.draft ? "draft" : detail.state,
-    head: detail.headSha, headBranch: detail.headBranch, baseBranch: detail.baseBranch,
-    checks: detail.checksAvailable ? detail.checks.some((check) => check.phase === "actionRequired") ? "failed" : checkState(detail) : "unknown",
-    readAt: time, terminalAt: secondsSince2001(detail.mergedAt ?? detail.closedAt),
-  };
 }
 
 function checkState(detail: GithubDetail): GithubWatch["cursor"]["checks"] {

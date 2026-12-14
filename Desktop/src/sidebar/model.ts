@@ -225,14 +225,15 @@ const githubNumber = (link: GithubLink) => parseGithubLocation(link.reference)?.
 const newest = (links: GithubLink[], timestamp: (link: GithubLink) => number | undefined) =>
   links.reduce<GithubLink | undefined>((best, link) => !best || (timestamp(link) ?? -Infinity) > (timestamp(best) ?? -Infinity) ? link : best, undefined);
 
-export function pullRequestBadge(links: GithubLink[]) {
+export function pullRequestBadge(links: GithubLink[], live?: Snapshot["githubPullRequest"]) {
+  if (live) links = links.map(link => link.reference === live.detail.ref.url ? { ...link, snapshot: live.snapshot } : link);
   const open = links.filter(link => !link.snapshot || !["closed", "merged"].includes(link.snapshot.state));
   const current = newest(open, link => link.linkedAt) ?? newest(links, link => link.snapshot?.terminalAt ?? link.linkedAt);
   if (!current) return;
   const state = links.length === 1 ? current.snapshot?.state ?? "unknown" : links.every(link => link.snapshot?.state === "draft")
     ? "draft" : open.length ? "open" : links.every(link => link.snapshot?.state === "merged") ? "merged" : "closed";
-  const checks = open.flatMap(link => link.snapshot && link.snapshot.checks !== "unknown" ? [link.snapshot.checks] : []);
-  const check: "failed" | "pending" | "passed" | undefined = checks.includes("failed") ? "failed" : checks.includes("pending") ? "pending" : checks.length ? "passed" : undefined;
+  const checks = open.map(({snapshot}) => snapshot?.running ? "running" : snapshot?.checks);
+  const check = (["failed", "running", "pending", "passed"] as const).find(status => checks.includes(status));
   return { number: githubNumber(current), count: links.length, current, state, check };
 }
 

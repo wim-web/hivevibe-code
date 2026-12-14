@@ -3,7 +3,7 @@ import type { Snapshot, ThreadState } from "./domain";
 
 export function changes(from: Snapshot, next: Snapshot): Changes {
   const result: Changes = { from: from.revision, revision: next.revision };
-  for (const key of ["workspace", "draftListing", "threadLinkScope", "githubLinkRevision", "terminalJobs", "snoozeUndoCount", "error", "deviceSettings"] as const) {
+  for (const key of ["workspace", "draftListing", "threadLinkScope", "githubLinkRevision", "githubPullRequest", "terminalJobs", "snoozeUndoCount", "error", "deviceSettings"] as const) {
     if (next[key] !== from[key]) Object.assign(result, { [key]: next[key] });
   }
   if (from.threads !== next.threads) {

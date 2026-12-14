@@ -68,6 +68,7 @@ export const githubRequest = z.discriminatedUnion("op", [
     author: githubName.optional(), labels: nameSet(10).optional(),
     involvement: z.enum(["all", "authored", "reviewing"]).optional(), order: z.enum(["created", "updated"]).optional() }),
   z.strictObject({ op: z.literal("detail"), ...target }),
+  z.strictObject({ op: z.literal("viewPullRequest"), ...pull, visible: z.boolean() }),
   z.strictObject({ op: z.literal("overview"), ...target }),
   z.strictObject({ op: z.literal("activity"), ...target, cursor: githubCursor.optional() }),
   z.strictObject({ op: z.literal("media"), ...target, url: text(8192), mediaKind: z.enum(["image", "video", "attachment"]) }),
@@ -223,6 +224,7 @@ export const githubLinkSnapshotSchema = z.looseObject({
   state: z.enum(["open", "draft", "closed", "merged", "unknown"]),
   head: z.string().optional(),
   checks: z.enum(["none", "pending", "failed", "passed", "unknown"]),
+  running: z.boolean().optional(),
   headBranch: z.string().optional(),
   baseBranch: z.string().optional(),
   terminalAt: z.number().optional(),
@@ -258,6 +260,7 @@ export const githubWatchSchema = z.looseObject({
   }),
 });
 export type GithubLinkSnapshot = z.infer<typeof githubLinkSnapshotSchema>;
+export type GithubObservation = { detail: GithubDetail; snapshot: GithubLinkSnapshot };
 export type GithubLink = z.infer<typeof githubLinkSchema>;
 export type GithubWatch = z.infer<typeof githubWatchSchema>;
 export function githubWatchWaiting(watch: GithubWatch, now = Date.now() / 1000 - 978_307_200) {

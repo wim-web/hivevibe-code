@@ -10,7 +10,7 @@ import { githubRef, type GithubDetail, type GithubLink } from "../github/contrac
 import { readDetail, remoteRepository } from "../github/read";
 import { t } from "../i18n";
 import type { WorkspaceState } from "../main/state";
-import { pullRequestSnapshot } from "../tracking/status";
+import { pullRequestSnapshot } from "../github/checks";
 import { linkID, type LinkProject, type PromptLink } from "./contract";
 
 export type PullRequestLink = Extract<PromptLink, { kind: "pullRequest" }>;

@@ -14,7 +14,7 @@ import { Textarea } from "../ui/textarea";
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  ArrowLeft, ArrowUpDown, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleAlert, CircleDot, Ellipsis, ExternalLink, FileCode2, FileDiff, GitBranch,
+  ArrowLeft, ArrowUpDown, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleAlert, CircleDot, Clock, Ellipsis, ExternalLink, FileCode2, FileDiff, GitBranch,
   GitCommitHorizontal, GitMerge, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, History, Layers, Link2, ListMinus, ListPlus, MessageSquare, Pencil,
   Play, Plus, RefreshCw, RotateCcw, SmilePlus, Tag, Trash2, UserCheck, UserX, Users, X, type LucideIcon,
 } from "lucide-react";
@@ -24,6 +24,7 @@ import {
   githubReaction, type GithubReaction, type GithubReactionGroup, type GithubActivity, type GithubCheck, type GithubComment, type GithubDetail, type GithubInvoke,
   type GithubLocation, type GithubOverview, type GithubRequest, type GithubResponse, type GithubReviewThread, type GithubScope,
 } from "./contract";
+import { checkSummary, isRunning } from "./checks";
 import { CodeView } from "./CodeView";
 import { commentAnchor, timelineCounts, timelineEntries, timelineRows, type TimelineEvent, type TimelineRow } from "./timelineRows";
 import {
@@ -32,7 +33,7 @@ import {
 } from "./ui";
 
 type ItemDetailProps = {
-  location: GithubLocation; scope: GithubScope; threadScope?: GithubScope;
+  live?: GithubDetail; location: GithubLocation; scope: GithubScope; threadScope?: GithubScope;
   invoke: GithubInvoke; revision: number; refresh: () => void; showGuide?: boolean; visible: boolean;
   nav: GithubNavigation; onAsk?: (prompt: string) => void;
 };
@@ -41,7 +42,7 @@ type DetailProps = {
   detail: GithubDetail; overview?: GithubOverview; scope: GithubScope; invoke: GithubInvoke; refresh: () => void; nav: GithubNavigation;
 };
 
-export function ItemDetail({ location, scope, threadScope, invoke, revision: currentRevision, refresh, showGuide, nav, onAsk, visible }: ItemDetailProps) {
+export function ItemDetail({ live, location, scope, threadScope, invoke, revision: currentRevision, refresh, showGuide, nav, onAsk, visible }: ItemDetailProps) {
   const pr = location.ref.kind === "pullRequest";
   const target = location.ref.url;
   const activeRevision = useRef(currentRevision);
@@ -64,8 +65,8 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
     select(destination);
     setChecksOpen(location.tab === "checks");
   }, [location, destination]);
-  const info = useResource(key, () => githubResult(invoke, { op: "detail", scope, kind: location.ref.kind, target }, "detail"));
-  const detail = info.value?.detail ?? ready;
+  const info = useResource(pr && !visible ? undefined : key, () => githubResult(invoke, { op: "detail", scope, kind: location.ref.kind, target }, "detail"));
+  const detail = live ?? info.value?.detail ?? ready;
   const access = useResource(key, () => githubResult(invoke, { op: "overview", scope, kind: location.ref.kind, target }, "overview"));
   const overview = access.value?.overview;
   const guide = useResource(showGuide && pr ? key : undefined, () => githubResult(invoke, { op: "guide", scope, target }, "guide"));
@@ -80,10 +81,8 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
   </Button>;
   const link = useAction(refresh);
   useEffect(() => {
-    if (info.value?.detail) {
-      setReady(info.value.detail);
-    }
-  }, [info.value]);
+    if (detail) setReady(detail);
+  }, [detail]);
   if (!detail && info.error) return <Empty role="alert" className="scrollbar-gutter-both min-h-0 justify-center-safe overflow-y-auto [&>*]:shrink-0">
     <EmptyMedia variant="icon">{pr ? <GitPullRequestArrow/> : <CircleDot/>}</EmptyMedia>
     <EmptyHeader>
@@ -108,10 +107,13 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
     {id: "timeline", label: t("Timeline", "タイムライン")},
     ...(pr ? [{id: "code" as const, label: t("Code", "コード")}] : []),
   ];
-  const failed = detail.checks.filter(item => item.phase === "failed" || item.phase === "actionRequired").length;
-  const passing = detail.checks.filter(item => item.phase === "passed").length;
-  const summary = !detail.checks.length ? t("No checks", "チェックなし")
-    : failed ? t(failed + " failed", failed + " 件失敗") : t(passing + "/" + detail.checks.length + " passed", passing + "/" + detail.checks.length + " 件成功");
+  const { state: checkState, failed, running, passing } = checkSummary(detail);
+  const summary = checkState === "none" ? t("No checks", "チェックなし")
+    : checkState === "unknown" ? t("Checks unknown", "チェック不明")
+    : checkState === "failed" ? t(failed + " failed", failed + " 件失敗")
+    : checkState === "running" ? t(running + " running", running + " 件実行中")
+    : checkState === "pending" ? t("Checks pending", "チェック待ち")
+    : t(passing + "/" + detail.checks.length + " passed", passing + "/" + detail.checks.length + " 件成功");
   const counts = timelineCounts(activity.activity);
   const linkItem = () => {
     if (!threadScope) return;
@@ -171,20 +173,23 @@ export function ItemDetail({ location, scope, threadScope, invoke, revision: cur
         }}>
         {tabs.map(({id, label}) => <Toggle key={id} value={id}>{label}</Toggle>)}
       </ToggleGroup>
-      {pr && tab === "summary" && <div className="ml-auto flex h-4 min-w-0 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs text-muted-foreground">
-        <Popover open={visible && checksOpen} onOpenChange={setChecksOpen}>
-          <PopoverTrigger render={<Button size="icon-micro" variant="ghost" className="size-4" aria-label={t("View checks", "チェックを表示")}/>}>
-            {failed ? <CircleAlert className="size-3.5 text-destructive"/> : passing && passing === detail.checks.length
-              ? <Check className="size-3.5 text-success-foreground"/> : <CircleDot className="size-3.5"/>}
-          </PopoverTrigger>
-          <PopoverPopup align="start" width="md" side="bottom" data-keybinding-modal="">
-            <div className="mb-2 text-sm font-medium">{t("Checks", "チェック")}</div>
-            <div className="mb-2 text-xs text-muted-foreground">{summary}</div>
-            <Checks {...props} />
-          </PopoverPopup>
-        </Popover>
-        <span className="whitespace-nowrap">{summary}</span>
-      </div>}
+      {pr && tab === "summary" && <Popover open={visible && checksOpen} onOpenChange={setChecksOpen}>
+        <PopoverTrigger render={<Button size="compact" variant="ghost-muted" className="ml-auto min-w-7 shrink px-1.5 sm:text-xs"
+          aria-label={t("View checks", "チェックを表示")} title={summary}/>}>
+          {checkState === "failed" ? <CircleAlert className="size-3.5 text-destructive"/>
+            : checkState === "running" ? <RefreshIcon size="sm" refreshing/>
+            : checkState === "pending" ? <Clock className="size-3.5"/>
+            : checkState === "passed" ? <Check className="size-3.5 text-success-foreground"/> : <CircleDot className="size-3.5"/>}
+          <span className="truncate">{summary}</span>
+        </PopoverTrigger>
+        <PopoverPopup align="end" width="md" side="bottom" padding="compact" data-keybinding-modal="">
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium">{t("Checks", "チェック")}</span>
+            <span className="text-muted-foreground">{summary}</span>
+          </div>
+          <Checks key={detail.headSha} {...props} />
+        </PopoverPopup>
+      </Popover>}
       {tab === "timeline" && <div className="ml-auto flex h-6 shrink-0 items-center gap-2.5 text-xs text-muted-foreground tabular-nums">
         <span className="inline-flex items-center gap-1" title={t("Comments", "コメント")}>
           <MessageSquare className="size-3" role="img" aria-label={t("Comments", "コメント")}/>{counts ? counts.comments + (counts.partial ? "+" : "") : "…"}
@@ -882,11 +887,15 @@ export function CommentForm({ detail, overview, invoke, scope, refresh, reviewTh
   </form>;
 }
 
-function phaseLabel(phase: string) {
-  switch (phase) {
+function phaseLabel(check: GithubCheck) {
+  switch (check.phase) {
     case "passed": return t("Passed", "成功");
     case "failed": return t("Failed", "失敗");
-    case "pending": return t("Pending", "保留中");
+    case "pending":
+      if (isRunning(check)) return t("Running", "実行中");
+      if (check.status === "QUEUED") return t("Queued", "キュー待ち");
+      if (check.status === "WAITING") return t("Waiting", "待機中");
+      return t("Pending", "保留中");
     case "actionRequired": return t("Action required", "操作が必要");
     default: return t("Unknown", "不明");
   }
@@ -906,16 +915,29 @@ function Checks({ detail, overview, invoke, scope, refresh, nav }: DetailProps) 
     }, false);
   }
   return <section className="gh-checks">
-    {!detail.checks.length && <Notice>{t("No checks reported for this commit.", "このコミットのチェック結果はありません。")}</Notice>}
+    {!detail.checks.length && <Notice>{detail.checksAvailable ? t("No checks reported for this commit.", "このコミットのチェック結果はありません。")
+      : t("Check status is unavailable.", "チェックの状態を取得できません。")}</Notice>}
     {detail.checks.map((check, index) => {
       const job = Boolean(check.url && /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/\d+/.test(check.url));
-      return <div className="gh-check-row" key={check.name + index} data-phase={check.phase}>
-        {check.phase === "passed" ? <Check size={16} /> : check.phase === "failed" ? <X size={16} /> : <CircleAlert size={16} />}
-        <div><strong>{check.name}</strong><span>{check.workflow ? `${check.workflow} · ` : ""}{phaseLabel(check.phase)}</span></div>
+      const url = check.url;
+      const content = <>
+        {check.phase === "passed" ? <Check className="size-3.5 text-success-foreground"/>
+          : check.phase === "failed" ? <X className="size-3.5 text-destructive"/>
+          : isRunning(check) ? <RefreshIcon size="sm" refreshing/>
+          : check.phase === "pending" ? <Clock className="size-3.5 text-muted-foreground"/>
+          : <CircleAlert className="size-3.5 text-primary"/>}
+        <span className="grid min-w-0 flex-1 gap-0.5 [overflow-wrap:anywhere]">
+          <span className="font-medium">{check.name}</span>
+          <span className="text-xs font-normal text-muted-foreground">{check.workflow ? `${check.workflow} · ` : ""}{phaseLabel(check)}</span>
+        </span>
+        {url && <ArrowUpRight className="size-3.5 text-muted-foreground"/>}
+      </>;
+      return <div className="gh-check-row" key={check.name + index}>
+        {url ? <Button size="xs-multiline" variant="ghost" className="gh-check-content"
+          title={t("Open check on GitHub", "GitHub でチェックを開く")} onClick={() => void nav.openExternal(url)}>{content}</Button>
+          : <div className="gh-check-content">{content}</div>}
         {job && (check.phase === "failed" || check.phase === "actionRequired") && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => load(check)}>{t("View log", "ログを表示")}</Button>}
         {job && check.phase === "failed" && overview?.permissions.triage && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => setConfirm(check)}>{t("Rerun", "再実行")}</Button>}
-        {check.url && <GithubIconButton title={t("Open check on GitHub", "GitHub でチェックを開く")} aria-label={t("Open check on GitHub", "GitHub でチェックを開く")}
-          onClick={() => void nav.openExternal(check.url!)}><ArrowUpRight size={15} /></GithubIconButton>}
       </div>;
     })}
     {confirm && <div className="gh-confirm"><strong>{t(`Rerun ${confirm.name}?`, `${confirm.name} を再実行しますか？`)}</strong>

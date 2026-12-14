@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { applyChanges, changes } from "../changes";
 import { date, newID, type ChatMessage, type Conversation, type ModelSettings, type Workspace } from "../domain";
 import type { GithubCommand } from "../github/cli";
 import { githubRef, type GithubDetail, type GithubFile, type GithubLinkSnapshot } from "../github/contract";
@@ -45,6 +46,7 @@ function fixture(options: { location?: "project" | "worktree"; linked?: boolean;
   const scope = { threadId: id };
   const data = {
     remote: false, merged: false, unavailable: false, viewerUnavailable: false,
+    checks: [] as { name: string; status: string; conclusion?: string }[],
     remarks: [] as { id: number; login: string }[],
     beforeDetail: undefined as undefined | (() => Promise<void>),
   };
@@ -65,7 +67,7 @@ function fixture(options: { location?: "project" | "worktree"; linked?: boolean;
       if (data.unavailable) throw new Error("Synthetic command failure.");
       return json({
         number: ref.number, url: ref.url, title: detail.title, state: data.merged ? "MERGED" : "OPEN", body: detail.body,
-        isDraft: false, headRefOid: head, baseRefOid: base, headRefName: "topic", baseRefName: "main", statusCheckRollup: [],
+        isDraft: false, headRefOid: head, baseRefOid: base, headRefName: "topic", baseRefName: "main", statusCheckRollup: data.checks,
         headRepository: { nameWithOwner: repository }, mergedAt: data.merged ? date(timestamp - 5).toISOString() : null,
       });
     }
@@ -149,6 +151,91 @@ test("coalesces status polls, retains the last result on failure and settles onl
   await f.tracking.poll();
   expect(f.current().shelf).toBe("settled");
   expect(f.store.load().projects[0]?.conversations[0]?.shelf).toBe("settled");
+});
+
+test("shares the open panel read with polling, including job changes with the same badge", async () => {
+  using f = fixture({ linked: true });
+  const view = { op: "viewPullRequest", target: ref.url, scope: f.scope };
+  const read = { op: "detail", kind: "pullRequest", target: ref.url, scope: f.scope };
+  await f.service.handle({ ...view, visible: true });
+  const before = f.state.snapshot();
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  f.data.beforeDetail = () => { started.resolve(); return gate.promise; };
+  f.data.checks = [{ name: "Build", status: "IN_PROGRESS" }, { name: "Test", status: "QUEUED" }];
+  const poll = f.tracking.poll();
+  await started.promise;
+  const manual = f.service.handle(read);
+  await Promise.resolve();
+  gate.resolve();
+  await Promise.all([poll, manual]);
+  const reads = () => f.run.mock.calls.filter(([cmd]) => cmd.args[0] === "pr" && cmd.args[1] === "view");
+  expect(reads()).toHaveLength(1);
+  const running = f.state.snapshot();
+  const panel = applyChanges(before, changes(before, running))?.githubPullRequest;
+  expect(panel?.snapshot).toMatchObject({ checks: "pending", running: true });
+  expect(f.current().linkedPullRequests?.[0]?.snapshot).toEqual(panel?.snapshot);
+  expect(panel?.detail.checks[0]?.status).toBe("IN_PROGRESS");
+
+  f.data.checks = [{ name: "Build", status: "COMPLETED", conclusion: "SUCCESS" }, { name: "Test", status: "IN_PROGRESS" }];
+  await f.tracking.poll();
+  const next = f.state.snapshot();
+  expect(reads()).toHaveLength(2);
+  expect(next.workspace).toBe(running.workspace);
+  expect(applyChanges(running, changes(running, next))?.githubPullRequest?.detail.checks[1]?.status).toBe("IN_PROGRESS");
+
+  f.data.unavailable = true;
+  await f.tracking.poll();
+  expect(f.state.snapshot().githubPullRequest).toBe(next.githubPullRequest);
+  f.data.unavailable = false;
+  f.data.checks = [{ name: "Test", status: "COMPLETED", conclusion: "SUCCESS" }];
+  await f.service.handle(read);
+  expect(f.state.snapshot().githubPullRequest?.snapshot.checks).toBe("passed");
+  expect(f.current().linkedPullRequests?.[0]?.snapshot).toEqual(f.state.snapshot().githubPullRequest?.snapshot);
+  await f.service.handle({ ...view, visible: false });
+  expect(f.state.snapshot().githubPullRequest).toBeUndefined();
+  expect(f.store.load().projects[0]?.conversations[0]?.linkedPullRequests?.[0]?.snapshot?.checks).toBe("passed");
+});
+
+test("reuses the branch lookup and keeps polling after the sidebar goes from queued to running", async () => {
+  using f = fixture({ linked: true, location: "worktree" });
+  f.data.remote = true;
+  f.data.checks = [{ name: "Build", status: "QUEUED" }];
+  const view = { op: "viewPullRequest", target: ref.url, scope: f.scope };
+  await f.service.handle({ ...view, visible: true });
+  await f.tracking.poll();
+  expect(f.run.mock.calls.filter(([cmd]) => cmd.args[0] === "pr" && cmd.args[1] === "view")).toHaveLength(1);
+  expect(f.current().linkedPullRequests?.[0]?.snapshot?.running).toBeUndefined();
+  f.data.checks[0]!.status = "IN_PROGRESS";
+  await f.tracking.poll();
+  expect(f.current().linkedPullRequests?.[0]?.snapshot?.running).toBe(true);
+  await f.service.handle({ ...view, visible: false });
+  f.data.checks.push({ name: "Tests", status: "COMPLETED", conclusion: "FAILURE" });
+  await f.tracking.poll();
+  expect(f.current().linkedPullRequests?.[0]?.snapshot?.checks).toBe("failed");
+  expect(f.current().linkedPullRequests?.[0]?.snapshot?.running).toBeUndefined();
+  expect(f.state.snapshot().githubPullRequest).toBeUndefined();
+});
+
+test("polls an unlinked panel only while visible and discards its late response", async () => {
+  using f = fixture();
+  const view = { op: "viewPullRequest", target: ref.url, scope: f.scope };
+  await f.service.handle({ ...view, visible: true });
+  await f.tracking.poll();
+  expect(f.state.snapshot().githubPullRequest?.detail.ref).toEqual(ref);
+  expect(f.current().linkedPullRequests).toBeUndefined();
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  f.data.beforeDetail = vi.fn(() => { started.resolve(); return gate.promise; });
+  f.data.checks = [{ name: "Build", status: "IN_PROGRESS" }];
+  const poll = f.tracking.poll();
+  await started.promise;
+  await f.service.handle({ ...view, visible: false });
+  gate.resolve();
+  await poll;
+  await f.tracking.poll();
+  expect(f.data.beforeDetail).toHaveBeenCalledTimes(1);
+  expect(f.state.snapshot().githubPullRequest).toBeUndefined();
 });
 
 test("persists watch baselines and new feedback together, then unwatch clears a queued notification", async () => {

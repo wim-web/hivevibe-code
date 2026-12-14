@@ -169,19 +169,19 @@
 .gh-markdown :is(td, th) { padding: 0.3rem 0.6rem; border: 1px solid var(--border); text-align: left; }
 .gh-markdown th { font-weight: 600; background: var(--t3-muted, var(--surface)); }
 .gh-checks { max-height: min(24rem, calc(var(--available-height, 80vh) - 5rem)); overflow-y: auto; }
-.gh-check-row[data-phase="passed"] > svg { color: var(--success-foreground, var(--green)); }
-.gh-check-row[data-phase="failed"] > svg { color: var(--error-foreground, var(--danger)); }
-.gh-check-row[data-phase="actionRequired"] > svg { color: var(--primary, var(--accent)); }
-.gh-check-row {
+.gh-check-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
+.gh-check-row + .gh-check-row { border-top: 1px solid var(--border); }
+.gh-check-content {
   display: flex;
+  flex: 1 1 8rem;
+  min-width: 0;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  padding: 0.52rem 0.3rem;
-  border-bottom: 1px solid var(--border);
+  gap: 0.5rem;
+  padding: 0.375rem;
+  text-align: left;
+  font-size: 0.8125rem;
+  line-height: 1.35;
 }
-.gh-check-row > div { flex: 1 0 8rem; display: grid; gap: 0.14rem; min-width: 0; overflow-wrap: anywhere; }
-.gh-check-row > div > span { color: var(--muted-foreground, var(--muted)); font-size: 0.87em; }
 .gh-log { margin: 0.6rem 0; border: 1px solid var(--border); border-radius: 7px; padding: 0.6rem; background: var(--surface-raised, var(--surface)); }
 .gh-log pre { max-height: min(55vh, 35rem); overflow: auto; margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Timeline rows hang off one rail. Each marker covers the rail behind it. */

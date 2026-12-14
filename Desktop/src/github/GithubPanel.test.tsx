@@ -2,7 +2,9 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setLanguage } from "../i18n";
 import { GithubPanel, type GithubPanelProps } from "./GithubPanel";
+import { pullRequestSnapshot } from "./checks";
 import { GithubMarkdown } from "./GithubMarkdown";
 import {
   githubRef, parseGithubLocation, type GithubDetail, type GithubInvoke, type GithubPermissions, type GithubRequest,
@@ -80,6 +82,7 @@ function requestStub(granted: Partial<GithubPermissions> = {}) {
     const selected = "target" in request && request.target === issue.url ? issueDetail : detail;
     switch (request.op) {
       case "repository": return {type: "repository", repository: project};
+      case "viewPullRequest": return {type: "updated", ref: selected.ref};
       case "link": return {type: "updated", ref: selected.ref, detail: selected};
       case "list": return { type: "list", repository: project, items: request.kind === "issue" ? [issueDetail] : [detail] };
       case "links": return { type: "links", links: {
@@ -187,6 +190,65 @@ it("opens a checks deep link from the selected Summary tab", async () => {
   expect(document.querySelector(".gh-checks")?.textContent).toContain("No checks reported");
   await clickText("Code");
   expect(document.querySelector(".gh-checks")).toBeNull();
+});
+
+it.each([
+  ["en", "1 running", "Running", "Queued", "Pending"],
+  ["ja", "1 件実行中", "実行中", "キュー待ち", "保留中"],
+] as const)("opens checks from the summary text and distinguishes running jobs in %s", async (language, summary, running, queued, pending) => {
+  setLanguage(language);
+  try {
+    const url = "https://github.com/octo/widget/actions/runs/1/job/2";
+    const invoke = requestStub();
+    invoke.mockResolvedValueOnce({type: "detail", detail: {...detail, checks: [
+      {name: "Build", workflow: "CI", phase: "pending", status: "IN_PROGRESS", url},
+      {name: "Tests", phase: "pending", status: "QUEUED"},
+      {name: "External", phase: "pending", status: "PENDING"},
+    ]}});
+    const openExternal = vi.fn();
+    await render(invoke, {location: {ref: pr, tab: "summary"}, openExternal});
+    await clickText(summary);
+    const rows = document.querySelectorAll<HTMLElement>(".gh-check-row");
+    expect([...rows].map(row => row.textContent)).toEqual(["BuildCI · " + running, "Tests" + queued, "External" + pending]);
+    expect(rows[1]?.querySelector("button")).toBeNull();
+    const name = [...rows[0]!.querySelectorAll("span")].find(node => node.textContent === "Build");
+    await act(async () => name!.click());
+    expect(openExternal).toHaveBeenCalledWith(url);
+  } finally {
+    setLanguage(navigator.language);
+  }
+});
+
+it("updates an open checks popup from tracking without fetching the detail or timeline again", async () => {
+  const invoke = requestStub();
+  const location = {ref: pr, tab: "checks" as const};
+  const show = (value: GithubDetail) => render(invoke, {location, observation: {detail: value, snapshot: pullRequestSnapshot(value, 1)}});
+  await show({...detail, checks: [{ name: "Build", status: "IN_PROGRESS", phase: "pending" }]});
+  expect(invoke).toHaveBeenCalledWith({op: "viewPullRequest", scope: {threadId: "test"}, target: pr.url, visible: true});
+  expect(document.querySelector(".gh-checks")?.textContent).toContain("Running");
+  invoke.mockClear();
+  await show({...detail, checks: [{ name: "Build", status: "SUCCESS", phase: "passed" }]});
+  expect(parent.textContent).toContain("1/1 passed");
+  expect(document.querySelector(".gh-checks")?.textContent).toContain("Passed");
+  expect(invoke).not.toHaveBeenCalled();
+  await render(invoke, {location, visible: false});
+  expect(invoke).toHaveBeenCalledWith({op: "viewPullRequest", scope: {threadId: "test"}, target: pr.url, visible: false});
+});
+
+it("keeps log and rerun actions separate from opening a failed check", async () => {
+  const invoke = requestStub();
+  const url = "https://github.com/octo/widget/actions/runs/1/job/2";
+  invoke.mockResolvedValueOnce({type: "detail", detail: {...detail, checks: [
+    {name: "Build", phase: "failed", status: "FAILURE", url},
+  ]}});
+  const openExternal = vi.fn();
+  await render(invoke, {location: {ref: pr, tab: "checks"}, openExternal});
+  invoke.mockResolvedValueOnce({type: "log", text: "Build error", truncated: false});
+  await clickText("View log");
+  expect(document.querySelector(".gh-log")?.textContent).toContain("Build error");
+  await clickText("Rerun");
+  expect(document.querySelector(".gh-confirm")?.textContent).toContain("Rerun Build?");
+  expect(openExternal).not.toHaveBeenCalled();
 });
 
 it("lets the user retry a failed request without losing the selected item", async () => {
