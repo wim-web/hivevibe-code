@@ -1269,6 +1269,26 @@ test("a steer joins the running turn, which lasts until Claude has answered it",
   await session.close();
 });
 
+test("Claude keeps the turn open through two consecutive steers", { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers<void>();
+  const sdk = fakeClaudeSdk({
+    onPrompt(record, message) {
+      if (message.priority !== "next") {
+        record.emit(...reply(message.uuid, "Working."));
+        return;
+      }
+      if (record.prompts.length === 2) record.emit(result(record.prompts[0].uuid));
+      echoWords(record, message);
+    },
+  });
+  const { session } = await openClaude(t, sdk);
+  const pending = turnOf(session, "go", { onText: () => started.resolve() });
+  await started.promise;
+  assert.deepEqual(await Promise.all([session.steer({ text: "first" }), session.steer({ text: "second" })]), [true, true]);
+  assert.deepEqual(await pending, { text: "Working.\n\nfirst\n\nsecond" });
+  await session.close();
+});
+
 test("images go before the text as base64 blocks", async (t) => {
   const sdk = fakeClaudeSdk({ onPrompt: echoWords });
   const { session } = await openClaude(t, sdk);

@@ -179,6 +179,7 @@ export const wireEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("agentQuestionEnded"), scope, status: z.enum(["answered", "declined", "expired", "cancelled"]) }),
   z.object({ type: z.literal("agentQuestionRejected"), scope }),
   z.object({ type: z.literal("inputMode"), turnID: uuid, mode: z.enum(["waiting", "steer", "compacting"]) }),
+  z.object({ type: z.literal("steerAccepted"), turnID: uuid, queuedID: uuid }),
   z.object({ type: z.literal("queueRejected"), turnID: uuid, queuedID: uuid, error: optionalText }),
   z.object({ type: z.literal("compactionSkipped"), turnID: uuid, queuedID: uuid }),
   z.object({ type: z.literal("resumeCompactionDismissed") }),

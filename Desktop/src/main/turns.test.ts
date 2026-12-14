@@ -213,6 +213,41 @@ test("a queued user prompt consumes the pending merge once", async () => {
   expect(transfer?.context).toBeUndefined();
 });
 
+test("pending steers stay protected while other rows are sent, rejected or left for the next turn", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  const send = (text: string, mode = "steer") => turns.chat({ action: "send", threadID, text, attachments: [], mode });
+  const queue = () => selected(state.workspace()).thread!.queuedMessages ?? [];
+  const current = () => state.thread(threadID);
+  await send("wait", "send");
+  await vi.waitFor(() => expect(current().inputMode).toBe("steer"));
+  await send("later", "queue");
+  await send("hold until stopped");
+  const held = queue()[1]!.id;
+  await vi.waitFor(() => expect(current().queueDelivery).toEqual({ [held]: "accepted" }));
+  for (const action of ["queueSendNow", "queueRemove", "queueMoveFirst"]) {
+    await turns.chat({ action, threadID, queuedID: held });
+  }
+  expect(queue().map(m => m.text)).toEqual(["later", "hold until stopped"]);
+  await send("reject only this");
+  await send("another steer");
+  await send("send manually", "queue");
+  const manual = queue().at(-1)!.id;
+  await turns.chat({ action: "queueSendNow", threadID, queuedID: manual });
+  await vi.waitFor(() => expect(current().messages.map(m => m.text)).toEqual(["wait", "another steer", "send manually"]));
+  await turns.chat({ action: "queueSendNow", threadID, queuedID: manual });
+  expect(current().queueDelivery).toEqual({ [held]: "accepted" });
+  expect(current().queuePaused).toBe(true);
+  await turns.chat({ action: "stop", threadID });
+  await turns.whenStopped(threadID);
+  expect(current().queueDelivery).toBeUndefined();
+  expect(selected(state.store.load()).thread?.queuedMessages?.map(m => m.text))
+    .toEqual(["later", "hold until stopped", "reject only this"]);
+  await turns.chat({ action: "resume", threadID });
+  await vi.waitFor(() => expect(current().messages.filter(m => m.role === "user").map(m => m.text))
+    .toEqual(["wait", "another steer", "send manually", "later", "hold until stopped", "reject only this"]));
+});
+
 test("rejecting a steer leaves the message waiting for user confirmation", async () => {
   await using f = setup();
   const { state, turns, threadID } = f;

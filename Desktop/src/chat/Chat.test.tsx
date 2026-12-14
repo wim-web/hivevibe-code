@@ -362,6 +362,24 @@ describe("chat composer", () => {
     expect(calls("resume")).toHaveLength(1);
   });
 
+  it.each([
+    ["en", "Sending…", "Accepted · Waiting for the agent", "Send now"],
+    ["ja", "送信中…", "受付済み・エージェントの処理待ち", "今すぐ送信"],
+  ] as const)("only offers queue actions on waiting rows (%s)", async (language, sending, accepted, sendNow) => {
+    setLanguage(language);
+    const queuedMessages = ["a", "b", "c"].map(id => ({ id, text: id }));
+    await render({ thread: { ...thread, queuedMessages }, state: { ...idle, phase: "running", inputMode: "steer",
+      queueDelivery: { a: "sending", b: "accepted" } } });
+    const rows = container.querySelectorAll(".tn-chat-queue ol > li");
+    for (const [index, label] of [sending, accepted].entries()) {
+      expect(rows[index]!.getAttribute("aria-label")).toBe(label);
+      expect(rows[index]!.querySelector('[role="status"]')?.textContent).toBe(label);
+      expect(rows[index]!.querySelector("button")).toBeNull();
+    }
+    await click(button(sendNow, rows[2]!));
+    expect(calls("queueSendNow")).toEqual([expect.objectContaining({ queuedID: "c" })]);
+  });
+
   it("queues or steers follow-ups and scopes side chat drafts separately", async () => {
     await render({ state: { ...idle, phase: "running", inputMode: "steer" } });
     await input(prompt(), "This is a follow-up.");
@@ -376,6 +394,15 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("Saved side draft");
     await input(prompt(), "New side draft");
     expect(calls("draft").at(-1)).toMatchObject({ threadID: "thread", sideChatID: "side", text: "New side draft" });
+  });
+
+  it("keeps the draft and hides IPC details if delivery starts before the edit lock", async () => {
+    await render({ thread: { ...thread, composerText: "Draft", queuedMessages: [{ id: "a", text: "Pending" }] } });
+    request.mockRejectedValueOnce(new Error("Error invoking remote method 'tn:chat': Error: This message can no longer be edited."));
+    await click(button("Edit queued message"));
+    expect(draftText(prompt())).toBe("Draft");
+    expect(container.textContent).toContain("This message can no longer be edited.");
+    expect(container.textContent).not.toContain("tn:chat");
   });
 
   it("locks a queued edit, saves it, and returns to the main draft", async () => {

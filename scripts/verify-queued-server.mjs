@@ -149,22 +149,32 @@ try {
   assert.match(approval.details, /API key removed/);
   assert(!existsSync(target));
   send({ type: "steer", turnID: active, queuedID: steer, text: `Steer ${key}` });
+  const second = randomUUID();
+  send({ type: "steer", turnID: active, queuedID: second, text: "Another instruction" });
+  for (const queuedID of [steer, second]) {
+    assert.deepEqual(await receive("steerAccepted"), { type: "steerAccepted", turnID: active, queuedID });
+  }
+  assert.deepEqual(users(), ["Active turn"]);
   send({ ...approval, type: "toolApprovalResult", turnID: randomUUID(), decision: "approve" });
   send({ ...approval, type: "toolApprovalResult", decision: "decline" });
   await receive("partial");
   assert.deepEqual(users(), ["Active turn", "Steer [API key removed]"]);
   assert(!existsSync(target));
   complete();
+  await receive("partial");
+  assert.deepEqual(users(), ["Active turn", "Steer [API key removed]", "Another instruction"]);
+  complete();
   const steered = await receive("finished");
   assert.equal(steered.turnID, active);
   assert.equal(steered.error, undefined);
-  assert.equal(steered.messages.filter((message) => message.queuedID === steer).length, 1);
+  assert.deepEqual(steered.messages.flatMap(message => message.queuedID ?? []), [steer, second]);
   console.log("PASS CHAT-091/092 steering stayed in the active turn and preserved supervised approval");
 
   const stopped = prompt("Stop with a waiting steer");
   await receive("partial");
   const retry = randomUUID();
   send({ type: "steer", turnID: stopped, queuedID: retry, text: "Retry explicitly" });
+  assert.equal((await receive("steerAccepted")).queuedID, retry);
   send({ type: "cancel", turnID: stopped });
   const interrupted = await receive("finished");
   assert.equal(interrupted.turnID, stopped);

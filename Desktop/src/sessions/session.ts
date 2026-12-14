@@ -349,12 +349,14 @@ export class Session {
         if (!active || !sameID(active.id, event.turnID)) return;
         active.mode = event.mode;
         break;
+      case "steerAccepted":
       case "queueRejected":
       case "compactionSkipped": {
         if (!active || !sameID(active.id, event.turnID)) return;
         const queuedKey = key(event.queuedID);
         const delivery = active.queued.get(queuedKey);
-        if (!delivery || (event.type === "compactionSkipped" && delivery !== "skipCompaction")) return;
+        if (!delivery || (event.type === "compactionSkipped" && delivery !== "skipCompaction") ||
+          (event.type === "steerAccepted" && delivery !== "steer")) return;
         if (event.type === "queueRejected") active.queued.delete(queuedKey);
         break;
       }

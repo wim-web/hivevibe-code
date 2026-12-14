@@ -182,6 +182,7 @@ export type ThreadState = {
   extensionStatuses?: Record<string, string>;
   backgroundTasks?: EventOf<"backgroundTasks">["tasks"];
   queuePaused?: boolean;
+  queueDelivery?: Record<string, "sending" | "accepted" | "skipping">;
   interruptedAfter?: string;
   workingSince?: number;
   sessionReady?: boolean;

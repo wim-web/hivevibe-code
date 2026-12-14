@@ -1,7 +1,7 @@
 // Adapted from T3 Code v0.1.16, apps/web/src/components/chat/QueuedRunsControl.tsx (MIT).
 import { ArrowUp, ChevronDown, ChevronUp, FileText, Pencil, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import type { ComposerAttachment, QueuedMessage } from "../domain";
+import type { ComposerAttachment, QueuedMessage, ThreadState } from "../domain";
 import { t } from "../i18n";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -9,6 +9,7 @@ import { attachmentImage } from "./attachments";
 
 interface Props {
   items: QueuedMessage[];
+  delivery?: ThreadState["queueDelivery"];
   editing?: string;
   busy: boolean;
   canSend: boolean;
@@ -34,7 +35,7 @@ function QueueAction({ title, label = title, icon: Icon, disabled, onClick }: {
 
 const visibleRows = 3;
 
-export function QueuedRunsControl({ items, editing, busy, canSend, canEdit, paused, change, edit, cancel, open }: Props) {
+export function QueuedRunsControl({ items, delivery, editing, busy, canSend, canEdit, paused, change, edit, cancel, open }: Props) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const collapsible = items.length > visibleRows;
@@ -50,8 +51,12 @@ export function QueuedRunsControl({ items, editing, busy, canSend, canEdit, paus
     <ol className="flex flex-col items-end gap-3" id={id}>
       {visible.map((item, i) => {
         const selected = editing === item.id;
+        const status = delivery?.[item.id];
+        const label = status === "accepted" ? t("Accepted · Waiting for the agent", "受付済み・エージェントの処理待ち")
+          : status === "skipping" ? t("Skipping compaction…", "圧縮をスキップ中…")
+          : status === "sending" ? t("Sending…", "送信中…") : undefined;
         return <li key={item.id} aria-posinset={i + 1} aria-setsize={items.length} aria-current={selected || undefined}
-          aria-label={t("Queued message " + (i + 1) + " of " + items.length + ", not sent",
+          aria-label={label ?? t("Queued message " + (i + 1) + " of " + items.length + ", not sent",
             "キュー内のメッセージ " + (i + 1) + "/" + items.length + "、未送信")}
           className="group/queued flex w-full flex-col items-end gap-1">
           <div className={"flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm " +
@@ -68,7 +73,7 @@ export function QueuedRunsControl({ items, editing, busy, canSend, canEdit, paus
             {item.text && <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{item.text}</p>}
           </div>
           <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
-            {selected ? <>
+            {label ? <span role="status" className="px-1">{label}</span> : selected ? <>
               <span className="px-1 text-foreground">{t("Editing in the composer", "入力欄で編集中")}</span>
               <Button size="xs" variant="ghost" type="button" disabled={busy} onClick={cancel}
                 aria-label={t("Cancel editing queued message", "キュー内のメッセージの編集をキャンセル")}>
