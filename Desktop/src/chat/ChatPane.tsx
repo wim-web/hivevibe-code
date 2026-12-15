@@ -241,6 +241,12 @@ export function ChatPane(chat: ChatProps) {
     }));
   }
 
+  function dismissNotice(noticeID: string) {
+    setActionError("");
+    void invoke({ action: "dismissNotice", noticeID }).catch((failure) => {
+      setActionError(failure instanceof Error ? failure.message : t("Could not dismiss the notice.", "通知を閉じられませんでした。"));
+    });
+  }
   const fork = useCallback((id: string) => {
     setActionError("");
     void invoke({ action: "fork", messageID: id }).catch((failure) => {
@@ -331,6 +337,7 @@ export function ChatPane(chat: ChatProps) {
           if (button) disclosure.current = {button, top: button.getBoundingClientRect().top};
         }}>
           <Timeline chat={chat} background={background} actions={actions} query={query} activeMessage={matchID}
+            onDismissNotice={dismissNotice}
             scroll={{ viewport, list, anchor: savedPosition?.anchor, initialOffset: savedPosition?.following === false ? savedPosition.top : undefined }}
             onAttachment={previewSent} onFork={fork} onRewind={askRewind} canRewind={canRewind} hideComposer={hideComposer} />
           <div ref={setQueueHost} className="empty:hidden" />
