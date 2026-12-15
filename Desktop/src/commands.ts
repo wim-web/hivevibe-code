@@ -40,7 +40,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("stopChild"), threadID }),
   z.strictObject({ action: z.literal("worktree"), threadID, choice: z.enum(["retry", "cancel", "workLocally"]) }),
   z.strictObject({ action: z.literal("link"), threadID }),
-  z.strictObject({ action: z.literal("external"), url: z.httpUrl().max(16384) }),
+  z.strictObject({ action: z.literal("external"), url: z.url({ protocol: z.regexes.httpProtocol }).max(16384) }),
   z.strictObject({ action: z.literal("copy"), text: z.string().max(16_777_216) }),
   z.strictObject({ action: z.literal("openFolder"), threadID, editor: z.string().max(150).optional() }),
   z.strictObject({ action: z.literal("saveDraftFile"), threadID, sideChatID, attachmentID: uuid }),
