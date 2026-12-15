@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Desktop } from "../bridge";
+import { workspaceRequest } from "../commands";
 import type { Conversation as Thread, Project, Snapshot, ThreadState } from "../domain";
 import { defaultDeviceSettings } from "../settings/contract";
 import { Conversation } from "./Conversation";
@@ -97,6 +98,15 @@ test("assistant and user messages pass valid native and Electron links to the sc
   expect(anchor("Invalid")).toBeUndefined();
   expect(anchor("Bad")).toBeUndefined();
 });
+
+test.each(["127.0.0.1", "localhost", "[::1]"])(
+  "preview links on %s pass workspace validation with their port and query intact", async host => {
+    const url = `http://${host}:8075/pathrig/index.html?fps=15`;
+    const { workspace } = await render(`[Preview](${url})`);
+    await click("Preview");
+    expect(workspaceRequest.parse(workspace.mock.calls[0]?.[0])).toEqual({ action: "external", url });
+  },
+);
 
 test("normal PR clicks open its panel and Command opens the unchanged URL externally", async () => {
   const url = "https://github.com/owner/repo/pull/42/files#diff-" + "0".repeat(64) + "R8";

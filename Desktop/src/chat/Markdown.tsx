@@ -441,7 +441,11 @@ function MarkdownPart({ text, actions, query }: { text: string; actions: Markdow
   );
   Object.assign(components, markComponents);
   return <Markdown skipHtml remarkPlugins={[remarkGfm, remarkProseFiles]} components={components}
-    urlTransform={(url, key) => (fileLink(url) || safeExternal(url) || (key === "href" && appLink(url))) ? url : ""}>{text}</Markdown>;
+    urlTransform={(url, key) => {
+      // Markdown escapes the brackets around IPv6 hosts, which URL requires literally.
+      if (key === "href") url = url.replace(/^(https?:\/\/)%5B([\da-f:.]+)%5D/i, "$1[$2]");
+      return (fileLink(url) || safeExternal(url) || (key === "href" && appLink(url))) ? url : "";
+    }}>{text}</Markdown>;
 }
 
 export function UserMessageText({ text, actions, query, prefix }: { text: string; actions: MarkdownActions; query: string; prefix?: ReactNode }) {
