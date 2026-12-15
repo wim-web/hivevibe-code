@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { createTracking } from "../tracking";
-import { effectiveModel, locate, newID, workingDirectory, type Conversation, type ModelSettings } from "../domain";
+import { effectiveModel, locate, newID, workingDirectory, worktreesStartFromRemote, type Conversation, type ModelSettings } from "../domain";
 import { createGitService, type GitContext } from "../git/service";
 import { discardPendingCheckout, prepareWorktree } from "../git/worktree";
 import { createCommentReceiptStore, createIssueReceiptStore } from "../github/receipts";
@@ -36,7 +36,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       workspaceMode: plan ? "newWorktree" : checkout ? "worktree" : "local",
       baseRef: plan?.base ?? checkout?.base, worktreeBranch: plan?.branch,
       previousWorktree: previousWorktree(project, id)?.path,
-      startFromRemote: thread.worktreeStartsFromRemote, defaultStartFromRemote: data.newWorktreesStartFromRemote,
+      startFromRemote: thread.worktreeStartsFromRemote, defaultStartFromRemote: worktreesStartFromRemote(data, project),
       canChangeWorkspace: !!thread.isDraft && !thread.worktreeLaunch && !thread.composerSubmission && !state.busy(id),
       blockedReason: thread.importedPiSessionID || thread.providerSubagent ? "This is a read-only thread."
         : thread.worktreeLaunch ? "Wait for worktree setup to finish."

@@ -1,7 +1,7 @@
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
 import { useEffect, useState } from "react";
 import { SnoozeSettings } from "./SnoozeSettings";
-import { modelSchema, type ModelSettings, type Project, type Workspace } from "../domain";
+import { modelSchema, newThreadsUseWorktree, worktreesStartFromRemote, type ModelSettings, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { ModelPicker } from "../providers/ComposerControls";
 import { ProjectPermissionsSettings } from "../providers/ProvidersSettings";
@@ -189,6 +189,12 @@ export function ThreadsSettings({ workspace, project, save, providerInvoke, prov
   const scoped = (projectPatch: ProjectPatch, workspacePatch: WorkspacePatch) => project ?
     save({ action: "project", projectID: project.id, patch: projectPatch }) : set(workspacePatch);
   const mode = project?.threadEnvMode ?? (project ? "" : workspace.defaultThreadEnvMode ?? "local");
+  const baseLabel = t("New worktree base", "新規ワークツリーの起点");
+  const remote = t("Remote", "リモート");
+  const local = t("Local", "ローカル");
+  const inheritedBase = worktreesStartFromRemote(workspace) ? remote : local;
+  const base = project && project.newWorktreesStartFromRemote == null ? ""
+    : worktreesStartFromRemote(workspace, project) ? "remote" : "local";
   const streaming = project?.responseStreamingMode ?? (project ? "" : workspace.responseStreamingMode ?? "paragraph");
   const modelPriority = workspace.newThreadModelPriority ?? "lastPicked";
   const generation = t("Text generation", "テキスト生成");
@@ -221,6 +227,17 @@ export function ThreadsSettings({ workspace, project, save, providerInvoke, prov
             ["local", t("Local", "ローカル")], ["worktree", t("New worktree", "新規ワークツリー")]]}
           onChange={value => void scoped({ threadEnvMode: value || null }, { defaultThreadEnvMode: value || null })}/>
       </Row>
+      {newThreadsUseWorktree(workspace, project) && <Row title={baseLabel} id="worktree-base"
+        description={t("Remote uses the tracked branch when available and falls back to the local branch.",
+          "リモートを選ぶと、追跡先のブランチがある場合はそこから、ない場合はローカルブランチから開始します。")}
+        reset={(project ? base !== "" : base === "local") ?
+          () => void scoped({ newWorktreesStartFromRemote: null }, { newWorktreesStartFromRemote: true }) : undefined}>
+        <Choice label={baseLabel} value={base}
+          choices={[...(project ? [["", t(`Default (${inheritedBase})`, `既定値（${inheritedBase}）`)]] as const : []),
+            ["remote", remote], ["local", local]]}
+          onChange={value => void scoped({ newWorktreesStartFromRemote: value ? value === "remote" : null },
+            { newWorktreesStartFromRemote: value === "remote" })}/>
+      </Row>}
     </Section>
     {project && providerInvoke && <div id="project-permissions" tabIndex={-1}><ProjectPermissionsSettings
       workspace={workspace} projectID={project.id} providerID={providerID} invoke={providerInvoke}/></div>}

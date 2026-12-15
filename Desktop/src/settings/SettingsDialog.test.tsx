@@ -53,13 +53,13 @@ function input(label: string) {
   return element;
 }
 
-function install(snapshot = baseline, start: SettingsPage = "general") {
+function install(snapshot = baseline, start: SettingsPage = "general", scope?: string) {
   const onClose = vi.fn();
   const invoke: SettingsInvoke = vi.fn(async () => ({ type: "saved" as const, device: defaultDeviceSettings }));
   const workspace: WorkspaceInvoke = vi.fn(async () => ({ type: "done" as const }));
   function Harness() {
     const [selected, setSelected] = useState<{ page: SettingsPage; anchor?: string }>({ page: start });
-    return <SettingsDialog snapshot={snapshot} invoke={invoke} workspace={workspace} page={selected.page}
+    return <SettingsDialog projectID={scope} snapshot={snapshot} invoke={invoke} workspace={workspace} page={selected.page}
       anchor={selected.anchor} onPage={(page, anchor) => setSelected({ page, anchor })} onClose={onClose}
       about={{ name: "HiveVibe Code", version: "1.2.3" }} onWelcome={vi.fn()}/>;
   }
@@ -131,6 +131,32 @@ test("uses a search field for more than six projects and keeps the device menu l
   install({...baseline, workspace: {...baseline.workspace, projects}}, "project");
   expect(button("Project scope: All projects").dataset.slot).toBe("combobox-trigger");
   expect(button("Environment scope: This computer").dataset.slot).toBe("menu-trigger");
+});
+
+test.each([
+  [undefined, undefined, false],
+  ["local", "worktree", true],
+  ["worktree", "local", false],
+  ["worktree", undefined, true],
+] as const)("worktree base visibility with workspace %s and project %s", (workspaceMode, projectMode, visible) => {
+  const project = { ...baseline.workspace.projects[0]!, threadEnvMode: projectMode };
+  install({ ...baseline, workspace: {
+    ...baseline.workspace, defaultThreadEnvMode: workspaceMode, projects: [project],
+  } }, "threads", workspaceMode ? projectID : undefined);
+  expect(Boolean(container.querySelector("#worktree-base"))).toBe(visible);
+});
+
+test("the new thread settings use the workspace worktree base", async () => {
+  const { invoke } = install({ ...baseline, workspace: {
+    ...baseline.workspace, defaultThreadEnvMode: "worktree", newWorktreesStartFromRemote: false,
+  } }, "threads");
+  const base = button("New worktree base");
+  expect(base.textContent).toBe("Local");
+  await act(async () => base.click());
+  const remote = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === "Remote");
+  expect(remote).toBeDefined();
+  await act(async () => remote!.click());
+  expect(invoke).toHaveBeenCalledWith({ action: "workspace", patch: { newWorktreesStartFromRemote: true } });
 });
 
 test("shows the same snooze options as the sidebar and saves the time in the workspace format", async () => {

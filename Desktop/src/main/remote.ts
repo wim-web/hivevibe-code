@@ -1,6 +1,6 @@
 import type { Outcome } from "../../../Remote/src/shared/protocol";
 import { chatRequest } from "../chat/contract";
-import { locate } from "../domain";
+import { locate, worktreesStartFromRemote } from "../domain";
 import { defaultWorktreeBranch } from "../git/worktree";
 import type { GithubInvoke } from "../github/contract";
 import type { LinkScheme } from "../links/contract";
@@ -41,7 +41,7 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
             thread.composerAttachments = request.attachments;
             if (choice === "worktree") {
               thread.location = { newWorktree: { branch: defaultWorktreeBranch(thread.id), base: "" } };
-              thread.worktreeStartsFromRemote = data.newWorktreesStartFromRemote ?? true;
+              thread.worktreeStartsFromRemote = worktreesStartFromRemote(data, project);
             } else if (choice === "previous") {
               const worktree = previousWorktree(project, thread.id);
               if (!worktree) throw new Error("That worktree is no longer available.");

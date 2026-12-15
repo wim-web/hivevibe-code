@@ -1,4 +1,4 @@
-import { newID, now, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
+import { newID, newThreadsUseWorktree, now, worktreesStartFromRemote, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
 import { compareSidebarOrder } from "./remote/threadRows";
 
 export function draftListing(thread?: Conversation) {
@@ -26,10 +26,10 @@ export function createThread(data: Workspace, project: Project, options: { selec
     t.isDraft && !t.archived && !t.worktreeLaunch && !t.composerSubmission && !t.composerText?.trim()
     && !t.composerAttachments?.length && !t.linkedIssues?.length && !t.linkedPullRequests?.length);
   const thread: Conversation = options.draft || reusable || { id: newID(), title: "New thread", archived: false, isDraft: true };
-  const useWorktree = !project.kind && (project.threadEnvMode ?? data.defaultThreadEnvMode) === "worktree";
+  const useWorktree = newThreadsUseWorktree(data, project);
   if (!(thread.location && "worktree" in thread.location) && (!reusable || project.selectedConversation !== thread.id)) {
     thread.location = useWorktree ? { newWorktree: { branch: "thread-" + thread.id.slice(0, 8).toLowerCase(), base: "" } } : undefined;
-    thread.worktreeStartsFromRemote = useWorktree ? data.newWorktreesStartFromRemote ?? true : undefined;
+    thread.worktreeStartsFromRemote = useWorktree ? worktreesStartFromRemote(data, project) : undefined;
   }
   if (!reusable) project.conversations.unshift(thread);
   if (options.select !== false) openThread(data, project, thread);

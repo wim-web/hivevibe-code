@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Workspace } from "../domain";
+import { createThread } from "../threads";
 import { defaultDeviceSettings, defaultSnoozeOptions, settingsRequest, type DeviceSettings } from "./contract";
 import { changedSettings } from "./defaults";
 import { createSettingsHost } from "./host";
@@ -74,6 +75,24 @@ test("invalid requests stay outside persisted state and an explicit settings res
   expect(workspace.worktreesDirectory).toBe("/tmp/custom");
   expect(changedSettings(workspace, settings.device())).toEqual([]);
   expect(resetRemote).toHaveBeenCalledTimes(1);
+});
+
+test("new worktrees inherit the workspace base unless the project overrides it", async () => {
+  const settings = host();
+  const draft = () => createThread(workspace, workspace.projects[0]!);
+  const override = (newWorktreesStartFromRemote: boolean | null) => settings.invoke({
+    action: "project", projectID: id, patch: { newWorktreesStartFromRemote },
+  });
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "worktree" } });
+  expect(draft().worktreeStartsFromRemote).toBe(true);
+  await override(false);
+  expect(draft().worktreeStartsFromRemote).toBe(false);
+  await settings.invoke({ action: "workspace", patch: { newWorktreesStartFromRemote: false } });
+  await override(true);
+  expect(draft().worktreeStartsFromRemote).toBe(true);
+  await override(null);
+  expect(draft().worktreeStartsFromRemote).toBe(false);
+  expect(workspace.projects[0]?.conversations[1]?.worktreeStartsFromRemote).toBe(true);
 });
 
 test("scope updates preserve unrelated settings and normalize inherited settings", async () => {

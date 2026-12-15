@@ -150,10 +150,11 @@ export function createSettingsHost(options: SettingsHostOptions) {
             project.toolPermissions = Object.keys(permissions).length ? permissions : undefined;
             return;
           }
-          const { title, modelOverride, icon, threadEnvMode, responseStreamingMode } = request.patch;
+          const { title, modelOverride, icon, threadEnvMode, newWorktreesStartFromRemote, responseStreamingMode } = request.patch;
           if (title !== undefined) project.title = title;
           if (modelOverride !== undefined) project.modelOverride = modelOverride ? saveModel(modelOverride) : undefined;
           if (icon !== undefined) project.icon = nullable(icon);
+          if (newWorktreesStartFromRemote !== undefined) project.newWorktreesStartFromRemote = nullable(newWorktreesStartFromRemote);
           if (threadEnvMode !== undefined) project.threadEnvMode = nullable(threadEnvMode);
           if (responseStreamingMode !== undefined) project.responseStreamingMode = nullable(responseStreamingMode);
         });
