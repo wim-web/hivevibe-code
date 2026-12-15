@@ -344,12 +344,12 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
         {!query.trim() && <nav aria-label={t("Providers", "プロバイダー")} className="provider-rail">
           <button type="button" aria-label={t("Favorites", "お気に入り")} title={t("Favorites", "お気に入り")}
             className={tab === "favorites" ? "provider-selected" : ""} onClick={() => { setTab("favorites"); setHighlight(0); }}>
-            <Star size={20} fill="currentColor"/><span>{t("Favorites", "お気に入り")}</span>
+            <Star size={20} fill="currentColor"/>
           </button>
           {rail.map(({key, entry, name}, index) => <button key={key} type="button"
             className={[index > 0 && index === firstPi && "provider-rail-group", tab === entry.id && "provider-selected"].filter(Boolean).join(" ")}
             aria-label={name} onClick={() => { setTab(entry.id); setHighlight(0); }} title={name}>
-            <ProviderMark provider={entry.id} size={20}/><span>{name}</span>
+            <ProviderMark provider={entry.id} size={20}/>
           </button>)}
         </nav>}
         <div className="provider-picker-list">

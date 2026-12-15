@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -172,6 +174,27 @@ it("keeps one rail button per agent and names the account when an agent has seve
   expect(container.querySelector(".provider-rail")).toBeNull();
   expect(account()).toBeNull();
   expect(names()).toEqual(["Claude FixtureWork"]);
+});
+
+it("shows Google's initial in the provider rail and opens its models", async () => {
+  const google: ProviderEntry = {
+    id: "pi-key:google", name: "Google (API key)", kind: "apiKey", enabled: true, preferences: {},
+    status: "ready", signedIn: true, defaultModel: "gemini", profiles: [modelSettings("pi-key:google", "gemini")],
+    models: [{id: "gemini", name: "Gemini"}],
+  };
+  const invoke = vi.fn<ProviderInvoke>(async request => request.type === "providers"
+    ? {type: "providers", list: {...providers, entries: [entry, google]}} : {type: "ok"});
+  await render(<>
+    <style>{readFileSync(join(import.meta.dirname, "providers.css"), "utf8")}</style>
+    <ComposerModelPicker workspace={fixtureWorkspace} threadID={threadID} invoke={invoke}/>
+  </>);
+  await click(container.querySelector<HTMLButtonElement>(".provider-model-chip")!);
+  const tab = button(google.name);
+  const initial = tab.querySelector(".provider-mark-initial")!;
+  expect(initial.textContent).toBe("G");
+  expect(getComputedStyle(initial).display).toBe("inline-grid");
+  await click(tab);
+  expect(container.querySelector(".provider-model-option")?.textContent).toContain("Gemini");
 });
 
 it("honors remapped model and provider shortcuts inside the picker", async () => {
