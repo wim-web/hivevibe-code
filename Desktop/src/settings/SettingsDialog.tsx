@@ -9,7 +9,7 @@ import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RotateCcw, X } from "lucide-react";
 import type { WorkspaceInvoke } from "../commands";
-import type { Snapshot } from "../domain";
+import { newThreadsUseWorktree, type Snapshot } from "../domain";
 import { t } from "../i18n";
 import type { ProviderInvoke } from "../providers/contract";
 import { About, type AppAbout } from "./About";
@@ -183,6 +183,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
       ({ page: "keybindings" as const, title, keywords, anchor: command }))),
   ].filter(row => available(row.page)).filter(row => !row.anchor || !(row.anchor === "boring-sidebar-multiline" && !device.groupThreadsByProject)
     && !(["prompt-font", "terminal-font"].includes(row.anchor) && !device.typography.separate)
+    && !(row.anchor === "worktree-base" && !newThreadsUseWorktree(workspace, project))
     && !(row.anchor === "project-permissions" && !project));
   const changed = changedSettings(workspace, device, props.remoteEnabled);
   const chooseProject = (id?: string) => onProject ? onProject(id) : setLocalProject(id);

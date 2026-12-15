@@ -77,6 +77,7 @@ const rows: readonly (readonly [SettingsPage, string, string, string, string?])[
   ["threads", "default-model", "Model", "モデル", "default provider new threads"],
   ["threads", "new-thread-model", "Start new threads with", "新規スレッドで使うモデル", "last picked model default project"],
   ["threads", "new-threads", "New thread mode", "新規スレッドのモード", "local worktree"],
+  ["threads", "worktree-base", "New worktree base", "新規ワークツリーの起点", "remote local リモート ローカル"],
   ["threads", "project-permissions", "Project permissions", "プロジェクトの権限"],
   ["threads", "response-streaming", "Response streaming", "応答のストリーミング"],
   ["threads", "automatic-thread-titles", "Automatic thread titles", "スレッド名の自動生成"],

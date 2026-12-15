@@ -124,7 +124,7 @@ const project = z.looseObject({
   detached: flag, pinned: flag, inSidebarScope: flag, sidebarFolderCollapsed: flag,
   conversations: z.array(conversation), selectedConversation: id, createdAt: time,
   modelOverride: modelSchema.optional(), kind: z.literal("scratch").optional(),
-  icon: projectIcon.optional(), threadEnvMode: environment, responseStreamingMode: streaming,
+  icon: projectIcon.optional(), threadEnvMode: environment, newWorktreesStartFromRemote: flag, responseStreamingMode: streaming,
 });
 export type Project = z.infer<typeof project>;
 const projectGroup = z.looseObject({
@@ -216,6 +216,14 @@ export function locate(workspace: Workspace, threadID: string) {
     if (thread) return { project, thread };
   }
   throw new Error("This thread is no longer available.");
+}
+
+export function newThreadsUseWorktree(workspace: Workspace, project?: Project) {
+  return !project?.kind && (project?.threadEnvMode ?? workspace.defaultThreadEnvMode) === "worktree";
+}
+
+export function worktreesStartFromRemote(workspace: Workspace, project?: Project) {
+  return project?.newWorktreesStartFromRemote ?? workspace.newWorktreesStartFromRemote ?? true;
 }
 
 export function workingDirectory(project: Project, thread?: Conversation) {

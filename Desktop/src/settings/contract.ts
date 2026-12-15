@@ -118,7 +118,7 @@ const projectIcon = z.union([
 const projectPatch = z.strictObject({
   title: z.string().trim().min(1).max(512).refine(s => !s.includes("\0")),
   icon: projectIcon.nullable(), modelOverride: model.nullable(),
-  threadEnvMode: environment.nullable(), responseStreamingMode: streaming.nullable(),
+  threadEnvMode: environment.nullable(), newWorktreesStartFromRemote: z.boolean().nullable(), responseStreamingMode: streaming.nullable(),
 }).partial();
 
 export const appToolNames = [
