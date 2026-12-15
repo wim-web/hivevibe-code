@@ -75,6 +75,15 @@ function calls(action: ChatRequest["action"]) {
   return request.mock.calls.map(([value]) => value).filter((value) => value.action === action);
 }
 
+it("dismisses the selected notice in the current chat even when two warnings match", async () => {
+  const warning = { type: "notice", level: "warning", text: "Delivery unconfirmed" } as const;
+  await render({ sideChatID: "side", state: { ...idle, notices: [{ ...warning, id: "first" }, { ...warning, id: "second" }] } });
+  const rows = container.querySelectorAll(".tn-chat-notice");
+  expect(rows).toHaveLength(2);
+  await click(button("Dismiss notice", rows[1]));
+  expect(calls("dismissNotice")).toEqual([{ action: "dismissNotice", threadID: thread.id, sideChatID: "side", noticeID: "second" }]);
+});
+
 describe("background work in chat", () => {
   const task = { id: "build", kind: "command", label: "Build", command: "npm run build",
     outputFile: "/private/build.output" } as const;

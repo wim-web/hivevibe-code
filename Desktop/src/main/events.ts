@@ -1,4 +1,4 @@
-import type { ThreadState, ToolApproval } from "../domain";
+import { newID, type ThreadState, type ToolApproval } from "../domain";
 import { t } from "../i18n";
 import type { SessionEvent } from "../sessions";
 import { ProviderChildren } from "./children";
@@ -74,7 +74,7 @@ export class TurnEvents {
       case "agentQuestionEnded":
         return update({ agentQuestions: current.agentQuestions?.filter(q => q.scope.requestID !== event.scope.requestID) });
       case "agentQuestionRejected": return update({ error: "Answer every question and try again." });
-      case "notice": return update({ notices: [...current.notices ?? [], event].slice(-100) });
+      case "notice": return update({ notices: [...current.notices ?? [], { ...event, id: newID() }].slice(-100) });
       case "extensionStatus": {
         const statuses = { ...current.extensionStatuses };
         if (event.text) statuses[event.key] = event.text;

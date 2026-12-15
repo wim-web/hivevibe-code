@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, CircleStop, GitFork, History, Info,
-  Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, Terminal, TriangleAlert, Workflow,
+  Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, Terminal, TriangleAlert, Workflow, X,
 } from "lucide-react";
 import { date, type ChatMessage, type Conversation, type ThreadState } from "../domain";
 import { t } from "../i18n";
@@ -10,6 +10,7 @@ import { ProviderMark } from "../providers/ProviderMark";
 import type { LucideIcon } from "lucide-react";
 import type { AttachmentPreviewItem } from "./AttachmentPreview";
 import { SentFileCards, SentFileChip, SentImages } from "./SentAttachments";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useElapsed } from "./useElapsed";
 import { threadRunning } from "../details/model";
@@ -27,6 +28,7 @@ interface TimelineProps {
   query: string;
   activeMessage?: string;
   onAttachment: (item: AttachmentPreviewItem) => void;
+  onDismissNotice: (id: string) => void;
   onFork: (id: string) => void;
   onRewind: (id: string, resend: boolean) => void;
   canRewind: boolean;
@@ -198,7 +200,10 @@ function childLabel(thread: Conversation) {
   }
 }
 
-function Notice({ entry }: { entry: NonNullable<ThreadState["notices"]>[number] }) {
+function Notice({ entry, onDismiss }: {
+  entry: NonNullable<ThreadState["notices"]>[number];
+  onDismiss: TimelineProps["onDismissNotice"];
+}) {
   const text = entry.code === "compacted" ? t("Context compacted", "コンテキストを圧縮しました")
     : entry.code === "secretSaved" ? `${entry.text ?? ""} · ${t("Saved securely and kept private", "非公開で保存しました")}`
     : entry.code === "secretDeclined" ? `${entry.text ?? ""} · ${t("Declined", "拒否しました")}`
@@ -209,7 +214,11 @@ function Notice({ entry }: { entry: NonNullable<ThreadState["notices"]>[number] 
       `スキルを読み込めませんでした。 ${entry.text ?? ""}`) : entry.text;
   if (!text) return null;
   const Icon = entry.code === "secretSaved" ? Check : entry.level === "warning" ? TriangleAlert : entry.level === "error" ? AlertCircle : Info;
-  return <div className={`tn-chat-notice is-${entry.level}`}><Icon size={14} /><span>{text}</span></div>;
+  return <div className={`tn-chat-notice is-${entry.level}`}>
+    <Icon size={14} /><span className="min-w-0 wrap-anywhere">{text}</span>
+    <Button size="icon-micro" variant="ghost-muted" aria-label={t("Dismiss notice", "通知を閉じる")}
+      onClick={() => onDismiss(entry.id)}><X /></Button>
+  </div>;
 }
 
 // T3 Code v0.1.16 WorkLogLine and V2LifecycleRow. Stopping before the first
@@ -269,7 +278,8 @@ function WorkStatus({ state, background }: { state: ThreadState; background?: Re
   </>;
 }
 
-export function Timeline({ chat, background, actions, scroll, query, activeMessage, onAttachment, onFork, onRewind, canRewind, hideComposer }: TimelineProps) {
+export function Timeline({ chat, background, actions, scroll, query, activeMessage, onAttachment, onDismissNotice,
+  onFork, onRewind, canRewind, hideComposer }: TimelineProps) {
   const { state, thread, project, workspace, sideChatID, onThreadLink, onWorktreeAction } = chat;
   const running = state.phase === "running" || state.phase === "stopping";
   const messages = state.messages;
@@ -385,7 +395,7 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
     {state.partial && <article className="tn-chat-message is-assistant is-streaming" aria-label={t("Assistant response in progress", "アシスタントの回答を生成中")}>
       <MessageMarkdown text={state.partial} actions={actions} query={query} />
     </article>}
-    {noticeRows.map((notice, index) => <Notice key={index} entry={notice} />)}
+    {noticeRows.map(notice => <Notice key={notice.id} entry={notice} onDismiss={onDismissNotice} />)}
     <WorkStatus state={state} background={background} />
   </>;
 }

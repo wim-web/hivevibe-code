@@ -76,6 +76,7 @@ export const chatRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("stop"), ...scope }),
   z.strictObject({ action: z.literal("resume"), ...scope }),
   z.strictObject({ action: z.literal("retry"), ...scope }),
+  z.strictObject({ action: z.literal("dismissNotice"), ...scope, noticeID: id }),
   z.strictObject({ action: z.literal("beginQueueEdit"), ...scope, queuedID: id }),
   z.strictObject({ action: z.literal("endQueueEdit"), ...scope, queuedID: id }),
   z.strictObject({ action: z.literal("queueEdit"), ...scope, queuedID: id, ...content })

@@ -225,8 +225,16 @@ export class Turns {
     const { threadID, sideChatID } = request;
     const scope = { threadID, sideChatID };
     const id = scopeID(scope);
-    this.state.writable(threadID);
     if (this.closed) throw new Error("The workspace is closing.");
+    if (request.action === "dismissNotice") {
+      target(this.state, scope);
+      const notices = this.state.thread(id).notices;
+      if (notices?.some(n => n.id === request.noticeID)) {
+        this.state.update(id, { notices: notices.filter(n => n.id !== request.noticeID) });
+      }
+      return;
+    }
+    this.state.writable(threadID);
     if ("text" in request) {
       const { model } = target(this.state, scope);
       await this.runtime.providers.validateDraft(model, request.text, request.attachments);
@@ -261,7 +269,10 @@ export class Turns {
         }
         const shouldCompact = !sideChatID && this.events.context.returnTokens(id)
           && !request.keepFullHistory && !request.newSession && !startsWithCompaction(text);
-        this.state.update(id, { compactBeforeSendTokens: undefined });
+        this.state.update(id, {
+          compactBeforeSendTokens: undefined,
+          notices: this.state.thread(id).notices?.filter(n => n.level !== "warning" || n.code === "projectUntrusted"),
+        });
         if (shouldCompact) {
           this.state.editThread(threadID, current => {
             (current.queuedMessages ??= []).unshift({ id: newID(), text, attachments });

@@ -178,7 +178,7 @@ export type ThreadState = {
   supportsImages?: boolean;
   contextUsage?: NonNullable<EventOf<"contextUsage">["usage"]>;
   compactBeforeSendTokens?: number;
-  notices?: EventOf<"notice">[];
+  notices?: (EventOf<"notice"> & { id: string })[];
   extensionStatuses?: Record<string, string>;
   backgroundTasks?: EventOf<"backgroundTasks">["tasks"];
   queuePaused?: boolean;

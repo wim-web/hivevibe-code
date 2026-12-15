@@ -86,6 +86,31 @@ test("a hidden open draft stays hidden while editing and appears when sent", asy
   expect(selected(state.store.load()).thread?.composerText).toBeUndefined();
 });
 
+test("a warning stays until dismissed individually or superseded by a new user turn", async () => {
+  await using f = setup();
+  const { state, threadID, turns } = f;
+  await turns.open({ threadID });
+  const warn = () => turns.events.receive(threadID, { type: "notice", level: "warning", text: "Delivery unconfirmed" }, "claude");
+  warn();
+  warn();
+  const [first, second] = state.thread(threadID).notices!;
+  const dismiss = { threadID, action: "dismissNotice", noticeID: first!.id } as const;
+  await turns.chat(dismiss);
+  await turns.chat(dismiss);
+  await turns.chat({ threadID, action: "draft", text: "next", attachments: [] });
+  expect(state.thread(threadID).notices).toEqual([second]);
+
+  turns.events.receive(threadID, { type: "notice", level: "warning", code: "projectUntrusted" }, "pi");
+  turns.events.receive(threadID, { type: "notice", level: "error", text: "Failed" }, "pi");
+  await turns.chat({ threadID, action: "send", text: "next", attachments: [], mode: "send" });
+  warn();
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).notices).toMatchObject([
+    { code: "projectUntrusted" }, { level: "error" }, { text: "Delivery unconfirmed" },
+  ]);
+  expect(state.thread(threadID).notices).not.toContainEqual(second);
+});
+
 test("approval is scoped to the issuing turn and queued work stays with its background thread", async () => {
   await using f = setup();
   const { state, threadID, turns } = f;
