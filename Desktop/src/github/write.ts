@@ -407,7 +407,8 @@ const stackTicket = z.object({ status: z.string(), details: z.object({ uuid: z.u
 export async function mergePullRequest(cli: GithubCLI, access: Access, request: Operation<"merge">,
   before: BeforeWrite, plannedStack?: GithubStack): Promise<void> {
   const { permissions, detail } = access;
-  require(request.stack ? request.auto ? permissions.stackAutoMerge : permissions.stackMerge : request.auto ? permissions.autoMerge : permissions.merge);
+  require(request.admin ? permissions.adminMerge && !request.auto && !request.stack
+    : request.stack ? request.auto ? permissions.stackAutoMerge : permissions.stackMerge : request.auto ? permissions.autoMerge : permissions.merge);
   const method: MergeMethod | undefined = request.method ?? permissions.defaultMergeMethod;
   require(method && permissions.mergeMethods.includes(method));
   const stack = await readStack(cli, detail.ref);

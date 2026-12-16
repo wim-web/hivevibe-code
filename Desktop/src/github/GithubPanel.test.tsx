@@ -375,6 +375,29 @@ it("keeps the warning about future pushes in the auto-merge dialog", async () =>
   expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
 });
 
+it("shows why a blocked pull request cannot be merged instead of a merge button", async () => {
+  const invoke = requestStub({ merge: false, mergeBlock: "review" });
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  expect(parent.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Approval required");
+  expect(parent.querySelector('[aria-label="Squash and merge"]')).toBeNull();
+  await clickLabel("More pull request actions");
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent)).not.toContain("Bypass rules and merge");
+});
+
+it("confirms an admin bypass merge in a dialog before sending it", async () => {
+  const invoke = requestStub({ merge: false, adminMerge: true, mergeBlock: "review" });
+  await render(invoke, { location: { ref: pr, tab: "summary" } });
+  expect(parent.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Approval required");
+  await clickLabel("More pull request actions");
+  await clickMenu("menuitem", "Bypass rules and merge");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merges even if the reviews and checks");
+  expect(invoke.mock.calls.some(([request]) => request.op === "merge")).toBe(false);
+  await clickText("Confirm");
+  expect(invoke.mock.calls.map(([request]) => request).find((request) => request.op === "merge")).toMatchObject({
+    target: pr.url, expectedHeadSha: sha, method: "squash", admin: true,
+  });
+});
+
 it("keeps secondary pull request actions in the overflow menu and confirms each in a dialog", async () => {
   const invoke = requestStub({ mergeMethods: ["squash", "merge"] });
   await render(invoke, { location: { ref: pr, tab: "summary" } });

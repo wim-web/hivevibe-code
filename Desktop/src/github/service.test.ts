@@ -202,6 +202,28 @@ describe("GitHub subprocess service", () => {
     expect(await writes()).toMatchObject([{ method: "PUT", input: { sha, merge_method: "squash" } }]);
   });
 
+  it("explains a blocked merge and lets only an admin bypass it from the panel", async () => {
+    await configure({ mergeState: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", autoMergeAllowed: false });
+    const overview = async () => {
+      const result = await service.handle({ op: "overview", scope, kind: "pullRequest", target: 42 });
+      if (result.type !== "overview") throw new Error("Expected overview.");
+      return result.overview.permissions;
+    };
+    await expect(overview()).resolves.toMatchObject({ merge: false, autoMerge: false, adminMerge: false, mergeBlock: "review" });
+    const bypass = { op: "merge", scope, target: 42, ...revision, method: "squash", admin: true } as const;
+    await expect(service.handle(bypass)).rejects.toThrow(/does not allow/);
+
+    await configure({ viewerPermission: "ADMIN", canMergeAsAdmin: true });
+    await expect(overview()).resolves.toMatchObject({ merge: false, adminMerge: true, mergeBlock: "review" });
+    await expect(service.handle({ ...bypass, admin: false })).rejects.toThrow(/does not allow/);
+    await expect(service.handle(bypass, { agent: true })).rejects.toThrow(/GitHub panel/);
+    await expect(tool("pull_request_merge", { number: 42, expectedHeadSha: sha, admin: true }, { beforeWrite: async () => {} })).rejects.toThrow(/admin/);
+    expect(await writes()).toHaveLength(0);
+
+    await expect(service.handle(bypass)).resolves.toMatchObject({ type: "updated", detail: { state: "merged" } });
+    expect(await writes()).toMatchObject([{ method: "PUT", input: { sha, merge_method: "squash" } }]);
+  });
+
   it("previews exact stack branches and blocks a stale lower layer before staging", async () => {
     const stack = { number: 9, base: "main", pull_requests: [
       { number: 41, title: "Earlier layer", state: "open", draft: false, head: { ref: "lower", sha: "c".repeat(40) } },

@@ -102,7 +102,7 @@ export const githubRequest = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("review"), ...pull, ...revision, verdict: githubReviewVerdict,
     body: githubBody.optional(), comments: z.array(githubInlineComment).max(50).optional() }),
   z.strictObject({ op: z.literal("merge"), ...pull, ...revision,
-    method: githubMergeMethod.optional(), auto: z.boolean().optional(), stack: z.boolean().optional(),
+    method: githubMergeMethod.optional(), auto: z.boolean().optional(), stack: z.boolean().optional(), admin: z.boolean().optional(),
     expectedStack: z.array(z.strictObject({ number: githubNumber, head: githubSha })).min(1).max(100).optional() }),
   z.strictObject({ op: z.literal("previewStackRebase"), ...pull, ...revision }),
   z.strictObject({ op: z.literal("rebaseStack"), ...pull, ...revision, expected: stackRebasePreview }),
@@ -190,9 +190,13 @@ export type GithubDetail = GithubListItem & {
   checksAvailable: boolean; reviewers: string[]; changedFiles?: number;
   autoMerge?: boolean; maintainerCanModify?: boolean; viewerCanUpdate?: boolean;
 };
+// Why GitHub will not merge an open pull request right now. Only the panel shows it.
+export type GithubMergeBlock = "permission" | "queued" | "autoMerge" | "conflict" | "checking" | "behind"
+  | "changesRequested" | "review" | "checks" | "rules";
 export type GithubPermissions = {
   update: boolean; comment: boolean; triage: boolean; close: boolean; reopen: boolean;
-  review: boolean; approve: boolean; merge: boolean; autoMerge: boolean; disableAutoMerge?: boolean; ready: boolean;
+  review: boolean; approve: boolean; merge: boolean; autoMerge: boolean; disableAutoMerge?: boolean; adminMerge?: boolean;
+  mergeBlock?: GithubMergeBlock; ready: boolean;
   draft: boolean; queue: boolean; inQueue: boolean; updateBranch: boolean; canRebaseBranch: boolean;
   maintainerEdits: boolean; deleteBranch: boolean; revert: boolean; stackMerge?: boolean; stackAutoMerge?: boolean; stackRebase?: boolean; workflowApproval?: boolean;
   mergeMethods: z.infer<typeof githubMergeMethod>[]; defaultMergeMethod?: z.infer<typeof githubMergeMethod>;

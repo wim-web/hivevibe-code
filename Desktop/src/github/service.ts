@@ -320,6 +320,7 @@ export class GithubService {
       }
     }
 
+    if (request.op === "merge" && request.admin && execution.agent) throw new Error("Bypass the merge rules from the GitHub panel.");
     return this.exclusive(ref.url, async () => {
       const initial = "expectedHeadSha" in request && request.expectedHeadSha
         ? await assertRevision(cli, ref, { expectedHeadSha: request.expectedHeadSha, expectedBase: "expectedBase" in request ? request.expectedBase : undefined,

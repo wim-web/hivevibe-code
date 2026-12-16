@@ -27,7 +27,8 @@ const pr = {
   url: prUrl, headRefOid: sha, baseRefOid: "b".repeat(40), headRefName: "feature", baseRefName: "main",
   author: { login: "octocat" }, labels: [{ name: "bug" }], extra: "ignored", reviewRequests: [{ login: "person" }],
   statusCheckRollup: [{ name: "Build", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: checkUrl, workflowName: "CI" }],
-  headRepository: { nameWithOwner: repo }, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+  headRepository: { nameWithOwner: repo }, mergeable: "MERGEABLE", mergeStateStatus: state.mergeState ?? "CLEAN",
+  reviewDecision: state.reviewDecision ?? null,
 };
 const issue = {
   number: 7, title: "Broken widget", body: "Description", state: state.issueState ?? "OPEN", url: issueUrl,
@@ -71,12 +72,12 @@ if (program === "git") {
   const data = (data) => print({ data });
   if (query.includes("NativeItemAccess")) {
     data({ viewer: { login: "reviewer" }, repository: {
-      nameWithOwner: repo, viewerPermission: "WRITE", squashMergeAllowed: true, autoMergeAllowed: true,
+      nameWithOwner: repo, viewerPermission: state.viewerPermission ?? "WRITE", squashMergeAllowed: true, autoMergeAllowed: state.autoMergeAllowed ?? true,
       item: {
         id: isIssue ? "I-node" : "P-node", url: isIssue ? issueUrl : prUrl,
         author: { login: "octocat" }, viewerCanUpdate: true, viewerCanClose: true, viewerCanReopen: true, viewerCanReact: true,
         reactionGroups: state.reacted ? [{ content: "THUMBS_UP", viewerHasReacted: true, reactors: { totalCount: 1 } }] : [],
-        viewerCanUpdateBranch: true, headRefOid: sha, baseRefName: "main",
+        viewerCanUpdateBranch: true, viewerCanMergeAsAdmin: state.canMergeAsAdmin ?? false, headRefOid: sha, baseRefName: "main",
         closedByPullRequestsReferences: { nodes: [{ url: prUrl, title: pr.title, state: pr.state }] },
       },
     } });
