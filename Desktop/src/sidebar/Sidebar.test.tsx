@@ -111,6 +111,70 @@ it("keeps the current draft listing frozen until it is sent, with the same order
   expect(testID(`thread-${draft}`).getAttribute("aria-label")).toBe("Sent title");
 });
 
+it("edits all projects from the timer toolbar, keeping hidden folders and pin boundaries", async () => {
+  const snapshot = fixture();
+  snapshot.deviceSettings!.groupThreadsByProject = true;
+  snapshot.workspace.projects.push(project(id(80), "Hidden app", []),
+    project(id(81), "One", [], { pinned: true }), project(id(82), "Two", [], { pinned: true }));
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  const edit = testID("sidebar-reorder-projects");
+  const order = () => Array.from(container.querySelectorAll<HTMLElement>("[data-project-order]"), el => el.dataset.projectOrder);
+  expect(testID("sidebar-scheduled-tasks").nextElementSibling).toBe(edit);
+  await useClick(edit);
+  expect(order()).toEqual([id(81), id(82), alpha, beta, id(80)]);
+  expect(element(`[data-project-order="${id(80)}"]`).textContent).toContain("Hidden");
+  expect(button("Move Two down").disabled).toBe(true);
+  expect(button("Move Alpha up").disabled).toBe(true);
+  await useClick(button("Move Two up"));
+  await useClick(button("Move Hidden app up"));
+  expect(order()).toEqual([id(82), id(81), alpha, id(80), beta]);
+  await useClick(button("Reset changes"));
+  expect(order()).toEqual([id(81), id(82), alpha, beta, id(80)]);
+  await useClick(button("Move Two up"));
+  await useClick(button("Cancel"));
+  expect(props.invoke).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(edit);
+  await useClick(edit);
+  await key(button("Move Alpha down"), "ArrowDown");
+  await useClick(button("Move Hidden app up"));
+  await useClick(button("Done"));
+  expect(props.invoke).toHaveBeenCalledExactlyOnceWith({ action: "reorderProjects", projectIDs: [id(81), id(82), beta, id(80), alpha] });
+  expect(order()).toEqual([]);
+
+  snapshot.workspace.projectOrder = [id(81), id(82), beta, id(80), alpha];
+  const folders = () => sidebarLayout(snapshot).folders.map(f => f.project.id);
+  expect(folders()).toEqual([id(81), id(82), beta, alpha]);
+  snapshot.workspace.projects[2]!.conversations.push(thread(id(83), "Back"));
+  expect(folders()).toEqual(snapshot.workspace.projectOrder);
+});
+
+it("commits a drag only on drop and lets the user retry a failed save", async () => {
+  const invoke = vi.fn<WorkspaceInvoke>(async () => done).mockRejectedValueOnce(new Error("Save failed"));
+  await render(<Sidebar {...attributes(fixture(), invoke)} />);
+  await useClick(testID("sidebar-reorder-projects"));
+  const transfer = { setData: vi.fn(), types: ["application/x-hvc-project"], dropEffect: "", effectAllowed: "" };
+  async function drag(el: Element, type: string) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 12 });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    await act(async () => { el.dispatchEvent(event); });
+  }
+  const grip = element(`[data-project-order="${alpha}"] .tn-project-grip`);
+  const target = element(`[data-project-order="${beta}"]`);
+  await drag(grip, "dragstart");
+  await drag(target, "dragover");
+  await drag(grip, "dragend");
+  expect(button("Reset changes").disabled).toBe(true);
+  await drag(grip, "dragstart");
+  await drag(target, "drop");
+  expect(invoke).not.toHaveBeenCalled();
+  await useClick(button("Done"));
+  expect(element('[role="alert"]').textContent).toContain("Save failed");
+  await useClick(button("Done"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "reorderProjects", projectIDs: [beta, alpha] });
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("carries out keyboard project filtering, leaves the thread open, and restores the filter button focus", async () => {
   const props = attributes(fixture());
   await render(<Sidebar {...props} />);

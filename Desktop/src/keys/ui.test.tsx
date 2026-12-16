@@ -97,6 +97,18 @@ it("returns from a directly opened New thread chooser to Add project by button o
   expect(close).toHaveBeenCalledOnce();
 });
 
+it("marks the current project in place and numbers shortcuts in the saved order", async () => {
+  const ordered = structuredClone(snapshot);
+  ordered.workspace.projectOrder = [beta, alpha];
+  await render(<CommandPalette mode="projects" snapshot={ordered} close={vi.fn()} onAction={vi.fn()} />);
+  const options = [...document.querySelectorAll('[role="option"]')];
+  expect(options.slice(0, 2)).toEqual([choice("Crème"), choice("Alpha")]);
+  expect(choice("Alpha").querySelector('[aria-label="Current"]')).not.toBeNull();
+  expect(choice("Alpha").textContent).toContain("⌘2");
+  await typeText(input(), "a");
+  expect([...document.querySelectorAll('[role="option"]')].slice(0, 2)).toEqual([choice("Crème"), choice("Alpha")]);
+});
+
 it("keeps project shortcuts stable while filtering or pinning", async () => {
   const onAction = vi.fn();
   const state = { rules: [{ key: "mod+8", command: "thread.jump.2" as const }] };

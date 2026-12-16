@@ -13,6 +13,7 @@ import { applyRowAction, setShelf, snoozeThread } from "../remote/threadRows";
 import { canReceiveQuote, createThread, draftListing, openThread, sidebarRows } from "../threads";
 import { WorkspaceDirectory } from "../workspace/io";
 import { folderID, projectFolder } from "../workspace/project-paths";
+import { projectKey, sidebarProjects } from "../workspace/project-order";
 import { mergeBack } from "./history";
 import { WorkspaceState } from "./state";
 import { Turns } from "./turns";
@@ -337,7 +338,10 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
         edit(w => {
           const p = requireProject(w, project.id);
           switch (req.operation) {
-            case "pin": case "unpin": p.pinned = req.operation === "pin"; break;
+            case "pin": case "unpin":
+              p.pinned = req.operation === "pin";
+              if (p.kind) for (const other of w.projects) if (other.kind && !other.detached) other.pinned = p.pinned;
+              break;
             case "expand": case "collapse": p.sidebarFolderCollapsed = req.operation === "collapse"; break;
             case "detach": p.detached = true; if (w.selectedProject === p.id) w.selectedProject = undefined; break;
             case "attach": p.detached = false; break;
@@ -351,6 +355,15 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
         });
         break;
       }
+      case "reorderProjects": edit(w => {
+        const projects = sidebarProjects(w);
+        const byID = new Map(projects.map(p => [p.id, p]));
+        if (req.projectIDs.length !== projects.length || new Set(req.projectIDs).size !== projects.length ||
+          req.projectIDs.some((id, i) => !byID.has(id) || !!byID.get(id)!.pinned !== !!projects[i]!.pinned)) {
+          throw new Error(t("The project list changed. Try again.", "プロジェクト一覧が変わりました。もう一度お試しください。"));
+        }
+        w.projectOrder = req.projectIDs.map(id => projectKey(byID.get(id)!));
+      }); break;
       case "scope": edit(w => {
         const ids = new Set(req.projectIDs);
         const scratch = w.projects.some(p => p.kind && ids.has(p.id));

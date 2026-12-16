@@ -1,3 +1,4 @@
+import { folderProjects, orderedProjects } from "../workspace/project-order";
 import { useRef, useState } from "react";
 import { Archive, ArchiveX, ChevronRight, Folder, Laptop, Trash2, Info, FolderOpen } from "lucide-react";
 import { workingDirectory, type Project, type Snapshot } from "../domain";
@@ -41,7 +42,7 @@ export function ProjectSettings({ snapshot, project, projectID, choose, save, ru
   const [choosingIcon, setChoosingIcon] = useState(false);
   const [error, setError] = useState("");
   const image = useRef<HTMLInputElement>(null);
-  const projects = snapshot.workspace.projects.filter(p => !p.detached && p.kind !== "scratch");
+  const projects = folderProjects(snapshot.workspace);
   if (!project) {
     if (projectID) return <p>{t("This project is no longer available.", "このプロジェクトは利用できなくなりました。")}</p>;
     if (!projects.length) return <p>{t("Add a project from the sidebar to configure it here.", "ここで設定するにはサイドバーからプロジェクトを追加してください。")}</p>;
@@ -135,7 +136,7 @@ export function ProjectSettings({ snapshot, project, projectID, choose, save, ru
 export function ArchiveSettings({ snapshot, projectID, run }: { snapshot: Snapshot; projectID?: string; run: WorkspaceAction }) {
   const [checkout, setCheckout] = useState("");
   const project = snapshot.workspace.projects.find(p => p.id === projectID);
-  const projects = project ? [project] : snapshot.workspace.projects.filter(p => !p.detached);
+  const projects = project ? [project] : orderedProjects(snapshot.workspace).filter(p => !p.detached);
   const paths = project ? [...new Set([project.path, ...project.conversations.map(thread => workingDirectory(project, thread))])].sort() : [];
   const groups = projects.map(project => ({
     project, threads: project.conversations.filter(thread => thread.archived && (!checkout || workingDirectory(project, thread) === checkout))

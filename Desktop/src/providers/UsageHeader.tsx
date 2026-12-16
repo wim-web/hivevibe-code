@@ -1,4 +1,5 @@
 // Adapted from T3 Code v0.1.16, apps/web/src/components/usage/UsagePage.tsx (MIT).
+import { orderedProjects } from "../workspace/project-order";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
 import type { Workspace } from "../domain";
 import { t } from "../i18n";
@@ -95,7 +96,7 @@ export function UsageHeader(props: Props) {
     { value: "limits", label: t("Limits", "上限"), command: "usage.limits" },
   ];
   const projects = [{ id: "", title: t("All projects", "すべてのプロジェクト") },
-    ...workspace.projects.map(entry => ({ id: entry.id,
+    ...orderedProjects(workspace).map(entry => ({ id: entry.id,
       title: entry.kind === "scratch" ? t("No project", "プロジェクトなし") : entry.title }))];
   const filters = (compact: boolean) => <>
     {metric !== "limits" && <UsageChoice compact={compact} value={String(days)} label={t("Period", "使用量の期間")}

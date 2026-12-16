@@ -111,6 +111,34 @@ button.tn-sidebar-named-filter svg { width: 12px; height: 12px; }
 .tn-sidebar-filter-stack { display: inline-flex; min-width: 14px; }
 .tn-sidebar-filter-stack > :not(:first-child) { margin-left: -4px; box-shadow: -1px 0 var(--sidebar); }
 .tn-sidebar-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.tn-project-order-row {
+  --tn-sidebar-control: 24px;
+  --icon-size: 14px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding-right: 4px;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: .875em;
+  font-weight: 500;
+}
+.tn-project-order-row:is(:hover, :focus-within) { background: var(--hover); }
+.tn-project-order-row[data-dragging] { opacity: .4; }
+.tn-project-order-row[data-drop]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  height: 2px;
+  background: var(--tn-sidebar-info);
+  pointer-events: none;
+}
+.tn-project-order-row[data-drop="before"]::before { top: -1px; }
+.tn-project-order-row[data-drop="after"]::before { bottom: -1px; }
+button.tn-project-grip:not(:disabled) { cursor: grab; }
+button.tn-project-grip:not(:disabled):active { cursor: grabbing; }
 .tn-sidebar-scroll-content {
   display: flex;
   flex-direction: column;

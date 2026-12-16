@@ -1,3 +1,4 @@
+import { folderProjects } from "../workspace/project-order";
 import { AppRouteModal } from "../ui/AppRouteModal";
 import { DialogClose } from "../ui/dialog";
 import { Button } from "../ui/button";
@@ -168,7 +169,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const [localProjectID, setLocalProject] = useState(props.projectID);
   const projectID = onProject ? props.projectID : localProjectID;
   const workspace = snapshot.workspace;
-  const projects = workspace.projects.filter(p => !p.detached && p.kind !== "scratch");
+  const projects = folderProjects(workspace);
   const project = projects.find(p => p.id === projectID);
   const [deviceFallback, setDeviceFallback] = useState(defaultDeviceSettings);
   const device = props.device ?? snapshot.deviceSettings ?? deviceFallback;

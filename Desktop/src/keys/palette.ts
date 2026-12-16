@@ -79,6 +79,11 @@ function group(kind: Group, rows: PaletteRow[], title = t(groupTitles[kind][0], 
   return { kind, title, rows };
 }
 
+function matchingProjects(ordered: PaletteRow[], matches: PaletteRow[]) {
+  const included = new Set(matches);
+  return ordered.filter(row => included.has(row));
+}
+
 const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 
 export function messageQuery(query: string): string {
@@ -115,23 +120,14 @@ function preferredProject(snapshot: Snapshot, projects: readonly Project[]) {
 
 export function chooserRows(snapshot: Snapshot): PaletteRow[] {
   const projects = sidebarProjects(snapshot.workspace);
-  const preferred = preferredProject(snapshot, projects);
-  const { project: activeProject } = selected(snapshot.workspace);
   const folders = projects.filter(project => !project.kind);
-  const ordered = preferred && !preferred.kind
-    ? [preferred, ...folders.filter(project => project.id !== preferred.id)] : folders;
-  const rows = ordered.map((project, index): PaletteRow => ({
+  const rows = folders.map((project, index): PaletteRow => ({
     id: `new:${project.id}`, title: project.title, icon: "folder", pinProject: project,
-    detail: [project.id === activeProject?.id ? t("Current", "現在") : undefined, t("Local", "ローカル"), project.path].filter(Boolean).join(" · "),
+    detail: [t("Local", "ローカル"), project.path].join(" · "),
     action: { kind: "newThread", projectID: project.id }, shortcut: threadJumps[index],
   }));
-  const scratch = projects.find(project => project.kind === "scratch" && project.pinned);
-  const scratchIndex = scratch ? projects.indexOf(scratch) : -1;
-  const beforeScratch = new Set(projects.slice(0, scratchIndex).map(project => project.id));
-  const insertAt = preferred?.kind ? 0 : scratchIndex >= 0
-    ? ordered.filter(project => project.id === preferred?.id || beforeScratch.has(project.id)).length
-    : Math.min(ordered.length, ordered.filter(project => project.pinned).length + 1);
-  rows.splice(insertAt, 0, actionRow(
+  const scratchIndex = projects.findIndex(project => project.kind === "scratch");
+  rows.splice(scratchIndex < 0 ? rows.length : scratchIndex, 0, actionRow(
     "scratch", "No project", "プロジェクトなし", "chat", { kind: "newThread", projectID: null },
     "without project none scratch", "chat.newWithoutProject",
   ));
@@ -212,7 +208,7 @@ export function paletteGroups(input: {
       let folderIndex = 0;
       choices = choices.map(row => row.pinProject ? { ...row, shortcut: threadJumps[folderIndex++] } : row);
     }
-    return [group("projects", rankPaletteRows(query, choices))].filter(entry => entry.rows.length);
+    return [group("projects", matchingProjects(choices, rankPaletteRows(query, choices)))].filter(entry => entry.rows.length);
   }
   const actions = actionRows(snapshot, context, filesAvailable);
   if (query.startsWith(">")) return [group("actions", rankPaletteRows(query.slice(1), actions))].filter(entry => entry.rows.length);
@@ -251,6 +247,8 @@ export function paletteGroups(input: {
     if (!grouped.has(kind)) grouped.set(kind, group(kind, []));
     grouped.get(kind)!.rows.push(row);
   }
+  const matches = grouped.get("projects");
+  if (matches) matches.rows = matchingProjects(projectRows, matches.rows);
   if (hits?.length) {
     const alreadyShown = new Set(grouped.get("threads")?.rows.map(row => row.id));
     const byThread = new Map(rows.map(row => [row.thread.id, row]));

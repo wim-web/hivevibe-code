@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, ArrowLeft, ArrowRight, ChartNoAxesColumn, Check, ChevronDown, Copy,
+import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesColumn, Check, ChevronDown, Copy,
   FolderPlus, Layers, ListFilter, PanelLeftClose, Pencil, Pin, PinOff, Plus, RotateCcw,
   Settings, SquarePen, Timer, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
@@ -16,11 +16,13 @@ import { useKeyRules } from "../keys/useKeybindings";
 import { canSnoozeConversation, threadSnoozePresets } from "../remote/threadRows";
 import type { SettingsInvoke, SettingsPage } from "../settings/contract";
 import type { Row } from "../threads";
+import { projectKey } from "../workspace/project-order";
 import { IconButton, ProjectIcon, restorePopupFocus, SidebarMenu, type MenuEntry, type MenuItem, type PopupAnchor } from "./controls";
 import { activeProjectGroup, folderDot, groupContains, projectTitle, readSidebarSettledExpanded, runningSubagents,
   saveSidebarSettledExpanded, sidebarLayout, startSidebarThread, threadRowState, visibleSidebarRows,
   type Folder, type Section } from "./model";
 import { ProjectFilter } from "./ProjectFilter";
+import { ProjectOrderEditor } from "./ProjectOrderEditor";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { ThreadRow, type RowOperation, type RowVariant } from "./ThreadRow";
 import { Button } from "../ui/button";
@@ -86,6 +88,7 @@ export function Sidebar(props: SidebarProps) {
   const [clock, setClock] = useState(now);
   const [settledExpanded, setSettledExpanded] = useState(readSidebarSettledExpanded);
   const [filterAnchor, setFilterAnchor] = useState<PopupAnchor>();
+  const [orderButton, setOrderButton] = useState<HTMLButtonElement>();
   const closeFilter = useRef<() => void>(undefined);
   const [menu, setMenu] = useState<OpenMenu>();
   const [renaming, setRenaming] = useState<string>();
@@ -132,12 +135,13 @@ export function Sidebar(props: SidebarProps) {
     clearDrag();
   }, [grouped, scopeKey, quoting]);
   useEffect(() => {
+    if (orderButton) { previousSelected.current = undefined; return; }
     if (selectedThread?.id === previousSelected.current) return;
     previousSelected.current = selectedThread?.id;
     const row = list.current?.querySelector(`[data-thread-row="${selectedThread?.id ?? ""}"]`);
     const project = selectedProject && list.current?.querySelector(`[data-project-row="${selectedProject.id}"]`);
     (row ?? project)?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedProject, selectedThread?.id]);
+  }, [selectedProject, selectedThread?.id, orderButton]);
 
   function report(cause: unknown) { setError(cause instanceof Error ? cause.message : String(cause)); }
   function perform(request: WorkspaceRequest) { void invoke(request).catch(report); }
@@ -468,9 +472,11 @@ export function Sidebar(props: SidebarProps) {
       {stage?.label && <span className="tn-sidebar-stage-label">{stage.label}</span>}
     </div>
     <div className="tn-sidebar-controls">
-      {!!rows.projects.length && <>
+      {(!!rows.projects.length || orderButton) && <>
         <IconButton label={t("Scheduled tasks", "スケジュール済みタスク")} aria-pressed={!!closeScheduledTasks}
           disabled={blocked} data-testid="sidebar-scheduled-tasks" onClick={toggleScheduledTasks}><Timer /></IconButton>
+        <IconButton label={t("Reorder projects", "プロジェクトの並べ替え")} aria-pressed={!!orderButton}
+          disabled={blocked} data-testid="sidebar-reorder-projects" onClick={event => setOrderButton(event.currentTarget)}><ArrowUpDown /></IconButton>
         <IconButton label={filterLabel} aria-expanded={Boolean(filterAnchor)} aria-haspopup="listbox" data-testid="thread-filters"
           className={activeGroup ? "tn-sidebar-named-filter" : undefined}
           onClick={event => {
@@ -495,6 +501,13 @@ export function Sidebar(props: SidebarProps) {
           : shortcutHint(t("New thread", "新しいスレッド"), "chat.new")}
         onClick={event => run(() => startSidebarThread(snapshot, invoke, commandPalette, { inCurrentProject: event.detail !== 0 && event.shiftKey, source: "mouse" }))}><SquarePen /></IconButton>
     </div>
+    {orderButton ? <ProjectOrderEditor projects={rows.projects} invoke={invoke}
+      close={() => { setOrderButton(undefined); orderButton.focus({ preventScroll: true }); }}
+      visible={new Set([
+        ...rows.folders.map(folder => projectKey(folder.project)),
+        ...rows.active.map(row => projectKey(row.project)),
+        ...rows.emptyProject ? [projectKey(rows.emptyProject)] : [],
+      ])} /> :
     <div className="tn-sidebar-scroll" ref={list}>
       <div className="tn-sidebar-scroll-content">
         <div className="tn-sidebar-top-shelves">
@@ -523,7 +536,7 @@ export function Sidebar(props: SidebarProps) {
           {shelf(t("Settled", "対応済み"), "settled", rows.settled.length, rows.visibleSettled, settledExpanded)}
         </div>
       </div>
-    </div>
+    </div>}
     {error && <div className="tn-sidebar-error" role="alert"><span>{error}</span>
       <IconButton label={t("Dismiss", "閉じる")} onClick={() => setError(undefined)}><X /></IconButton></div>}
     {!closeScheduledTasks && accountRings && <div className="tn-sidebar-accounts">{accountRings}</div>}

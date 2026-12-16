@@ -1,12 +1,13 @@
 // Adapted from T3 Code v0.1.16, apps/web/src/components/chat/DraftHeroHeadline.tsx (MIT).
-import { FolderPlus, Pin, PinOff } from "lucide-react";
+import { folderProjects } from "../workspace/project-order";
+import { Check, FolderPlus, Pin, PinOff } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Project, Workspace } from "../domain";
 import { t } from "../i18n";
 import { effectiveShortcutLabel, resolveCommand } from "../keys/config";
 import { composingKey, keyboardPlatform, useKeyRules } from "../keys/useKeybindings";
 import { ProjectIcon } from "../sidebar/controls";
-import { projectTitle, sidebarProjects } from "../sidebar/model";
+import { projectTitle } from "../sidebar/model";
 import { Button, InlineButton } from "../ui/button";
 import {
   Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger,
@@ -29,9 +30,9 @@ function ProjectPicker({ workspace, active, actions }: { workspace: Workspace; a
   const rules = useKeyRules();
   const shortcut = effectiveShortcutLabel("thread.pin", { platform: keyboardPlatform }, rules);
   const choice = projectTitle(active);
-  const items = sidebarProjects(workspace).filter(p => !p.kind);
+  const items = folderProjects(workspace);
   const byID = new Map(items.map(p => [p.id, p]));
-  const available = items.map(p => p.id).sort((a, b) => Number(b === active.id) - Number(a === active.id));
+  const available = items.map(p => p.id);
   const keys = [...(order ?? available).filter(id => byID.has(id)), add];
   const label = (id: string) => id === add ? t("Add project", "プロジェクトを追加") : byID.get(id)?.title ?? id;
   const term = query.trim().normalize("NFC").toLocaleLowerCase();
@@ -67,9 +68,10 @@ function ProjectPicker({ workspace, active, actions }: { workspace: Workspace; a
         const project = byID.get(id);
         const name = label(id);
         const action = project?.pinned ? t("Unpin " + name, name + " のピン留めを解除") : t("Pin " + name, name + " をピン留め");
-        return <ComboboxItem key={id} value={id}>
+        return <ComboboxItem key={id} value={id} selectedFill={false}>
           {project ? <ProjectIcon project={project} /> : <FolderPlus className="size-4 shrink-0" />}
           <span className="min-w-0 flex-1 text-sm"><span className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">{name}</span></span>
+          {id === active.id && <Check className="size-3.5" />}
           {project && <Button type="button" tabIndex={-1} size="icon-xs" variant="ghost"
             aria-label={action + (shortcut ? " (" + shortcut + ")" : "")} aria-pressed={!!project.pinned}
             onPointerDown={e => e.stopPropagation()} onMouseDown={e => e.preventDefault()}

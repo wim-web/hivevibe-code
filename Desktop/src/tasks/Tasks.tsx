@@ -1,3 +1,4 @@
+import { folderProjects } from "../workspace/project-order";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, ChevronRight, GitBranch, PanelLeftOpen, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import type { Snapshot } from "../domain";
@@ -80,7 +81,7 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
   const [runtimeErrors, setRuntimeErrors] = useState<Record<string, string>>({});
   const action = useTaskAction(invoke);
   const tasks = snapshot.workspace.automationTasks ?? [];
-  const projects = snapshot.workspace.projects.filter((project) => !project.detached && !project.kind);
+  const projects = folderProjects(snapshot.workspace);
   const task = tasks.find(({ id }) => id === selected);
   useEffect(() => { setSettingsSelection(taskID); setEditor(undefined); setDeleting(false); }, [taskID]);
   useEffect(() => {

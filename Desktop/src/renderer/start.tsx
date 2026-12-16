@@ -25,19 +25,20 @@ export function Welcome({ start, login, discover, busy }: {
 export function Home({ projects, add, create }: {
   projects: Project[]; add(): void; create(projectID: string | null): void;
 }) {
+  const scratch = <button key="scratch" onClick={() => create(null)}><MessageSquarePlus size={18} />
+    <span>{t("Start without a project", "プロジェクトなしで始める")}</span><kbd>⌥⌘N</kbd></button>;
   return <main className="tn-home"><div>
     <h1>{t("New thread", "新しいスレッド")}</h1>
     <p>{t("Choose a project or start without one.", "プロジェクトを選ぶか、プロジェクトなしで始めます。")}</p>
     <div className="tn-home-list">
-      {projects.filter(p => !p.kind).map(project =>
+      {projects.map(project => project.kind ? scratch :
         <button key={project.id} onClick={() => create(project.id)}>
           <ProjectIcon project={project} size={18} />
           <span>{project.title}<small>{project.path}</small></span><ChevronRight size={15} />
         </button>)}
       <button onClick={add}>{projects.length ? <FolderPlus size={18} /> : <FolderOpen size={18} />}
         <span>{t("Add project", "プロジェクトを追加")}</span><kbd>⌘O</kbd></button>
-      <button onClick={() => create(null)}><MessageSquarePlus size={18} />
-        <span>{t("Start without a project", "プロジェクトなしで始める")}</span><kbd>⌥⌘N</kbd></button>
+      {!projects.some(p => p.kind) && scratch}
     </div>
   </div></main>;
 }
