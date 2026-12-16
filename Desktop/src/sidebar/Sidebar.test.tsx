@@ -34,7 +34,7 @@ function fixture(): Snapshot {
 }
 
 function attributes(snapshot: Snapshot, invoke = vi.fn<WorkspaceInvoke>(async () => done)): SidebarProps {
-  return { snapshot, invoke, openSettings: vi.fn(), addProject: vi.fn(), openLinkedItems: vi.fn(),
+  return { appName: "HiveVibe Code", snapshot, invoke, openSettings: vi.fn(), addProject: vi.fn(), openLinkedItems: vi.fn(),
     commandPalette: vi.fn(), toggleSidebar: vi.fn(), toggleScheduledTasks: vi.fn() };
 }
 let container: HTMLDivElement;

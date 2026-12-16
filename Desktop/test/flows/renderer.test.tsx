@@ -93,8 +93,12 @@ async function setField(selector: string, text: string) {
   return field;
 }
 
-test("a local preview has no update action in the sidebar", async () => {
+test("a local preview shows its name and has no update action in the sidebar", async () => {
+  ready.name = "HiveVibe Code Preview";
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(document.title).toBe(ready.name);
+  expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe(ready.name);
+  expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
   const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
   expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
@@ -145,6 +149,7 @@ test("the release sidebar follows update events through download and restart", a
   desktop.update = vi.fn(async () => {});
   ready.update = {status: "idle"};
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  expect(document.title).toBe("HiveVibe Code");
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
   const version = "2026.12.14-aaaaaaa";
   const action = () => container.querySelector<HTMLButtonElement>('[data-testid="sidebar-update"]')!;

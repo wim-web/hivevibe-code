@@ -54,7 +54,7 @@ function stripJSComments(source) {
 
 function checkDesktopScripts(root, errors) {
   const dir = join(root, "scripts");
-  const appOrDesktopRe = /Contents\/MacOS\/HiveVibe Code|HiveVibe Code\.app|\/usr\/bin\/open\b|AXUIElement|\bexecFileSync\(\s*(?:ax|driver)\b|\brun\(\s*ax\b|\bexec\(\s*driver\b/;
+  const appOrDesktopRe = /Contents\/MacOS\/HiveVibe Code|HiveVibe Code(?: Preview)?\.app|\/usr\/bin\/open\b|AXUIElement|\bexecFileSync\(\s*(?:ax|driver)\b|\brun\(\s*ax\b|\bexec\(\s*driver\b/;
 
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".mjs") || entry.name === "check-repo.mjs") continue;

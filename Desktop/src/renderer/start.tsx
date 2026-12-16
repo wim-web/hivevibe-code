@@ -5,12 +5,12 @@ import icon from "../../../Remote/public/icon-180.png";
 import { t } from "../i18n";
 import { ProjectIcon } from "../sidebar/controls";
 
-export function Welcome({ start, login, discover, busy }: {
-  start(): void; login(): void; discover(): void; busy: boolean;
+export function Welcome({ appName, start, login, discover, busy }: {
+  appName: string; start(): void; login(): void; discover(): void; busy: boolean;
 }) {
   return <div className="tn-welcome">
     <img className="tn-brand" alt="" src={icon} />
-    <h1>{t("Welcome to HiveVibe Code", "HiveVibe Code へようこそ")}</h1>
+    <h1>{t(`Welcome to ${appName}`, `${appName} へようこそ`)}</h1>
     <p>{t("Start with ChatGPT or choose another provider in Settings.", "ChatGPT で始めるか、設定で別のプロバイダーを選べます。")}</p>
     <div className="tn-start-actions">
       <button type="button" onClick={login}>{t("Sign in…", "サインイン…")}</button>
