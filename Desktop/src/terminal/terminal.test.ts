@@ -6,6 +6,7 @@ import { formatCommandReport, reportOutput } from './commandReport';
 import { chunkTerminalWrite, maxTerminalInputLength, runnableCommand, terminalRequest,
   type TerminalEvent, type TerminalRequest } from './contract';
 import { TerminalService } from './service';
+import { ShellIntegration } from './shellIntegration';
 
 const sh = '/bin/zsh';
 const fish = ['/opt/homebrew/bin/fish', '/usr/local/bin/fish', '/usr/bin/fish'].find(existsSync);
@@ -31,7 +32,7 @@ function setup(shell = sh) {
       return {
         cwd,
         env: {
-          HOME: home, SHELL: shell, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8',
+          HOME: home, SHELL: shell, PATH: '/usr/bin:/bin',
           XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'),
           XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'),
           fish_history: '',
@@ -69,6 +70,15 @@ function setup(shell = sh) {
 }
 
 describe('terminal contracts', () => {
+  it('defaults a missing or empty LANG to UTF-8 and keeps explicit locales', () => {
+    const shells = new ShellIntegration();
+    const launch = (env: NodeJS.ProcessEnv) => shells.launch('first', { SHELL: '/bin/sh', ...env }).env;
+    expect(launch({}).LANG).toBe('en_US.UTF-8');
+    expect(launch({ LANG: '' }).LANG).toBe('en_US.UTF-8');
+    const locale = { LANG: 'ja_JP.UTF-8', LC_CTYPE: 'UTF-8' };
+    expect(launch(locale)).toMatchObject(locale);
+  });
+
   it('offers commands only for closed one-line shell fences with visible characters', () => {
     expect(runnableCommand('zsh title=run', '   printf hello   ', true)).toBe('printf hello');
     expect(runnableCommand('fish', 'pwd', false)).toBeUndefined();
@@ -111,6 +121,7 @@ describe('terminal PTY service', () => {
           return fixture.reports[previous]?.text ?? '';
         }
         expect(await run('printf "one\\ntwo\\n"')).toContain('code 0. Its output:\n\n' + fence + '\none\ntwo\n' + fence);
+        expect(await run("printf 'モデル選択\\n' | less -FRX")).toContain('\nモデル選択\n');
         expect(await run("sh -c 'echo stderr >&2; exit 3'")).toContain('code 3. Its output:\n\n' + fence + '\nstderr\n' + fence);
         expect(await run('true')).toMatch(/code 0\. It printed nothing\.$/);
         const wide = 'x'.repeat(110);

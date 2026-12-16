@@ -42,7 +42,7 @@ function defaultEnvironment(): NodeJS.ProcessEnv {
     USER: user.username,
     LOGNAME: user.username,
     PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
-    LANG: process.env.LANG ?? 'en_US.UTF-8',
+    LANG: process.env.LANG,
     SHELL: process.env.SHELL ?? user.shell ?? undefined,
     ZDOTDIR: process.env.ZDOTDIR,
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
@@ -59,7 +59,8 @@ export class ShellIntegration {
     const shell = executable(environment.SHELL) ? environment.SHELL :
       executable('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
     const env: NodeJS.ProcessEnv = {
-      ...environment, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor', T3CODE_THREAD_ID: threadID,
+      ...environment, LANG: environment.LANG || 'en_US.UTF-8',
+      SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor', T3CODE_THREAD_ID: threadID,
     };
     const token = randomBytes(16).toString('hex');
     const args = ['-l'];
