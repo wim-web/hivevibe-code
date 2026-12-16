@@ -1,6 +1,7 @@
 // Shared wire format for the desktop host, the server and the mobile page.
 import type { ComposerTrigger } from "../../../Desktop/src/chat/logic";
 import type { Suggestion } from "../../../Desktop/src/chat/suggestionItems";
+import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
 
 /** The sidebar's status word for a thread (`SidebarRowState.Badge`). */
 export type ThreadStatus = "preparing" | "working" | "waiting" | "approval" | "input" | "failed" | "woke" | "done";
@@ -336,6 +337,8 @@ export interface ThreadState {
   project?: string;
   monogram?: string;
   phase: Phase;
+  /** The first message while the Mac prepares its checkout, until it appears in history. */
+  worktree?: WorktreeProgress;
   /** What the agent is doing now: a tool's name or a command. */
   activity?: string;
   workingSince?: number;

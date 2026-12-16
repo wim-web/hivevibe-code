@@ -266,13 +266,13 @@ export class RemoteActions {
     const repo = new GitRepository({ cwd: path, projectPath: path, projectID, worktreesRoot: path, env: this.options.env });
     const root = await repo.root();
     if (!root) return { choices: [local], selected: "local" };
-    const choices: WorkspacePicker["choices"] = [local, { id: "worktree", label: t("New worktree", "新しい worktree") }];
+    const choices: WorkspacePicker["choices"] = [local, { id: "worktree", label: t("New worktree", "新しいワークツリー") }];
     const previous = previousWorktreeThread(project);
     if (previous?.location && "worktree" in previous.location) {
       const previousPath = await realpath(previous.location.worktree.path).catch(() => undefined);
       const checkout = previousPath && (await repo.checkouts(root)).find((item) =>
         item.path === previousPath && !item.unavailable && !item.lockReason?.startsWith("hvc preparing "));
-      if (checkout) choices.push({ id: "previous", label: t("Previous worktree", "前回の worktree"),
+      if (checkout) choices.push({ id: "previous", label: t("Previous worktree", "前のワークツリー"),
         detail: checkout.branch ? checkout.branch.replace(/^refs\/heads\//, "") : basename(checkout.path) });
     }
     const latest = this.options.snapshot().workspace;

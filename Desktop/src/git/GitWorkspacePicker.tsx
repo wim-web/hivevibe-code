@@ -201,6 +201,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
   const localMode = mode === "worktree" ? "worktree" : "local";
   const LocalIcon = mode === "worktree" ? FolderGit : Folder;
   const WorkspaceIcon = newWorktree ? FolderGit2 : LocalIcon;
+  const worktreeDraft = newWorktree && !panel && !commandsOnly;
   const workspaceItems = [
     { value: "local", label: workspaceLabel(localMode) },
     { value: "newWorktree", label: workspaceLabel("newWorktree") },
@@ -214,7 +215,8 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
     </ComposerContextLabel>
   </>;
   const anchor = commandsOnly ? container : undefined;
-  return <div className="git-workspace-picker" ref={container} data-commands-only={commandsOnly || undefined}>
+  return <div className="git-workspace-picker" ref={container} data-commands-only={commandsOnly || undefined}
+    data-worktree-draft={worktreeDraft || undefined}>
     <Select<string> modal={false} items={workspaceItems} open={picker === "workspace"} value={location}
       onOpenChange={next => {
         if (next) open("workspace");
@@ -232,7 +234,9 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
         onMouseDownCapture={event => { if (event.button !== 0 || event.ctrlKey) event.stopPropagation(); }}
         onContextMenu={event => { if (canChangeWorkspace) { event.preventDefault(); advanced(); } }}>
         <WorkspaceIcon className={panel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3"} />
-        <ComposerContextLabel displayMode={displayMode}><SelectValue /></ComposerContextLabel>
+        <ComposerContextLabel displayMode={displayMode}>
+          {worktreeDraft ? t("Worktree", "ワークツリー") : <SelectValue />}
+        </ComposerContextLabel>
       </ComposerSelectControl>
       <SelectPopup alignItemWithTrigger={false} anchor={anchor} side={commandsOnly ? "top" : "bottom"}
         className={choices.previousWorktree ? "w-[min(21rem,calc(100vw-2rem))]" : undefined} data-keybinding-modal="">
@@ -267,7 +271,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
       <ComboboxTrigger ref={branchTrigger} render={panel
           ? <button type="button" className={cn(THREAD_DETAILS_CONTROL_BASE_CLASS, THREAD_DETAILS_PANEL_SELECT_ROW_CLASS)} />
           : <ComposerControl size="xs" />}
-        className="min-w-0 max-w-full active:scale-100" data-git-control="branch"
+        className={cn("min-w-0 max-w-full active:scale-100", worktreeDraft && "shrink")} data-git-control="branch"
         aria-label={t("Branch: ", "ブランチ: ") + branchLabel}
         title={canChooseBranch ? branchLabel : t("Select the moved checkout in Thread workspace.", "スレッドのワークスペースで移動したチェックアウトを選択してください。")}
         disabled={!canChooseBranch || pending}

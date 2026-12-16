@@ -13,6 +13,7 @@ import { ThreadImage } from "./ThreadImage";
 import { ThreadPreview } from "./ThreadPreview";
 import { ContextStrip, PermissionSheet, usePermissionSheet } from "./ThreadOptions";
 import { elapsed, useNow } from "./time";
+import { UserBubble, WorktreeLaunch } from "./WorktreeLaunch";
 
 // One thread, as the Mac app's chat shows it: the user's messages in bubbles at the right, the agent's replies as
 // prose, its updates on the way folded under "Progress updates", a working row while a turn runs, then the composer.
@@ -63,7 +64,7 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
       </header>
       {online ? null : <div className="banner" role="status">{t("Reconnecting…", "再接続中…")}</div>}
       {view ? <Conversation key={view.id} view={view} t={t} now={now} /> : <main className="transcript" />}
-      {view && state && view.loaded && !state.missing ? <Dock threadID={view.id} state={state} t={t} /> : null}
+      {view && state && (view.loaded || state.worktree) && !state.missing ? <Dock threadID={view.id} state={state} t={t} /> : null}
     </div>
   );
 }
@@ -91,14 +92,14 @@ function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: numbe
   }, []);
 
   const running = runningPhases.has(state.phase);
-  const quiet = view.loaded && !state.missing && messages.length === 0 && partial === "" && !running;
+  const quiet = view.loaded && !state.missing && !state.worktree && messages.length === 0 && partial === "" && !running;
   return (
     <main className="transcript" ref={scroller} onScroll={(event) => {
       const element = event.currentTarget;
       follows.current = element.scrollHeight - element.scrollTop - element.clientHeight < 160;
     }}>
       <div className="lane" ref={lane}>
-        {view.loaded ? null : <p className="notice">{t("Loading…", "読み込み中…")}</p>}
+        {view.loaded || state.worktree ? null : <p className="notice">{t("Loading…", "読み込み中…")}</p>}
         {state.missing ? <p className="notice">{t("This thread is no longer available.", "このスレッドは利用できなくなりました。")}</p> : null}
         {quiet ? <p className="notice">{t("No messages yet.", "メッセージはまだありません。")}</p> : null}
         {messages.map((message, index) => (
@@ -106,7 +107,8 @@ function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: numbe
             endsTurn={message.role === "user" || messages[index + 1]?.role === "user" || (index === messages.length - 1 && !running)} />
         ))}
         {partial ? <div className="reply"><Markdown text={partial} /></div> : null}
-        {running ? <WorkingRow state={state} t={t} fixed={now} /> : null}
+        {state.worktree ? <WorktreeLaunch progress={state.worktree} t={t} />
+          : running ? <WorkingRow state={state} t={t} fixed={now} /> : null}
         {(state.queued ?? []).map((item) => (
           <div key={item.id} className="queued">
             {(item.attachments ?? []).map((name, index) => <span key={index} className="attachment">{name}</span>)}
@@ -155,26 +157,6 @@ const MessageRow = memo(function MessageRow({ threadID, message, endsTurn }: { t
   );
 });
 
-/** A long message shows its start, with a way to read all of it, as on the Mac. */
-function UserBubble({ text, t }: { text: string; t: Text }) {
-  const bubble = useRef<HTMLDivElement>(null);
-  const [long, setLong] = useState(false);
-  const [open, setOpen] = useState(false);
-  useLayoutEffect(() => {
-    if (bubble.current) setLong(bubble.current.scrollHeight > 352);
-  }, [text]);
-  return (
-    <>
-      <div ref={bubble} className={long && !open ? "bubble folded" : "bubble"}>{text}</div>
-      {long ? (
-        <button type="button" className="link" onClick={() => setOpen(!open)}>
-          {open ? t("Show less", "表示を減らす") : t("Show full message", "メッセージ全体を表示")}
-        </button>
-      ) : null}
-    </>
-  );
-}
-
 function WorkingRow({ state, t, fixed }: { state: ThreadState; t: Text; fixed?: number }) {
   const ticking = useNow(1000);
   const now = fixed ?? ticking;
@@ -209,7 +191,9 @@ function Dock({ threadID, state, t }: { threadID: string; state: ThreadState; t:
         </section>
       ) : null}
       {state.error || failure ? <p className="error" role="alert">{failure || state.error}</p> : null}
-      {state.readOnly
+      {state.worktree?.failure
+        ? <p className="muted">{t("Retry or return to the draft on your Mac.", "Mac で再試行するか、下書きに戻ってください。")}</p>
+        : state.readOnly
         ? <div className="read-only">{state.readOnly}</div>
         : <ThreadComposer threadID={threadID} state={state} t={t} fail={setFailure} />}
     </div>
@@ -260,11 +244,12 @@ function ThreadComposer({ threadID, state, t, fail }: { threadID: string; state:
   const modes = usePermissionSheet(threadID, (change) => permission({ data: { threadID, change } }), t);
   return (
     <>
-      <Composer draft={threadID} running={runningPhases.has(state.phase)}
+      <Composer draft={threadID} running={!state.worktree && runningPhases.has(state.phase)} disabled={!!state.worktree}
         stopping={state.phase === "stopping"} send={(text, attachments, key) => send({ data: { threadID, text, attachments, key } })}
         stop={() => stop({ data: { threadID } })} suggest={(trigger) => suggestions({ data: { threadID, trigger } })}
         chooseModel={sheet.show} fail={fail} t={t} />
-      <ContextStrip model={state.model} chooseModel={sheet.show} permission={state.permission} choosePermission={modes.show} t={t} />
+      <ContextStrip model={state.model} chooseModel={state.worktree ? undefined : sheet.show} permission={state.permission}
+        choosePermission={state.worktree ? undefined : modes.show} t={t} />
       {sheet.open ? (
         <ModelSheet picker={sheet.picker} failure={sheet.failure} busy={sheet.busy} change={sheet.change} close={sheet.close} t={t} />
       ) : null}
