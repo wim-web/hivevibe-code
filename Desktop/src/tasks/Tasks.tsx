@@ -1,13 +1,15 @@
 import { orderedProjects } from "../workspace/project-order";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, ChevronRight, GitBranch, PanelLeftOpen, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
-import type { Snapshot } from "../domain";
+import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, ChevronRight, GitBranch, History, PanelLeftOpen, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import type { Project, Snapshot } from "../domain";
+import type { ProviderInvoke } from "../providers/contract";
+import { Badge } from "../ui/badge";
 import { t } from "../i18n";
 import { boundThread, isTaskProject, terminal, type AutomationTask, type DelegatedTask, type TaskRequest } from "./contract";
 import { childStatus, destinationLabel, draftForTask, formatDate, stageLabel, statusLabel, taskSchedule, taskTiming } from "./format";
 import { runStatusOf } from "./schedule";
-import { TaskEditor, TaskModelFields, useModels, type TaskInvoke } from "./TaskEditor";
-import { EmptyMedia } from "../ui/empty";
+import { TaskEditor, TaskModelPicker, type TaskInvoke } from "./TaskEditor";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Switch } from "../ui/switch";
 import { SettingsGroup } from "../ui/SettingsGroup";
 import { Button } from "../ui/button";
@@ -22,6 +24,7 @@ type TaskContext = {
 };
 
 type ScheduledTasksProps = TaskContext & {
+  provider: ProviderInvoke;
   taskID?: string;
   preferredProject?: string;
   navigation?: { select(taskID?: string): void; showSidebar?: () => void };
@@ -72,7 +75,7 @@ function useTaskAction(invoke: TaskInvoke) {
   return { error, pending, perform };
 }
 
-export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, preferredProject, navigation }: ScheduledTasksProps) {
+export default function ScheduledTasks({ snapshot, invoke, provider, openThread, taskID, preferredProject, navigation }: ScheduledTasksProps) {
   const [settingsSelection, setSettingsSelection] = useState(taskID);
   const selected = navigation ? taskID : settingsSelection;
   const select = navigation?.select ?? setSettingsSelection;
@@ -98,20 +101,27 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
   const toggle = (task: AutomationTask) => { void action.perform({ kind: "enable", taskID: task.id, enabled: !task.enabled }); };
 
   const form = editor && <TaskEditor key={editor === "new" ? "new" : editor.id} task={editor === "new" ? undefined : editor}
-    projects={projects} preferredProject={preferredProject ?? snapshot.workspace.selectedProject}
+    workspace={snapshot.workspace} provider={provider} projects={projects} preferredProject={preferredProject ?? snapshot.workspace.selectedProject}
     invoke={invoke} close={() => setEditor(undefined)} saved={(saved) => { select(saved.id); setEditor(undefined); }}/>;
   const project = task && projects.find(({ id }) => id === task.projectID);
   const title = t("Scheduled tasks", navigation ? "スケジュール済みタスク" : "スケジュールタスク");
+  const emptyPage = navigation && !tasks.length;
+  const newTask = <Button variant={navigation ? "default" : "ghost-muted"} size={navigation ? "sm" : "xs"}
+    data-testid="scheduled-tasks-new" disabled={!projects.length} onClick={() => setEditor("new")}>
+    <Plus className={navigation ? "size-3.5" : "size-3"}/>{t("New task", "新しいタスク")}
+  </Button>;
   return <section className="tasks-page" data-testid={navigation ? "scheduled-tasks-page" : undefined}
     data-standalone={!!navigation || undefined} aria-label={title}>
     {form}
     <header className={task || navigation ? "tasks-header" : "flex min-h-7 items-center justify-between gap-3 px-3 sm:px-4"}>
-      {navigation?.showSidebar && <Button size="icon-sm" variant="ghost-muted" onClick={navigation.showSidebar}
+      {navigation?.showSidebar && <Button size="icon-sm" variant="ghost-muted" className="tasks-show-sidebar" onClick={navigation.showSidebar}
         aria-label={t("Show sidebar", "サイドバーを表示")}><PanelLeftOpen /></Button>}
       {task ? <>
         <Button variant="ghost" size="sm" className="tasks-back" data-testid="scheduled-tasks-back"
-          onClick={() => { select(undefined); setDeleting(false); }}>{!navigation && <ArrowLeft size={14}/>}{title}</Button>
-        <span aria-hidden="true" className="tasks-muted">/</span>
+          onClick={() => { select(undefined); setDeleting(false); }}>
+          <ArrowLeft size={14}/><span>{title}</span>
+        </Button>
+        <span aria-hidden="true" className="tasks-muted tasks-separator">/</span>
         <h2 title={task.title}>{task.title}</h2>
         <div className="tasks-actions">
           <Button variant="ghost" size="icon-sm" className="icon" title={t("Edit task", "タスクを編集")} aria-label={t("Edit task", "タスクを編集")}
@@ -122,14 +132,13 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
         </div>
       </> : <>
         <h2 className="text-base font-semibold text-foreground">{title}</h2>
-        <Button variant={navigation ? "outline" : "ghost-muted"} size="xs" data-testid="scheduled-tasks-new"
-          disabled={!projects.length} onClick={() => setEditor("new")}><Plus className="size-3"/>{t("New task", "新しいタスク")}</Button>
+        {!emptyPage && newTask}
       </>}
     </header>
     <div key={task ? "detail-" + task.id : "list"} className={task || navigation ? "tasks-body" : "mt-2.5"}>
       {action.error && <p role="alert" className="tasks-error">{action.error}</p>}
       {task ? <>
-        <TaskDetail key={task.id} task={task} snapshot={snapshot} projectTitle={project?.title} invoke={invoke} openThread={openThread}
+        <TaskDetail key={task.id} task={task} snapshot={snapshot} project={project} provider={provider} invoke={invoke} openThread={openThread}
           runtimeError={runtimeErrors[task.id]} />
         <div className="tasks-delete">
           {deleting ? <>
@@ -144,7 +153,19 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
             </div>
           </> : <button className="tasks-danger" onClick={() => setDeleting(true)}><Trash2 size={14}/>{t("Delete task", "タスクを削除")}</button>}
         </div>
-      </> : <>
+      </> : emptyPage ? (
+        <Empty size="compact" className="tasks-empty-page">
+          <EmptyMedia variant="icon"><CalendarClock /></EmptyMedia>
+          <EmptyHeader className="gap-1">
+            <EmptyTitle>{t("No scheduled tasks yet", "まだタスクはありません")}</EmptyTitle>
+            <EmptyDescription>{projects.length ? t(
+              "While HiveVibe Code is open, prompts run on your schedule. Each run appears as a thread in the sidebar.",
+              "HiveVibe Code の起動中に、指定した時刻や間隔でプロンプトを実行します。結果はサイドバーのスレッドで確認できます。"
+            ) : t("Add a project to schedule your first task.", "タスクを作成するには、まずプロジェクトを追加してください。")}</EmptyDescription>
+          </EmptyHeader>
+          {newTask}
+        </Empty>
+      ) : <>
         <SettingsGroup>
           {!tasks.length && <div className="mx-auto flex w-full max-w-150 flex-col items-center gap-7 py-8 text-center [&_[data-slot=empty-media]]:mb-0">
             <EmptyMedia variant="icon"><CalendarClock /></EmptyMedia>
@@ -162,7 +183,10 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
               <span className="tasks-entry-content">
                 <strong>{item.title}</strong>
                 <small>{[projects.length > 1 && projects.find(({ id }) => id === item.projectID)?.title,
-                  taskSchedule(item), taskTiming(item)].filter(Boolean).join(" · ")}</small>
+                  taskSchedule(item), !navigation && taskTiming(item)].filter(Boolean).join(" · ")}</small>
+                {navigation && <small className="tasks-timing">
+                  {item.enabled && item.nextRunAt != null && t("Next run ", "次回 ")}{taskTiming(item)}
+                </small>}
                 {runtimeErrors[item.id] && <small className="tasks-error">{runtimeErrors[item.id]}</small>}
               </span>
               <ChevronRight size={14} className="tasks-muted"/>
@@ -176,41 +200,37 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
   </section>;
 }
 
-function TaskDetail({ task, snapshot, projectTitle, invoke, openThread, runtimeError }: {
-  task: AutomationTask; snapshot: Snapshot; projectTitle?: string; invoke: TaskInvoke;
+function TaskDetail({ task, snapshot, project, provider, invoke, openThread, runtimeError }: {
+  task: AutomationTask; snapshot: Snapshot; project?: Project; provider: ProviderInvoke; invoke: TaskInvoke;
   openThread(threadID: string): void; runtimeError?: string;
 }) {
   const action = useTaskAction(invoke);
-  const [editingModel, setEditingModel] = useState(false);
-  const [model, setModel] = useState(task.modelSelection);
+  const [edit, setEdit] = useState<Pick<AutomationTask, "modelSelection">>();
   const bound = findThread(snapshot, boundThread(task));
   const latest = lastRun(snapshot, task);
-  const models = useModels(editingModel ? task.projectID : "", invoke);
   return <>
     <dl className="tasks-card tasks-facts">
-      <dt>{t("Project", "プロジェクト")}</dt><dd>{projectTitle ?? t("Project unavailable", "プロジェクトを利用できません")}</dd>
+      <dt>{t("Project", "プロジェクト")}</dt><dd>{project?.title ?? t("Project unavailable", "プロジェクトを利用できません")}</dd>
       <dt>{t("Schedule", "スケジュール")}</dt><dd>{taskSchedule(task)}</dd>
       <dt>{t("Next run", "次回の実行")}</dt><dd>{taskTiming(task)}</dd>
       <dt>{t("Runs post to", "実行先")}</dt>
       <dd>{destinationLabel(task.threadMode)}{bound && <button className="tasks-text-button" onClick={() => openThread(bound.id)}>{bound.title}<ArrowUpRight size={13}/></button>}</dd>
       <dt>{t("Last run", "前回の実行")}</dt><dd>{latest ? stageLabel(latest.stage) : statusLabel(taskStatus(snapshot, task))}</dd>
       <dt>{t("Model", "モデル")}</dt>
-      <dd><button className="tasks-text-button" onClick={() => { setModel(task.modelSelection); setEditingModel(!editingModel); }}>
-        {task.modelSelection ? [task.modelSelection.model, task.modelSelection.thinkingLevel].filter(Boolean).join(" · ") : t("Use project model", "プロジェクトのモデルを使う")}<Pencil size={13}/>
-      </button></dd>
+      <dd>
+        <TaskModelPicker workspace={snapshot.workspace} project={project} provider={provider} disabled={action.pending || !project}
+          model={edit ? edit.modelSelection : task.modelSelection} change={modelSelection => setEdit({ modelSelection })}/>
+        {edit && <div className="tasks-actions">
+          <Button size="xs" variant="outline" disabled={action.pending} onClick={() => setEdit(undefined)}>{t("Cancel", "キャンセル")}</Button>
+          <Button size="xs" disabled={action.pending} onClick={() => {
+            void action.perform({ kind: "save", draft: draftForTask({ ...task, ...edit }) }).then(response => {
+              if (response) setEdit(undefined);
+            });
+          }}>{t("Save model", "モデルを保存")}</Button>
+        </div>}
+        {edit && action.error && <p role="alert" className="tasks-error">{action.error}</p>}
+      </dd>
     </dl>
-    {editingModel && <div className="tasks-card tasks-inline-editor">
-      <TaskModelFields model={model} models={models.entries} change={setModel}/>
-      {(models.error || action.error) && <p role="alert" className="tasks-error">{models.error || action.error}</p>}
-      <div className="tasks-actions">
-        <button disabled={action.pending} onClick={() => setEditingModel(false)}>{t("Cancel", "キャンセル")}</button>
-        <button disabled={action.pending} className="primary" onClick={() => {
-          void action.perform({ kind: "save", draft: draftForTask({ ...task, modelSelection: model }) }).then((response) => {
-            if (response) setEditingModel(false);
-          });
-        }}>{t("Save model", "モデルを保存")}</button>
-      </div>
-    </div>}
     {(runtimeError || latest?.failure) && <p role="alert" className="tasks-error">{runtimeError ?? latest?.failure}</p>}
     <div className="tasks-section">
       <h3>{t("Prompt", "プロンプト")}</h3><div className="tasks-card tasks-prompt">{task.prompt}</div>
@@ -220,22 +240,28 @@ function TaskDetail({ task, snapshot, projectTitle, invoke, openThread, runtimeE
     </div>}
     <div className="tasks-section">
       <h3>{t("Run history", "実行履歴")}</h3>
-      <div className="tasks-card">
-        {!task.runs?.length && <div className="tasks-empty">{t("No runs yet", "実行履歴はありません")}</div>}
+      <SettingsGroup className="tasks-history">
+        {!task.runs?.length && <div className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground">
+          <History size={16} aria-hidden="true"/>{t("No runs yet", "実行履歴はありません")}
+        </div>}
         {task.runs?.map((run) => {
           const thread = findThread(snapshot, run.threadID);
           const label = <>
-            <TaskIcon status={run.status}/>
-            <span className="tasks-entry-content"><strong>{formatDate(run.startedAt)}</strong>
-              <small>{[statusLabel(run.status), run.failure].filter(Boolean).join(" · ")}</small>
+            <span className="tasks-entry-content">
+              <strong>{formatDate(run.startedAt)}</strong>
+              {thread && <small>{thread.title}</small>}
+              {run.failure && <span className="tasks-error text-xs wrap-anywhere">{run.failure}</span>}
             </span>
+            <Badge variant={run.status === "succeeded" ? "success" : run.status === "failed" ? "error" : run.status === "running" ? "info" : "secondary"}>
+              {statusLabel(run.status)}
+            </Badge>
           </>;
           return <div key={run.id} className="tasks-list-row">
-            {thread ? <button className="tasks-entry" onClick={() => openThread(thread.id)}>{label}<ArrowUpRight size={14}/></button>
+            {thread ? <button className="tasks-entry" onClick={() => openThread(thread.id)}>{label}<ArrowUpRight className="tasks-muted" size={14}/></button>
               : <div className="tasks-entry">{label}</div>}
           </div>;
         })}
-      </div>
+      </SettingsGroup>
     </div>
   </>;
 }

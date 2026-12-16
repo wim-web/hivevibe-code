@@ -13,7 +13,7 @@ import { modelPickerJumps } from "../keys/commands";
 import { effectiveShortcutLabel } from "../keys/config";
 import { composingKey, dispatchKeybinding, keyboardPlatform, useKeybindingContext, useKeyRules } from "../keys/useKeybindings";
 import { type ModelOption, type ModelScope, type ProviderEntry, type ProviderInvoke, type ProviderList, type ProviderModel, type ProviderRequest, thinkingLevel } from "./contract";
-import { accountName, agentFamily, modelKey, offeredPermissions, orderedModels, permissionLabel, permissionSummary, permissions, providerName } from "./model";
+import { accountName, agentFamily, modelKey, modelSettings, offeredPermissions, orderedModels, permissionLabel, permissionSummary, permissions, providerName } from "./model";
 import { ProviderMark } from "./ProviderMark";
 import "./providers.css";
 
@@ -133,7 +133,7 @@ export interface ModelPickerProps {
   onProviders?: (entries: ProviderEntry[]) => void;
   workspace: Workspace;
   model: ModelSettings;
-  target: ModelScope;
+  target: ModelScope | { scope: "draft"; change(model: ModelSettings | undefined): void; defaultLabel: string };
   invoke: ProviderInvoke;
   disabled?: boolean;
   onOpenSettings?: OpenPermissionSettings;
@@ -269,9 +269,21 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
     finally { setSaving(false); }
   };
 
-  const choose = (row: typeof rows[number]) => submit({type: "chooseModel", target, provider: row.entry.id, model: row.model.id, account: row.account});
-  const tweak = (options: Partial<Pick<Extract<ProviderRequest, {type: "chooseModel"}>, "thinkingLevel" | "options">>) =>
-    submit({type: "chooseModel", target, provider: model.provider, model: model.model, account: account(model), ...options});
+  const choose = (row: typeof rows[number]) => {
+    if (target.scope !== "draft") return submit({type: "chooseModel", target, provider: row.entry.id, model: row.model.id, account: row.account});
+    const profile = row.entry.profiles[0] ?? modelSettings(row.entry.id, row.model.id);
+    target.change(row.key === currentKey ? model : {...profile, model: row.model.id, thinkingLevel: undefined, options: undefined});
+  };
+  const tweak = (patch: Pick<Extract<ProviderRequest, {type: "chooseModel"}>, "thinkingLevel" | "options">) => {
+    if (target.scope !== "draft") return submit({type: "chooseModel", target, provider: model.provider, model: model.model, account: account(model), ...patch});
+    const options = {...model.options};
+    for (const [id, value] of Object.entries(patch.options ?? {})) {
+      if (value === null) delete options[id];
+      else options[id] = value;
+    }
+    target.change({...model, thinkingLevel: patch.thinkingLevel === undefined ? model.thinkingLevel : patch.thinkingLevel ?? undefined,
+      options: Object.keys(options).length ? options : undefined});
+  };
   const keyboard = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || composingKey(event.nativeEvent) || !event.currentTarget.contains(event.target as Node)) return;
     if (dispatchKeybinding(event.nativeEvent, keyRules, {
@@ -476,8 +488,9 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
           aria-pressed={ultracodeOn} disabled={saving}
           onClick={() => void tweak({options: {[ultracode.id]: !ultracodeOn}})}>
           <Workflow size={12}/>{ultracode.label}</button>}
-        {target.scope !== "workspace" && <button type="button" className="provider-footer-default" disabled={saving} onClick={() => void submit({type: "inheritModel", target})}>
-          {t("Use default", "デフォルトを使用")}
+        {target.scope !== "workspace" && <button type="button" className="provider-footer-default" disabled={saving}
+          onClick={() => target.scope === "draft" ? target.change(undefined) : void submit({type: "inheritModel", target})}>
+          {target.scope === "draft" ? target.defaultLabel : t("Use default", "デフォルトを使用")}
         </button>}
         {target.scope === "thread" && <ComposerPermissions workspace={workspace} threadID={target.threadID} invoke={invoke}
           disabled={disabled} onOpenSettings={onOpenSettings}/>}

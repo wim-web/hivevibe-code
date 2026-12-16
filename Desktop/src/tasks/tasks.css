@@ -24,7 +24,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.tasks-header button, .tasks-actions button, .tasks-thread-summary button, .tasks-delete button {
+.tasks-header button:not([role="switch"]), .tasks-actions button:not([role="switch"]), .tasks-thread-summary button, .tasks-delete button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -141,7 +141,7 @@ button.tasks-entry { cursor: pointer; }
   text-align: left;
   overflow-wrap: anywhere;
 }
-.tasks-section, .tasks-delete, .tasks-inline-editor { margin-top: 18px; }
+.tasks-section, .tasks-delete { margin-top: 18px; }
 .tasks-section h3 { margin: 0 0 8px; font-size: 1em; font-weight: 600; }
 .tasks-prompt { padding: 11px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tasks-delete {
@@ -152,30 +152,7 @@ button.tasks-entry { cursor: pointer; }
 }
 .tasks-delete p { margin: 3px 0 0; color: var(--muted); }
 .tasks-danger, .tasks-error { color: var(--danger); }
-.tasks-inline-editor, .tasks-approval { padding: 12px; }
-.tasks-inline-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.tasks-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  min-width: 0;
-  gap: 10px;
-}
-.tasks-inline-editor label {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 5px;
-  color: var(--muted);
-}
-.tasks-inline-editor select {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
+.tasks-approval { padding: 12px; }
 .tasks-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
 .tasks-thread { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
 .tasks-thread .tasks-section { margin: 0; }
@@ -192,6 +169,7 @@ button.tasks-entry { cursor: pointer; }
 
 /* Visual adaptation of ScheduledTasksSettings from T3 Code v0.1.16 (MIT). */
 .tasks-page {
+  container-type: inline-size;
   color: var(--foreground);
   font-size: 0.875rem;
 }
@@ -215,22 +193,56 @@ button.tasks-entry { cursor: pointer; }
   margin-inline: auto;
   padding: 0.5rem 0 1.5rem;
 }
+.tasks-page[data-standalone] {
+  container-name: scheduled-tasks;
+  --tasks-inset: max(var(--workspace-gutter), (100% - 50rem) / 2);
+}
 .tasks-page[data-standalone] .tasks-header {
   -webkit-app-region: drag;
   width: 100%;
   flex: 0 0 var(--tn-header-height);
   gap: 12px;
-  padding: 0 20px;
+  padding: 0 var(--tasks-inset);
 }
 .tasks-page[data-standalone] .tasks-header :is(button, [role="switch"]) { -webkit-app-region: no-drag; }
-.tn-layout[data-sidebar="false"] .tasks-page[data-standalone] .tasks-header { padding-left: 90px; }
-.tasks-page[data-standalone] .tasks-header :is(h2, .tasks-back) { font-size: .875rem; font-weight: 500; }
+.tasks-page[data-standalone] .tasks-header:has(.tasks-show-sidebar) { padding-left: max(132px, var(--tasks-inset)); }
+.tasks-header .tasks-show-sidebar { position: absolute; left: 90px; }
+.tasks-page[data-standalone] .tasks-header .tasks-back { font-size: .875rem; }
 .tasks-page[data-standalone] .tasks-body {
   width: 100%;
   max-width: none;
-  padding: 4px 20px 24px;
+  padding: 0.75rem var(--tasks-inset) 1.5rem;
 }
-.tasks-page[data-standalone] .tasks-body > * { max-width: 800px; }
+.tasks-empty-page {
+  min-height: 100%;
+  padding-inline: 0;
+  padding-bottom: calc(var(--tn-header-height) + 1.5rem);
+}
+.tasks-page[data-standalone] .tasks-entry-icon { color: var(--muted-foreground); }
+.tasks-page[data-standalone] .tasks-entry-content small { font-size: .8125rem; }
+.tasks-timing { font-variant-numeric: tabular-nums; }
+@container scheduled-tasks (min-width: 36rem) {
+  .tasks-entry-content:has(.tasks-timing) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 1rem;
+  }
+  .tasks-entry-content .tasks-timing {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+  }
+}
+@container scheduled-tasks (width < 36rem) {
+  .tasks-page[data-standalone] .tasks-header { gap: .5rem; }
+  .tasks-back span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tasks-separator { display: none; }
+}
 .tasks-card {
   border-color: var(--border);
   border-radius: 0.75rem;
@@ -258,30 +270,14 @@ button.tasks-entry { cursor: pointer; }
 .tasks-facts { grid-template-columns: minmax(8rem, 0.65fr) minmax(0, 2fr); }
 .tasks-facts > * { padding: 0.75rem 1rem; border-color: var(--border); }
 .tasks-facts dt { color: var(--muted-foreground); }
-.tasks-section, .tasks-delete, .tasks-inline-editor { margin-top: 1.25rem; }
+.tasks-section, .tasks-delete { margin-top: 1.25rem; }
 .tasks-section h3 { margin-bottom: 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
 .tasks-prompt { padding: 0.875rem 1rem; color: var(--foreground); }
 .tasks-delete { padding-top: 0.5rem; }
 .tasks-delete p { color: var(--muted-foreground); }
 .tasks-danger, .tasks-error { color: var(--destructive); }
-.tasks-inline-editor, .tasks-approval { padding: 1rem; }
-.tasks-inline-editor label {
-  gap: 0.375rem;
-  color: var(--foreground);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  font-weight: 500;
-}
-.tasks-inline-editor [data-slot="select-trigger"] { width: 100%; min-width: 0; }
+.tasks-approval { padding: 1rem; }
 .tasks-schedule [data-slot="select-trigger"] { width: 100%; min-width: 0; }
-.tasks-schedule .tasks-form-grid > label {
-  display: grid;
-  gap: .375rem;
-  min-width: 0;
-  font-size: .875rem;
-  line-height: 1rem;
-  font-weight: 500;
-}
 .tasks-actions { gap: 0.5rem; }
 .tasks-page button:not([data-slot="button"]):not(.tasks-text-button):not([data-slot="switch"]),
 .tasks-thread button:not([data-slot="button"]):not(.tasks-text-button):not([data-slot="switch"]) {
@@ -324,6 +320,16 @@ button.tasks-entry { cursor: pointer; }
 @media (max-width: 600px) {
   .tasks-page .tasks-header { padding-inline: 0.5rem; }
   .tasks-body { padding-inline: 0.5rem; }
+}
+.tasks-history .tasks-list-row { padding-right: 0; }
+.tasks-history .tasks-entry { padding-inline: 1rem; font-variant-numeric: tabular-nums; }
+.tasks-history div.tasks-entry { padding-right: calc(1.75rem + 14px); }
+.tasks-facts .provider-control { margin-left: -7px; }
+.tasks-facts .tasks-actions { margin-left: auto; flex-wrap: wrap; }
+@container (width < 30rem) {
   .tasks-facts { grid-template-columns: minmax(0, 1fr); }
-  .tasks-facts > :nth-last-child(-n + 2) { border-bottom: 0; }
+  .tasks-facts dt { padding-bottom: 0; border-bottom: 0; font-size: .75rem; }
+  .tasks-facts dd { padding-top: .25rem; }
+  .tasks-facts .tasks-actions { width: 100%; }
+  .tasks-delete { flex-wrap: wrap; }
 }

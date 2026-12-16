@@ -36,10 +36,9 @@ afterEach(async () => {
 it("uses shared controls in the scheduled task editor without changing its form fields", async () => {
   const invoke = vi.fn<TaskInvoke>(async request => {
     if (request.kind === "errors") return { kind: "errors", errors: {} };
-    if (request.kind === "models") return { kind: "models", providers: [] };
     return { kind: "ok" };
   });
-  await act(async () => root.render(<SettingsTasks snapshot={snapshot} invoke={invoke} openThread={vi.fn()}/>));
+  await act(async () => root.render(<SettingsTasks provider={async () => ({ type: "ok" })} snapshot={snapshot} invoke={invoke} openThread={vi.fn()}/>));
   const create = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "New task");
   expect(create).toBeDefined();
   await act(async () => create?.click());
@@ -49,6 +48,7 @@ it("uses shared controls in the scheduled task editor without changing its form 
   expect(editor.querySelectorAll(".tasks-schedule [data-slot=textarea-control]")).toHaveLength(2);
   expect(editor.querySelectorAll(".tasks-schedule [data-slot=select-trigger]").length).toBeGreaterThan(1);
   expect(editor.querySelector(".tasks-schedule [data-slot=switch]")).not.toBeNull();
+  expect(editor.querySelector(".provider-model-chip")).not.toBeNull();
   expect(editor.textContent).toContain("Prompt");
   expect(editor.textContent).toContain("Fix prompt after approval");
   expect(editor.textContent).toContain("Create task");
