@@ -55,9 +55,10 @@ export interface ComposerProps {
   /** A turn runs: Send queues, and Stop shows while nothing is typed. */
   running?: boolean;
   stopping?: boolean;
+  disabled?: boolean;
   /**
-   * Sends the message with its files; the composer empties once it went. `key` names this message: sent again
-   * unchanged after an answer that never came, it has the same key, and the Mac does not take it twice.
+   * Sends the message with its files. A failed request restores the draft. The same message keeps its key
+   * when retried so the Mac does not take it twice.
    */
   send: (text: string, files: Upload[], key: string) => Promise<Outcome>;
   stop?: () => Promise<Outcome>;
@@ -69,14 +70,17 @@ export interface ComposerProps {
   t: Text;
 }
 
-export function Composer({ draft, target = "", running = false, stopping = false, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
+export function Composer({ draft, target = "", running = false, stopping = false, disabled, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
   const discard = useServerFn(discardUpload);
-  const [text, setText] = useState(() => drafts.get(draft) ?? "");
-  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(() => drafts.get(draft) ?? "");
+  const [pending, setPending] = useState<"send" | "stop">();
+  const busy = disabled || !!pending;
+  // Keep the draft and uploads intact for a retry, but clear the field as soon as Send is tapped.
+  const text = pending === "send" ? "" : saved;
   const picker = useRef<HTMLInputElement>(null);
   const asked = useRef<{ key: string; message: string } | null>(null);
   const files = useSyncExternalStore(attachments.subscribe, () => attachments.list(draft), () => attachments.list(draft));
-  useEffect(() => setText(drafts.get(draft) ?? ""), [draft]);
+  useEffect(() => setSaved(drafts.get(draft) ?? ""), [draft]);
   useEffect(() => {
     attachments.discard = (id) => void discard({ data: { id } }).catch(() => {});
   }, [discard]);
@@ -84,19 +88,19 @@ export function Composer({ draft, target = "", running = false, stopping = false
   const typed = text.trim() !== "" || files.length > 0;
   const ready = attachments.ready(draft);
   const change = (value: string) => {
-    setText(value);
+    setSaved(value);
     if (value) drafts.set(draft, value);
     else drafts.delete(draft);
   };
   const submit = async () => {
     if (!typed || busy || !ready) return;
-    setBusy(true);
+    setPending("send");
     fail("");
     // The same text and files for the same place are the same message, however often Send is tapped for it.
     asked.current = keyFor(asked.current, JSON.stringify([draft, target, text, ready.map((file) => file.id)]));
     const key = asked.current.key;
     const outcome = await attempt(() => send(text, ready, key));
-    setBusy(false);
+    setPending(undefined);
     if (outcome.ok) {
       asked.current = null;
       change("");
@@ -107,10 +111,10 @@ export function Composer({ draft, target = "", running = false, stopping = false
   };
   const halt = async () => {
     if (!stop) return;
-    setBusy(true);
+    setPending("stop");
     fail("");
     const outcome = await attempt(stop);
-    setBusy(false);
+    setPending(undefined);
     if (!outcome.ok) fail(problem(outcome.error, t));
   };
   const choose = (chosen: FileList | null) => {
@@ -132,7 +136,7 @@ export function Composer({ draft, target = "", running = false, stopping = false
       event.preventDefault();
       void submit();
     }}>
-      {files.length > 0 ? <AttachmentList files={files} remove={(key) => attachments.remove(draft, key)} t={t} /> : null}
+      {pending !== "send" && files.length > 0 ? <AttachmentList files={files} remove={(key) => attachments.remove(draft, key)} t={t} /> : null}
       <input ref={picker} className="file-input" type="file" multiple tabIndex={-1} aria-hidden="true"
         onChange={(event) => choose(event.target.files)} />
       <button type="button" className="ghost attach" aria-label={t("Attach files", "ファイルを添付")} disabled={busy}

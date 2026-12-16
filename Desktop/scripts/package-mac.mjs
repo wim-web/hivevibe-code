@@ -3,8 +3,7 @@ import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtem
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flipFuses, FuseV1Options, FuseVersion } from "@electron/fuses";
-import { product as appName, releaseID, validBuild } from "../src/update/release.ts";
-import { appID } from "../src/keychain/protocol.ts";
+import { appIdentity, validBuild } from "../src/update/release.ts";
 import { signMacApp, signingIdentity, signingTool } from "./keychain.mjs";
 import { buildRuntime, electronBundle } from "./runtime.mjs";
 import { serverRuntimeFiles } from "../../scripts/fixtures/server-files.mjs";
@@ -49,7 +48,7 @@ export function stageRuntime({ repository = repositoryRoot, contents, release })
 
   for (const entry of entries) copy(join(desktop, "dist", entry), join(app, "dist", entry));
   writeFileSync(join(app, "package.json"), `${JSON.stringify({
-    name: release ? "hivevibe-code" : "hivevibe-code-preview", productName: appName, version, main: "dist/main.cjs",
+    name: release ? "hivevibe-code" : "hivevibe-code-preview", productName: appIdentity(!!release).name, version, main: "dist/main.cjs",
   }, null, 2)}\n`);
   copyPackages(desktop, app, desktopPackages);
 
@@ -69,7 +68,7 @@ function replacePlistFields(plist, strings) {
   }
 }
 
-function setBundleIdentity(contents, version, bundleID, release) {
+function setBundleIdentity(contents, version, { name: appName, bundleID }, release) {
   const scheme = release ? "hvc" : "hvc-preview";
   const plist = join(contents, "Info.plist");
   const frameworks = join(contents, "Frameworks");
@@ -113,7 +112,7 @@ function setBundleIdentity(contents, version, bundleID, release) {
   command("/usr/bin/plutil", ["-lint", plist]);
 }
 
-function verifyRuntime(contents) {
+function verifyRuntime(contents, appName) {
   const resources = join(contents, "Resources");
   const app = join(resources, "app");
   const node = join(contents, "Helpers/node");
@@ -152,7 +151,7 @@ function verifyRuntime(contents) {
   `, app, join(resources, "Server/opencode-agent.ts"), join(resources, "Remote/server/server.js"), ...nativePackages]);
 }
 
-function existingBundle(outputApp, bundleID) {
+function existingBundle(outputApp, { name: appName, bundleID }) {
   if (!existsSync(outputApp)) return false;
   const plist = join(outputApp, "Contents/Info.plist");
   if (!lstatSync(outputApp).isDirectory() ||
@@ -181,7 +180,8 @@ function installIcon(desktop, staging, contents) {
 
 export async function packageMac(repository = repositoryRoot, {release, identity, output = join(repository, "dist")} = {}) {
   if (release && (!validBuild(release) || !identity)) throw new Error("Release metadata and signing identity are required.");
-  const bundleID = release ? releaseID : appID;
+  const bundle = appIdentity(!!release);
+  const { name: appName, bundleID } = bundle;
   if (process.platform !== "darwin") throw new Error("package:mac requires macOS.");
   const desktop = join(repository, "Desktop");
   const electron = electronBundle(desktop);
@@ -199,7 +199,7 @@ export async function packageMac(repository = repositoryRoot, {release, identity
   try {
     command("/usr/bin/ditto", ["--norsrc", "--noextattr", "--noqtn", electron, app]);
     const version = stageRuntime({ repository, contents, release });
-    setBundleIdentity(contents, version, bundleID, release);
+    setBundleIdentity(contents, version, bundle, release);
     installIcon(desktop, staging, contents);
     const node = buildRuntime(desktop, contents);
     await flipFuses(app, {
@@ -211,9 +211,9 @@ export async function packageMac(repository = repositoryRoot, {release, identity
     command("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", `${bundleID}.node`, node]);
     command("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
     signMacApp({ app, staging, rcodesign: signingTool(staging), bundleID, identity: identity ?? signingIdentity() });
-    verifyRuntime(contents);
+    verifyRuntime(contents, appName);
 
-    if (existingBundle(outputApp, bundleID)) renameSync(outputApp, previous);
+    if (existingBundle(outputApp, bundle)) renameSync(outputApp, previous);
     try {
       renameSync(app, outputApp);
     } catch (error) {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Conversation, Project } from "../domain";
 
 const id = z.string().min(1).max(200);
 const workspaceID = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
@@ -201,6 +202,7 @@ export const automationInputs = {
   }),
   list_scheduled_tasks: z.strictObject(scheduleTarget),
   delete_scheduled_task: z.strictObject({ ...scheduleTarget, scheduledTaskId: storedID }),
+  list_scheduled_task_projects: z.strictObject({}),
 };
 const targetSchema = z.strictObject({
   providerInstanceId: id.optional(), driverKind: id.optional(), model: id.optional(),
@@ -226,8 +228,13 @@ export const parseTarget = (target: z.infer<typeof delegationInputs.delegate_tas
   typeof target === "string" ? targetSchema.parse(JSON.parse(target)) : target;
 export type DelegateInput = z.infer<typeof delegationInputs.delegate_task>;
 
-export function canSchedule(thread: { delegatedPermission?: unknown; automationRun?: AutomationRun }): boolean {
-  return thread.delegatedPermission == null && (thread.automationRun == null || thread.automationRun.bound === true);
+export function canSchedule(thread: Conversation): boolean {
+  return !thread.importedPiSessionID && thread.delegatedPermission == null &&
+    (thread.automationRun == null || thread.automationRun.bound === true);
+}
+
+export function isTaskProject(project: Project): boolean {
+  return !project.detached && !project.kind;
 }
 
 export function terminal(status: DelegatedStatus): boolean {

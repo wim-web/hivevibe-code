@@ -1,6 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
 import { createThread, draftModel, draftPermission, draftSuggestions, draftWorkspace } from "../api";
 import type { ModelChange, ModelChoice, ModelName, Outcome, PermissionChange, PermissionName, PermissionPicker, SuggestionTrigger,
   ThreadList, Upload, WorkspaceChoice, WorkspacePicker } from "../shared/protocol";
@@ -12,6 +13,7 @@ import { rememberStartingProject, startingProject } from "./projects";
 import { ProjectSheet } from "./ProjectSheet";
 import { useText } from "./text";
 import { ContextStrip, PermissionSheet, usePermissionSheet, WorkspaceSheet } from "./ThreadOptions";
+import { WorktreeLaunch } from "./WorktreeLaunch";
 
 // New thread, as the Mac's empty draft: "What should we build in <project>?" with the project to choose, a way to
 // start without one, and the composer, with the strip under it for where the thread runs and the mode its tools run
@@ -45,27 +47,15 @@ const unanswered = new Set(["timeout", "network", "unpaired", "closed", "server"
 
 export function NewThread({ project }: { project?: string | null }) {
   const { list, online } = useSyncExternalStore(live.subscribe, live.snapshot, () => emptyLive);
-  const router = useRouter();
   const create = useServerFn(createThread);
   const picker = useServerFn(draftModel);
   const places = useServerFn(draftWorkspace);
   const modes = useServerFn(draftPermission);
   const menu = useServerFn(draftSuggestions);
   useEffect(() => live.connect(null), []);
-  const start = async (projectID: string | null, text: string, attachments: Upload[], key: string, model?: ModelChoice,
-    workspace?: WorkspaceChoice): Promise<Outcome> => {
-    const outcome = await create({ data: { projectID, text, attachments, key, model, workspace } });
-    if (outcome.ok && outcome.threadID) {
-      pickedModel = null;
-      pickedPlace = null;
-      if (projectID) rememberStartingProject(projectID);
-      // The new thread takes this screen's place: Back leads to the list.
-      void router.navigate({ to: "/t/$threadId", params: { threadId: outcome.threadID }, replace: true });
-    }
-    return outcome;
-  };
   return (
-    <NewThreadView list={list} online={online} start={start} project={project}
+    <NewThreadView list={list} online={online} project={project}
+      start={(projectID, text, attachments, key, model, workspace) => create({ data: { projectID, text, attachments, key, model, workspace } })}
       models={(projectID, choice, change) => picker({ data: { projectID, choice, change } })}
       workspaces={(projectID) => places({ data: { projectID } })}
       permissions={(projectID, choice, change) => modes({ data: { projectID, choice, change } })}
@@ -95,7 +85,7 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
   const [picked, setPicked] = useState<string | null | undefined>(initialProject);
   const [choosing, setChoosing] = useState(picking);
   const [failure, setFailure] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"local" | WorktreeProgress>();
   const [chosen, setChosen] = useState(pickedModel);
   const [workspace, setWorkspace] = useState<WorkspacePicker | null>(shown?.workspace ?? null);
   /** The place picked here. None leaves it to the Mac: where New thread starts in the project. */
@@ -159,11 +149,20 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
   const model = chosen?.chip ?? (project ? project.model : list?.scratchModel);
   const { shown: startsIn, sent: placeSent } = startingPlace(workspace, place);
   const send = async (text: string, attachments: Upload[], key: string) => {
-    setCreating(true);
+    const progress: WorktreeProgress | undefined = startsIn === "worktree"
+      ? { stage: "createCheckout", message: { text: text.trim(), attachments: attachments.map(file => file.name) } } : undefined;
+    setCreating(progress ?? "local");
     // The project that was chosen is asked for even if it has left the list since: the Mac then says it is gone,
     // where starting without a project instead would put the thread somewhere nobody chose.
-    const outcome = await start(picked ?? null, text, attachments, key, chosen?.choice, placeSent).finally(() => setCreating(false));
-    if (outcome.ok) setChosen(null);
+    const outcome = await attempt(() => start(picked ?? null, text, attachments, key, chosen?.choice, placeSent));
+    if (outcome.ok && outcome.threadID) {
+      pickedModel = null;
+      pickedPlace = null;
+      if (picked) rememberStartingProject(picked);
+      // Keep the first bubble in place through navigation and the initial update from the Mac.
+      if (progress) live.connect(outcome.threadID, progress);
+      void router.navigate({ to: "/t/$threadId", params: { threadId: outcome.threadID }, replace: true });
+    } else setCreating(undefined);
     return outcome;
   };
   const picker = (
@@ -184,7 +183,9 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
         <span className="bar-title">{t("New thread", "新しいスレッド")}</span>
       </header>
       {online ? null : <div className="banner" role="status">{t("Reconnecting…", "再接続中…")}</div>}
-      <main className="hero">
+      {creating && creating !== "local" ? (
+        <main className="transcript"><div className="lane"><WorktreeLaunch progress={creating} t={t} /></div></main>
+      ) : <main className="hero">
         {list === null ? <p className="notice">{t("Loading…", "読み込み中…")}</p> : project ? (
           <>
             {/* The picker sits where each language puts the project's name. */}
@@ -199,16 +200,16 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
           </>
         )}
         {creating ? <p className="muted" role="status">{t("Starting the thread…", "スレッドを開始しています…")}</p> : null}
-      </main>
+      </main>}
       {list !== null ? (
         <div className="dock">
           {failure ? <p className="error" role="alert">{failure}</p> : null}
-          <Composer draft={draft} target={`${picked ?? ""} ${choiceKey} ${startsIn ?? ""}`} send={send} fail={setFailure} t={t}
+          <Composer draft={draft} target={`${picked ?? ""} ${choiceKey} ${startsIn ?? ""}`} send={send} fail={setFailure} t={t} disabled={!!creating}
             suggest={suggestions && ((trigger) => suggestions(picked ?? null, trigger, chosen?.choice, placeSent))}
             chooseModel={models ? sheet.show : undefined} />
-          <ContextStrip t={t} model={model} chooseModel={models ? sheet.show : undefined}
-            permission={permission ?? undefined} choosePermission={permissions ? permissionSheet.show : undefined}
-            workspace={project && workspace && startsIn
+          <ContextStrip t={t} model={model} chooseModel={models && !creating ? sheet.show : undefined}
+            permission={permission ?? undefined} choosePermission={permissions && !creating ? permissionSheet.show : undefined}
+            workspace={!creating && project && workspace && startsIn
               ? { picker: workspace, chosen: startsIn, choose: workspace.choices.length > 1 ? () => setPlacing(true) : undefined }
               : undefined} />
         </div>

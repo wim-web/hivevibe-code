@@ -46,7 +46,7 @@ test("a thread advertises its tools once under purpose-specific MCP names with d
     hvc_issues: [8, "read_issue"],
     hvc_ci: [2, "ci_logs"],
     hvc_delegation: [4, "delegate_task"],
-    hvc_automations: [3, "schedule_task"],
+    hvc_automations: [4, "schedule_task"],
     hvc_visualize: [2, "show_widget"],
   };
   assert.deepEqual([...groups.keys()].sort(), Object.keys(expected).sort());

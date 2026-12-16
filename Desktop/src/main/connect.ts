@@ -5,6 +5,7 @@ import { account, effectiveModel, locate, permission, workingDirectory, type Mod
 import type { ProviderHost } from "../providers/host";
 import { agentFamily, enabled, normalizeLocalEndpoint } from "../providers/model";
 import { Session, type OpenSession, type SessionEvent, type SessionToolRequest, type ThreadContext } from "../sessions";
+import { canSchedule } from "../tasks/contract";
 import { WorkspaceState } from "./state";
 
 export type Scope = { threadID: string; sideChatID?: string };
@@ -100,7 +101,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
     sideChatSource: side ? { threadID: thread.id, sessionDir: directory, cutoff: side.cutoff } : undefined,
     readableThreads: imported || thread.delegatedPermission || automationContext ? [] : threadContexts(state, threadID, { restore: merged }),
     pullRequestTools: appTools, delegationTools: appTools,
-    automationTools: tools && !project.kind && !thread.delegatedPermission && (!thread.automationRun || thread.automationRun.bound),
+    automationTools: tools && canSchedule(thread),
     automationContext, interactionMode: thread.delegatedInteractionMode,
     runtime: launch?.runtime, launchArgs: launch?.launchArgs,
   };

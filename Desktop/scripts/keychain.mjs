@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
-import { appID, requirement, serviceID } from "../src/keychain/protocol.ts";
+import { requirement, serviceID } from "../src/keychain/protocol.ts";
+import { previewID } from "../src/update/release.ts";
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
 const command = (program, args, options) => execFileSync(program, args, {stdio: "pipe", ...options});
@@ -77,7 +78,7 @@ function sign({staging, rcodesign, identity}, path, name, rule, options = []) {
 const clientRule = (fingerprint, id) => `${requirement(id, fingerprint)} and info[HVCKeychainService] = "${serviceID}"`;
 
 export function signClient(options) {
-  const {app, identity, staging, bundleID = appID} = options;
+  const {app, identity, staging, bundleID = previewID} = options;
   const entitlements = join(staging, "app-entitlements.plist");
   writeFileSync(entitlements, `<plist version="1.0"><dict>
     <key>com.apple.security.cs.allow-jit</key><true/>
@@ -89,7 +90,7 @@ export function signClient(options) {
 }
 
 export function signMacApp(options) {
-  const {app, identity, staging, test = false, bundleID = appID} = options;
+  const {app, identity, staging, test = false, bundleID = previewID} = options;
   const helper = join(app, servicePath);
   const executable = join(helper, "Contents/MacOS/hvc-keychain");
   const plist = join(app, "Contents/Info.plist");

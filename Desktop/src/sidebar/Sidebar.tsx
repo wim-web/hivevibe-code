@@ -34,6 +34,7 @@ export { adjacentSidebarRow, projectTitle, readSidebarSettledExpanded, sidebarPr
 import brandIcon from "../../../Remote/public/icon-180.png";
 
 export interface SidebarProps {
+  appName: string;
   snapshot: Snapshot;
   invoke: WorkspaceInvoke;
   openSettings: (page?: SettingsPage, projectID?: string, anchor?: string) => void;
@@ -76,7 +77,7 @@ const lastProjectActivity = (project: Project) => project.conversations.reduce(
 );
 
 export function Sidebar(props: SidebarProps) {
-  const { snapshot, invoke, openSettings, addProject, openLinkedItems, commandPalette,
+  const { appName, snapshot, invoke, openSettings, addProject, openLinkedItems, commandPalette,
     toggleSidebar, platform = "darwin", accountRings, settingsInvoke, gitInvoke, chatInvoke, openTerminal,
     openPullRequest, browserBack, browserForward, canGoBack, canGoForward, onProjectDrop, onThreadDrop, update,
     hostLabel, blocked, toggleScheduledTasks, closeScheduledTasks, stage } = props;
@@ -398,6 +399,12 @@ export function Sidebar(props: SidebarProps) {
     const status = folderDot(hidden.map(({ thread }) => threadRowState(snapshot, thread, clock, children.get(thread.id))));
     return status && <span className="tn-sidebar-dot" data-status={status} aria-hidden="true" />;
   }
+  function projectSettingsButton(project: Project) {
+    if (project.kind) return null;
+    const title = projectTitle(project);
+    return <IconButton className="tn-sidebar-folder-settings" label={t(`Project settings for ${title}`, `${title} のプロジェクト設定`)}
+      onClick={() => openSettings("project", project.id)}><Settings /></IconButton>;
+  }
   function renderFolder({ project, rows, hidden }: Folder) {
     const expanded = !project.sidebarFolderCollapsed;
     return <div className="tn-sidebar-folder" key={project.id} data-project-row={project.id}>
@@ -408,6 +415,7 @@ export function Sidebar(props: SidebarProps) {
           <span className="tn-sidebar-space" />{!!hidden.length && <span className="tn-sidebar-folder-count">{hidden.length}</span>}
           <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" />
         </button>
+        {projectSettingsButton(project)}
         <IconButton className="tn-sidebar-folder-add" label={t(`New thread in ${projectTitle(project)}`, `${projectTitle(project)}で新しいスレッド`)}
           disabled={blocked} onClick={() => startIn(project)} data-testid={`project-new-thread-${project.id}`}><SquarePen /></IconButton>
       </div>
@@ -465,8 +473,8 @@ export function Sidebar(props: SidebarProps) {
       style={stage?.artwork ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 32%), rgb(0 0 0 / 44%)), url(${JSON.stringify(stage.artwork)})` } : undefined}>
       <IconButton label={t("Toggle main sidebar", "メインサイドバーを切り替え")} title={shortcutHint(t("Toggle main sidebar", "メインサイドバーを切り替え"), "sidebar.toggle")}
         className="tn-sidebar-toggle" onClick={toggleSidebar} data-testid="toggle-sidebar"><PanelLeftClose /></IconButton>
-      <button type="button" className="tn-sidebar-brand" title="HiveVibe Code" aria-label={t("HiveVibe Code home", "HiveVibe Code ホーム")} data-testid="sidebar-home"
-        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong>HiveVibe Code</strong></button>
+      <button type="button" className="tn-sidebar-brand" title={appName} aria-label={t(`${appName} home`, `${appName} ホーム`)} data-testid="sidebar-home"
+        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong className="tn-sidebar-ellipsis">{appName}</strong></button>
       {browserBack && <IconButton label={t("Go back", "戻る")} title={shortcutHint(t("Go back", "戻る"), "navigation.back")} onClick={browserBack} disabled={canGoBack !== true}><ArrowLeft /></IconButton>}
       {browserForward && <IconButton label={t("Go forward", "進む")} title={shortcutHint(t("Go forward", "進む"), "navigation.forward")} onClick={browserForward} disabled={canGoForward !== true}><ArrowRight /></IconButton>}
       {stage?.label && <span className="tn-sidebar-stage-label">{stage.label}</span>}
@@ -520,11 +528,15 @@ export function Sidebar(props: SidebarProps) {
           {rows.active.map(row => threadRow(row, "card"))}
           {!!rows.active.length && boundary("active", false)}
           {rows.sections.length ? rows.sections.map(renderSection) : rows.folders.map(renderFolder)}
-          {rows.emptyProject && !grouped && <button type="button" className="tn-sidebar-folder-toggle" data-project-row={rows.emptyProject.id}
-            aria-label={t(`New thread in ${projectTitle(rows.emptyProject)}`, `${projectTitle(rows.emptyProject)}で新しいスレッド`)}
-            disabled={blocked} onClick={() => startIn(rows.emptyProject!)} onContextMenu={event => projectMenu(rows.emptyProject!, popupAt(event))}>
-            <ProjectIcon project={rows.emptyProject} /><span className="tn-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="tn-sidebar-space" /><SquarePen size={14} />
-          </button>}
+          {rows.emptyProject && !grouped && <div className="tn-sidebar-folder-heading tn-sidebar-empty-project" data-project-row={rows.emptyProject.id}
+            onContextMenu={event => projectMenu(rows.emptyProject!, popupAt(event))}>
+            <button type="button" className="tn-sidebar-folder-toggle"
+              aria-label={t(`New thread in ${projectTitle(rows.emptyProject)}`, `${projectTitle(rows.emptyProject)}で新しいスレッド`)}
+              disabled={blocked} onClick={() => startIn(rows.emptyProject!)}>
+              <ProjectIcon project={rows.emptyProject} /><span className="tn-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="tn-sidebar-space" /><SquarePen size={14} />
+            </button>
+            {projectSettingsButton(rows.emptyProject)}
+          </div>}
           {noThreads && <div className="tn-sidebar-empty" data-testid="sidebar-no-threads">{emptyLabel}
             {empty && <button type="button" className="tn-sidebar-outline" onClick={addProject} disabled={blocked}><Plus size={12} />{t("Add project", "プロジェクトを追加")}</button>}
             {!!rows.scoped.length && <button type="button" className="tn-sidebar-outline" data-testid="sidebar-clear-project-scope"

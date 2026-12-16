@@ -165,7 +165,9 @@ test("opens the workspace and reports an unavailable launch project", async () =
 test("opens the new profile once without importing another workspace", async () => {
   const app = await boot({custom: false});
   const results = await Promise.all([app.load(), app.load()]);
-  expect(results.map(result => result.status)).toEqual(["ready", "ready"]);
+  expect(app.app.setName).toHaveBeenCalledWith("HiveVibe Code Preview");
+  expect(app.app.setPath).toHaveBeenCalledWith("userData", "/fixture/HiveVibe Code Preview");
+  for (const result of results) expect(result).toMatchObject({status: "ready", name: "HiveVibe Code Preview"});
   expect(app.loadStore).toHaveBeenCalledTimes(1);
   expect(app.keyringVault).toHaveBeenCalledWith("fixture", true);
 });

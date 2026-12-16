@@ -451,13 +451,14 @@ export function App({ bridge: raw, startup, device }: Props) {
     onReportError: report,
   };
   return <KeybindingProvider state={keys} context={keyContext}>
+    <title>{startup.name}</title>
     <WordWrapDefault value={device.wordWrap}>
     <MessageQuotes workspace={snapshot.workspace} invoke={bridge.workspace} openThread={actions.openThread} report={report}
       previousID={visits.entries[visits.at - 1]}>
     <div className="tn-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome}>
       {sidebar && !welcome && <>
         <div className="tn-left" style={{ width: left.width }}>
-          <Sidebar snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
+          <Sidebar appName={startup.name} snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
             openLinkedItems={actions.linkedItems} openPullRequest={actions.openPullRequest}
             update={update && raw.update && <SidebarUpdateButton state={update} invoke={runUpdate}
@@ -482,7 +483,7 @@ export function App({ bridge: raw, startup, device }: Props) {
           preferredProject={project?.id} taskID={tasksPage.taskID}
           navigation={{ select: actions.showTasks, showSidebar: sidebar ? undefined : actions.toggleSidebar }} />
       </main>}
-      {welcome ? <Welcome login={() => actions.settings("model", undefined, undefined, "pi:openai-codex")}
+      {welcome ? <Welcome appName={startup.name} login={() => actions.settings("model", undefined, undefined, "pi:openai-codex")}
         discover={() => setAdding("pi")} busy={starting} start={() => {
           setStarting(true);
           void bridge.workspace({ action: "welcome" }).then(() => setWelcome(false)).catch(report).finally(() => setStarting(false));

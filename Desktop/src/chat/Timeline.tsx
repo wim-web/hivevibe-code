@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, CircleStop, GitFork, History, Info,
-  Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, Terminal, TriangleAlert, Workflow, X,
+  AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, CircleStop, GitBranch, GitFork, History, Info,
+  Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, RefreshCw, Terminal, TriangleAlert, Workflow, X,
 } from "lucide-react";
 import { date, type ChatMessage, type Conversation, type ThreadState } from "../domain";
 import { t } from "../i18n";
@@ -9,7 +9,7 @@ import { accountName, providerName } from "../providers/model";
 import { ProviderMark } from "../providers/ProviderMark";
 import type { LucideIcon } from "lucide-react";
 import type { AttachmentPreviewItem } from "./AttachmentPreview";
-import { SentFileCards, SentFileChip, SentImages } from "./SentAttachments";
+import { SentFileCards, SentFileChip, SentImages, type SentFile } from "./SentAttachments";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useElapsed } from "./useElapsed";
@@ -20,6 +20,7 @@ import { CopyButton, MessageMarkdown, UserMessageText, Visualization, type Markd
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { MessageList, virtualizeAfter, type TimelineScroll } from "./MessageList";
 import { QuoteButton } from "./MessageQuote";
+import { worktreeLabel, worktreeProgress, type WorktreeProgress } from "./worktreeLaunch";
 
 interface TimelineProps {
   scroll: TimelineScroll;
@@ -125,8 +126,6 @@ const TimelineRow = memo(function TimelineRow({
       save: onSaveAttachment ? () => onSaveAttachment(message.id, attachment.id) : undefined,
     },
   })), [message.id, message.attachments, onLoadAttachment, onSaveAttachment]);
-  const images = attachments.filter(item => item.attachment.hasImage);
-  const files = attachments.filter(item => !item.attachment.hasImage);
   return <article className={`tn-chat-message ${user ? "is-user" : "is-assistant"} ${endsTurn ? "ends-turn" : ""} ${chosen ? "is-found" : ""}`}
     data-message-id={message.id} aria-label={user ? t("You", "あなた") : t("Assistant", "アシスタント")}>
     {currentCompaction ? null : message.widget
@@ -138,12 +137,7 @@ const TimelineRow = memo(function TimelineRow({
             </TooltipTrigger>
             <TooltipPopup>{t("Steered the active turn", "実行中のターンを軌道修正しました")}</TooltipPopup>
           </Tooltip>}
-          {images.length > 0 && <SentImages files={images} open={onAttachment} withText={!!message.text || files.length > 0} />}
-          {files.length > 0 && <SentFileCards files={files} open={onAttachment} withText={!!message.text} />}
-          {message.text && <div className="tn-chat-user-bubble" data-joined={!!attachments.length || message.steered || undefined}>
-            <UserBubble text={message.text} actions={actions} query={query}
-              prefix={files.map(file => <span key={file.attachment.id}><SentFileChip file={file} open={onAttachment} />{" "}</span>)} />
-          </div>}
+          <UserMessage text={message.text} steered={message.steered} attachments={attachments} actions={actions} query={query} open={onAttachment} />
         </> : message.isProgress
         ? <ProgressDisclosure key={query ? "search" : "normal"} text={message.text} actions={actions} query={query}/>
         : <MessageMarkdown text={message.text} actions={actions} query={query} />}
@@ -178,16 +172,25 @@ const TimelineRow = memo(function TimelineRow({
   </article>;
 });
 
-function UserBubble({ text, actions, query, prefix }: { text: string; actions: MarkdownActions; query: string; prefix: React.ReactNode }) {
+function UserMessage({ text, steered, attachments, actions, query, open }: {
+  text: string; steered?: boolean; attachments: SentFile[]; actions: MarkdownActions; query: string; open: TimelineProps["onAttachment"];
+}) {
   const [expanded, setExpanded] = useState(false);
   const long = text.length > 2_600 || text.split("\n", 25).length >= 25;
+  const images = attachments.filter(item => item.attachment.hasImage);
+  const files = attachments.filter(item => !item.attachment.hasImage);
   return <>
-    <div className={long && !expanded && !query ? "tn-chat-user-overflow" : undefined}>
-      <UserMessageText text={text} actions={actions} query={query} prefix={prefix} />
-    </div>
-    {long && !query && <button className="tn-chat-show-message" onClick={() => setExpanded(!expanded)} type="button" aria-expanded={expanded}>
-      {expanded ? t("Show less", "折りたたむ") : t("Show more", "もっと見る")}
-    </button>}
+    {images.length > 0 && <SentImages files={images} open={open} withText={!!text || files.length > 0} />}
+    {files.length > 0 && <SentFileCards files={files} open={open} withText={!!text} />}
+    {text && <div className="tn-chat-user-bubble" data-joined={!!attachments.length || steered || undefined}>
+      <div className={long && !expanded && !query ? "tn-chat-user-overflow" : undefined}>
+        <UserMessageText text={text} actions={actions} query={query}
+          prefix={files.map(file => <span key={file.attachment.id}><SentFileChip file={file} open={open} />{" "}</span>)} />
+      </div>
+      {long && !query && <button className="tn-chat-show-message" onClick={() => setExpanded(!expanded)} type="button" aria-expanded={expanded}>
+        {expanded ? t("Show less", "折りたたむ") : t("Show more", "もっと見る")}
+      </button>}
+    </div>}
   </>;
 }
 
@@ -245,6 +248,43 @@ function WorkLogRow({ icon: Icon, label, reason, loading }: {
         </span>
       </div>
     </div>
+  </div>;
+}
+
+function WorktreeStatus({ progress, onAction, background }: {
+  progress: WorktreeProgress; onAction: ChatProps["onWorktreeAction"]; background?: ReactNode;
+}) {
+  const { branch, failure } = progress;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function run(action: "retry" | "cancel" | "workLocally") {
+    setBusy(true);
+    setError("");
+    try { await onAction?.(action); }
+    catch (err) { setError(err instanceof Error ? err.message : t("Worktree setup failed.", "ワークツリーの準備に失敗しました。")); }
+    finally { setBusy(false); }
+  }
+  return <div className="tn-chat-worktree pb-3">
+    <div className="flex min-w-0 items-center gap-2 border-b border-border/60 px-1 pt-1 pb-2 text-sm text-muted-foreground">
+      <span role="status" className="flex min-h-6 items-center gap-2">
+        {failure ? <AlertCircle size={14} className="shrink-0 text-destructive" aria-hidden />
+          : <LoaderCircle size={14} className="tn-chat-spin shrink-0" aria-hidden />}
+        {worktreeLabel(progress, t)}
+      </span>
+      {branch && <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-secondary-label" title={branch}>
+        <GitBranch size={12} className="shrink-0" aria-hidden /><span className="truncate font-mono">{branch}</span>
+      </span>}
+      {background}
+    </div>
+    {failure && <div className="space-y-2 pt-2">
+      <p role="alert" className="px-1 text-sm whitespace-pre-wrap wrap-anywhere text-secondary-label">{failure}</p>
+      {onAction && <div className="flex flex-wrap items-center gap-1">
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => run("retry")}><RefreshCw />{t("Retry", "再試行")}</Button>
+        <Button size="xs" variant="ghost" disabled={busy} onClick={() => run("workLocally")}>{t("Work locally", "ローカルで作業")}</Button>
+        <Button size="xs" variant="ghost-muted" disabled={busy} onClick={() => run("cancel")}>{t("Return to draft", "下書きに戻る")}</Button>
+      </div>}
+    </div>}
+    {error && <p role="alert" className="tn-chat-action-error">{error}</p>}
   </div>;
 }
 
@@ -309,10 +349,12 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
     onOpenAutomation: automation ? (id) => currentChat.current.onOpenAutomation?.(id) : undefined,
     onCopy: copy ? async (text) => currentChat.current.onCopy?.(text) : undefined,
   }), [loadAttachment, saveAttachment, widget, automation, copy]);
-  const launch = !sideChatID && thread.worktreeLaunch;
-  const [launchError, setLaunchError] = useState("");
-  const launchRecorded = launch && messages.some(({ role, text, submissionID }) =>
-    role === "user" && (text === launch.prompt || launch.id && launch.id === submissionID));
+  const launch = !sideChatID && worktreeProgress(thread, messages);
+  const launchAttachments = launch && launch.message ? thread.composerAttachments : undefined;
+  const launchFiles = useMemo(() => (launchAttachments ?? []).map(({ id, name, payload, messageQuote }) => ({
+    attachment: { id, name, mimeType: payload?.mimeType ?? "", hasImage: payload?.mimeType.startsWith("image/"), messageQuote },
+    preview: { name, payload, load: async () => payload },
+  })), [launchAttachments]);
   const showForkFrom = !sideChatID && thread.forkOrigin;
   function threadRow(other: Conversation) {
     return <div className="tn-chat-thread-item" key={other.id}>
@@ -342,11 +384,6 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
       {t("Open source conversation", "分岐元の会話を開く")}<ArrowUpRight size={13} />
     </button> : t("Forked from conversation", "会話から分岐")}
   </Divider>;
-  const runLaunch = (action: "retry" | "cancel" | "workLocally") => {
-    setLaunchError("");
-    if (onWorktreeAction) void Promise.resolve(onWorktreeAction(action)).catch((failure) =>
-      setLaunchError(failure instanceof Error ? failure.message : t("Worktree setup failed.", "ワークツリーの準備に失敗しました。")));
-  };
 
   if (!sideChatID && !messages.length && !state.partial && !launch && !showForkFrom && !running && !hideComposer
     && !state.notices?.length && !state.backgroundTasks?.length && state.phase !== "starting") {
@@ -380,27 +417,15 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
       ? <MessageList {...scroll} messages={messages} target={activeMessage ?? chat.findMessageID} render={renderRow}/>
       : messages.map(renderRow)}
     {taskRows()}
-    {launch && !launchRecorded && <article className="tn-chat-message is-user"><div className="tn-chat-user-bubble">
-      <UserMessageText text={launch.prompt} actions={actions} query={query} />
-    </div></article>}
-    {launch && <section className="tn-chat-worktree">
-      {launch.failure ? <AlertCircle size={16} /> : <LoaderCircle size={16} className="tn-chat-spin" />}
-      <div><strong>{launch.failure ? t("Could not prepare the worktree", "ワークツリーを準備できませんでした")
-        : t("Preparing worktree…", "ワークツリーを準備中…")}</strong>
-        {launch.failure && <p role="alert">{launch.failure}</p>}
-        {launchError && <p role="alert">{launchError}</p>}
-        {onWorktreeAction && <div>
-          {launch.failure && <button onClick={() => runLaunch("retry")}>{t("Retry", "再試行")}</button>}
-          {launch.failure && <button onClick={() => runLaunch("workLocally")}>{t("Work locally", "ローカルで作業")}</button>}
-          <button onClick={() => runLaunch("cancel")}>{t("Return to draft", "下書きに戻る")}</button>
-        </div>}
-      </div>
-    </section>}
+    {launch && launch.message && <article className="tn-chat-message is-user pb-7" aria-label={t("You", "あなた")}>
+      <UserMessage text={launch.message.text} attachments={launchFiles} actions={actions} query={query} open={onAttachment} />
+    </article>}
     {state.partial && <article className="tn-chat-message is-assistant is-streaming" aria-label={t("Assistant response in progress", "アシスタントの回答を生成中")}>
       <MessageMarkdown text={state.partial} actions={actions} query={query} />
     </article>}
     {noticeRows.map(notice => <Notice key={notice.id} entry={notice} onDismiss={onDismissNotice} />)}
-    <WorkStatus state={state} background={background} />
+    {launch ? <WorktreeStatus progress={launch} onAction={onWorktreeAction} background={background} />
+      : <WorkStatus state={state} background={background} />}
   </>;
 }
 

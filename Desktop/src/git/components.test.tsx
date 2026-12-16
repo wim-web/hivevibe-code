@@ -234,6 +234,7 @@ describe("Branch picker and Git actions", () => {
     await click(button("Workspace"));
     await click(button("New worktree"));
     expect(invoke).toHaveBeenCalledWith({ action: "setWorkspace", threadID, choice: { kind: "newWorktree" } });
+    expect(button("Workspace").textContent).toBe("Worktree");
     expect(container.textContent).toContain("From main (remote)");
     await act(async () => { openGitBranchPicker(threadID); });
     const search = input("Search refs");

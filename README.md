@@ -11,6 +11,8 @@ HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエー�
 1. [GitHub Releases](https://github.com/wim-web/tncode/releases) から `HiveVibe-Code.zip` をダウンロードします。
 2. ZIP を展開し、`HiveVibe Code.app` を「アプリケーション」フォルダに移動します。
 
+バンドル ID が `dev.hivevibe.code` の旧版から `com.hivevibe.code` の正式版に移るときは、一度だけアプリを終了して上の手順で入れ替えてください。ワークスペースは引き続き `~/.hvc` を使います。以降はアプリ内から更新できます。
+
 ## 最初の会話を始める
 
 1. HiveVibe Code を開き、**サインイン…** から ChatGPT にサインインします。ほかのエージェントを使う場合は **設定 → プロバイダー** で設定します。
@@ -46,7 +48,7 @@ Intel Mac では署名ツール `rcodesign` を PATH に追加してください
 npm --prefix Desktop run package:mac
 ```
 
-プレビュー版は `dist/HiveVibe Code.app` に作成され、データは `~/.hvc-preview` に保存されます。初回ビルド時に `~/Library/Application Support/HiveVibe Code Signing/` に生成される秘密鍵は共有しないでください。
+プレビュー版は `dist/HiveVibe Code Preview.app`（バンドル ID は `com.hivevibe.code.preview`）に作成され、データは `~/.hvc-preview` に保存されます。初回ビルド時に `~/Library/Application Support/HiveVibe Code Signing/` に生成される秘密鍵は共有しないでください。
 
 ### ヘッドレス検証
 

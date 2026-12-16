@@ -75,11 +75,15 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const storage = useDraft(sideChatID ?? thread.id, persisted, invoke);
   const [editing, setEditing] = useState<(Draft & { id: string })>();
   const editRef = useRef(editing);
-  const draft = editing ?? storage.draft;
   const activeDraft = () => editRef.current ?? storage.current.current;
-  const lockedDraft = sideChatID ? !!child?.submissionID : !!(thread.worktreeLaunch || thread.composerSubmission);
+  const launch = sideChatID ? undefined : thread.worktreeLaunch;
+  const lockedDraft = sideChatID ? !!child?.submissionID : !!(launch || thread.composerSubmission);
   const sending = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"send" | "other">();
+  const busy = !!pendingAction;
+  // The composer remounts when the draft heading gives way to the timeline.
+  // Keep the recoverable draft in storage, including attachments, until the host records the message.
+  const draft = editing ?? (lockedDraft || pendingAction === "send" ? emptyDraft : storage.draft);
   const [importing, setImporting] = useState(false);
   const importCount = useRef(0);
   const [error, setError] = useState("");
@@ -291,14 +295,14 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     }
   }
 
-  async function action(work: () => Promise<void>) {
+  async function action(work: () => Promise<void>, kind: "send" | "other" = "other") {
     if (sending.current) return;
     sending.current = true;
-    setBusy(true);
+    setPendingAction(kind);
     setError("");
     try { await work(); }
     catch (failure) { setError(errorText(failure)); }
-    finally { sending.current = false; setBusy(false); }
+    finally { sending.current = false; setPendingAction(undefined); }
   }
 
   async function endEdit() {
@@ -370,7 +374,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
           onSend();
         }
       }
-    });
+    }, "send");
   }
 
   const stashes = !sideChatID ? workspace.stashedPrompts ?? [] : [];
@@ -466,7 +470,10 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     }
   }
 
-  const showStop = isWorking && (!isFollowing || !hasDraft || hasQuestion);
+  const cancelSetup = launch && !launch.failure ? chat.onWorktreeAction : undefined;
+  const showStop = !!cancelSetup || isWorking && (!isFollowing || !hasDraft || hasQuestion);
+  const stopLabel = state.phase === "stopping" ? t("Stopping", "停止中")
+    : cancelSetup ? t("Return to draft", "下書きに戻る") : t("Stop generation", "生成を停止");
   const showResume = state.queuePaused && !isWorking && !hasDraft && queue.length > 0;
   const statuses = Object.values(state.extensionStatuses ?? {}).filter(Boolean);
   const submitLabel = editing ? t("Update queued message", "キュー内のメッセージを更新")
@@ -477,16 +484,16 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const stopControl = showStop && <Tooltip>
     <TooltipTrigger render={<button data-slot="composer-stop" type="button"
       className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none"
-      aria-label={state.phase === "stopping" ? t("Stopping", "停止中") : t("Stop generation", "生成を停止")}
-      disabled={busy || state.phase === "stopping" || state.stoppable === false}
-      onClick={() => void action(() => invoke({ action: "stop" }))} />}>
+      aria-label={stopLabel}
+      disabled={busy || state.phase === "stopping" || (!cancelSetup && state.stoppable === false)}
+      onClick={() => void action(async () => cancelSetup ? cancelSetup("cancel") : invoke({ action: "stop" }))} />}>
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5" /></svg>
     </TooltipTrigger>
-    <TooltipPopup>{state.phase === "stopping" ? t("Stopping…", "停止中…") : t("Interrupt", "中断")}</TooltipPopup>
+    <TooltipPopup>{state.phase === "stopping" ? t("Stopping…", "停止中…") : cancelSetup ? stopLabel : t("Interrupt", "中断")}</TooltipPopup>
   </Tooltip>;
 
   return <div className="tn-chat-composer-shell">
-    {state.error && <div className="tn-chat-composer-banner tn-chat-error" role="alert">
+    {state.error && state.error !== launch?.failure && <div className="tn-chat-composer-banner tn-chat-error" role="alert">
       <Ban size={15} /><span>{state.error}</span>
       {state.phase === "failed" && <button disabled={busy} onClick={() => void action(() => invoke({ action: "retry" }))}>
         <RefreshCw size={13} />{t("Retry", "再試行")}
@@ -505,7 +512,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       <ComposerSurface.Host>
     <div className={composerMainSurfaceClassName(`tn-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface
       onDragOver={(event) => {
-        if (lockedDraft || (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.types.includes(fileMentionDragType))) return;
+        if (busy || lockedDraft || (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.types.includes(fileMentionDragType))) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = event.dataTransfer.types.includes(fileMentionDragType) ? "link" : "copy";
         setDropping(true);
@@ -515,7 +522,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       }}
       onDrop={(event) => {
         setDropping(false);
-        if (lockedDraft) return;
+        if (busy || lockedDraft) return;
         const path = parseFileMentionDrag(event.dataTransfer.getData(fileMentionDragType), thread.id);
         const files = Array.from(event.dataTransfer.files);
         if (!files.length && !path) return;
@@ -638,10 +645,11 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
           {showResume ? <button data-slot="composer-send" className={sendButton} type="button" aria-label={t("Resume thread", "スレッドを再開")}
             title={t("Resume thread", "スレッドを再開")} disabled={busy}
             onClick={() => void action(() => invoke({ action: "resume" }))}><Play size={16} fill="currentColor" /></button>
-            : (!isWorking || isFollowing && hasDraft || editing || side !== undefined) &&
+            : !cancelSetup && (!isWorking || isFollowing && hasDraft || editing || side !== undefined) &&
               <button data-slot="composer-send" className={sendButton} type="button" title={submitLabel} aria-label={submitLabel}
                 disabled={!canSubmit} onClick={(event) => submit(event.metaKey || event.ctrlKey)}>
-                {editing ? <Check size={16} /> : isFollowing && side === undefined
+                {pendingAction === "send" ? <LoaderCircle size={16} className="tn-chat-spin" />
+                  : editing ? <Check size={16} /> : isFollowing && side === undefined
                   ? primaryFollowUp === "steer" ? <CornerUpRight size={16} /> : <ListPlus size={16} /> : <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path
             d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"

@@ -1,9 +1,9 @@
-import { folderProjects } from "../workspace/project-order";
+import { orderedProjects } from "../workspace/project-order";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, Bot, CalendarClock, ChevronRight, GitBranch, PanelLeftOpen, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import type { Snapshot } from "../domain";
 import { t } from "../i18n";
-import { boundThread, terminal, type AutomationTask, type DelegatedTask, type TaskRequest } from "./contract";
+import { boundThread, isTaskProject, terminal, type AutomationTask, type DelegatedTask, type TaskRequest } from "./contract";
 import { childStatus, destinationLabel, draftForTask, formatDate, stageLabel, statusLabel, taskSchedule, taskTiming } from "./format";
 import { runStatusOf } from "./schedule";
 import { TaskEditor, TaskModelFields, useModels, type TaskInvoke } from "./TaskEditor";
@@ -81,7 +81,7 @@ export default function ScheduledTasks({ snapshot, invoke, openThread, taskID, p
   const [runtimeErrors, setRuntimeErrors] = useState<Record<string, string>>({});
   const action = useTaskAction(invoke);
   const tasks = snapshot.workspace.automationTasks ?? [];
-  const projects = folderProjects(snapshot.workspace);
+  const projects = orderedProjects(snapshot.workspace).filter(isTaskProject);
   const task = tasks.find(({ id }) => id === selected);
   useEffect(() => { setSettingsSelection(taskID); setEditor(undefined); setDeleting(false); }, [taskID]);
   useEffect(() => {

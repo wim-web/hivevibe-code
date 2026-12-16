@@ -71,9 +71,13 @@ export class Live {
   }
 
   /** Shows the list (`null`) or one thread, opening the stream for it. */
-  connect(threadID: string | null) {
+  connect(threadID: string | null, worktree?: ThreadState["worktree"]) {
     const id = threadID?.toUpperCase() ?? null;
-    if (this.state.thread?.id !== id) this.set({ thread: id ? emptyThread(id) : null });
+    if (this.state.thread?.id !== id) {
+      const thread = id ? emptyThread(id) : null;
+      if (thread && worktree) thread.state = { phase: "connecting", worktree };
+      this.set({ thread });
+    }
     if (this.wanted === id && this.source && this.source.readyState !== EventSource.CLOSED) return;
     this.wanted = id;
     this.open();

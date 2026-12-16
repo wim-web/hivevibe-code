@@ -424,6 +424,18 @@ test("a completed background run with an older paused queue reports completion a
   expect(selected(state.store.load()).thread?.queuedMessages).toMatchObject([{ text: "waiting" }]);
 });
 
+test("a scratch thread offers scheduling tools when its model and thread allow them", async () => {
+  await using f = setup();
+  const { state, runtime } = f;
+  const threadID = newThread(state, null);
+  const scheduling = async () => (await sessionOptions(state, runtime, { threadID })).open.automationTools;
+  expect(await scheduling()).toBe(false);
+  state.editThread(threadID, thread => { thread.modelSelection = { ...state.workspace().model, localTools: true }; });
+  expect(await scheduling()).toBe(true);
+  state.editThread(threadID, thread => { thread.delegatedPermission = "auto"; });
+  expect(await scheduling()).toBe(false);
+});
+
 test("side-chat permissions respect both the configured and already connected parent", async () => {
   await using f = setup();
   const { state, runtime, threadID } = f;
@@ -469,6 +481,22 @@ test("startup preserves unfinished threads and otherwise selects a draft in the 
   state.editThread(threadID, t => { t.shelf = "settled"; });
   addFolder(state, state.store.root, true);
   expect(selected(state.workspace()).thread?.id).toBe(draft.id);
+});
+
+test("retrying a worktree clears the old failure while the new attempt is in progress", async () => {
+  await using f = setup();
+  const { state, turns, runtime, threadID } = f;
+  const id = newID();
+  state.editThread(threadID, thread => {
+    thread.location = { newWorktree: { branch: "feature", base: "main" } };
+    thread.worktreeLaunch = { id, prompt: "note", stage: "createCheckout", failure: "Initial failure" };
+  });
+  runtime.prepare = async () => {
+    expect(selected(state.workspace()).thread?.worktreeLaunch).toEqual({ id, prompt: "note", stage: "createCheckout" });
+    throw new Error("Retry failed");
+  };
+  await expect(turns.send({ threadID }, { text: "note", submissionID: newID() })).rejects.toThrow("Retry failed");
+  expect(selected(state.workspace()).thread?.worktreeLaunch?.failure).toBe("Retry failed");
 });
 
 test("an interrupted checkout offers recovery when no failure was previously saved", async () => {

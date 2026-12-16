@@ -2,6 +2,7 @@ import { sidebarProjects } from "../workspace/project-order";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type { AccountLimits, AppCommand, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
+import { worktreeProgress } from "../chat/worktreeLaunch";
 import { effectiveModel, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
 import { parseGithubLocation } from "../github/contract";
 import { t } from "../i18n";
@@ -197,12 +198,13 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
   const phase = state?.phase === "starting" ? "connecting" : state?.phase === "running" || state?.phase === "stopping" ? state.phase : "ready";
   return {
     title: threadTitle(thread), project: projectTitle(project), monogram: monogram(project),
-    phase, activity: state?.activity || undefined, workingSince: remoteTime(state?.workingSince),
+    phase, worktree: worktreeProgress(thread, state?.messages ?? []),
+    activity: state?.activity || undefined, workingSince: remoteTime(state?.workingSince),
     approval: approval ? { id: approval.requestID, title: approval.title?.trim() || t(`Allow ${approval.tool}?`, `${approval.tool} を許可しますか？`),
       directory: workingDirectory(project, thread), details: approval.details } : undefined,
     question: question ? { questions: question.secret ? [t("The agent is asking for a secret.", "エージェントがシークレットを求めています。")]
       : question.questions.map(({ header, prompt }) => [header, prompt].filter(Boolean).join(": ")) } : undefined,
-    error: state?.error, queued: queued?.length ? queued : undefined,
+    error: state?.error !== thread.worktreeLaunch?.failure ? state?.error : undefined, queued: queued?.length ? queued : undefined,
     model: chip, permission: permissionChip(snapshot.workspace, project, thread, settings),
     readOnly: providerSubagent ? t("Runs on its own", "独立して実行されます") : undefined,
   };
@@ -287,7 +289,9 @@ export class RemoteThreadFeed {
   private sendThread(snapshot: Snapshot, threadID: string): void {
     const watch = this.watched.get(threadID);
     if (!watch) return;
-    const scope = remoteThread(snapshot.workspace, threadID);
+    // A new thread can be watched as soon as its first message is submitted. Until it is recorded,
+    // the normal draft restrictions still apply to commands, history loading and file access.
+    const scope = remoteThread(snapshot.workspace, threadID, { includeWorktreeLaunch: true });
     const data = scope ? threadState(snapshot, scope.thread) : undefined;
     const state: RemoteState = scope ? availableThreadState(snapshot, scope.project, scope.thread, this.options.model ?? modelChip)
       : { missing: true, phase: "ready" };

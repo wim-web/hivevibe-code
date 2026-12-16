@@ -389,6 +389,8 @@ describe("a new thread", () => {
   test("names where the thread starts and the mode its tools run in, under the composer, as the Mac's draft does", async () => {
     const html = await render(<NewThreadView list={wide} online start={start} project="p1" shown={{ workspace, permission }} />);
     expect(html).toMatch(/<button[^>]*aria-label="スレッドのワークスペース、新しいワークツリー"[^>]*aria-haspopup="dialog"/);
+    expect(html).toContain('data-workspace="worktree"');
+    expect(html).toContain("<span>ワークツリー</span>");
     expect(html).toMatch(/<span[^>]*aria-label="権限: 自動レビュー · プロジェクトの設定"[^>]*><svg.*?<\/svg><span>自動レビュー<\/span>/);
     expect(html).toContain('aria-label="スレッド設定"');
     // A project without a repository has one place, which is named and not offered.
@@ -608,6 +610,27 @@ const conversation = [
 ];
 
 describe("a thread", () => {
+  test("keeps one worktree message and progress row through the first update, then shows a setup failure once", async () => {
+    const worktree = { stage: "createCheckout" as const, branch: "fix/search",
+      message: { text: "検索を直して", attachments: ["notes.txt"] } };
+    for (const loaded of [false, true]) {
+      const html = await render(<ThreadScreenView threadID={threadID} online list={null}
+        thread={thread({ phase: "connecting", worktree }, { loaded })} />);
+      expect(html).toContain('<span class="attachment">notes.txt</span><div class="bubble">検索を直して</div>');
+      expect(html).toContain("ワークツリーを作成中…");
+      expect(html).toContain("fix/search");
+      expect(html.match(/role="status"/g)).toHaveLength(1);
+      expect(html).not.toMatch(/読み込み中|作業中|メッセージはまだ|停止/);
+      expect(html.slice(html.indexOf('<div class="dock">'))).not.toMatch(/検索を直して|notes.txt/);
+      expect(html).toMatch(/type="submit" class="primary-round" disabled=""/);
+    }
+    const failed = await render(<ThreadScreenView threadID={threadID} online list={null}
+      thread={thread({ worktree: { ...worktree, failure: "Branch already exists" } })} />);
+    expect(failed.match(/Branch already exists/g)).toHaveLength(1);
+    expect(failed).toContain("ワークツリーを作成できませんでした");
+    expect(failed).not.toContain("メッセージはまだありません");
+  });
+
   test("names its project and title, and draws the conversation as the Mac does", async () => {
     const html = await render(<ThreadScreenView threadID={threadID} thread={thread({}, { messages: conversation })} list={null} online />);
     expect(html).toContain('<span class="bar-project">HiveVibe Code</span><span class="bar-slash">/</span><span class="bar-title">リモートアクセスの段階 2</span>');

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { appIdentity } from "../src/update/release";
 
 let repository: string;
 
@@ -16,14 +17,15 @@ function dependency(root: string, path: string, dependencies = {}) {
   write(`${root}/${path}/package.json`, { name: path.split("node_modules/").at(-1), version: "1.0.0", ...dependencies });
 }
 
-function stage() {
+function stage(release = false) {
   execFileSync(process.execPath, ["--input-type=module", "-e", `
     import { join } from 'node:path';
     import { stageRuntime } from ${JSON.stringify(new URL("../scripts/package-mac.mjs", import.meta.url).href)};
     const repository = process.argv[1];
     const contents = join(repository, 'Test.app/Contents');
-    stageRuntime({ repository, contents });
-  `, repository], { stdio: "pipe" });
+    const release = process.argv[2] === 'release' ? { version: '2026.12.16-aaaaaaa' } : undefined;
+    stageRuntime({ repository, contents, release });
+  `, repository, release ? "release" : "preview"], { stdio: "pipe" });
 }
 
 beforeEach(() => {
@@ -65,6 +67,11 @@ beforeEach(() => {
 
 afterEach(() => rmSync(repository, { recursive: true, force: true }));
 
+test("gives the release and preview distinct macOS names and bundle IDs", () => {
+  expect(appIdentity(true)).toEqual({ name: "HiveVibe Code", bundleID: "com.hivevibe.code" });
+  expect(appIdentity(false)).toEqual({ name: "HiveVibe Code Preview", bundleID: "com.hivevibe.code.preview" });
+});
+
 test("stages the compiled application and pinned runtime dependencies", () => {
   stage();
 
@@ -73,7 +80,7 @@ test("stages the compiled application and pinned runtime dependencies", () => {
   const app = join(resources, "app");
   expect(readFileSync(join(resources, "LICENSE-T3-Code"), "utf8")).toBe("T3 Code license fixture");
   expect(JSON.parse(readFileSync(join(app, "package.json"), "utf8"))).toEqual({
-    name: "hivevibe-code-preview", productName: "HiveVibe Code", version: "3.2.1", main: "dist/main.cjs",
+    name: "hivevibe-code-preview", productName: "HiveVibe Code Preview", version: "3.2.1", main: "dist/main.cjs",
   });
   expect(readdirSync(join(app, "dist")).sort()).toEqual([
     "file-analysis-worker.cjs", "history-worker.cjs", "main.cjs", "preload.cjs", "ui",
@@ -91,6 +98,14 @@ test("stages the compiled application and pinned runtime dependencies", () => {
     "Server/provider.test.ts", "Server/node_modules/unused-agent", "Remote/node_modules",
   ]) expect(existsSync(join(resources, path)), path).toBe(false);
   expect(existsSync(join(contents, "Helpers/node"))).toBe(false);
+});
+
+test("keeps the release name and version in the packaged manifest", () => {
+  stage(true);
+  const manifest = join(repository, "Test.app/Contents/Resources/app/package.json");
+  expect(JSON.parse(readFileSync(manifest, "utf8"))).toMatchObject({
+    name: "hivevibe-code", productName: "HiveVibe Code", version: "2026.12.16-aaaaaaa",
+  });
 });
 
 test("rejects dependencies whose installed versions differ from the lock", () => {

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
-import { appID, serviceID } from "../src/keychain/protocol.ts";
+import { serviceID } from "../src/keychain/protocol.ts";
+import { previewID } from "../src/update/release.ts";
 import { signClient, signingIdentity, signingTool, signMacApp } from "./keychain.mjs";
 import { compileLauncher } from "./runtime.mjs";
 
@@ -21,7 +22,7 @@ function build(version, identity, rcodesign) {
   const contents = join(app, "Contents");
   compileLauncher(desktop, join(contents, "MacOS/Probe"));
   writeFileSync(join(contents, "Info.plist"), `<plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>${appID}</string>
+    <key>CFBundleIdentifier</key><string>${previewID}</string>
     <key>CFBundleExecutable</key><string>Probe</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>${version}</string>

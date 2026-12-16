@@ -28,7 +28,7 @@ test("schedule calls require a live turn and reject replies outside that turn", 
   const dependencies = { threadID, currentTurn: () => turn, emit: (event: WorkerEvent) => events.push(event as AutomationEvent), redact: <T extends string | undefined>(s: T) => s };
   const automation = createAutomationTools({ ...dependencies, enabled: true });
   assert.deepEqual(automation.tools.map((tool) => tool.name),
-    ["schedule_task", "list_scheduled_tasks", "delete_scheduled_task"]);
+    ["schedule_task", "list_scheduled_tasks", "delete_scheduled_task", "list_scheduled_task_projects"]);
   const [save] = automation.tools as [McpTool, ...McpTool[]];
   const controller = new AbortController();
   const pending = save.call({ prompt: "Daily check" }, { signal: controller.signal });
@@ -45,6 +45,18 @@ test("schedule calls require a live turn and reject replies outside that turn", 
   const live = save.call({ prompt: "Daily check" }, { signal: new AbortController().signal });
   automation.respond({ ...events[2], resultJSON: '{"accepted":true}' });
   assert.deepEqual(JSON.parse(((await live).content[0] as { text: string }).text), { accepted: true });
+});
+
+test("project discovery is read-only and scheduling tools explain how to target a project", () => {
+  const automation = createAutomationTools({ enabled: true, threadID, currentTurn: () => turnID, emit: () => {},
+    redact: (s) => s });
+  const list = automation.tools.find((tool) => tool.name === "list_scheduled_task_projects")!;
+  assert.equal(list.annotations?.readOnlyHint, true);
+  assert.equal(list.annotations?.destructiveHint, false);
+  for (const tool of automation.tools.filter((tool) => tool !== list)) {
+    const properties = tool.inputSchema.properties as Record<string, { description: string }>;
+    assert.match(properties.projectId.description, /list_scheduled_task_projects/);
+  }
 });
 
 test("schedule_task offers T3 Code's thread binding and fresh sessions", () => {

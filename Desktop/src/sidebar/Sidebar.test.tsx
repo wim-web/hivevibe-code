@@ -34,7 +34,7 @@ function fixture(): Snapshot {
 }
 
 function attributes(snapshot: Snapshot, invoke = vi.fn<WorkspaceInvoke>(async () => done)): SidebarProps {
-  return { snapshot, invoke, openSettings: vi.fn(), addProject: vi.fn(), openLinkedItems: vi.fn(),
+  return { appName: "HiveVibe Code", snapshot, invoke, openSettings: vi.fn(), addProject: vi.fn(), openLinkedItems: vi.fn(),
     commandPalette: vi.fn(), toggleSidebar: vi.fn(), toggleScheduledTasks: vi.fn() };
 }
 let container: HTMLDivElement;
@@ -266,6 +266,9 @@ it("renders project folders under each group and visits a shared thread only onc
   expect(document.querySelectorAll(`[data-thread-row="${a}"]`)).toHaveLength(2);
   expect(document.querySelector(`[data-thread-row="${b}"]`)).toBeNull();
   expect(visibleSidebarRows(snapshot).map(row => row.thread.id)).toEqual([pin, a]);
+  await useClick(button("Project settings for Beta"));
+  expect(props.openSettings).toHaveBeenCalledWith("project", beta);
+  expect(props.invoke).not.toHaveBeenCalled();
   await useClick(testID(`project-group-${beta}`));
   expect(props.invoke).toHaveBeenLastCalledWith({ action: "project", projectID: beta, operation: "expand" });
   await useClick(testID(`project-group-section-${id(91)}`));
@@ -274,7 +277,22 @@ it("renders project folders under each group and visits a shared thread only onc
   expect(props.invoke).toHaveBeenLastCalledWith({ action: "new", projectID: alpha });
   await context(testID(`project-group-${beta}`));
   await useClick(button("Project settings", "[role='menuitem']"));
+  expect(props.openSettings).toHaveBeenCalledTimes(2);
   expect(props.openSettings).toHaveBeenLastCalledWith("project", beta);
+});
+
+it("opens settings from a newly added project without starting a thread", async () => {
+  const snapshot = fixture();
+  snapshot.workspace.projects[0]!.conversations = [thread(draft, "New thread", { isDraft: true })];
+  snapshot.workspace.projects[0]!.selectedConversation = draft;
+  snapshot.draftListing = { id: draft, listed: false, title: "New thread", isFirstDraftOfAddedProject: true };
+  const props = attributes(snapshot);
+  await render(<Sidebar {...props} />);
+  await useClick(button("Project settings for Alpha"));
+  expect(props.openSettings).toHaveBeenCalledWith("project", alpha);
+  expect(props.invoke).not.toHaveBeenCalled();
+  await useClick(button("New thread in Alpha"));
+  expect(props.invoke).toHaveBeenCalledWith({ action: "new", projectID: alpha });
 });
 
 it("picks a project from the header while Shift-click starts directly in the current project", async () => {

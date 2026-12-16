@@ -159,9 +159,6 @@ html[data-theme-id]:not([data-theme-id="t3-code"]) .tn-chat-code-block { border-
 .tn-chat-notice.is-warning { color: var(--warning, #c28c38); }
 .tn-chat-notice.is-error, .tn-chat-action-error { color: var(--danger); }
 .tn-chat-message.is-assistant:has(> .tn-chat-progress) { padding: 0; margin-bottom: 6px; }
-.tn-chat-worktree { display: flex; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); margin: 10px 0; }
-.tn-chat-worktree button { margin-right: 5px; }
-.tn-chat-worktree p { margin-block: 6px; }
 
 .tn-chat-compact-toggle { font-size: 11px; white-space: nowrap; }
 .tn-chat-composer-banner { display: flex; align-items: center; gap: 7px; padding: 7px 8px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--hover) 68%, var(--surface)); color: var(--muted); }
