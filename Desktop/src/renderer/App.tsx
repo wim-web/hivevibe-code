@@ -479,7 +479,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         {left.divider(1)}
       </>}
       {tasksPage && <main className="tn-main">
-        <ScheduledTasks snapshot={snapshot} invoke={bridge.tasks} openThread={actions.openThread}
+        <ScheduledTasks snapshot={snapshot} invoke={bridge.tasks} provider={bridge.provider} openThread={actions.openThread}
           preferredProject={project?.id} taskID={tasksPage.taskID}
           navigation={{ select: actions.showTasks, showSidebar: sidebar ? undefined : actions.toggleSidebar }} />
       </main>}

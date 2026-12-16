@@ -6,10 +6,12 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Project } from "../domain";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { Project, Workspace } from "../domain";
+import { ModelPicker } from "../providers/ComposerControls";
+import type { ProviderInvoke } from "../providers/contract";
 import { t } from "../i18n";
-import { reasoningEffort, toolSchedule, type AutomationTask, type ModelMenu, type TaskDraft, type TaskRequest, type TaskResponse, type ToolSchedule } from "./contract";
+import { toolSchedule, type AutomationTask, type TaskDraft, type TaskRequest, type TaskResponse, type ToolSchedule } from "./contract";
 import { destinationLabel, draftForTask, modelForTaskDraft, weekdayLabel } from "./format";
 import { localTimeZone, toDateTimeLocalValue, triggerAsTool, triggerFromTool } from "./schedule";
 
@@ -18,80 +20,32 @@ export type TaskInvoke = (request: TaskRequest) => Promise<TaskResponse>;
 type EditorProps = {
   task?: AutomationTask;
   preferredProject?: string;
+  workspace: Workspace;
   projects: Project[];
+  provider: ProviderInvoke;
   invoke: TaskInvoke;
   close(): void;
   saved(task: AutomationTask): void;
 };
 
 const allDays = [0, 1, 2, 3, 4, 5, 6];
-const keyOf = (model: ModelMenu["settings"]) => `${model.provider}\0${model.piLoginProfile ?? ""}`;
 const kindOf = (schedule: ToolSchedule): "fixed_time" | "once" | "interval" | "issue" | "pullRequest" =>
   schedule.type === "github" ? schedule.event : schedule.type;
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
-export function useModels(projectID: string, invoke: TaskInvoke): { entries: ModelMenu[]; error?: string } {
-  const [result, setResult] = useState<{ projectID: string; entries: ModelMenu[]; error?: string }>();
-  useEffect(() => {
-    if (!projectID) return;
-    let live = true;
-    void invoke({ kind: "models", projectID }).then((response) => {
-      if (live && response.kind === "models") setResult({ projectID, entries: response.providers });
-    }, (reason: unknown) => {
-      if (live) setResult({ projectID, entries: [], error: messageOf(reason) });
-    });
-    return () => { live = false; };
-  }, [projectID, invoke]);
-  return result?.projectID === projectID ? result : { entries: [] };
-}
-
-export function TaskModelFields({ model, models, change }: {
+export function TaskModelPicker({ workspace, project, provider, model, change, disabled }: {
+  workspace: Workspace;
+  project?: Project;
+  provider: ProviderInvoke;
   model: TaskDraft["modelSelection"];
-  models: ModelMenu[];
   change(model: TaskDraft["modelSelection"]): void;
+  disabled: boolean;
 }) {
-  const entry = model && models.find(({ settings }) => keyOf(settings) === keyOf(model));
-  const options = entry?.models.find(({ id }) => id === model?.model)?.options ?? [];
-  const modelUnavailable = model && !entry;
-  const available = entry?.models.map(({ id }) => id).includes(model?.model ?? "");
-  const updateOption = (id: string, value: string | boolean | undefined) => {
-    if (!model) return;
-    if (id === "reasoningEffort") {
-      change({ ...model, thinkingLevel: reasoningEffort.safeParse(value).data });
-      return;
-    }
-    const next = { ...model.options };
-    if (value == null) delete next[id];
-    else next[id] = value;
-    change({ ...model, options: next });
-  };
-  return <div className="tasks-form-grid">
-    <label>{t("Provider", "プロバイダー")}
-      <FieldSelect value={model ? keyOf(model) : ""} onValueChange={picked => change(models.find(({ settings }) => keyOf(settings) === picked)?.settings)}>
-        <SelectItem value="">{t("Use project model", "プロジェクトのモデルを使う")}</SelectItem>
-        {modelUnavailable && <SelectItem value={keyOf(model)}>{model.provider}</SelectItem>}
-        {models.map((item) => <SelectItem key={keyOf(item.settings)} value={keyOf(item.settings)}>{item.label}</SelectItem>)}
-      </FieldSelect>
-    </label>
-    {model && <label>{t("Model", "モデル")}
-      <FieldSelect value={model.model} onValueChange={picked => change({ ...model, model: picked, options: undefined, thinkingLevel: undefined })}>
-        {!available && <SelectItem value={model.model}>{model.model}</SelectItem>}
-        {entry?.models.map(({ id, label }) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
-      </FieldSelect>
-    </label>}
-    {options.map((option) => <label key={option.id}>{option.label}
-      {option.type === "boolean"
-        ? <FieldSelect value={String(model?.options?.[option.id] ?? "")} onValueChange={picked => updateOption(option.id, picked ? picked === "true" : undefined)}>
-          <SelectItem value="">{t("Default", "既定")}</SelectItem>
-          <SelectItem value="true">{t("On", "オン")}</SelectItem>
-          <SelectItem value="false">{t("Off", "オフ")}</SelectItem>
-        </FieldSelect>
-        : <FieldSelect value={String(option.id === "reasoningEffort" ? model?.thinkingLevel ?? "" : model?.options?.[option.id] ?? "")}
-          onValueChange={picked => updateOption(option.id, picked || undefined)}>
-          <SelectItem value="">{t("Default", "既定")}</SelectItem>
-          {option.options?.map(({ id, label }) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
-        </FieldSelect>}
-    </label>)}
+  return <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <ModelPicker workspace={workspace} invoke={provider} disabled={disabled}
+      model={model ?? project?.modelOverride ?? workspace.model}
+      target={{ scope: "draft", change, defaultLabel: t("Use project model", "プロジェクトのモデルを使う") }}/>
+    {!model && <span className="text-xs text-muted-foreground">{t("Project default", "プロジェクトの既定")}</span>}
   </div>;
 }
 
@@ -103,7 +57,7 @@ function Field({ label, id, children }: { label: string; id: string; children: R
   </div>;
 }
 
-export function TaskEditor({ task, preferredProject, projects, invoke, close, saved }: EditorProps) {
+export function TaskEditor({ task, preferredProject, workspace, projects, provider, invoke, close, saved }: EditorProps) {
   const form = useId();
   const titleInput = useRef<HTMLInputElement>(null);
   const original = task && triggerAsTool(task.trigger);
@@ -126,7 +80,6 @@ export function TaskEditor({ task, preferredProject, projects, invoke, close, sa
   const retained = draft.threadID && !available.some(({ id }) => id === draft.threadID)
     ? project?.conversations.find(({ id }) => id === draft.threadID) : undefined;
   const github = kind === "issue" || kind === "pullRequest";
-  const models = useModels(draft.projectID, invoke);
   const change = (patch: Partial<TaskDraft>) => setDraft((value) => ({ ...value, ...patch }));
 
   function readSchedule(): ToolSchedule {
@@ -212,8 +165,11 @@ export function TaskEditor({ task, preferredProject, projects, invoke, close, sa
                 placeholder={t("What should the agent do each time this runs?", "実行のたびにエージェントに何をさせますか？")}
                 value={draft.prompt} onChange={event => change({ prompt: event.target.value })} />
             </Field>
-            <TaskModelFields model={draft.modelSelection} models={models.entries} change={modelSelection => change({ modelSelection })} />
-            {models.error && <p className="tasks-error" role="alert">{models.error}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label render={<span/>}>{t("Model", "モデル")}</Label>
+              <TaskModelPicker workspace={workspace} project={project} provider={provider} disabled={pending}
+                model={draft.modelSelection} change={modelSelection => change({ modelSelection })}/>
+            </div>
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>{t("Schedule", "スケジュール")}</Label>

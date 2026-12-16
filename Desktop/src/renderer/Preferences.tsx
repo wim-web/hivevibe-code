@@ -56,7 +56,7 @@ export function Preferences({ update, startup, desktop, device, destination, onN
       usage: <UsageSettings workspace={workspace} invoke={desktop.provider}
         initialMetric={anchor === "limits" ? "limits" : "tokens"} onDismiss={close} />,
       browser: <BrowserSettings invoke={desktop.browser} />,
-      "scheduled-tasks": <SettingsTasks snapshot={snapshot} invoke={desktop.tasks} preferredProject={projectID}
+      "scheduled-tasks": <SettingsTasks snapshot={snapshot} invoke={desktop.tasks} provider={desktop.provider} preferredProject={projectID}
         openThread={openThread} taskID={anchor} />,
       "remote-access": <RemoteSettings invoke={desktop.remote}
         openExternal={async url => { await desktop.workspace({ action: "external", url }); }}
