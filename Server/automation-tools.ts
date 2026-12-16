@@ -7,7 +7,10 @@ import type { WorkerEvent } from "./worker-output.ts";
 const identifier = { type: "string", pattern: "^[0-9a-fA-F-]{36}$" };
 const string = { type: "string", maxLength: 100_000 };
 const choice = (...values: string[]) => ({ type: "string", enum: values });
-const target = { scheduledTaskId: identifier, projectId: identifier };
+const target = {
+  scheduledTaskId: identifier,
+  projectId: { ...identifier, description: "Defaults to this thread's project. In a thread without a project, supply a projectId from list_scheduled_task_projects." },
+};
 const schedule = {
   type: "object",
   additionalProperties: false,
@@ -39,10 +42,12 @@ const definitions: ToolDefinition[] = [
     "Schedule future work. For creation, give a prompt and a schedule. For an existing scheduledTaskId, send only changed fields. enabled=false pauses. Runs post into this thread unless bindToCurrentThread is false or the task is for another project; then each run starts a new thread. A GitHub trigger can filter by label and always starts a new thread for each item. An optional fixPrompt runs in the same thread only after the user approves it. This tool asks the user to approve the configuration and never runs the supplied prompt now.",
     false, { ...target, title: { ...string, maxLength: 200 }, prompt: string, fixPrompt: string,
       enabled: { type: "boolean" }, schedule, ...destination }],
-  ["list_scheduled_tasks", "List scheduled tasks in this thread's project. Optional projectId chooses another registered project.",
+  ["list_scheduled_tasks", "List scheduled tasks for one registered project. Use scheduledTaskId to look up a single task.",
     true, target],
   ["delete_scheduled_task", "Delete a scheduled task by scheduledTaskId. This tool asks the user to approve the deletion.",
     false, target, ["scheduledTaskId"]],
+  ["list_scheduled_task_projects", "List registered project titles and IDs for scheduling. Ask the user which project to use if the destination is unclear.",
+    true, {}],
 ];
 
 export interface AutomationContext {
@@ -107,7 +112,7 @@ export function createAutomationTools(
   return {
     tools: [...schedulingTools, ...eventTools],
     instructions: [
-      enabled && "Schedule future work by time or GitHub event. List, update, pause or delete scheduled tasks.",
+      enabled && "Schedule future work by time or GitHub event. Find registered projects and list, update, pause or delete scheduled tasks.",
       context && "Read the GitHub event that triggered this run.",
     ].filter(Boolean).join(" "),
     respond({ requestID, threadID: requestedThread, turnID, resultJSON, error }: ToolResponse) {

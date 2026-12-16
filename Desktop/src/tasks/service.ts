@@ -9,7 +9,7 @@ import { prepareWorktree, recordBranchBase } from "../git/worktree";
 import type { ProviderList } from "../providers/contract";
 import { accountName, agentFamily, enabled, localModel, modelSettings, offeredPermissions } from "../providers/model";
 import {
-  automationInputs, boundThread, canSchedule, delegationInputs, needsDelivery, parseTarget, taskRequest, taskToolCancellationSchema,
+  automationInputs, boundThread, canSchedule, delegationInputs, isTaskProject, needsDelivery, parseTarget, taskRequest, taskToolCancellationSchema,
   taskToolEventSchema, terminal, type AutomationRun, type AutomationTask, type Capabilities, type DelegateInput,
   type DelegatedTask, type GitHubContext, type ModelMenu, type TaskDraft, type TaskResponse, type TaskToolEvent,
 } from "./contract";
@@ -104,7 +104,7 @@ export class TaskService {
   private findChild(id: string) { return this.workspace.delegatedTasks?.find((task) => sameID(task.id, id)); }
 
   private project(id: string) {
-    const project = this.workspace.projects.find((project) => sameID(project.id, id) && !project.detached && !project.kind);
+    const project = this.workspace.projects.find((project) => sameID(project.id, id) && isTaskProject(project));
     if (!project) throw new Error("Choose a registered project.");
     return project;
   }
@@ -283,10 +283,10 @@ export class TaskService {
       if (!current) return;
       const when = this.time;
       if (!manual && current.nextRunAt != null) current.nextRunAt = nextRun(current.trigger, when, current.nextRunAt);
-      const project = workspace.projects.find(({ id, detached }) => id === current.projectID && !detached);
+      const project = workspace.projects.find(project => project.id === current.projectID && isTaskProject(project));
       const bound = boundThread(current);
       const existing = bound && project?.conversations.find(({ id }) => sameID(id, bound));
-      if (!project || project.kind || (bound && !existing) || (existing && existing.archived)) {
+      if (!project || (bound && !existing) || (existing && existing.archived)) {
         const message = existing && existing.archived
           ? "The scheduled task’s thread is archived. Unarchive it to run the task there."
           : "The scheduled task’s project or thread is unavailable.";
@@ -596,7 +596,7 @@ export class TaskService {
       const scope = this.activeScope(event, signal);
       const args: unknown = JSON.parse(event.argumentsJSON);
       if (event.type === "automationTool") {
-        if (scope.project.kind === "scratch" || scope.thread.importedPiSessionID || !canSchedule(scope.thread)) throw new Error("Scheduled task tools are unavailable in this thread.");
+        if (!canSchedule(scope.thread)) throw new Error("Scheduled task tools are unavailable in this thread.");
         const result = await this.scheduleTool(event, scope, args, signal);
         if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) {
           throw new Error("The task list is too large. Request a specific scheduled task.");
@@ -635,9 +635,19 @@ export class TaskService {
   private async scheduleTool(
     event: TaskToolEvent, scope: { project: Project; thread: Conversation }, raw: unknown, signal: AbortSignal,
   ) {
+    if (event.name === "list_scheduled_task_projects") {
+      automationInputs.list_scheduled_task_projects.parse(raw);
+      return { projects: this.workspace.projects.filter(isTaskProject).map(({ id, title }) => ({ projectId: id, title })) };
+    }
+    const targetProject = (projectId?: string) => {
+      if (!projectId && scope.project.kind === "scratch") {
+        throw new Error("This thread has no project. Choose a registered projectId from list_scheduled_task_projects.");
+      }
+      return this.project(projectId ?? scope.project.id);
+    };
     if (event.name === "list_scheduled_tasks") {
       const args = automationInputs.list_scheduled_tasks.parse(raw);
-      const project = this.project(args.projectId ?? scope.project.id);
+      const project = targetProject(args.projectId);
       return {
         tasks: (this.workspace.automationTasks ?? []).filter((task) =>
           task.projectID === project.id && (!args.scheduledTaskId || sameID(task.id, args.scheduledTaskId)))
@@ -646,7 +656,7 @@ export class TaskService {
     }
     if (event.name === "delete_scheduled_task") {
       const args = automationInputs.delete_scheduled_task.parse(raw);
-      const project = this.project(args.projectId ?? scope.project.id);
+      const project = targetProject(args.projectId);
       const task = this.findTask(args.scheduledTaskId);
       if (!task || task.projectID !== project.id) throw new Error(unavailableTask);
       const previous = structuredClone(task);
@@ -659,7 +669,7 @@ export class TaskService {
     }
     if (event.name !== "schedule_task") throw new Error("Unknown scheduled task tool.");
     const args = automationInputs.schedule_task.parse(raw);
-    const project = this.project(args.projectId ?? scope.project.id);
+    const project = targetProject(args.projectId);
     const existing = args.scheduledTaskId ? this.findTask(args.scheduledTaskId) : undefined;
     const previous = existing?.projectID === project.id ? structuredClone(existing) : undefined;
     const prompt = args.prompt ?? previous?.prompt;

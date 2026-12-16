@@ -352,6 +352,72 @@ test("a remote child does not create a local thread and delivers the authorized 
   expect(box.sendCalls).toHaveLength(1);
 });
 
+function scratchFixture() {
+  const box = fixture();
+  const targetID = newID();
+  const detachedID = newID();
+  box.edit(workspace => {
+    workspace.projects[0]!.kind = "scratch";
+    workspace.projects.push(
+      { id: targetID, path: "/target", title: "Target", conversations: [] },
+      { id: detachedID, path: "/detached", title: "Detached", detached: true, conversations: [] },
+    );
+  });
+  box.start();
+  return { ...box, targetID, detachedID };
+}
+
+test("a scratch thread can discover a registered project and schedule a run there after approval", async () => {
+  const box = scratchFixture();
+  const projects = await box.service.handleTool(box.event("list_scheduled_task_projects", {}));
+  expect(projects).toEqual({ projects: [{ projectId: box.targetID, title: "Target" }] });
+  expect(box.approve).not.toHaveBeenCalled();
+  const target = { projectId: box.targetID };
+  const create = box.event("schedule_task", { ...target, prompt: "Review docs", schedule: { type: "interval", everyMs: 60_000 } });
+  const saved = await box.service.handleTool(create);
+  expect(box.approve).toHaveBeenCalledWith(box.parentID, box.turnID, create.requestID, expect.any(String),
+    expect.stringContaining("Target"), "schedule_task", expect.any(AbortSignal));
+  expect(saved).toMatchObject({ ...target, boundThreadId: null });
+  expect(await box.service.handleTool(box.event("list_scheduled_tasks", target))).toEqual({ tasks: [saved] });
+
+  box.at(61);
+  await box.service.advance();
+  await vi.waitFor(() => expect(box.workspace().automationTasks?.[0]?.lastRunStatus).toBe("succeeded"));
+  expect(locate(box.workspace(), box.sendCalls[0]!.threadID).project.id).toBe(box.targetID);
+  expect(box.workspace().selectedProject).toBe(box.projectID);
+  expect(box.workspace().projects[0]?.kind).toBe("scratch");
+});
+
+test("scheduling from scratch requires an explicit registered project and cannot bind to the caller", async () => {
+  const box = scratchFixture();
+  const schedule = (args: object) => box.service.handleTool(box.event("schedule_task", {
+    prompt: "Review docs", schedule: { type: "interval", everyMs: 60_000 }, ...args,
+  }));
+  await expect(schedule({})).rejects.toThrow("projectId");
+  for (const projectId of [box.projectID, box.detachedID, newID()]) {
+    await expect(schedule({ projectId })).rejects.toThrow("registered project");
+  }
+  await expect(schedule({ projectId: box.targetID, bindToCurrentThread: true })).rejects.toThrow("different project");
+  expect(box.approve).not.toHaveBeenCalled();
+  expect(box.workspace().automationTasks).toBeUndefined();
+});
+
+test("a scratch thread must choose the project even when it knows the task ID", async () => {
+  const box = scratchFixture();
+  const task = await box.save({ projectID: box.targetID });
+  const id = { scheduledTaskId: task.id };
+  for (const name of ["list_scheduled_tasks", "schedule_task", "delete_scheduled_task"]) {
+    await expect(box.service.handleTool(box.event(name, id))).rejects.toThrow("projectId");
+  }
+  expect(box.approve).not.toHaveBeenCalled();
+  const target = { ...id, projectId: box.targetID };
+  await box.service.handleTool(box.event("schedule_task", { ...target, enabled: false }));
+  expect(box.workspace().automationTasks?.[0]?.enabled).toBe(false);
+  box.approve.mockResolvedValueOnce(false);
+  await expect(box.service.handleTool(box.event("delete_scheduled_task", target))).rejects.toThrow("not approved");
+  expect(box.workspace().automationTasks).toHaveLength(1);
+});
+
 test("moving a schedule to another project rejects binding to the caller's checkout", async () => {
   const box = fixture();
   const other = newID();
