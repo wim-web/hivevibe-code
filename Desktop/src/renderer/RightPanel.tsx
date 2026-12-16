@@ -8,6 +8,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Kbd } from "../ui/kbd";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
+import { useStableCallback } from "../ui/useStableCallback";
 import { BrowserPanel } from "../browser/BrowserPanel";
 import { workingDirectory, type Conversation as Thread, type Workspace } from "../domain";
 import { t } from "../i18n";
@@ -101,7 +102,8 @@ export function RightPanel(props: Props) {
     bridge.on("terminal", listener), [bridge]);
   const browserSubscribe = useCallback((listener: Parameters<ComponentProps<typeof BrowserPanel>["subscribe"]>[0]) =>
     bridge.on("browser", listener), [bridge]);
-  const openFile = (path: string) => show({ kind: "files", location: { path } });
+  const openFile = useStableCallback((path: string) => show({ kind: "files", location: { path } }));
+  const openBranch = useCallback(() => openGitBranchPicker(threadID), [threadID]);
   const openExternal = (url: string) => { void bridge.workspace({ action: "external", url }).catch(report); };
   const openBrowser = useCallback(() => show({ kind: "browser" }), [threadID]);
   const options: { panel: Panel; disabled?: boolean; label?: string }[] = [
@@ -296,8 +298,8 @@ export function RightPanel(props: Props) {
       {active?.kind === "files" && (source ? <FilesPanel threadID={source.thread.id} invoke={bridge.files} requestedPath={active.location} onLocationChange={fileSelected}
         workingDirectoryKey={workingDirectory(source.project, source.thread)} projectName={source.project.title} onOpenExternalLink={openExternal}
         onMention={canEditSource ? path => updateDraft(source.thread, draft => appendFileMention(draft, path)) : undefined} /> : unavailable())}
-      {active?.kind === "changes" && <SourceControl threadID={threadID} invoke={bridge.git}
-        revision={thread.lastActiveAt} onOpenFile={openFile} onOpenBranch={() => openGitBranchPicker(threadID)}
+      {active?.kind === "changes" && <SourceControl key={workingDirectory(project, thread)} threadID={threadID} invoke={bridge.git}
+        revision={snapshot.threads[threadID]?.lastFinishedTurnID} onOpenFile={openFile} onOpenBranch={openBranch}
         ignoreWhitespaceDefault={device.ignoreWhitespace} wordWrapDefault={device.wordWrap} />}
       {active?.kind === "github" && panels.items.map(panel => {
         if (panel.kind !== "github" || (!panel.location && panel !== active)) return null;

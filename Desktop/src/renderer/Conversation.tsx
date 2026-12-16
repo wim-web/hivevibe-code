@@ -181,7 +181,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
       workspacePicker={!side && !project.kind && <GitWorkspacePicker threadID={threadID} invoke={bridge.git}
         workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
         commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
-        revision={thread.lastActiveAt} />}
+        revision={state.lastFinishedTurnID} />}
       limits={!side && <ComposerProviderLimits invoke={bridge.provider} preferences={workspace.providers} provider={model.provider} lastActivity={lastActivity}
         onOpenUsage={() => settings("usage", undefined, "limits")} />}
     />

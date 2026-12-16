@@ -37,22 +37,25 @@ async function branches(threadID: string, invoke: GitInvoke): Promise<GitBranchC
 }
 
 interface GitReadResult<T> {
+  threadID: string;
+  key: string;
   value?: T;
   error?: string;
 }
 
 function useGitRead<T>({ threadID, invoke, revision }: GitControlProps, load: (id: string, invoke: GitInvoke) => Promise<T>) {
   const [refreshCount, setRefreshCount] = useState(0);
-  const [result, setResult] = useState<GitReadResult<T> & { threadID: string }>();
+  const [result, setResult] = useState<GitReadResult<T>>();
   const refresh = useCallback(() => setRefreshCount((n) => n + 1), []);
+  const key = JSON.stringify([revision, refreshCount]);
   useEffect(() => {
     let active = true;
     void load(threadID, invoke).then(
-      (value) => { if (active) setResult({ threadID, value }); },
-      (error: unknown) => { if (active) setResult({ threadID, error: errorMessage(error) }); },
+      (value) => { if (active) setResult({ threadID, key, value }); },
+      (error: unknown) => { if (active) setResult({ threadID, key, error: errorMessage(error) }); },
     );
     return () => { active = false; };
-  }, [threadID, invoke, revision, refreshCount, load]);
+  }, [threadID, invoke, key, load]);
   useEffect(() => {
     const onChange = (event: Event) => { if ((event as CustomEvent).detail === threadID) refresh(); };
     window.addEventListener(gitChanged, onChange);
@@ -63,7 +66,8 @@ function useGitRead<T>({ threadID, invoke, revision }: GitControlProps, load: (i
     };
   }, [threadID, refresh]);
   const current = result?.threadID === threadID ? result : undefined;
-  return { value: current?.value, error: current?.error, refresh, refreshCount };
+  // Keep showing the previous value, but start dependent reads only with the new checkout.
+  return { value: current?.value, error: current?.error, refresh, readyKey: current?.key === key ? key : undefined };
 }
 
 export const useGitStatus = (props: GitControlProps) => useGitRead(props, status);

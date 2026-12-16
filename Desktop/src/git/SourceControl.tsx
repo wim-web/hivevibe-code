@@ -1,5 +1,5 @@
 import { ChevronsDownUp, ChevronsUpDown, ExternalLink, Minus, Pilcrow, Plus, RefreshCw, WrapText, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -15,7 +15,8 @@ import "./git.css";
 
 type Stage = "all" | "staged" | "unstaged";
 type Comparison = Extract<GitResponse, { action: "changes" }>;
-type Result<Value> = { key: string; value?: Value; error?: string };
+type ReviewResult = { key: string; value?: Comparison; error?: string };
+type DiffResult = { key: string; review?: Comparison; patch?: GitPatch; version: number; error?: string };
 
 interface SourceControlProps extends GitControlProps {
   onOpenFile?(path: string): void;
@@ -116,13 +117,13 @@ function WorkingTree({ files, excluded, selectedID, busy, customMessage, select,
   </>;
 }
 
-export function SourceControl(props: SourceControlProps) {
+export const SourceControl = memo(function SourceControl(props: SourceControlProps) {
   return <SourceControlContent key={props.threadID} {...props} />;
-}
+});
 
 function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBranch, onOpenCommit, ignoreWhitespaceDefault = true,
   wordWrapDefault = true, busy: outsideBusy = false }: SourceControlProps) {
-  const { value: status, error: statusError, refresh, refreshCount } = useGitStatus({ threadID, invoke, revision });
+  const { value: status, error: statusError, refresh, readyKey } = useGitStatus({ threadID, invoke, revision });
   const [scope, setScope] = useState<ChangesScope>(changedScope);
   const [scopeVersion, setScopeVersion] = useState(0);
   const [comparisonBase, setComparisonBase] = useState<string>();
@@ -132,8 +133,8 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
   const [message, setMessage] = useState("");
   const [mutation, setMutation] = useState<{ operationID?: string; generated: boolean }>();
   const [error, setError] = useState<string>();
-  const [reviewResult, setReviewResult] = useState<Result<Comparison>>();
-  const [patchResult, setPatchResult] = useState<Result<GitPatch>>();
+  const [reviewResult, setReviewResult] = useState<ReviewResult>();
+  const [diffResult, setDiffResult] = useState<DiffResult>();
   const [history, setHistory] = useState<GitCommitEntry[]>();
   const [historyError, setHistoryError] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -146,17 +147,21 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
   const progress = useGitProgress(threadID, invoke, mutation !== undefined);
   const busy = outsideBusy || mutation !== undefined || progress !== undefined;
   const repository = status?.isRepo ? status : undefined;
-  const activeRevision = repository?.revision;
-  const reviewKey = JSON.stringify([activeRevision, scope, ignoreWhitespace, refreshCount, revision, scopeVersion]);
-  const review = reviewResult?.key === reviewKey ? reviewResult.value : undefined;
+  const activeRevision = readyKey && repository?.revision;
+  const reviewKey = JSON.stringify([activeRevision, scope, ignoreWhitespace, readyKey, scopeVersion]);
+  const nextReview = reviewResult?.key === reviewKey ? reviewResult.value : undefined;
   const reviewError = reviewResult?.key === reviewKey ? reviewResult.error : undefined;
-  const patchKey = JSON.stringify([reviewKey, selected, stage, review?.comparisonRevision]);
-  const patch = patchResult?.key === patchKey ? patchResult.value : undefined;
+  // Keep the displayed file list and patch together until both new reads finish.
+  const viewKey = JSON.stringify([repository?.branch, scope, ignoreWhitespace, scopeVersion, selected, stage]);
+  const diff = !reviewError && diffResult?.key === viewKey ? diffResult : undefined;
+  const review = diff?.review ?? nextReview;
+  const patch = diff?.patch;
+  const empty = (scope.kind === "uncommitted" ? repository?.files : nextReview?.files)?.length === 0;
   const parsed = useMemo(() => parseReview(patch), [patch]);
   // A file can disappear between the name-status and patch reads. Keep individual
   // patches reachable when the aggregate is missing any file in this scope.
   const preview = !selected && review && parsed?.files.length !== review.files.length ? undefined : parsed;
-  const patchError = patchResult?.key === patchKey ? patchResult.error : undefined;
+  const patchError = diff?.error;
   const fileIDs = repository?.files.filter((file) => !excluded.has(file.path)).map((file) => file.id) ?? [];
   const working = scope.kind === "uncommitted";
   const commitDisabled = busy || !fileIDs.length || (!message.trim() && !repository?.canGenerateCommit);
@@ -181,17 +186,30 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
   }, [activeRevision, threadID, invoke, scope, ignoreWhitespace, reviewKey]);
 
   useEffect(() => {
-    if (!activeRevision || scope.kind !== "uncommitted" && !review) return;
+    if (!activeRevision || scope.kind !== "uncommitted" && !nextReview) return;
+    if (empty) {
+      setDiffResult({ key: viewKey, review: nextReview, patch: { text: "", truncated: false }, version: 0 });
+      return;
+    }
     let active = true;
     void invoke({
       action: "patch", threadID, revision: activeRevision, scope, fileID: selected, stage, ignoreWhitespace,
-      comparisonRevision: review?.comparisonRevision,
+      comparisonRevision: nextReview?.comparisonRevision,
     }).then(
-      (result) => { if (active && result.action === "patch") setPatchResult({ key: patchKey, value: result.patch }); },
-      (failure: unknown) => { if (active) setPatchResult({ key: patchKey, error: errorMessage(failure) }); },
+      (result) => {
+        if (!active || result.action !== "patch") return;
+        setDiffResult(previous => {
+          if (previous?.key === viewKey && previous.patch?.text === result.patch.text &&
+              previous.patch.truncated === result.patch.truncated) return { ...previous, review: nextReview };
+          return { key: viewKey, review: nextReview, patch: result.patch, version: (previous?.version ?? 0) + 1 };
+        });
+      },
+      (failure: unknown) => {
+        if (active) setDiffResult({ key: viewKey, review: nextReview, version: 0, error: errorMessage(failure) });
+      },
     );
     return () => { active = false; };
-  }, [activeRevision, threadID, invoke, scope, selected, stage, ignoreWhitespace, review, patchKey]);
+  }, [activeRevision, threadID, invoke, scope, selected, stage, ignoreWhitespace, nextReview, viewKey, empty]);
 
   useEffect(() => {
     if (!activeRevision || !historyOpen) return;
@@ -203,7 +221,7 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
       (failure: unknown) => { if (active) setHistoryError(errorMessage(failure)); },
     );
     return () => { active = false; };
-  }, [activeRevision, threadID, invoke, historyOpen, comparisonBase, refreshCount]);
+  }, [activeRevision, threadID, invoke, historyOpen, comparisonBase, readyKey]);
 
   function chooseScope(next: ChangesScope) {
     setSelected(undefined);
@@ -342,7 +360,7 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
             onClick={() => setStage(value)}>{value === "all" ? t("All", "すべて") : value === "unstaged" ? t("Unstaged", "未ステージ") : t("Staged", "ステージ済み")}</button>)}
         </div>}
       </div>}
-      {preview ? <DiffView key={patchKey} files={preview.files} wrap={wrap}
+      {preview && diff ? <DiffView key={viewKey} files={preview.files} version={diff.version} wrap={wrap}
         expanded={selected ? new Set(preview.files.map(file => file.id)) : expanded}
         onToggle={(id, open) => {
           if (selected) { setSelected(undefined); return; }

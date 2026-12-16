@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { draftText, editPrompt } from "../prompt";
 import { editorPosition, referenceIDs } from "../../src/chat/promptDocument";
@@ -99,6 +99,47 @@ test("a local preview has no update action in the sidebar", async () => {
   const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
   expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
 });
+
+test("the open diff refreshes once when work ends and stays put while sending", async () => {
+  await app.send("first");
+  const state = () => app.snapshot().threads[app.threadID]!;
+  await waitFor(() => expect(state()).toMatchObject({ phase: "idle", lastFinishedTurnID: expect.any(String) }));
+  const path = join(app.projectPath, "README.md");
+  writeFileSync(path, "# Fixture repository\nbefore\n");
+  const git = vi.fn(desktop.git);
+  desktop.git = git;
+  const reads = () => git.mock.calls.map(([request]) => request.action).filter(action => action !== "branches" && action !== "progress");
+  async function finishDiff() {
+    for (const action of ["status", "changes", "patch"]) {
+      const index = git.mock.calls.findIndex(([request]) => request.action === action);
+      expect(index, action).toBeGreaterThanOrEqual(0);
+      await act(async () => { await git.mock.results[index]!.value; });
+    }
+    expect(reads()).toEqual(["status", "changes", "patch"]);
+    git.mockClear();
+  }
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", metaKey: true, bubbles: true })));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await finishDiff();
+  const view = container.querySelector(".tn-diff-view");
+  expect(view).not.toBeNull();
+  await act(async () => {
+    await app.send("wait");
+    await waitFor(() => expect(state().partial).toBe("partial"));
+  });
+  expect(reads()).toEqual([]);
+  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  writeFileSync(path, "# Fixture repository\nbefore\nduring\n");
+  await act(async () => {
+    await app.chat({ action: "stop" });
+    await waitFor(() => expect(state().phase).toBe("idle"));
+  });
+  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  await finishDiff();
+  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  expect(container.querySelector('.git-comparison [aria-label="2 additions, 0 deletions"]')).not.toBeNull();
+}, 20_000);
 
 test("the release sidebar follows update events through download and restart", async () => {
   desktop.update = vi.fn(async () => {});
