@@ -392,6 +392,18 @@ test("a completed background run with an older paused queue reports completion a
   expect(selected(state.store.load()).thread?.queuedMessages).toMatchObject([{ text: "waiting" }]);
 });
 
+test("a scratch thread offers scheduling tools when its model and thread allow them", async () => {
+  await using f = setup();
+  const { state, runtime } = f;
+  const threadID = newThread(state, null);
+  const scheduling = async () => (await sessionOptions(state, runtime, { threadID })).open.automationTools;
+  expect(await scheduling()).toBe(false);
+  state.editThread(threadID, thread => { thread.modelSelection = { ...state.workspace().model, localTools: true }; });
+  expect(await scheduling()).toBe(true);
+  state.editThread(threadID, thread => { thread.delegatedPermission = "auto"; });
+  expect(await scheduling()).toBe(false);
+});
+
 test("side-chat permissions respect both the configured and already connected parent", async () => {
   await using f = setup();
   const { state, runtime, threadID } = f;

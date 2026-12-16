@@ -119,6 +119,8 @@ Open **Scheduled tasks** from the timer at the top of the sidebar. Choose **New 
 - For a timer, choose **Once**, **Fixed time** or **Interval**. Open a task to pause it, run it now or inspect **Run history**.
 - For **New GitHub issue** or **New GitHub pull request**, optionally filter by label. Put the investigation in **Prompt** and the proposed change in **Fix prompt after approval**. Review the investigation in the thread before approving the fix.
 
+You can also ask the agent to schedule work from a thread you started without a project. Name a registered project in your request, for example “Every Monday at 9 AM, summarize open issues in the Website project.” By default, each run opens a new thread in that project. The original conversation stays in **No project**.
+
 Ask a thread to delegate to a configured agent, for example “Have Claude implement this change in a separate worktree and Codex review the resulting commit.” Expand the subagent card to see which model is working, open the child thread, or stop it. Children can share a checkout or start from the parent checkout’s committed revision in their own worktree. A finished child returns its result to the parent thread. For execution on another machine, see [Delegate to a linked T3 environment](linked-delegation.md).
 
 ## Use threads from your phone
