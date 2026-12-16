@@ -395,6 +395,12 @@ export function Sidebar(props: SidebarProps) {
     const status = folderDot(hidden.map(({ thread }) => threadRowState(snapshot, thread, clock, children.get(thread.id))));
     return status && <span className="tn-sidebar-dot" data-status={status} aria-hidden="true" />;
   }
+  function projectSettingsButton(project: Project) {
+    if (project.kind) return null;
+    const title = projectTitle(project);
+    return <IconButton className="tn-sidebar-folder-settings" label={t(`Project settings for ${title}`, `${title} のプロジェクト設定`)}
+      onClick={() => openSettings("project", project.id)}><Settings /></IconButton>;
+  }
   function renderFolder({ project, rows, hidden }: Folder) {
     const expanded = !project.sidebarFolderCollapsed;
     return <div className="tn-sidebar-folder" key={project.id} data-project-row={project.id}>
@@ -405,6 +411,7 @@ export function Sidebar(props: SidebarProps) {
           <span className="tn-sidebar-space" />{!!hidden.length && <span className="tn-sidebar-folder-count">{hidden.length}</span>}
           <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" />
         </button>
+        {projectSettingsButton(project)}
         <IconButton className="tn-sidebar-folder-add" label={t(`New thread in ${projectTitle(project)}`, `${projectTitle(project)}で新しいスレッド`)}
           disabled={blocked} onClick={() => startIn(project)} data-testid={`project-new-thread-${project.id}`}><SquarePen /></IconButton>
       </div>
@@ -508,11 +515,15 @@ export function Sidebar(props: SidebarProps) {
           {rows.active.map(row => threadRow(row, "card"))}
           {!!rows.active.length && boundary("active", false)}
           {rows.sections.length ? rows.sections.map(renderSection) : rows.folders.map(renderFolder)}
-          {rows.emptyProject && !grouped && <button type="button" className="tn-sidebar-folder-toggle" data-project-row={rows.emptyProject.id}
-            aria-label={t(`New thread in ${projectTitle(rows.emptyProject)}`, `${projectTitle(rows.emptyProject)}で新しいスレッド`)}
-            disabled={blocked} onClick={() => startIn(rows.emptyProject!)} onContextMenu={event => projectMenu(rows.emptyProject!, popupAt(event))}>
-            <ProjectIcon project={rows.emptyProject} /><span className="tn-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="tn-sidebar-space" /><SquarePen size={14} />
-          </button>}
+          {rows.emptyProject && !grouped && <div className="tn-sidebar-folder-heading tn-sidebar-empty-project" data-project-row={rows.emptyProject.id}
+            onContextMenu={event => projectMenu(rows.emptyProject!, popupAt(event))}>
+            <button type="button" className="tn-sidebar-folder-toggle"
+              aria-label={t(`New thread in ${projectTitle(rows.emptyProject)}`, `${projectTitle(rows.emptyProject)}で新しいスレッド`)}
+              disabled={blocked} onClick={() => startIn(rows.emptyProject!)}>
+              <ProjectIcon project={rows.emptyProject} /><span className="tn-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="tn-sidebar-space" /><SquarePen size={14} />
+            </button>
+            {projectSettingsButton(rows.emptyProject)}
+          </div>}
           {noThreads && <div className="tn-sidebar-empty" data-testid="sidebar-no-threads">{emptyLabel}
             {empty && <button type="button" className="tn-sidebar-outline" onClick={addProject} disabled={blocked}><Plus size={12} />{t("Add project", "プロジェクトを追加")}</button>}
             {!!rows.scoped.length && <button type="button" className="tn-sidebar-outline" data-testid="sidebar-clear-project-scope"
