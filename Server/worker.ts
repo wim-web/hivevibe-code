@@ -36,7 +36,7 @@ import {
   piMessageText as messageText, piRecords,
   piReplyStatus as forkReplyStatus, piSentImages as sentImageBlocks, visibleSessionEntries,
 } from "./thread-history.ts";
-import { createThreadReader, promptHandoff, threadContextNote, withInlineContext } from "./thread-reader.ts";
+import { createThreadReader, promptHandoff, quotedMessage, threadContextNote, withInlineContext } from "./thread-reader.ts";
 import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
 import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
@@ -83,6 +83,7 @@ interface Route {
 }
 
 interface InputAttachment {
+  messageQuote?: PiAttachment["messageQuote"];
   id?: unknown;
   name?: unknown;
   payload?: { mimeType?: string; data?: unknown };
@@ -490,9 +491,9 @@ function history() {
       id: entry.id, role, text, queuedID: workspaceQueuedID, submissionID: workspaceSubmissionID,
       automationTaskID: workspaceAutomationTaskID,
       ...(workspaceQueuedID && !entry.message.workspaceModel && !workspaceSubmissionID && { steered: true }),
-      attachments: attachments?.map(({ id, name, mimeType, textData }) => {
+      attachments: attachments?.map(({ id, name, mimeType, textData, messageQuote }) => {
         const file = sentTextFile({ mimeType, textData });
-        return { id, name, mimeType, hasImage: images.has(id),
+        return { id, name, mimeType, hasImage: images.has(id), ...(messageQuote && { messageQuote }),
           hasText: mimeType === "text/plain" ? Boolean(file) : undefined,
           ...(file && { sizeBytes: Buffer.byteLength(textData!, "base64") }) };
       }),
@@ -642,7 +643,7 @@ function prepareInput(text: unknown, attachments: InputAttachment[] = []): Prepa
       try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decoded); }
       catch { throw new Error("Choose a UTF-8 text file."); }
       const safeText = redact(content);
-      parts.push(`Attached text file ${JSON.stringify(safeName)}:\n${safeText}`);
+      parts.push(attachment.messageQuote ? quotedMessage(safeName, safeText) : `Attached text file ${JSON.stringify(safeName)}:\n${safeText}`);
       textData = Buffer.from(safeText, "utf8").toString("base64");
     } else if (
       (mimeType === "image/png" && decoded.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") ||
@@ -658,7 +659,7 @@ function prepareInput(text: unknown, attachments: InputAttachment[] = []): Prepa
       throw new Error("Choose a PNG, JPEG, or UTF-8 text file.");
     }
     ids.add(id);
-    metadata.push({ id, name: safeName, mimeType, textData });
+    metadata.push({ id, name: safeName, mimeType, textData, messageQuote: attachment.messageQuote });
   }
   return {
     prompt: parts.filter(Boolean).join("\n\n"),
@@ -1019,7 +1020,7 @@ async function open(command: OpenCommand) {
   const noTools = config.provider === "local" && !config.localTools;
   if (!noTools) {
     threadReader = createThreadReader({ loadPi: () => ({ parseSessionEntries, SessionManager }), redact });
-    threadReader.remember(command.readableThreads);
+    threadReader.remember(command.readableThreads, saved);
     // A secret card hands the agent a file for its commands.
     secrets = createSecretRequests({ threadID, currentTurn, emit, redact });
     try {

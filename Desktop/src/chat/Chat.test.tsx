@@ -9,6 +9,7 @@ import type { Conversation, ModelSettings, Project, ThreadState, Workspace } fro
 import { ComposerProviderLimits } from "../providers/LimitIndicators";
 import { setLanguage } from "../i18n";
 import { Chat, dispatchChatShortcut, type ChatProps, type ChatRequest } from "./Chat";
+import { MessageQuotes } from "./MessageQuote";
 
 const model: ModelSettings = { provider: "codex", model: "gpt-5", endpoint: "", contextWindow: 0 };
 const thread: Conversation = { id: "thread", title: "Thread", archived: false };
@@ -278,6 +279,27 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("hello");
     await act(async () => { editor.commands.undo(); });
     expect(draftText(prompt())).toBe("");
+  });
+
+  it("offers quotes for user and assistant messages and keeps quote cards separate from editable text", async () => {
+    const one = { id: "one", name: "Quote · Autosave · Assistant", messageQuote: { threadID: "other", messageID: "reply" },
+      payload: { mimeType: "text/plain" as const, data: btoa("800ms") } };
+    const two = { ...one, id: "two", name: "Quote · Other · You", messageQuote: { threadID: "other", messageID: "next" } };
+    const state: ThreadState = { ...idle, messages: [
+      { id: "prompt", role: "user", text: "when?" }, { id: "reply", role: "assistant", text: "now" },
+    ] };
+    await act(async () => root.render(<MessageQuotes workspace={workspace} invoke={vi.fn()} openThread={vi.fn()} report={vi.fn()}>
+      <Chat workspace={workspace} project={project} thread={{ ...thread, composerText: "Notes", composerAttachments: [one, two] }}
+        state={state} invoke={request} />
+    </MessageQuotes>));
+    expect(container.querySelectorAll(".tn-chat-message-actions button[draggable=true]")).toHaveLength(2);
+    expect(button("Preview " + one.name).textContent).toContain("800ms");
+    expect(draftText(prompt())).toBe("Notes");
+    await click(button("Remove " + two.name));
+    expect(calls("draft").at(-1)).toMatchObject({ text: "Notes", attachments: [one] });
+    await input(prompt(), "implement");
+    await key(prompt(), "Enter");
+    expect(calls("send").at(-1)).toMatchObject({ text: "implement", attachments: [one] });
   });
 
   it("deletes and restores an attachment chip with the rest of the draft", async () => {

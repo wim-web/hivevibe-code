@@ -2,13 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
-import { newID, now, selected, type Workspace } from "../domain";
+import { locate, newID, now, selected, type Workspace } from "../domain";
+import { workspaceRequest } from "../commands";
 import { WorkspaceState } from "./state";
 import { WorkspaceStore } from "../workspace/store";
 import { createThread, sidebarRows } from "../threads";
 import { Turns } from "./turns";
 import { sessionOptions, type Runtime } from "./connect";
-import { addFolder, newThread, restoreSelection } from "./projects";
+import { addFolder, createCommands, newThread, restoreSelection, type SystemActions } from "./projects";
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "hvc-turns-"));
@@ -38,6 +39,67 @@ function setup() {
     },
   };
 }
+
+test("quotes append snapshots of selected messages without opening or sending the destination draft", async () => {
+  await using f = setup();
+  const { state, turns, runtime, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  state.editThread(threadID, thread => { thread.title = "Autosave"; thread.isDraft = false; });
+  state.update(threadID, { messages: [
+    { id: "before", role: "user", text: "private context" },
+    { id: "reply", role: "assistant", text: "800ms後に保存" },
+    { id: "next", role: "user", text: "Skip IME input", attachments: [{ id: newID(), name: "hidden", mimeType: "text/plain" }] },
+  ] });
+  const existing = { id: newID(), name: "notes", payload: { mimeType: "text/plain" as const, data: "eA==" } };
+  const targetID = newThread(state, projectID, { select: false, prompt: "do this",
+    configure: (_, thread) => { thread.composerAttachments = [existing]; } });
+  const quote = (messageID: string, id: string | null = targetID) => command({
+    action: "quoteMessage", source: { threadID, messageID }, targetID: id,
+  });
+  const [first] = await Promise.all([quote("reply"), quote("next")]);
+  if (first.type !== "quoted") throw new Error("Missing quote receipt");
+  const saved = () => locate(state.store.load(), targetID).thread;
+  expect(selected(state.workspace()).thread?.id).toBe(threadID);
+  expect(saved().composerText).toBe("do this");
+  expect(saved().composerAttachments?.[0]).toEqual(existing);
+  const files = saved().composerAttachments!.slice(1);
+  expect(files.map(file => Buffer.from(file.payload!.data, "base64").toString())).toEqual(["800ms後に保存", "Skip IME input"]);
+  expect(files[0]?.name).toContain("Autosave");
+  expect(files[0]?.messageQuote).toEqual({ threadID, messageID: "reply" });
+  expect((await sessionOptions(state, runtime, { threadID: targetID })).open.readableThreads).toEqual([
+    expect.objectContaining({ threadID, requiredLink: `://thread/v1/${state.snapshot().threadLinkScope}/${projectID}/${threadID})` }),
+  ]);
+  expect(turns.connections.connectedIDs()).toEqual([]);
+  await expect(quote("next")).rejects.toThrow();
+  await expect(quote("next", threadID)).rejects.toThrow();
+  const fresh = await quote("reply", null);
+  expect(fresh).toMatchObject({ type: "quoted", threadID: expect.not.stringMatching(targetID) });
+  expect(selected(state.workspace()).thread?.id).toBe(threadID);
+  state.update(threadID, { messages: [] });
+  await expect(quote("reply")).rejects.toThrow();
+  await command({ action: "removeQuote", threadID: targetID, attachmentID: first.attachmentID });
+  expect(saved().composerAttachments).toEqual([existing, files[1]]);
+  expect(saved().composerText).toBe("do this");
+});
+
+test("quotes reject untrusted text, oversized messages, locked drafts, and read-only targets", async () => {
+  await using f = setup();
+  const { state, turns, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const targetID = newThread(state, projectID, { select: false, reuse: false });
+  const source = { threadID, messageID: "msg" };
+  const request = { action: "quoteMessage" as const, source, targetID };
+  expect(workspaceRequest.parse(request)).toEqual(request);
+  expect(workspaceRequest.safeParse({ ...request, source: { ...source, text: "forged" } }).success).toBe(false);
+  state.update(threadID, { messages: [{ id: "msg", role: "user", text: "あ".repeat(22000) }] });
+  await expect(command(request)).rejects.toThrow(/64 KB/);
+  state.update(threadID, { messages: [{ id: "msg", role: "user", text: "hello" }] });
+  state.editThread(targetID, draft => { draft.composerSubmission = { id: newID() }; });
+  await expect(command(request)).rejects.toThrow();
+  state.editThread(targetID, draft => { delete draft.composerSubmission; draft.archived = true; });
+  await expect(command(request)).rejects.toThrow();
+  expect(locate(state.workspace(), targetID).thread.composerAttachments).toBeUndefined();
+});
 
 test("switching a typed draft to scratch and back keeps its identity and original visibility", async () => {
   await using f = setup();

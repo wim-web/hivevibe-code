@@ -1,6 +1,6 @@
 import { AlarmClock, Bot, Check, CircleAlert, CircleCheck, CircleDashed, CircleDot,
   CircleDotDashed, CircleX, Clock, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
-  GitPullRequestDraft, GitBranch, Laptop, MessageCircleQuestion, Pin, PinOff, RotateCcw, ShieldQuestion, SquarePen,
+  GitPullRequestDraft, GitBranch, Laptop, MessageCircleQuestion, Pin, PinOff, Quote, RotateCcw, ShieldQuestion, SquarePen,
   FolderOpen, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type DragEventHandler, type MouseEvent } from "react";
 import { date, effectiveModel, now, type Snapshot } from "../domain";
@@ -128,7 +128,7 @@ export interface ThreadRowProps {
   gitInvoke?: GitInvoke;
   onOperation: (operation: RowOperation) => void;
   onPullRequest: (url: string, external: boolean) => void; onLinked: () => void; onTerminal?: () => void;
-  drag?: { target?: boolean; source?: boolean; start?: DragEventHandler; end?: DragEventHandler;
+  drag?: { target?: boolean; source?: boolean; quote?: boolean; start?: DragEventHandler; end?: DragEventHandler;
     over?: DragEventHandler; leave?: DragEventHandler; drop?: DragEventHandler };
 }
 
@@ -153,8 +153,9 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const canRename = !draft && !thread.archived;
   const titleElement = renaming ? <InlineRename original={thread.title} onCommit={onCommitRename} onCancel={onCancelRename} />
     : <span className="tn-sidebar-thread-title tn-sidebar-ellipsis" title={title}>{title}</span>;
+  const quotes = thread.composerAttachments?.filter(item => item.messageQuote).length;
   const pen = (draft || unsent) && <span className="tn-sidebar-unsent" title={unsent ? t("Unsent draft", "未送信の下書き") : undefined}>
-    <SquarePen size={12} aria-hidden="true" />
+    {quotes ? <><Quote size={12} aria-hidden="true" /><span className="text-xs">{quotes}</span></> : <SquarePen size={12} aria-hidden="true" />}
   </span>;
   const pin = !draft && thread.shelf === "pinned" && <IconButton label={pinLabel} disabled={disabled}
     className="tn-sidebar-pin" onClick={() => onOperation("unpin")}><Pin className="tn-sidebar-pin-mark" /><PinOff className="tn-sidebar-unpin-mark" /></IconButton>;
@@ -247,7 +248,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   }
   return <Tooltip disabled={renaming || snoozeOpen || disableTooltip || Boolean(drag?.source)}>
     <TooltipTrigger delay={600} closeDelay={100} render={<div className={`tn-sidebar-thread tn-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}`}
-    data-thread-row={thread.id} onContextMenu={context} data-actions-visible={snoozeOpen || undefined}
+    data-thread-row={thread.id} data-quote-target={drag?.quote ? "" : undefined} onContextMenu={context} data-actions-visible={snoozeOpen || undefined}
     draggable={!!drag?.start && !renaming}
     onDragStart={startDrag} onDragEnd={drag?.end} onDragOver={drag?.over} onDragLeave={drag?.leave} onDrop={drag?.drop}>
     {!renaming && <button ref={trigger} type="button" className="tn-sidebar-thread-trigger" aria-label={title} aria-current={selected || undefined}

@@ -139,6 +139,11 @@ button.tn-sidebar-named-filter svg { width: 12px; height: 12px; }
 .tn-sidebar-thread.is-selected { background: var(--contrast-sidebar-row-active); color: var(--contrast-sidebar-foreground); }
 .tn-sidebar-thread.is-dragged { opacity: .5; }
 .tn-sidebar-thread.is-drop-target { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 1px var(--accent); }
+.tn-sidebar [data-quote-target] { outline: 1px dashed color-mix(in srgb, var(--link) 40%, transparent); outline-offset: -1px; }
+.tn-sidebar [data-quote-target]:is(.is-drop-target, :hover) {
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  outline: 2px solid var(--link); outline-offset: -2px; box-shadow: none;
+}
 button.tn-sidebar-thread-trigger {
   position: absolute;
   inset: 0;

@@ -46,6 +46,7 @@ export interface SentAttachment {
   id?: string;
   name?: string;
   mimeType?: string;
+  messageQuote?: { threadID: string; sideChatID?: string; messageID: string };
   textData?: string;
   imageData?: string;
 }
@@ -143,6 +144,7 @@ export interface HistoryAttachment {
   id?: string;
   name?: string;
   mimeType?: string;
+  messageQuote?: SentAttachment["messageQuote"];
   hasImage: boolean;
   hasText?: boolean;
   sizeBytes?: number;
@@ -347,6 +349,7 @@ export function agentHistory(records: AgentRecord[]): AgentHistoryMessage[] {
     ...(role === "user" && (steered || (queuedID && !model && !submissionID)) && { steered: true }),
     attachments: attachments?.map((attachment) => ({
       id: attachment.id, name: attachment.name, mimeType: attachment.mimeType,
+      ...(attachment.messageQuote && { messageQuote: attachment.messageQuote }),
       hasImage: Boolean(sentImage(attachment)),
       hasText: attachment.mimeType === "text/plain" ? Boolean(sentText(attachment)) : undefined,
       ...(sentText(attachment) && { sizeBytes: Buffer.byteLength(attachment.textData!, "base64") }),

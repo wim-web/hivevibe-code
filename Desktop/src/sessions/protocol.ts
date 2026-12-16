@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { quoteSourceSchema } from "../chat/contract";
 import type { ComposerAttachment, ModelSettings, ToolPermission } from "../domain";
 
 export interface ThreadContext {
   threadID: string;
   title: string;
   sessionDir: string;
+  requiredLink?: string;
 }
 
 export interface AgentRuntime {
@@ -79,6 +81,7 @@ export const attachmentPayloadSchema = z.object({ mimeType: z.enum(["image/png",
 const payload = attachmentPayloadSchema;
 const sentAttachment = z.looseObject({
   id: uuid, name: text, mimeType: text, hasImage: z.boolean().optional(), hasText: z.boolean().optional(),
+  messageQuote: quoteSourceSchema.optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
 });
 export const chatMessageSchema = z.looseObject({

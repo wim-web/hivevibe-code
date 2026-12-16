@@ -47,15 +47,19 @@ export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: 
   return clean;
 }
 
-export function threadContexts(state: WorkspaceState, excluding: string, prompt?: string): ThreadContext[] {
-  if (prompt != null && !prompt.includes("://thread/")) return [];
+export function threadContexts(state: WorkspaceState, excluding: string,
+  source: { prompt: string } | { handoff: string } | { restore: Set<string> }): ThreadContext[] {
+  if ("prompt" in source && !source.prompt.includes("://thread/")) return [];
   const result: ThreadContext[] = [];
   for (const project of state.workspace().projects) {
     if (project.detached) continue;
     for (const thread of project.conversations) {
       if (thread.id === excluding || thread.isDraft || thread.importedPiSessionID || thread.providerSubagent?.nativeID) continue;
-      if (prompt != null && !prompt.includes("://thread/v1/" + state.snapshot().threadLinkScope + "/" + project.id + "/" + thread.id + ")")) continue;
-      result.push({ threadID: thread.id, title: thread.title, sessionDir: state.store.history(project.id, thread.id) });
+      const link = "://thread/v1/" + state.snapshot().threadLinkScope + "/" + project.id + "/" + thread.id + ")";
+      if ("prompt" in source && !source.prompt.includes(link)) continue;
+      if ("handoff" in source && source.handoff !== thread.id) continue;
+      result.push({ threadID: thread.id, title: thread.title, sessionDir: state.store.history(project.id, thread.id),
+        requiredLink: "restore" in source && !source.restore.has(thread.id) ? link : undefined });
     }
   }
   return result;
@@ -86,6 +90,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   const threadID = scopeID(scope);
   const launch = config ? await runtime.providers.runtime(config) : undefined;
   const ceiling = side ? permission(state.workspace(), project, thread, undefined, connectedParent) : undefined;
+  const merged = new Set(side ? [] : thread.contextTransfers?.filter(item => item.status === "consumed").map(item => item.sourceThreadID));
   const open: OpenSession = {
     cwd, sessionDir, threadID, config,
     toolPermission: permission(state.workspace(), project, thread, config, ceiling),
@@ -93,7 +98,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
     forkMessageID: side ? undefined : thread.forkOrigin?.messageID,
     requireHistory: side ? side.hasStarted : imported,
     sideChatSource: side ? { threadID: thread.id, sessionDir: directory, cutoff: side.cutoff } : undefined,
-    readableThreads: imported || thread.delegatedPermission || automationContext ? [] : threadContexts(state, threadID),
+    readableThreads: imported || thread.delegatedPermission || automationContext ? [] : threadContexts(state, threadID, { restore: merged }),
     pullRequestTools: appTools, delegationTools: appTools,
     automationTools: tools && !project.kind && !thread.delegatedPermission && (!thread.automationRun || thread.automationRun.bound),
     automationContext, interactionMode: thread.delegatedInteractionMode,

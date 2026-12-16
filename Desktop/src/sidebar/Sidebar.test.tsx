@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInvoke } from "../commands";
+import { MessageQuotes, QuoteButton } from "../chat/MessageQuote";
 import { now, type Conversation, type Project, type Snapshot } from "../domain";
 import { githubRef, type GithubDetail } from "../github/contract";
 import { pullRequestSnapshot } from "../github/checks";
@@ -364,6 +365,58 @@ it("preserves a canceled drag and moves threads to the start of a different shel
   await drag(target, "dragover");
   await drag(target, "drop");
   expect(props.invoke).toHaveBeenLastCalledWith({ action: "move", threadID: b, shelf: "pinned", position: "first" });
+});
+
+it("clicking and dragging a quote both add only the selected message to a draft", async () => {
+  const snapshot = fixture();
+  const source = { threadID: a, messageID: "one" };
+  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "quoteMessage"
+    ? { type: "quoted", threadID: request.targetID ?? id(90), attachmentID: id(91), title: "Update docs" } : done);
+  const open = vi.fn();
+  const props = attributes(snapshot, invoke);
+  await render(<MessageQuotes workspace={snapshot.workspace} previousID={pin} invoke={invoke} report={vi.fn()} openThread={open}>
+    <Sidebar {...props} /><QuoteButton source={source} />
+  </MessageQuotes>);
+  const handle = button("Quote");
+  await useClick(handle);
+  const picker = element<HTMLElement>('[aria-label="Quote in another thread"]');
+  expect(picker.textContent).not.toContain("Implement parser");
+  expect(picker.querySelector("button")?.textContent).toContain("Pinned build");
+  await change(element<HTMLInputElement>('[aria-label="Search threads"]'), "docs");
+  await useClick([...picker.querySelectorAll("button")].find(button => button.textContent?.includes("Update docs"))!);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteMessage", source, targetID: b });
+  expect(open).not.toHaveBeenCalled();
+  await useClick(button("Undo"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "removeQuote", threadID: b, attachmentID: id(91) });
+
+  const payload = new Map<string, string>();
+  const dataTransfer = { setData: (k: string, v: string) => payload.set(k, v), getData: (k: string) => payload.get(k),
+    get types() { return [...payload.keys()]; }, effectAllowed: "", dropEffect: "" };
+  async function drag(el: Element, type: string) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    await act(async () => { el.dispatchEvent(event); });
+    return event.defaultPrevented;
+  }
+  await drag(handle, "dragstart");
+  expect(dataTransfer.effectAllowed).toBe("copy");
+  expect(await drag(testID("thread-" + a), "dragover")).toBe(false);
+  const dest = testID("thread-" + pin);
+  expect(await drag(dest, "dragover")).toBe(true);
+  expect(dataTransfer.dropEffect).toBe("copy");
+  expect(dest.closest("[data-thread-row]")?.classList.contains("is-drop-target")).toBe(true);
+  await drag(handle, "dragend");
+  expect(dest.closest("[data-thread-row]")?.classList.contains("is-drop-target")).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await drag(handle, "dragstart");
+  await drag(dest, "drop");
+  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessage", source, targetID: pin });
+  expect(open).not.toHaveBeenCalled();
+  await drag(handle, "dragstart");
+  await drag(testID("new-conversation"), "drop");
+  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessage", source, targetID: null });
+  await useClick(button("Open"));
+  expect(open).toHaveBeenCalledExactlyOnceWith(id(90));
 });
 
 it("routes dropped folders to project import and text files to a thread", async () => {

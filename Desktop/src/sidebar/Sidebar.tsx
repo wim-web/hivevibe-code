@@ -3,6 +3,7 @@ import { AlarmClock, Archive, ArrowLeft, ArrowRight, ChartNoAxesColumn, Check, C
   Settings, SquarePen, Timer, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { appendAttachments, prepareAttachment } from "../chat/attachments";
+import { useQuoteDrop } from "../chat/MessageQuote";
 import { maxAttachmentCount, type ChatRequest } from "../chat/contract";
 import type { WorkspaceInvoke, WorkspaceRequest } from "../commands";
 import { locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
@@ -96,6 +97,9 @@ export function Sidebar(props: SidebarProps) {
   const [drop, setDrop] = useState<Drop>();
   const [attachmentTarget, setAttachmentTarget] = useState<string>();
   const [folderDrop, setFolderDrop] = useState(false);
+  const quoteDrop = useQuoteDrop(blocked);
+  const newQuote = quoteDrop(null);
+  const quoting = !!newQuote;
   const list = useRef<HTMLDivElement>(null);
   const previousSelected = useRef<string>(undefined);
   const latest = useRef(snapshot);
@@ -126,7 +130,7 @@ export function Sidebar(props: SidebarProps) {
   }, [error]);
   useEffect(() => {
     clearDrag();
-  }, [grouped, scopeKey]);
+  }, [grouped, scopeKey, quoting]);
   useEffect(() => {
     if (selectedThread?.id === previousSelected.current) return;
     previousSelected.current = selectedThread?.id;
@@ -329,9 +333,10 @@ export function Sidebar(props: SidebarProps) {
     const canDropFile = !row.thread.archived && !row.thread.importedPiSessionID && !row.thread.worktreeLaunch
       && !row.thread.composerSubmission && (!blocked || current) && Boolean(onThreadDrop || chatInvoke);
     const dragTarget = drop?.targetID === id || attachmentTarget === id;
+    const quote = quoteDrop(row.thread);
     return <ThreadRow key={id} row={row} snapshot={snapshot} selected={current} variant={variant} clock={clock}
       childrenRunning={children.get(id) ?? 0} hostLabel={hostLabel} renaming={renaming === id}
-      disabled={blocked} disableTooltip={Boolean(menu || filterAnchor || customSnooze || archiveConfirm)} canClearDraft={Boolean(chatInvoke)}
+      disabled={blocked} disableTooltip={Boolean(quote || menu || filterAnchor || customSnooze || archiveConfirm)} canClearDraft={Boolean(chatInvoke)}
       canSnooze={canSnoozeConversation(row.thread, snapshot.threads[id], current, clock)} onSelect={() => selectThread(id)}
       onRename={() => setRenaming(id)} onCancelRename={() => setRenaming(undefined)} onCommitRename={title => {
         setRenaming(undefined);
@@ -345,7 +350,7 @@ export function Sidebar(props: SidebarProps) {
         if (external || deviceSettings?.pullRequestLinksOpenInApp === false) perform({ action: "external", url });
         else selectAndOpen(id, () => openPullRequest ? openPullRequest(id, url) : openLinkedItems(id));
       }} onLinked={() => selectAndOpen(id, () => openLinkedItems(id))}
-      drag={{ target: dragTarget, source: dragged === id,
+      drag={{ target: dragTarget, source: dragged === id, quote: !!quote,
         start: dragSource ? event => {
           event.dataTransfer.setData(dragType, id);
           event.dataTransfer.effectAllowed = "move";
@@ -354,7 +359,10 @@ export function Sidebar(props: SidebarProps) {
         } : undefined,
         end: clearDrag,
         over: event => {
-          if (dragOrigin.current && shelf) {
+          if (quote) {
+            quote.onDragOver(event);
+            setAttachmentTarget(id);
+          } else if (dragOrigin.current && shelf) {
             event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "move";
             setDrop({ shelf, targetID: id });
           } else if (canDropFile && filesIn(event.dataTransfer) && !directoriesIn(event.dataTransfer)) {
@@ -368,7 +376,10 @@ export function Sidebar(props: SidebarProps) {
           if (attachmentTarget === id) setAttachmentTarget(undefined);
         },
         drop: event => {
-          if (dragOrigin.current && shelf) {
+          if (quote) {
+            clearDrag();
+            quote.onDrop(event);
+          } else if (dragOrigin.current && shelf) {
             event.preventDefault(); event.stopPropagation(); finishDrop({ shelf, targetID: id });
           } else if (canDropFile && filesIn(event.dataTransfer) && !directoriesIn(event.dataTransfer)) {
             event.preventDefault(); event.stopPropagation();
@@ -477,6 +488,7 @@ export function Sidebar(props: SidebarProps) {
               <ProjectIcon key={project.id} project={project} size={rows.scoped.length === 1 ? 16 : 14} />)}</span> : <ListFilter />}</IconButton>
       </>}
       <IconButton label={t("New thread", "新しいスレッド")} data-testid="new-conversation" disabled={blocked || !rows.projects.length}
+        {...newQuote} data-quote-target={newQuote ? "" : undefined}
         title={rows.projects.length > 1
           ? [shortcutHint(t("New thread", "新しいスレッド"), "chat.new"),
             shortcutHint(t("Shift-click to use current project", "Shiftクリックで現在のプロジェクトを使用"), "chat.newLocal")].join(" · ")
