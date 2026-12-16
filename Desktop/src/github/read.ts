@@ -5,7 +5,7 @@ import {
   githubFilter, githubNumber, githubReaction, githubRef, githubRepository, githubSha, parseGithubLocation,
   type GithubActivity, type GithubCheck, type GithubComment, type GithubCommentKind, type GithubCommit,
   type GithubDetail, type GithubFile, type GithubItemRef, type GithubListItem, type GithubOverview,
-  type GithubPermissions, type GithubReactionGroup, type GithubRequest, type GithubReviewThread, type GithubState,
+  type GithubMergeBlock, type GithubPermissions, type GithubReactionGroup, type GithubRequest, type GithubReviewThread, type GithubState,
 } from "./contract";
 
 export const changed = "The pull request changed on GitHub. Refresh and review the current revision.";
@@ -256,7 +256,7 @@ const overviewRepository = z.object({
     id: nodeId, url: z.string(), author: githubActor, viewerCanUpdate: nullableBoolean, viewerCanClose: nullableBoolean,
     viewerCanReopen: nullableBoolean, viewerCanReact: nullableBoolean, reactionGroups: rawReactions, viewerCanUpdateBranch: nullableBoolean,
     viewerDidAuthor: nullableBoolean, isCrossRepository: nullableBoolean, isMergeQueueEnabled: nullableBoolean, isInMergeQueue: nullableBoolean,
-    headRefOid: nullableString, baseRefName: nullableString,
+    viewerCanMergeAsAdmin: nullableBoolean, headRefOid: nullableString, baseRefName: nullableString,
     headRef: z.object({ target: z.object({ oid: nullableString }).nullish() }).nullish(),
     headRepositoryOwner: z.object({ __typename: z.string() }).nullish(),
     headRepository: z.object({ id: nodeId, nameWithOwner: z.string(), viewerPermission: nullableString, defaultBranchRef: z.object({ name: z.string() }).nullish() }).nullish(),
@@ -276,7 +276,7 @@ export async function readOverview(cli: GithubCLI, detail: GithubDetail, issueWr
         ${accessFields}
         item: ${pr ? "pullRequest" : "issue"}(number:$number) {
           ${itemAccessFields}
-          ${pr ? `headRefOid baseRefName viewerCanUpdateBranch viewerDidAuthor isCrossRepository isMergeQueueEnabled isInMergeQueue
+          ${pr ? `headRefOid baseRefName viewerCanUpdateBranch viewerDidAuthor isCrossRepository isMergeQueueEnabled isInMergeQueue viewerCanMergeAsAdmin
             headRef { target { oid } } headRepository { id nameWithOwner viewerPermission defaultBranchRef { name } } headRepositoryOwner { __typename }`
             : "closedByPullRequestsReferences(first:20) { nodes { url title state } }"}
         }
@@ -302,12 +302,16 @@ export async function readOverview(cli: GithubCLI, detail: GithubDetail, issueWr
   const conflict = detail.mergeability === "CONFLICTING" || detail.mergeState === "DIRTY";
   const mergeNow = detail.mergeability === "MERGEABLE" && ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(detail.mergeState ?? "");
   const mergeBase = pr && open && write && !detail.draft && !conflict && mergeMethods.length > 0;
+  const merge = mergeBase && mergeNow && !queue;
   const permissions: GithubPermissions = {
     update: writable && item.viewerCanUpdate === true, comment, triage: writable && triage,
     close: open && writable && item.viewerCanClose === true,
     reopen: detail.state === "closed" && writable && item.viewerCanReopen === true,
     review: pr && open && comment, approve: pr && open && comment && !author,
-    merge: mergeBase && mergeNow && !queue,
+    merge,
+    // GitHub's "Bypass rules and merge". The REST merge call bypasses the rules for a viewer GitHub lets do so.
+    adminMerge: mergeBase && !mergeNow && !queue && detail.mergeability === "MERGEABLE" && item.viewerCanMergeAsAdmin === true,
+    mergeBlock: pr && open && !detail.draft && !merge ? mergeBlock(detail, write, item.isInMergeQueue === true) : undefined,
     autoMerge: mergeBase && !mergeNow && !queue && !detail.autoMerge && detail.mergeability !== "UNKNOWN" && repository.autoMergeAllowed === true,
     disableAutoMerge: pr && open && write && !item.isInMergeQueue && detail.autoMerge === true,
     stackMerge: mergeBase && !detail.autoMerge,
@@ -335,6 +339,19 @@ export async function readOverview(cli: GithubCLI, detail: GithubDetail, issueWr
   return { id: item.id, headRepositoryId: item.headRepository?.id, detail, permissions, linkedPullRequests,
     bodyReactions: reactions(item.reactionGroups), canReact: writable && item.viewerCanReact === true,
     ...(pr ? {} : await readIssueStatuses(cli, detail, item.id)) };
+}
+
+function mergeBlock(detail: GithubDetail, write: boolean, queued: boolean): GithubMergeBlock {
+  if (!write) return "permission";
+  if (queued) return "queued";
+  if (detail.autoMerge) return "autoMerge";
+  if (detail.mergeability === "CONFLICTING" || detail.mergeState === "DIRTY") return "conflict";
+  if (detail.mergeability !== "MERGEABLE" || !detail.mergeState || detail.mergeState === "UNKNOWN") return "checking";
+  if (detail.mergeState === "BEHIND") return "behind";
+  if (detail.reviewDecision === "CHANGES_REQUESTED") return "changesRequested";
+  if (detail.reviewDecision === "REVIEW_REQUIRED") return "review";
+  if (detail.checks.some((check) => ["failed", "pending", "actionRequired"].includes(check.phase))) return "checks";
+  return "rules";
 }
 
 const rawComment = z.object({

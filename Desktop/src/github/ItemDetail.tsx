@@ -22,7 +22,7 @@ import { z } from "zod";
 import { t } from "../i18n";
 import {
   githubReaction, type GithubReaction, type GithubReactionGroup, type GithubActivity, type GithubCheck, type GithubComment, type GithubDetail, type GithubInvoke,
-  type GithubLocation, type GithubOverview, type GithubRequest, type GithubResponse, type GithubReviewThread, type GithubScope,
+  type GithubLocation, type GithubMergeBlock, type GithubOverview, type GithubRequest, type GithubResponse, type GithubReviewThread, type GithubScope,
 } from "./contract";
 import { checkSummary, isRunning } from "./checks";
 import { CodeView } from "./CodeView";
@@ -446,6 +446,33 @@ function InlineMergeButton({ label, disabled, merging, onMerge }: {
   </Tooltip>;
 }
 
+function mergeBlockLabel(block: GithubMergeBlock) {
+  switch (block) {
+    case "permission": return t("No permission to merge", "マージする権限がありません");
+    case "queued": return t("Waiting in the merge queue", "マージキューで待機中です");
+    case "autoMerge": return t("Waiting to auto-merge", "自動マージを待っています");
+    case "conflict": return t("Resolve conflicts to merge", "コンフリクトの解消が必要です");
+    case "checking": return t("GitHub is checking mergeability", "マージできるか GitHub が確認中です");
+    case "behind": return t("Update the branch to merge", "ブランチの更新が必要です");
+    case "changesRequested": return t("Changes requested", "変更を求めるレビューがあります");
+    case "review": return t("Approval required", "レビューの承認が必要です");
+    case "checks": return t("Checks must pass to merge", "チェックが通るまでマージできません");
+    case "rules": return t("Blocked by branch rules", "ブランチのルールでマージできません");
+  }
+}
+
+function MergeBlockNote({ block }: { block: GithubMergeBlock }) {
+  const label = mergeBlockLabel(block);
+  const Icon = block === "queued" || block === "autoMerge" || block === "checking" ? Clock : CircleAlert;
+  return <Tooltip>
+    <TooltipTrigger render={<span tabIndex={0} role="note" aria-label={label}
+      className="inline-flex h-6 min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground"/>}>
+      <Icon aria-hidden className="size-3.5 shrink-0"/><span className="truncate @max-[30rem]/pr-header:hidden">{label}</span>
+    </TooltipTrigger>
+    <TooltipPopup>{label}</TooltipPopup>
+  </Tooltip>;
+}
+
 // The primary button and the overflow menu follow T3 Code v0.1.16's PullRequestDetailActions and PullRequestActionsMenu.
 function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, visible }: DetailProps & {
   overview: GithubOverview; merge: ReturnType<typeof useAction>; visible: boolean;
@@ -479,6 +506,7 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, vis
   const layers = stack?.layers.slice(0, selectedLayer + 1).filter((layer) => layer.state !== "merged") ?? [];
   const canMerge = stack ? permissions.stackMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.merge;
   const canAutoMerge = stack ? permissions.stackAutoMerge && layers.length > 0 && layers.every((layer) => layer.state === "open" && layer.headSha) : permissions.autoMerge;
+  const canAdminMerge = !stack && permissions.adminMerge === true;
   const mergeRequest = (auto = false): GithubRequest => ({ op: "merge", ...common, method, auto, stack: Boolean(stack),
     expectedStack: layers.length && layers.every((layer) => layer.headSha) ? layers.map((layer) => ({ number: layer.ref.number, head: layer.headSha! })) : undefined });
   const merging = (auto = false) => ask(mergeRequest(auto),
@@ -503,6 +531,8 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, vis
       permissions.disableAutoMerge && detail.autoMerge && entry("disableAutoMerge", GitMerge, t("Disable auto-merge", "自動マージを無効にする"),
         label => lifecycle("disableAutoMerge", label)),
       permissions.queue && permissions.inQueue && entry("dequeue", ListMinus, t("Remove from merge queue", "マージキューから外す"), label => lifecycle("dequeue", label)),
+      canAdminMerge && entry("adminMerge", GitMerge, t("Bypass rules and merge", "ルールを無視してマージ"),
+        label => ask({ op: "merge", ...common, method, admin: true }, label, true), true),
       permissions.draft && entry("draft", GitPullRequestDraft, t("Convert to draft", "下書きに戻す"), label => update({ ready: false }, label)),
       permissions.workflowApproval && detail.checks.some((check) => check.phase === "actionRequired") &&
         entry("approveWorkflows", Play, t("Approve workflow runs", "ワークフローの実行を承認"), label => lifecycle("approveWorkflows", label)),
@@ -526,7 +556,7 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, vis
   ].map((group) => group.map((item) => <MenuItem key={item.key} variant={item.destructive ? "destructive" : "default"} disabled={action.busy} onClick={item.run}>
     <item.Icon className="size-3.5"/>{item.label}
   </MenuItem>));
-  if ((canMerge || canAutoMerge) && permissions.mergeMethods.length > 1) groups.splice(1, 0, [<MenuGroup key="mergeMethod">
+  if ((canMerge || canAutoMerge || canAdminMerge) && permissions.mergeMethods.length > 1) groups.splice(1, 0, [<MenuGroup key="mergeMethod">
     <MenuGroupLabel>{t("Merge method", "マージ方式")}</MenuGroupLabel>
     <MenuRadioGroup value={method} onValueChange={(choice: typeof picked) => setPicked(choice)}>
       {permissions.mergeMethods.map((choice) => <MenuRadioItem value={choice} key={choice} closeOnClick>
@@ -567,6 +597,7 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, vis
       </TooltipTrigger>
       <TooltipPopup>{primary.label}</TooltipPopup>
     </Tooltip>)}
+    {!primary && permissions.mergeBlock && <MergeBlockNote block={permissions.mergeBlock}/>}
     {sections.length > 0 && <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       <Tooltip disabled={menuOpen}>
         <TooltipTrigger render={<MenuTrigger disabled={merge.busy} render={<Button size="icon-xs" variant="ghost-muted" aria-label={more}/>}/>}>
@@ -586,6 +617,9 @@ function PullActions({ detail, overview, scope, invoke, refresh, nav, merge, vis
             <AlertDialogDescription render={<div/>} className="grid gap-1">
               <span>#{detail.ref.number} · <code>{detail.headSha?.slice(0, 12)}</code> · <code>{detail.baseBranch}</code></span>
               {confirm.request?.op === "merge" && confirm.request.method && <span>{t("Merge method", "マージ方式")} · {methodLabel[confirm.request.method]}</span>}
+              {confirm.request?.op === "merge" && confirm.request.admin && <span>{t(
+                "Merges even if the reviews and checks the branch rules require are missing.",
+                "ブランチのルールが求めるレビューやチェックを満たしていなくてもマージします。")}</span>}
               {confirm.request?.op === "merge" && confirm.request.auto && <span>{t("GitHub may merge later pushes when requirements are met.", "条件を満たすと GitHub は後からプッシュされたコミットもマージできます。")}</span>}
               {confirm.request?.op === "rebaseStack" && <>
                 <span>{t("Base revision", "ベースのリビジョン")} · <code>{confirm.request.expected.base.branch}@{confirm.request.expected.base.head.slice(0, 12)}</code></span>
