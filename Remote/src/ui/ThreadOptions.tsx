@@ -51,7 +51,8 @@ export function ContextStrip({ model, chooseModel, workspace, permission, choose
     options.push({
       key: "workspace", title: t("Workspace", "ワークスペース"), value,
       label: t(`Thread workspace, ${value}`, `スレッドのワークスペース、${value}`), choose: workspace?.choose,
-      compact: <><Icon name={workspaceIcons[place.id]} size={15} /><span>{place.label}</span></>,
+      compact: <><Icon name={workspaceIcons[place.id]} size={15} />
+        <span>{place.id === "worktree" ? t("Worktree", "ワークツリー") : place.label}</span></>,
     });
   }
   if (permission) {
@@ -66,7 +67,7 @@ export function ContextStrip({ model, chooseModel, workspace, permission, choose
   const title = t("Thread settings", "スレッド設定");
   return (
     <>
-      <div className="strip">
+      <div className="strip" data-workspace={place?.id}>
         {options.map((option) => option.choose ? (
           <button key={option.key} type="button" className={`strip-${option.key}`} aria-label={option.label}
             aria-haspopup="dialog" onClick={option.choose}>

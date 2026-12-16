@@ -9,11 +9,13 @@ export const remoteTime = (time: number | undefined): number | undefined =>
   time === undefined ? undefined : Math.round(date(time).valueOf());
 const lexical = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-export function remoteThread(workspace: Workspace, id: string) {
+export function remoteThread(workspace: Workspace, id: string, options?: { includeWorktreeLaunch?: boolean }) {
   for (const project of workspace.projects) {
     if (project.detached) continue;
     const thread = project.conversations.find((thread) => thread.id.toUpperCase() === id.toUpperCase());
-    if (thread && !thread.archived && !thread.isDraft) return { project, thread };
+    if (thread && !thread.archived && (!thread.isDraft || options?.includeWorktreeLaunch && thread.worktreeLaunch)) {
+      return { project, thread };
+    }
   }
   return undefined;
 }

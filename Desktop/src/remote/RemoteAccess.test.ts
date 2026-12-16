@@ -12,7 +12,7 @@ import type { Snapshot } from "../domain";
 import { RemoteAccess } from "./RemoteAccess";
 import { RemoteThreadFeed, buildThreadList } from "./RemoteThreadFeed";
 import { rasterSVG } from "./raster";
-import { applyRowAction, setShelf, snoozeThread } from "./threadRows";
+import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRows";
 import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
 import { remoteRequest, type RemoteAction } from "./contract";
 
@@ -429,6 +429,38 @@ test("feeds only changed UTF-16 text and reports an archived watch as missing", 
   feed.flush();
   expect(commands.at(-1)).toMatchObject({ type: "thread", missing: true, from: 0, messages: [], partialFrom: 0, partial: "" });
   expect(feed.messageSource(threadID, messageID)).toBeUndefined();
+  feed.stop();
+});
+
+test("watches the submitted worktree message before history is ready without opening other drafts or files", () => {
+  const snapshot = makeSnapshot("/fixture");
+  const thread = snapshot.workspace.projects[0]!.conversations[0]!;
+  thread.isDraft = true;
+  thread.location = { newWorktree: { branch: "fix/search", base: "main" } };
+  thread.composerText = "Private draft";
+  thread.composerAttachments = [{ id: attachmentID, name: "image.png", payload: { mimeType: "image/png", data: "YWJj" } }];
+  snapshot.threads[threadID] = { phase: "starting", messages: [] };
+  const commands: AppCommand[] = [];
+  const feed = new RemoteThreadFeed({ snapshot: () => snapshot }, command => commands.push(command));
+  feed.watch(threadID);
+  expect(commands.at(-1)).toMatchObject({ type: "thread", missing: true });
+  thread.worktreeLaunch = { id: "submit", stage: "createCheckout", prompt: "Search", originalDraft: thread.composerText };
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ type: "thread", phase: "connecting", worktree: {
+    stage: "createCheckout", branch: "fix/search", message: { text: "Search", attachments: ["image.png"] },
+  } });
+  expect(JSON.stringify(commands)).not.toMatch(/Private draft|YWJj/);
+  expect(remoteThread(snapshot.workspace, threadID)).toBeUndefined();
+  expect(buildThreadList(snapshot, 0, {}).active).toEqual([]);
+
+  thread.worktreeLaunch.stage = "sendPrompt";
+  snapshot.threads[threadID] = { phase: "running", messages: [{ id: "m", role: "user", text: "Search", submissionID: "submit" }] };
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ worktree: { stage: "sendPrompt", message: undefined }, messages: [{ id: "m" }] });
+  thread.worktreeLaunch = undefined;
+  thread.isDraft = false;
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ type: "thread", worktree: undefined, from: 1, messages: [] });
   feed.stop();
 });
 

@@ -186,6 +186,70 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("");
   });
 
+  it("moves the first worktree message and attachments out of the editor until returning to the draft", async () => {
+    const file = { id: "file", name: "notes.txt", payload: { mimeType: "text/plain" as const, data: "eA==" } };
+    const draft = { ...thread, isDraft: true, composerText: "New search", composerAttachments: [file],
+      location: { newWorktree: { branch: "feature/search", base: "main" } } };
+    const sent = Promise.withResolvers<void>();
+    const onWorktreeAction = vi.fn();
+    request.mockImplementation(async req => { if (req.action === "send") await sent.promise; });
+    await render({ thread: draft });
+    await click(button("Send message"));
+    expect(calls("send")[0]).toMatchObject({ text: draft.composerText, attachments: [file] });
+    expect(draftText(prompt())).toBe("");
+    expect(prompt().querySelector("[data-slot='context-chip']")).toBeNull();
+
+    const launch = { id: "first", prompt: draft.composerText, stage: "createCheckout" as const };
+    const state: ThreadState = { ...idle, phase: "starting" };
+    await render({ thread: { ...draft, worktreeLaunch: launch }, state, onWorktreeAction });
+    await act(async () => sent.resolve());
+    expect(container.querySelectorAll(".tn-chat-message.is-user")).toHaveLength(1);
+    expect(container.querySelector(".tn-chat-user-bubble")?.textContent).toContain("New search");
+    expect(button("Preview notes.txt")).toBeTruthy();
+    expect(container.querySelector(".tn-chat-worktree")?.textContent).toContain("feature/search");
+    expect(container.querySelector(".tn-chat-timeline [role=status]")?.textContent).toBe("Creating worktree…");
+    expect(container.textContent).not.toContain("Connecting…");
+    expect(draftText(prompt())).toBe("");
+    expect(prompt().getAttribute("aria-readonly")).toBe("true");
+    expect(calls("draft")).toEqual([]);
+    await click(button("Return to draft"));
+    expect(onWorktreeAction).toHaveBeenCalledWith("cancel");
+    await render({ thread: draft });
+    expect(draftText(prompt())).toBe("New search");
+    expect(prompt().textContent).toContain("notes.txt");
+  });
+
+  it("shows one worktree status and one set of recovery actions across launch stages", async () => {
+    const onWorktreeAction = vi.fn();
+    const launch = { id: "receipt", prompt: "Run tests", stage: "openThread" as const };
+    const draft = { ...thread, isDraft: true, composerText: launch.prompt };
+    await render({ thread: { ...draft, worktreeLaunch: launch }, state: { ...idle, phase: "starting" }, onWorktreeAction });
+    expect(container.textContent).toContain("Opening thread…");
+    const sending = { ...launch, stage: "sendPrompt" as const };
+    const failure = "Connection failed";
+    await render({ thread: { ...draft, worktreeLaunch: { ...sending, failure } },
+      state: { ...idle, phase: "failed", error: failure }, onWorktreeAction });
+    expect(container.querySelectorAll("[role=alert]")).toHaveLength(1);
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(failure);
+    expect(draftText(prompt())).toBe("");
+    await click(button("Retry"));
+    await click(button("Work locally"));
+    await click(button("Return to draft"));
+    expect(onWorktreeAction.mock.calls).toEqual([["retry"], ["workLocally"], ["cancel"]]);
+    const recording: ThreadState = { phase: "running", messages: [
+      { id: "msg", role: "user", text: "Run tests", submissionID: launch.id },
+    ] };
+    await render({ thread: { ...draft, worktreeLaunch: sending }, state: recording, onWorktreeAction });
+    expect(container.textContent).toContain("Sending first message…");
+    expect(container.querySelectorAll(".tn-chat-message.is-user")).toHaveLength(1);
+    expect(container.textContent).not.toContain("Thinking");
+    await render({ thread: { ...thread, isDraft: false }, state: recording });
+    expect(container.querySelector(".tn-chat-worktree")).toBeNull();
+    expect(container.textContent).toContain("Thinking");
+    expect(draftText(prompt())).toBe("");
+    expect(prompt().hasAttribute("aria-readonly")).toBe(false);
+  });
+
   it("restores an optimistic draft if the launched turn fails before recording it", async () => {
     const draft = { ...thread, composerText: "Keep until accepted" };
     await render({ thread: draft });

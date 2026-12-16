@@ -5,7 +5,10 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Outcome, Suggestion, SuggestionTrigger } from "../../../Remote/src/shared/protocol";
+import { WorktreeDraft } from "../../../Remote/test/WorktreeDraft";
 import Prompt from "../../../Remote/src/ui/Prompt";
+import { attachments } from "../../../Remote/src/ui/attachments";
+import { live } from "../../../Remote/src/ui/live";
 import { draftText, editPrompt } from "../../test/prompt";
 import { setLanguage } from "../i18n";
 
@@ -50,6 +53,41 @@ async function type(prompt: TiptapEditorHTMLElement, value: string) {
 }
 
 const options = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+
+test("moves a phone worktree submission into the timeline immediately and restores it if the request fails", async () => {
+  const answer = Promise.withResolvers<Outcome>();
+  const start = vi.fn<() => Promise<Outcome>>().mockReturnValueOnce(answer.promise).mockResolvedValue({ ok: true, threadID: "new-id" });
+  const upload = vi.spyOn(attachments, "upload").mockResolvedValue({ ok: true, id: "file" });
+  const watch = vi.spyOn(live, "connect").mockImplementation(() => {});
+  try {
+    attachments.add("new", [new File(["ok"], "notes.txt", { type: "text/plain" })], text => text);
+    await act(async () => root.render(<WorktreeDraft start={start} />));
+    const prompt = container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
+    await type(prompt, "Test this");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(start).toHaveBeenCalledOnce();
+    expect(draftText(prompt)).toBe("");
+    expect(container.querySelector(".composer .attachments")).toBeNull();
+    expect(container.querySelector(".sent")?.textContent).toBe("notes.txtTest this");
+    expect(container.querySelector(".worktree-row")?.textContent).toBe("Creating worktree…");
+    await act(async () => answer.resolve({ ok: false, error: "network" }));
+    expect(container.querySelector(".sent")).toBeNull();
+    expect(draftText(prompt)).toBe("Test this");
+    expect(container.querySelector(".composer .attachments")?.textContent).toContain("notes.txt");
+    expect(prompt.hasAttribute("aria-readonly")).toBe(false);
+    await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+    expect(watch).toHaveBeenCalledWith("new-id", {
+      stage: "createCheckout", message: { text: "Test this", attachments: ["notes.txt"] },
+    });
+    expect(draftText(prompt)).toBe("");
+    expect(attachments.list("new")).toHaveLength(0);
+  } finally {
+    await act(async () => attachments.sent("new"));
+    watch.mockRestore();
+    upload.mockRestore();
+  }
+});
 
 test("lists what the Mac offers for @, and shows what is picked as the Mac's chip", async () => {
   const files: Suggestion[] = [

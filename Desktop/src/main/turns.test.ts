@@ -451,6 +451,22 @@ test("startup preserves unfinished threads and otherwise selects a draft in the 
   expect(selected(state.workspace()).thread?.id).toBe(draft.id);
 });
 
+test("retrying a worktree clears the old failure while the new attempt is in progress", async () => {
+  await using f = setup();
+  const { state, turns, runtime, threadID } = f;
+  const id = newID();
+  state.editThread(threadID, thread => {
+    thread.location = { newWorktree: { branch: "feature", base: "main" } };
+    thread.worktreeLaunch = { id, prompt: "note", stage: "createCheckout", failure: "Initial failure" };
+  });
+  runtime.prepare = async () => {
+    expect(selected(state.workspace()).thread?.worktreeLaunch).toEqual({ id, prompt: "note", stage: "createCheckout" });
+    throw new Error("Retry failed");
+  };
+  await expect(turns.send({ threadID }, { text: "note", submissionID: newID() })).rejects.toThrow("Retry failed");
+  expect(selected(state.workspace()).thread?.worktreeLaunch?.failure).toBe("Retry failed");
+});
+
 test("an interrupted checkout offers recovery when no failure was previously saved", async () => {
   await using f = setup();
   const { state, turns, threadID } = f;

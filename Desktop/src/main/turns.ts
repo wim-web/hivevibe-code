@@ -483,6 +483,11 @@ export class Turns {
     let followUp: AgentQuestion | undefined;
     try {
       const before = this.state.writable(threadID);
+      if (!sideChatID && before.thread.worktreeLaunch?.failure) {
+        this.state.editThread(threadID, current => {
+          if (current.worktreeLaunch) delete current.worktreeLaunch.failure;
+        });
+      }
       if (before.thread.location && "newWorktree" in before.thread.location) {
         if (!this.runtime.prepare || sideChatID) throw new Error("This thread needs a worktree.");
         this.state.editThread(threadID, current => {
