@@ -48,8 +48,9 @@ export function parseReview(patch?: GitPatch) {
   }
 }
 
-export function DiffView({ files, expanded, onToggle, wrap, onOpenFile }: {
+export function DiffView({ files, version, expanded, onToggle, wrap, onOpenFile }: {
   files: ReviewFile[];
+  version: number;
   expanded: ReadonlySet<string>;
   onToggle(id: string, open: boolean): void;
   wrap: boolean;
@@ -57,9 +58,10 @@ export function DiffView({ files, expanded, onToggle, wrap, onOpenFile }: {
 }) {
   const theme = useColorScheme();
   const byID = useMemo(() => new Map(files.map(file => [file.id, file])), [files]);
+  // CodeView reuses a file by ID until its version changes. Reserve the low bit for expansion.
   const items = useMemo(() => files.map(({ id, fileDiff }) => ({
-    id, fileDiff, type: "diff" as const, version: expanded.has(id) ? 1 : 0, collapsed: !expanded.has(id),
-  })), [files, expanded]);
+    id, fileDiff, type: "diff" as const, version: version * 2 + Number(expanded.has(id)), collapsed: !expanded.has(id),
+  })), [files, version, expanded]);
   return <CodeView
     className="tn-diff-view min-h-0 flex-1 overflow-auto outline-none"
     items={items}

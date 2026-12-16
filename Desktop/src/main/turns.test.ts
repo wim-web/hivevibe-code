@@ -86,6 +86,28 @@ test("a hidden open draft stays hidden while editing and appears when sent", asy
   expect(selected(state.store.load()).thread?.composerText).toBeUndefined();
 });
 
+test("only finishing, stopping or failing a turn advances the last finished turn", async () => {
+  await using f = setup();
+  const { state, threadID, turns } = f;
+  const thread = () => state.thread(threadID);
+  await turns.open({ threadID });
+  expect(thread().lastFinishedTurnID).toBeUndefined();
+  const first = newID();
+  await turns.send({ threadID }, { text: "first", turnID: first, submissionID: newID() });
+  expect(thread().lastFinishedTurnID).toBe(first);
+  await turns.chat({ threadID, action: "send", text: "wait", attachments: [], mode: "send" });
+  await vi.waitFor(() => expect(thread().activity).toBe("waiting"));
+  const second = thread().turnID;
+  expect(second).toBeDefined();
+  expect(thread().lastFinishedTurnID).toBe(first);
+  turns.stop(threadID);
+  await turns.whenStopped(threadID);
+  expect(thread().lastFinishedTurnID).toBe(second);
+  const third = newID();
+  await expect(turns.send({ threadID }, { text: "crash", turnID: third })).rejects.toThrow();
+  expect(thread()).toMatchObject({ phase: "failed", lastFinishedTurnID: third });
+});
+
 test("a warning stays until dismissed individually or superseded by a new user turn", async () => {
   await using f = setup();
   const { state, threadID, turns } = f;

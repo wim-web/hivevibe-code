@@ -192,6 +192,20 @@ describe("thread header", () => {
 });
 
 describe("thread details", () => {
+  it("refreshes the changes summary after a turn even when HEAD stays the same", async () => {
+    const data = fixture();
+    const git = vi.mocked(data.bridge.git);
+    const show = (state: ThreadState, lastActiveAt: number) => render(<ThreadHeader {...data} detailsOpen
+      thread={{ ...thread, lastActiveAt }} snapshot={{ ...data.snapshot, threads: { [thread.id]: state } }} />);
+    await show(idle, 1);
+    git.mockClear();
+    await show({ ...idle, phase: "starting", turnID: "first" }, 1);
+    await show({ ...idle, phase: "running", turnID: "first" }, 2);
+    expect(git).not.toHaveBeenCalled();
+    await show({ ...idle, lastFinishedTurnID: "first" }, 2);
+    expect(git.mock.calls.filter(([request]) => request.action === "changes")).toHaveLength(1);
+  });
+
   it("shows the scoped model, context, linked items, subagents, side chats and disconnect action", async () => {
     const link = { reference: "https://github.com/example/repo/pull/5", title: "Improve output" };
     const data = fixture({ ...thread, linkedPullRequests: [link], sideChats: [{ ...side, model, hasStarted: true }] }, { ...idle,

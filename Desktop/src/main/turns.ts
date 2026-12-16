@@ -84,7 +84,9 @@ export class Turns {
 
   private fail(id: string, error: unknown) {
     this.events.clear(id);
-    this.state.update(id, { ...ended, phase: "failed", queuePaused: true, error: errorText(error) });
+    const { turnID } = this.state.thread(id);
+    this.state.update(id, { ...ended, phase: "failed", queuePaused: true, error: errorText(error),
+      ...(turnID && { lastFinishedTurnID: turnID }) });
   }
 
   private receive(id: string, event: SessionEvent) {
@@ -586,6 +588,7 @@ export class Turns {
       if (!this.closed && (success || signal.aborted) && this.state.thread(id).phase !== "failed") {
         const last = this.state.thread(id).messages.at(-1);
         this.state.update(id, { ...ended, phase: "idle", agentQuestions: followUp && !signal.aborted ? [followUp] : undefined,
+          ...(!prompt.idleCompaction && { lastFinishedTurnID: turnID }),
           queuePaused: signal.aborted || this.state.thread(id).queuePaused,
           interruptedAfter: signal.aborted && this.state.thread(id).phase === "stopping" ? last?.id : undefined });
         if (!sideChatID && !this.resume(threadID)) {

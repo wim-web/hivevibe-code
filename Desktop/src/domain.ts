@@ -168,6 +168,7 @@ export type ThreadState = {
   messages: ChatMessage[];
   phase: "idle" | "starting" | "running" | "stopping" | "failed";
   turnID?: string;
+  lastFinishedTurnID?: string;
   partial?: string;
   activity?: string;
   error?: string;

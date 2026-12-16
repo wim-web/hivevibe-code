@@ -113,7 +113,7 @@ function Details(props: ThreadDetailsProps) {
   const branch = !project.kind && show("branch");
   const environment = show("environment");
   const git: GitControlProps = { threadID, invoke: bridge.git,
-    revision: `${path}:${mode}:${thread.lastActiveAt ?? 0}:${state?.phase ?? "idle"}` };
+    revision: `${path}:${mode}:${state?.lastFinishedTurnID ?? ""}` };
   const boundTasks = snapshot.workspace.automationTasks?.some(task => boundThread(task) === threadID);
   const hasGit = !project.kind && mode !== "newWorktree" && (show("gitActions") || show("changes"));
   const hasControl = environment || show("openIn") || branch || hasGit;
@@ -276,17 +276,17 @@ function GitDetails({ git, thread, project, onOpenFile, openExternal, onSurface,
   git: GitControlProps; showActions: boolean; showChanges: boolean; working: boolean; quiet: boolean; openExternal: (url: string) => void;
 }) {
   const { invoke, threadID } = git;
-  const { value: status, error, refreshCount } = useGitStatus(git);
+  const { value: status, error, readyKey } = useGitStatus(git);
   const [changes, setChanges] = useState<Extract<GitResponse, { action: "changes" }> & { revision: string }>();
   const revision = status?.isRepo && showChanges ? status.revision : undefined;
   useEffect(() => {
-    if (!revision) return;
+    if (!revision || !readyKey) return;
     let active = true;
     void invoke({ action: "changes", threadID, revision, scope: { kind: "changes" } }).then(result => {
       if (active && result.action === "changes") setChanges({ ...result, revision });
     }).catch(() => { if (active) setChanges(undefined); });
     return () => { active = false; };
-  }, [invoke, threadID, revision, refreshCount]);
+  }, [invoke, threadID, revision, readyKey]);
   const hasOpenPullRequest = thread.linkedPullRequests?.some(link => (link.snapshot?.state === "open" || link.snapshot?.state === "draft") &&
     (!link.snapshot.headBranch || link.snapshot.headBranch === status?.branch)) ?? false;
   const showGit = showActions && (status?.isRepo === false || error || !quiet || resolveQuickAction(status, working, hasOpenPullRequest).action !== "hint");

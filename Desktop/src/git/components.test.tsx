@@ -7,6 +7,7 @@ import { CommitDialog } from "./CommitDialog";
 import { GitActionsControl } from "./GitActionsControl";
 import { GitWorkspacePicker, openGitBranchPicker } from "./GitWorkspacePicker";
 import { parseReview } from "./DiffView";
+import { announceGitChange } from "./rendererState";
 import { SourceControl } from "./SourceControl";
 import type { GitBranchChoices, GitInvoke, GitRequest, GitResponse, GitStatus } from "./contract";
 
@@ -70,6 +71,48 @@ afterEach(async () => {
 
 describe("Changes panel", () => {
   const patch = "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-before\n+after\n";
+  const readDiff: GitInvoke = async request => {
+    switch (request.action) {
+      case "status": return { action: "status", status };
+      case "changes": return { action: "changes", comparisonRevision: revision, before: status.head!,
+        insertions: 1, deletions: 1, files: [{ id: "keep.txt", path: "keep.txt", status: "M" }] };
+      case "patch": return { action: "patch", patch: { text: patch, truncated: false } };
+      case "progress": return { action: "progress" };
+      default: throw new Error("Unexpected Git action");
+    }
+  };
+
+  it("keeps the diff mounted across refreshes and ignores a superseded patch", async () => {
+    const delayed = Promise.withResolvers<GitResponse>();
+    const pending = Promise.withResolvers<GitResponse>();
+    const invoke = vi.fn(readDiff);
+    const panel = (turn: string) => <SourceControl threadID={threadID} invoke={invoke} revision={turn} />;
+    await render(panel("first"));
+    await click(button("Expand all files"));
+    const view = container.querySelector(".tn-diff-view");
+    expect(view).not.toBeNull();
+    invoke.mockClear();
+    invoke.mockImplementationOnce(() => delayed.promise);
+    await render(panel("second"));
+    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(["status"]);
+    await act(async () => delayed.resolve({ action: "status", status }));
+    expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(["status", "changes", "patch"]);
+    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(button("Collapse all files")).toBeDefined();
+
+    invoke.mockClear();
+    invoke.mockImplementation(request => request.action === "patch" ? pending.promise : readDiff(request));
+    await click(button("Refresh Git changes"));
+    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    invoke.mockImplementation(readDiff);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await act(async () => pending.resolve({ action: "patch", patch: { text: "stale", truncated: false } }));
+    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    await act(async () => announceGitChange("another thread"));
+    await act(async () => announceGitChange(threadID));
+    expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(Array(3).fill(["status", "changes", "patch"]).flat());
+  });
 
   it("counts untracked additions from all hunks and preserves the bounded fallback", () => {
     const added = "diff --git a/./abc.md b/./abc.md\nnew file mode 100644\n--- /dev/null\n+++ b/./abc.md\n@@ -0,0 +1,3 @@\n+# title\n+\n+line\n";
@@ -81,15 +124,26 @@ describe("Changes panel", () => {
     expect(parseReview({ text: "invalid patch", truncated: false })).toBeUndefined();
   });
 
+  it("clears the previous diff without loading an empty patch", async () => {
+    const invoke = vi.fn(readDiff);
+    await render(<SourceControl threadID={threadID} invoke={invoke} />);
+    expect(container.querySelector(".tn-diff-view")).not.toBeNull();
+    invoke.mockClear().mockResolvedValueOnce({ action: "status", status: { ...status, files: [] } })
+      .mockResolvedValueOnce({ action: "changes", comparisonRevision: revision, before: status.head!,
+        insertions: 0, deletions: 0, files: [] });
+    await click(button("Refresh Git changes"));
+    expect(container.querySelector(".tn-diff-view")).toBeNull();
+    expect(container.textContent).toContain("No changes to display");
+    await click(button("Diff scope: Changes"));
+    await click(button("Uncommitted"));
+    expect(container.textContent).toContain("Working tree clean");
+    expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(["status", "changes"]);
+  });
+
   it("selects files, changes patch stage, and commits only the included files", async () => {
     const invoke = vi.fn<GitInvoke>(async (request) => {
-      switch (request.action) {
-        case "status": return { action: "status", status };
-        case "changes": return { action: "changes", comparisonRevision: revision, before: status.head!, insertions: 1, deletions: 1, files: [{ id: "keep.txt", path: "keep.txt", status: "M" }] };
-        case "patch": return { action: "patch", patch: { text: patch, truncated: false } };
-        case "commit": return { action: "commit" };
-        default: throw new Error("Unexpected action");
-      }
+      if (request.action === "commit") return { action: "commit" };
+      return readDiff(request);
     });
     const openFile = vi.fn();
     await render(<SourceControl threadID={threadID} invoke={invoke} onOpenFile={openFile} />);
@@ -112,13 +166,8 @@ describe("Changes panel", () => {
 
   it("switches comparison refs, toggles whitespace, and opens a historical commit", async () => {
     const invoke = vi.fn<GitInvoke>(async (request) => {
-      switch (request.action) {
-        case "status": return { action: "status", status };
-        case "history": return { action: "history", commits: [{ id: status.head!, subject: "Earlier change" }] };
-        case "changes": return { action: "changes", comparisonRevision: revision, before: status.head!, insertions: 0, deletions: 0, files: [] };
-        case "patch": return { action: "patch", patch: { text: patch, truncated: false } };
-        default: throw new Error("Unexpected action");
-      }
+      if (request.action === "history") return { action: "history", commits: [{ id: status.head!, subject: "Earlier change" }] };
+      return readDiff(request);
     });
     await render(<SourceControl threadID={threadID} invoke={invoke} ignoreWhitespaceDefault={false} />);
     await click(button("Change comparison target"));
@@ -139,15 +188,12 @@ describe("Changes panel", () => {
   it("cancels the active writer by its operation ID", async () => {
     let finish: ((error: Error) => void) | undefined;
     const invoke = vi.fn<GitInvoke>(async (request) => {
-      if (request.action === "status") return { action: "status", status };
-      if (request.action === "changes") return { action: "changes", comparisonRevision: revision, before: status.head!, files: [], insertions: 0, deletions: 0 };
-      if (request.action === "patch") return { action: "patch", patch: { text: patch, truncated: false } };
       if (request.action === "commit") return new Promise<GitResponse>((_resolve, reject) => { finish = reject; });
       if (request.action === "cancelCommit") {
         finish?.(new Error("Commit message generation cancelled."));
         return { action: "cancelCommit" };
       }
-      throw new Error("Unexpected action");
+      return readDiff(request);
     });
     await render(<SourceControl threadID={threadID} invoke={invoke} />);
     await click(button("Diff scope: Changes"));
