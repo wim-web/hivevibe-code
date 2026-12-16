@@ -26,6 +26,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
   const file = randomUUID();
   const image = randomUUID();
   const submissionID = randomUUID();
+  const messageQuote = { threadID: randomUUID(), messageID: "reply" };
   // An older message names no account: the model that answered stands for it.
   const first = manager.appendMessage({
     ...text("user", "expanded"), workspaceInput: { text: "/skill:review" }, workspaceAutomationTaskID: task,
@@ -49,7 +50,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
     role: "user", timestamp: Date.now(),
     content: [{ type: "text", text: "Look" }, { type: "image", mimeType: "image/png", data: png }],
     workspaceInput: { text: "Look", attachments: [
-      { id: file, name: "notes.txt", mimeType: "text/plain", textData: "aGk=" }, { id: image, name: "shot.png", mimeType: "image/png" },
+      { id: file, name: "notes.txt", mimeType: "text/plain", textData: "aGk=", messageQuote }, { id: image, name: "shot.png", mimeType: "image/png" },
     ] },
     workspaceModel: { provider: "pi-key:openrouter", model: "kimi" }, workspaceSubmissionID: submissionID,
     workspaceHandoff: { fromModel: "gpt-test", fromProvider: "codex" },
@@ -69,7 +70,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
     { id: done, source: "pi", role: "assistant", text: "Done", provider: "pi:anthropic" },
     ...held,
     { id: second, source: "pi", role: "user", text: "Look", provider: "pi-key:openrouter", model: "kimi", submissionID,
-      attachments: [{ id: file, name: "notes.txt", mimeType: "text/plain", textData: "aGk=" },
+      attachments: [{ id: file, name: "notes.txt", mimeType: "text/plain", textData: "aGk=", messageQuote },
         { id: image, name: "shot.png", mimeType: "image/png", imageData: png }],
       freshContext: true },
     { id: `${second}:handoff`, source: "pi", kind: "handoff", turn: second, provider: "pi-key:openrouter", model: "kimi",
@@ -79,6 +80,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
 
   // The transcript shows them as it shows an agent's own: the widget above the reply, the handoff on its message.
   const shownMessages = agentHistory(records);
+  assert.deepEqual(shownMessages.at(-2)?.attachments?.[0]?.messageQuote, messageQuote);
   assert.deepEqual(shownMessages.map(({ role, text: value, isProgress, widget: card, canFork }) =>
     [role, card ? "widget" : value, isProgress === true, canFork]), [
     ["user", "/skill:review", false, false], ["assistant", "Looking", true, false],

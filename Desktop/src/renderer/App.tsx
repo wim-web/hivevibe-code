@@ -8,6 +8,7 @@ import { PanelLeftOpen, X } from "lucide-react";
 import type { Desktop, MenuCommand, Startup } from "../bridge";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
+import { MessageQuotes } from "../chat/MessageQuote";
 import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
 import { ThreadDetails } from "../details/ThreadDetails";
@@ -124,7 +125,8 @@ export function App({ bridge: raw, startup, device }: Props) {
   const bridge = useMemo<Desktop>(() => ({
     ...raw,
     async workspace(request) {
-      if (["home", "new", "select", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert"].includes(request.action)) {
+      if (["home", "new", "select", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert",
+        "quoteMessage", "removeQuote"].includes(request.action)) {
         await flushComposerEdits();
       }
       if (["archive", "discard", "project"].includes(request.action) || (request.action === "new" && request.fromDraft)) await flushFileEdits();
@@ -450,6 +452,8 @@ export function App({ bridge: raw, startup, device }: Props) {
   };
   return <KeybindingProvider state={keys} context={keyContext}>
     <WordWrapDefault value={device.wordWrap}>
+    <MessageQuotes workspace={snapshot.workspace} invoke={bridge.workspace} openThread={actions.openThread} report={report}
+      previousID={visits.entries[visits.at - 1]}>
     <div className="tn-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome}>
       {sidebar && !welcome && <>
         <div className="tn-left" style={{ width: left.width }}>
@@ -546,6 +550,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         }}><X size={15}/></button>
       </div>}
     </div>
+    </MessageQuotes>
     </WordWrapDefault>
   </KeybindingProvider>;
 }

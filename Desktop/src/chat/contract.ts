@@ -8,6 +8,8 @@ export const maxImageAttachmentBytes = (9 * 1024 * 1024 / 2 / 4 - 1) * 3;
 
 const id = z.string().min(1).max(512).refine((value) => !value.includes("\0"));
 const scope = { threadID: id, sideChatID: id.optional() };
+export const quoteSourceSchema = z.strictObject({ ...scope, messageID: z.string().min(1).max(1024) });
+export type QuoteSource = z.infer<typeof quoteSourceSchema>;
 const text = z.string().max(maxDraftLength);
 const mimeType = z.enum(["image/png", "image/jpeg", "text/plain"]);
 const byteCount = (base64: string) =>
@@ -26,6 +28,7 @@ export const chatAttachmentSchema = z.strictObject({
   name: z.string().min(1).max(1024).refine((value) => !value.includes("\0")),
   payload: attachmentPayloadSchema.optional(),
   sideChatReference: z.boolean().optional(),
+  messageQuote: quoteSourceSchema.optional(),
 });
 
 const attachments = z.array(chatAttachmentSchema).max(maxAttachmentCount).superRefine((entries, context) => {

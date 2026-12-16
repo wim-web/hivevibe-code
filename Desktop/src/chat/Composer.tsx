@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Ban, Check, CornerUpRight, FileText,
-  History, ListPlus, LoaderCircle, Paperclip, Play, RefreshCw, X,
+  History, ListPlus, LoaderCircle, Paperclip, Play, Quote, RefreshCw, X,
 } from "lucide-react";
 import type { ComposerAttachment, QueuedMessage } from "../domain";
 import { fileMentionDragType, parseFileMentionDrag, serializeFileMention } from "../files/links";
@@ -13,7 +13,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PromptEditor, promptSelection, type PromptElement } from "./PromptEditor";
 import { ComposerStash } from "./ComposerStash";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
-import { inlineAttachment, appendAttachments, attachmentImage, pastedText, prepareAttachment } from "./attachments";
+import { inlineAttachment, appendAttachments, attachmentImage, attachmentText, pastedText, prepareAttachment } from "./attachments";
 import type { ChatInvoke, ChatProps } from "./Chat";
 import { maxAttachmentCount, maxDraftLength } from "./contract";
 import {
@@ -47,6 +47,24 @@ const sendButton = "tn-chat-send relative isolate flex h-9 w-9 items-center just
 const freshSessionThreads = new Set<string>();
 
 function hasContent(draft: Draft) { return !!draft.text.trim() || draft.attachments.length > 0; }
+
+function DraftQuote({ attachment, preview, remove }: {
+  attachment: ComposerAttachment; preview: () => void; remove?: () => void;
+}) {
+  const data = attachment.payload?.data;
+  const text = useMemo(() => data ? attachmentText({ mimeType: "text/plain", data }) : "", [data]);
+  return <div className="flex w-full min-w-0 items-start gap-1 rounded-md border-s-2 border-(--link) bg-muted/60 px-2 py-1.5">
+    <button type="button" className="min-w-0 flex-1 cursor-pointer flex-col items-start! text-left"
+      aria-label={t("Preview " + attachment.name, attachment.name + " をプレビュー")} onClick={preview}>
+      <span className="flex w-full items-center gap-1.5 text-xs font-medium text-(--link)">
+        <Quote size={13}/><span className="truncate">{attachment.name}</span>
+      </span>
+      <span className="line-clamp-2 w-full text-sm whitespace-pre-wrap wrap-anywhere">{text}</span>
+    </button>
+    <Button size="icon-xs" variant="ghost-muted" type="button" disabled={!remove} onClick={remove}
+      aria-label={t("Remove " + attachment.name, attachment.name + " を削除")}><X/></Button>
+  </div>;
+}
 
 export function Composer({ chat, invoke, field, draftLayout, queueHost, onPreview, onSend, onDraftPresence }: ComposerProps) {
   const { thread, state, workspace, compact, sideChatID } = chat;
@@ -521,6 +539,11 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
             const current = activeDraft();
             update({ ...current, attachments: current.attachments.filter(({ id }) => id !== attachment.id) });
           };
+          if (attachment.messageQuote) {
+            const discard = lockedDraft || busy ? undefined : remove;
+            return <DraftQuote key={attachment.id} attachment={attachment} remove={discard}
+              preview={() => onPreview(attachment, discard)} />;
+          }
           return <div key={attachment.id} className="group/attachment relative size-16 shrink-0 snap-start overflow-hidden rounded-lg border border-border/80 bg-background">
             <button type="button" data-slot="media-preview" className="size-full cursor-zoom-in"
               aria-label={t("Preview " + attachment.name, attachment.name + " をプレビュー")}

@@ -78,8 +78,8 @@ export class Turns {
     return this.runtime.providers.validateDraft(model, text, attachments);
   }
 
-  validatePrompt(project: Project | undefined, text: string) {
-    return this.runtime.providers.validateDraft(effectiveModel(this.state.workspace(), project), text);
+  validatePrompt(project: Project | undefined, text: string, attachments?: ComposerAttachment[]) {
+    return this.runtime.providers.validateDraft(effectiveModel(this.state.workspace(), project), text, attachments);
   }
 
   private fail(id: string, error: unknown) {
@@ -523,9 +523,9 @@ export class Turns {
         });
       }
       const allowReferences = !prompt.questionResponse && !thread.automationRun?.context && !thread.delegatedPermission;
-      const contexts = allowReferences ? threadContexts(this.state, id, prompt.text) : [];
+      const contexts = allowReferences ? threadContexts(this.state, id, { prompt: prompt.text }) : [];
       const contextHandoff = allowReferences && transfer?.context ? { context: transfer.context,
-        thread: threadContexts(this.state, id).find(t => t.threadID === transfer.sourceThreadID) } : undefined;
+        thread: threadContexts(this.state, id, { handoff: transfer.sourceThreadID })[0] } : undefined;
       this.state.update(id, { phase: "running", inputMode: "waiting" });
       const result = await session.send({
         ...prompt, turnID, contextHandoff, threadContexts: contexts,
@@ -725,7 +725,7 @@ export class Turns {
         if (!payload || !["text/plain", "image/jpeg", "image/png"].includes(payload.mimeType)) {
           throw new Error("The original attachment is unavailable.");
         }
-        files.push({ id: file.id, name: file.name, payload: attachmentPayloadSchema.parse(payload) });
+        files.push({ id: file.id, name: file.name, payload: attachmentPayloadSchema.parse(payload), messageQuote: file.messageQuote });
       }
       const session = await this.connections.connect({ threadID: id });
       const { requestID } = await session.prepareRewind(messageID);

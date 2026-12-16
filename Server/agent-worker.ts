@@ -36,7 +36,7 @@ import type { SecretResponse } from "./secret-requests.ts";
 import type { RunningMcpServer, ToolResponse } from "./mcp-server.ts";
 import { piSessionRecords } from "./thread-history.ts";
 import type { PiSdk } from "./thread-history.ts";
-import { createThreadReader, promptHandoff, threadContextNote, withInlineContext } from "./thread-reader.ts";
+import { createThreadReader, promptHandoff, quotedMessage, threadContextNote, withInlineContext } from "./thread-reader.ts";
 import type { PromptHandoffInput, ReadableThread } from "./thread-reader.ts";
 import { toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
@@ -187,6 +187,7 @@ interface GenerateTextCommand extends CommitPromptInput, PullRequestContentInput
 }
 
 interface InputAttachment {
+  messageQuote?: SentAttachment["messageQuote"];
   id?: string;
   name?: string;
   payload?: { mimeType?: string; data?: string };
@@ -415,8 +416,8 @@ function prepareInput(text: string, attachments: InputAttachment[] = []) {
       let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decoded); }
       catch { throw new Error("Choose a UTF-8 text file."); }
-      parts.push(`Attached text file ${JSON.stringify(name)}:\n${content}`);
-      saved.push({ id, name, mimeType, textData: Buffer.from(content, "utf8").toString("base64") });
+      parts.push(attachment.messageQuote ? quotedMessage(name, content) : `Attached text file ${JSON.stringify(name)}:\n${content}`);
+      saved.push({ id, name, mimeType, textData: Buffer.from(content, "utf8").toString("base64"), messageQuote: attachment.messageQuote });
     } else if (
       (mimeType === "image/png" && decoded.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") ||
       (mimeType === "image/jpeg" && decoded.subarray(0, 3).toString("hex") === "ffd8ff")
@@ -470,7 +471,7 @@ async function open(command: OpenCommand) {
   if (saved.length) emit({ type: "history", messages: saved });
 
   threadReader = createThreadReader({ loadPi, redact });
-  threadReader.remember(command.readableThreads);
+  threadReader.remember(command.readableThreads, saved);
   secrets = createSecretRequests({ threadID, currentTurn, emit, redact });
   questions = createAgentQuestions({ threadID, currentTurn, emit, redact, stopTurn: stopActive });
   try {

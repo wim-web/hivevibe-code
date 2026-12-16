@@ -96,6 +96,38 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(app.savedTranscript()).toBe(app.oldTranscript);
   }, 30_000);
 
+  test("persists a single quote, sends only that reply, and restores it as a quote on rewind", async () => {
+    const { threadID, otherID, draft, attachment, oldHistory } = app;
+    await ready();
+    await app.api.workspace({ action: "select", threadID: otherID });
+    await ready(otherID);
+    const source = { threadID: otherID, messageID: oldHistory[1]!.id };
+    await app.api.workspace({ action: "quoteMessage", source, targetID: threadID });
+    await waitFor(() => expect(app.thread().composerAttachments).toHaveLength(2));
+    expect(selection()).toBe(otherID);
+    expect(app.wire("turn/start")).toHaveLength(0);
+    await app.stop();
+    app.start();
+    await ready(otherID);
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    const attachments = app.thread().composerAttachments!;
+    expect(app.thread().composerText).toBe(draft);
+    expect(attachments).toEqual([attachment, expect.objectContaining({ messageQuote: source })]);
+    await app.send(draft, { attachments });
+    await waitFor(() => expect(texts()).toHaveLength(2));
+    await ready();
+    const wire = JSON.stringify(app.wire("turn/start"));
+    expect(wire).toContain(oldHistory[1]!.text);
+    expect(wire).not.toContain(oldHistory[0]!.text);
+    expect(wire).not.toContain("read_thread");
+    expect(wire).not.toContain(otherID);
+    expect(app.messages()[0]?.attachments?.[1]?.messageQuote).toEqual(source);
+    await app.chat({ action: "rewind", messageID: app.messages()[0]!.id, resend: false });
+    await waitFor(() => expect(app.thread().composerAttachments).toEqual(attachments));
+    expect(app.savedTranscript()).toBe(app.oldTranscript);
+  }, 30_000);
+
   test("continues a local Pi conversation after restart and keeps the credential out of the draft and history", async () => {
     const account = await localAccount("test-pi");
     try {

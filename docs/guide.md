@@ -57,6 +57,12 @@ During a turn, **Steer** sends instructions to the running agent when supported.
 - In a Pi thread, `/clear` starts a fresh session on the next message. Earlier messages remain visible in the transcript.
 - To ask a separate question in Pi, start a message with `/btw`. **Add to chat** copies the side conversation into the main draft.
 
+### Quote a message in another thread
+
+Hover over your message or an assistant reply and click **Quote** to choose a draft. You can also drag **Quote** onto a sidebar thread or the **New thread** button. Each quote adds a copy of that message’s text (up to 64 KB) to the draft. The surrounding conversation and files stay in the original thread.
+
+Keep quoting from the same thread or click **Open** to review the destination. Click a quote to preview it or **×** to remove it. To switch threads after each quote, check **Open destination after quoting** in the picker. Nothing is sent until you send the draft.
+
 ### Share a prompt or open a thread
 
 Right-click a thread and choose **Copy → Thread** to reopen it in the same local workspace. To share just the request, hover over a sent message and choose **Copy prompt link**.

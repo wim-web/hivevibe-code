@@ -1,6 +1,6 @@
 // Adapted from T3 Code v0.1.16, components/chat/TimelineUserMessageRow.tsx and contextChipParts.tsx (MIT).
 import { useEffect, useRef, useState } from "react";
-import { Download, Paperclip } from "lucide-react";
+import { Download, Paperclip, Quote } from "lucide-react";
 import type { ChatMessage } from "../domain";
 import { t } from "../i18n";
 import { Button } from "../ui/button";
@@ -35,7 +35,7 @@ export function SentFileChip({ file, open }: { file: SentFile; open: Open }) {
   return <Tooltip>
     <TooltipTrigger data-slot="context-chip" render={
       <ContextChip render={<button type="button" />} aria-label={label} onClick={() => open(file.preview)}>
-        <Paperclip />
+        {file.attachment.messageQuote ? <Quote/> : <Paperclip />}
         <ContextChipLabel>{middleTruncateAttachmentName(name)}</ContextChipLabel>
       </ContextChip>
     } />
@@ -55,7 +55,7 @@ function SentFileCard({ file, open, last }: { file: SentFile; open: Open; last: 
       <button type="button" data-slot="sent-file-preview" aria-label={previewLabel(name)} onClick={() => open(file.preview)}
         className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
-          <PierreEntryIcon pathValue={name} kind="file" />
+          {file.attachment.messageQuote ? <Quote size={16}/> : <PierreEntryIcon pathValue={name} kind="file" />}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium group-hover/file:underline">{name}</span>

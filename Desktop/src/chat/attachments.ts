@@ -17,7 +17,7 @@ function base64(bytes: Uint8Array) {
 }
 
 export function inlineAttachment(item: ComposerAttachment) {
-  return item.payload?.mimeType === "text/plain";
+  return !item.messageQuote && item.payload?.mimeType === "text/plain";
 }
 
 export function attachmentSize(payload: NonNullable<ComposerAttachment["payload"]>) {

@@ -20,6 +20,7 @@ export interface PiAttachment {
   name?: string;
   mimeType?: string;
   textData?: string;
+  messageQuote?: SentAttachment["messageQuote"];
 }
 
 export interface PiBlock {
@@ -188,10 +189,10 @@ function sentAttachments(message: PiMessage): SentAttachment[] | undefined {
   const attachments = message.workspaceInput?.attachments;
   if (!Array.isArray(attachments) || !attachments.length) return;
   const images = piSentImages(message);
-  return attachments.map(({ id, name, mimeType, textData }) => {
+  return attachments.map(({ id, name, mimeType, textData, messageQuote }) => {
     const image = images.get(id);
     return image ? { id, name, mimeType: image.mimeType, imageData: image.data }
-      : { id, name, mimeType, ...(typeof textData === "string" && { textData }) };
+      : { id, name, mimeType, ...(typeof textData === "string" && { textData }), ...(messageQuote && { messageQuote }) };
   });
 }
 

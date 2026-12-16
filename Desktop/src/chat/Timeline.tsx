@@ -19,6 +19,7 @@ import { compactTokens, displayAssistant, sharedPromptURL } from "./logic";
 import { CopyButton, MessageMarkdown, UserMessageText, Visualization, type MarkdownActions } from "./Markdown";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { MessageList, virtualizeAfter, type TimelineScroll } from "./MessageList";
+import { QuoteButton } from "./MessageQuote";
 
 interface TimelineProps {
   scroll: TimelineScroll;
@@ -37,6 +38,8 @@ interface TimelineProps {
 
 interface RowProps {
   message: ChatMessage;
+  threadID: string;
+  sideChatID?: string;
   chat: Pick<ChatProps, "onLoadAttachment" | "onSaveAttachment" | "onLoadWidget" | "onOpenAutomation" | "onCopy" | "canFork">;
   actions: MarkdownActions;
   query: string;
@@ -105,7 +108,7 @@ function ProgressDisclosure({text, actions, query}: {text: string; actions: Mark
 }
 
 const TimelineRow = memo(function TimelineRow({
-  message, actions, chat, query, chosen, onAttachment, onFork, onRewind, canRewind, isWorking, endsTurn,
+  message, threadID, sideChatID, actions, chat, query, chosen, onAttachment, onFork, onRewind, canRewind, isWorking, endsTurn,
 }: RowProps) {
   const { onLoadAttachment, onSaveAttachment, onLoadWidget, onOpenAutomation, onCopy } = chat;
   const user = message.role === "user";
@@ -170,6 +173,7 @@ const TimelineRow = memo(function TimelineRow({
         {!user && onFork && message.canFork === true && <button className="icon" type="button"
           title={t("Fork from this response", "この回答から分岐")} aria-label={t("Fork from this response", "この回答から分岐")}
           onClick={() => onFork(message.id)}><GitFork size={14} /></button>}
+        {!!message.text.trim() && <QuoteButton source={{ threadID, sideChatID, messageID: message.id }} />}
       </div>}
   </article>;
 });
@@ -350,7 +354,7 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
   }
   const renderRow = (message: ChatMessage, index: number) => <div className="tn-chat-timeline-entry" key={message.id}>
     {message.handoffs?.map((handoff, index) => <ContextHandoff key={index} handoff={handoff} chat={chat} />)}
-    <TimelineRow message={message} actions={actions} chat={attachmentActions} query={query}
+    <TimelineRow message={message} threadID={thread.id} sideChatID={sideChatID} actions={actions} chat={attachmentActions} query={query}
       chosen={message.id === activeMessage} onAttachment={onAttachment}
       onFork={hideComposer || sideChatID || chat.canFork === false ? undefined : onFork}
       onRewind={hideComposer || sideChatID || chat.canRewind === false ? undefined : onRewind}

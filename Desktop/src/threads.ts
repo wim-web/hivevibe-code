@@ -1,13 +1,19 @@
 import { newID, newThreadsUseWorktree, now, worktreesStartFromRemote, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
 import { compareSidebarOrder } from "./remote/threadRows";
 
+export function canReceiveQuote(thread: Conversation, sourceID: string) {
+  return thread.id !== sourceID && !thread.archived && !thread.importedPiSessionID && !thread.providerSubagent
+    && !thread.worktreeLaunch && !thread.composerSubmission;
+}
+
 export function draftListing(thread?: Conversation) {
   if (!thread?.isDraft || thread.worktreeLaunch || thread.composerSubmission) return;
   const line = thread.composerText?.split(/\r?\n/).map(t => t.trim()).find(Boolean);
   const count = thread.composerAttachments?.length;
+  const quote = thread.composerAttachments?.find(item => item.messageQuote);
   return {
     id: thread.id,
-    title: line || (count ? count + " attachments" : thread.title),
+    title: line || quote?.name || (count ? count + " attachments" : thread.title),
     listed: Boolean(thread.composerText || count || thread.modelSelection || thread.linkedPullRequests?.length || thread.linkedIssues?.length),
   };
 }

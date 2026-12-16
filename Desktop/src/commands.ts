@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { chatAttachmentSchema } from "./chat/contract";
+import { chatAttachmentSchema, quoteSourceSchema } from "./chat/contract";
 import { uuid } from "./domain";
 const name = z.string().trim().min(1).max(512).refine(s => !s.includes("\0"));
 const threadID = uuid;
@@ -34,6 +34,8 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("deleteSide"), threadID, sideChatID: uuid }),
   z.strictObject({ action: z.literal("openSide"), threadID, sideChatID: uuid }),
   z.strictObject({ action: z.literal("attachSide"), threadID, sideChatID: uuid }),
+  z.strictObject({ action: z.literal("quoteMessage"), source: quoteSourceSchema.extend({ threadID, sideChatID }), targetID: uuid.nullable() }),
+  z.strictObject({ action: z.literal("removeQuote"), threadID, attachmentID: uuid }),
   z.strictObject({ action: z.literal("stopBackground"), threadID }),
   z.strictObject({ action: z.literal("disconnect"), threadID }),
   z.strictObject({ action: z.literal("backgroundOutput"), threadID, taskID: name }),
@@ -53,6 +55,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
 export type WorkspaceRequest = z.infer<typeof workspaceRequest>;
 export interface MessageHit { threadID: string; messageID: string; excerpt: string }
 export type WorkspaceResponse =
+  | { type: "quoted"; threadID: string; attachmentID: string; title: string }
   | { type: "done"; threadID?: string; sideChatID?: string; groupID?: string }
   | { type: "link"; text: string }
   | { type: "attachment"; payload?: { data: string; mimeType: "image/png" | "image/jpeg" | "text/plain" } }
