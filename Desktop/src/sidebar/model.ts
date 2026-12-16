@@ -3,6 +3,7 @@ import { date, selected, type Conversation, type Project, type Snapshot, type Wo
 import { parseGithubLocation, type GithubLink } from "../github/contract";
 import { t } from "../i18n";
 import { draftListing, sidebarRows, type Row } from "../threads";
+import { sidebarProjects } from "../workspace/project-order";
 
 export type ProjectGroup = NonNullable<Workspace["projectGroups"]>[number];
 export type Folder = { project: Project; rows: Row[]; hidden: Row[] };
@@ -12,12 +13,7 @@ export type NewThreadOptions = { inCurrentProject?: boolean; source?: "mouse" | 
 
 export const projectTitle = (project: Project) => project.kind ? t("No project", "プロジェクトなし") : project.title;
 
-export function sidebarProjects(workspace: Workspace): Project[] {
-  const projects = workspace.projects.filter(project => !project.detached);
-  const scratch = projects.find(project => project.kind === "scratch");
-  return projects.filter(project => !project.kind || project === scratch)
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-}
+export { sidebarProjects };
 
 export function groupContains(group: ProjectGroup, project: Project): boolean {
   return project.kind ? Boolean(group.includesScratch) : group.projectIDs.includes(project.id);

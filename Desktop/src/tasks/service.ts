@@ -6,6 +6,7 @@ import type { ChatMessage, Conversation, ModelSettings, Project, Snapshot, ToolP
 import { effectiveModel, locate, newID, now, permission, workingDirectory } from "../domain";
 import { GitRepository, localPrefix } from "../git/repository";
 import { prepareWorktree, recordBranchBase } from "../git/worktree";
+import { orderedProjects } from "../workspace/project-order";
 import type { ProviderList } from "../providers/contract";
 import { accountName, agentFamily, enabled, localModel, modelSettings, offeredPermissions } from "../providers/model";
 import {
@@ -637,7 +638,7 @@ export class TaskService {
   ) {
     if (event.name === "list_scheduled_task_projects") {
       automationInputs.list_scheduled_task_projects.parse(raw);
-      return { projects: this.workspace.projects.filter(isTaskProject).map(({ id, title }) => ({ projectId: id, title })) };
+      return { projects: orderedProjects(this.workspace).filter(isTaskProject).map(({ id, title }) => ({ projectId: id, title })) };
     }
     const targetProject = (projectId?: string) => {
       if (!projectId && scope.project.kind === "scratch") {

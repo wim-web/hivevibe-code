@@ -24,6 +24,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("snooze"), threadID, until: z.number() }),
   z.strictObject({ action: z.literal("project"), projectID, operation: z.enum(["pin", "unpin", "expand", "collapse", "detach", "attach", "relink"]) }),
   z.strictObject({ action: z.literal("scope"), projectIDs: z.array(uuid) }),
+  z.strictObject({ action: z.literal("reorderProjects"), projectIDs: z.array(uuid) }),
   z.strictObject({ action: z.literal("group"), id: uuid.optional(), name, projectIDs: z.array(uuid), includesScratch: z.boolean() }),
   z.strictObject({ action: z.literal("deleteGroup"), id: uuid }),
   z.strictObject({ action: z.literal("toggleGroup"), id: uuid.optional() }),

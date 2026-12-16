@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
 import { locate, newID, now, selected, type Workspace } from "../domain";
 import { workspaceRequest } from "../commands";
+import { buildThreadList } from "../remote/RemoteThreadFeed";
+import { folderProjects, sidebarProjects } from "../workspace/project-order";
 import { WorkspaceState } from "./state";
 import { WorkspaceStore } from "../workspace/store";
 import { createThread, sidebarRows } from "../threads";
@@ -39,6 +41,36 @@ function setup() {
     },
   };
 }
+
+test("persists a complete project order for desktop and remote without moving the selected project", async () => {
+  await using f = setup();
+  const { state, turns, projectID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const one = newID(), two = newID(), empty = newID(), scratch = newID(), other = newID(), detached = newID();
+  state.edit(w => {
+    const add = (id: string) => ({ id, title: id, path: "/" + id, conversations: [] });
+    w.projects.push({ ...add(one), pinned: true }, { ...add(two), pinned: true }, add(empty),
+      { ...add(scratch), kind: "scratch" }, { ...add(other), kind: "scratch" }, { ...add(detached), detached: true });
+    w.projectGroups = [{ id: newID(), name: "Work", projectIDs: [projectID, empty] }];
+  });
+  const ids = [two, one, empty, scratch, projectID];
+  const save = (projectIDs: string[]) => command({ action: "reorderProjects", projectIDs });
+  await save(ids);
+  const workspace = state.store.load();
+  expect(workspace.selectedProject).toBe(projectID);
+  expect(sidebarProjects(workspace).map(p => p.id)).toEqual(ids);
+  expect(folderProjects(workspace).map(p => p.id)).toEqual([two, one, empty, projectID]);
+  const list = buildThreadList({ ...state.snapshot(), workspace }, now(), { grouped: true });
+  expect(list.projects.map(p => p.id)).toEqual(ids);
+  expect(list.groups?.[0]?.projects).toEqual([empty, projectID]);
+  for (const bad of [ids.slice(1), [one, one, empty, scratch, projectID], [empty, two, one, scratch, projectID],
+    [two, one, detached, scratch, projectID]]) await expect(save(bad)).rejects.toThrow();
+  expect(state.store.load().projectOrder).toEqual(workspace.projectOrder);
+  workspace.projects = workspace.projects.filter(p => p.id !== scratch);
+  const added = newID();
+  workspace.projects.push({ id: added, title: "New", path: "/new", conversations: [] });
+  expect(sidebarProjects(workspace).map(p => p.id)).toEqual([two, one, empty, other, projectID, added]);
+});
 
 test("quotes append snapshots of selected messages without opening or sending the destination draft", async () => {
   await using f = setup();

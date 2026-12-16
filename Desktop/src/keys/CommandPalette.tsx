@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
-  ArrowLeft, ChevronRight, File, FileSearch, Folder, FolderPlus,
+  ArrowLeft, Check, ChevronRight, File, FileSearch, Folder, FolderPlus,
   House, MessageSquare, MessageSquareText, MessageSquareDashed, Pin, TextSearch, Settings, SquarePen, X,
 } from "lucide-react";
 import { Command, CommandDialog, CommandDialogPopup, CommandInput, CommandItem,
@@ -360,6 +360,8 @@ export function CommandPalette({
                               {!twoLines && detail && <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">{detail}</span>}
                             </>}
                             description={twoLines && detail ? <span className="min-w-0 truncate text-muted-foreground/70 text-xs">{detail}</span> : undefined} />
+                          {pane.mode === "projects" && project && (project.kind ? noProject : row.pinProject?.id === project.id) &&
+                            <Check className="size-3.5 shrink-0" aria-label={t("Current", "現在")} />}
                           {row.pinProject && <Button type="button" variant="ghost-muted" size="icon-xs" tabIndex={selected ? 0 : -1}
                             className="opacity-0 group-hover/result:opacity-100 group-data-active/result:opacity-100 aria-pressed:opacity-100 focus-visible:opacity-100"
                             aria-label={row.pinProject.pinned ? t("Unpin project", "プロジェクトのピン留めを解除") : t("Pin project", "プロジェクトをピン留め")}

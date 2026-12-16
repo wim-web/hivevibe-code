@@ -367,6 +367,17 @@ function scratchFixture() {
   return { ...box, targetID, detachedID };
 }
 
+test("scheduled task destinations keep the saved order among eligible projects", async () => {
+  const box = scratchFixture();
+  const first = newID();
+  box.edit(workspace => {
+    workspace.projects.push({ id: first, path: "/first", title: "First", conversations: [] });
+    workspace.projectOrder = [box.detachedID, first, "scratch", box.targetID];
+  });
+  const result = await box.service.handleTool(box.event("list_scheduled_task_projects", {}));
+  expect(result).toEqual({ projects: [{ projectId: first, title: "First" }, { projectId: box.targetID, title: "Target" }] });
+});
+
 test("a scratch thread can discover a registered project and schedule a run there after approval", async () => {
   const box = scratchFixture();
   const projects = await box.service.handleTool(box.event("list_scheduled_task_projects", {}));

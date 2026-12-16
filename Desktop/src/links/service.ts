@@ -1,3 +1,4 @@
+import { folderProjects } from "../workspace/project-order";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { account, effectiveModel, locate, newID, now, selected, workingDirectory, type Conversation, type ModelSettings, type Project, type Workspace } from "../domain";
@@ -270,9 +271,7 @@ export function createLinkService(options: LinkServiceOptions) {
     const repository = review.view.link.repository;
     releaseTargets(review);
     if (!repository) return [];
-    const lastActivity = (project: Project) => project.conversations.reduce((time, thread) => Math.max(time, thread.lastActiveAt ?? -Infinity), project.createdAt ?? -Infinity);
-    const projects = state.workspace().projects.filter(project => !project.kind && !project.detached)
-      .sort((a, b) => lastActivity(b) - lastActivity(a));
+    const projects = folderProjects(state.workspace());
     for (const project of projects) {
       validateReview(review, signal);
       let candidate: RegisteredProject | undefined;

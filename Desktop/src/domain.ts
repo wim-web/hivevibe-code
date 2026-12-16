@@ -152,6 +152,7 @@ export const workspaceSchema = z.looseObject({
   favoriteModels: z.array(z.object({ account: z.string(), model: z.string() })).optional(),
   providers: z.record(z.string(), preferences).optional(), piProviders: strings, idleCompaction: idleMode,
   dismissedResumeCompaction: strings, defaultToolPermission: savedPermission.optional(), toolsWithoutApproval: strings,
+  projectOrder: z.array(z.union([uuid, z.literal("scratch")])).optional(),
   projectGroups: z.array(projectGroup).optional(), ungroupedProjectsCollapsed: flag,
   automationTasks: z.array(automationTaskSchema).optional(), delegatedTasks: z.array(delegatedTaskSchema).optional(),
 }).refine(({ projects }) => {

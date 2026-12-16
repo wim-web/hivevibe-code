@@ -1,3 +1,4 @@
+import { sidebarProjects } from "../workspace/project-order";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type { AccountLimits, AppCommand, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
@@ -113,8 +114,7 @@ export function buildThreadList(snapshot: Snapshot, clock: number, layout: Retur
   const grouped = layout.grouped ?? false;
   const projects = workspace.projects.filter((project) => !project.detached);
   const scratch = projects.find((project) => project.kind === "scratch");
-  const folders = projects.filter((project) => project.kind !== "scratch" || project === scratch)
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  const folders = sidebarProjects(workspace);
   const threads = projects.flatMap((project) => project.conversations.map((thread) => ({ project, thread })));
   const subagents = new Map<string, number>();
   for (const { thread } of threads) {
