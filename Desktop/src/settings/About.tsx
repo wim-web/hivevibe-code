@@ -19,7 +19,8 @@ export function About({about, run, onWelcome}: {
 }) {
   const [copied, setCopied] = useState(false);
   const version = about?.version;
-  const display = [about?.name ?? "HiveVibe Code", version, about?.build && "(" + about.build + ")"].filter(Boolean).join(" ");
+  const name = about?.name ?? "HiveVibe Code";
+  const display = [name, version, about?.build && "(" + about.build + ")"].filter(Boolean).join(" ");
   const versionTitle = <span className="inline-flex items-baseline gap-2">
     <span>{t("Version", "バージョン")}</span>
     <code className="text-2xs font-medium">
@@ -33,7 +34,7 @@ export function About({about, run, onWelcome}: {
     </code>
   </span>;
   return <>
-    <img src={brandLogo} className="mx-auto mb-5 size-32 rounded-2xl" alt="HiveVibe Code" />
+    <img src={brandLogo} className="mx-auto mb-5 size-32 rounded-2xl" alt={name} />
     <Section title={t("App", "アプリ")}>
       <Row title={versionTitle} id="app-version" description={about?.update?.description ?? t("Current version of the application.", "アプリケーションの現在のバージョンです。")}>
         {about?.update && <Button size="sm" variant="outline" onClick={about.update.check} disabled={about.update.disabled}>

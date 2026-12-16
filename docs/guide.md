@@ -4,6 +4,8 @@
 
 Download `HiveVibe-Code.zip` from [Releases](https://github.com/wim-web/tncode/releases), unzip it and move `HiveVibe Code.app` to a writable Applications folder. Your workspace lives in `~/.hvc`.
 
+If you have a release with the old bundle ID `dev.hivevibe.code`, quit the app and replace it manually once to switch to `com.hivevibe.code`. The old updater only accepts the old ID. Your workspace stays in `~/.hvc`.
+
 Use the update button at the bottom of the sidebar or **Settings → About → Version** to check for updates. Download the update and confirm the restart.
 
 ## Start a conversation

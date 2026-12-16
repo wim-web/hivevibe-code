@@ -9,7 +9,7 @@ import { fileRequest } from "../files/contract";
 import { gitRequest } from "../git/contract";
 import { githubRequest } from "../github/contract";
 import { createKeyHost } from "../keys/host";
-import { product } from "../update/release";
+import { appIdentity } from "../update/release";
 import { previewScheme } from "../links/contract";
 import { createLinkService, type ThreadReference } from "../links/service";
 import { createProviderHost } from "../providers/host";
@@ -107,7 +107,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     : tasks.handleTool(request, signal, context, onWritten);
 
   const remote = new RemoteAccess({
-    root, nodePath, env, entry: options.remoteEntry, appName: product, snapshot,
+    root, nodePath, env, entry: options.remoteEntry, appName: appIdentity(!!options.release).name, snapshot,
     ...remoteCommands(state, turns, providers, env, {
       stopChild: id => tasks.stopChild(id), linkScheme: options.release ? "hvc" : previewScheme,
       github: request => repos.github.handle(githubRequest.parse(request)),

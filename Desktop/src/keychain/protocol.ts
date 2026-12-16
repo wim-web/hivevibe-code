@@ -1,4 +1,4 @@
-export const appID = "dev.hivevibe.code.preview";
+// Keep the signed XPC identity and saved credential namespaces stable across app ID changes.
 export const serviceID = "dev.hivevibe.code.Keychain";
 export const keychainService = "dev.hivevibe.code.model-key";
 export const linkedVaultService = "dev.hivevibe.code.linked-environment";

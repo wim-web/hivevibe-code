@@ -32,6 +32,7 @@ export { adjacentSidebarRow, projectTitle, readSidebarSettledExpanded, sidebarPr
 import brandIcon from "../../../Remote/public/icon-180.png";
 
 export interface SidebarProps {
+  appName: string;
   snapshot: Snapshot;
   invoke: WorkspaceInvoke;
   openSettings: (page?: SettingsPage, projectID?: string, anchor?: string) => void;
@@ -74,7 +75,7 @@ const lastProjectActivity = (project: Project) => project.conversations.reduce(
 );
 
 export function Sidebar(props: SidebarProps) {
-  const { snapshot, invoke, openSettings, addProject, openLinkedItems, commandPalette,
+  const { appName, snapshot, invoke, openSettings, addProject, openLinkedItems, commandPalette,
     toggleSidebar, platform = "darwin", accountRings, settingsInvoke, gitInvoke, chatInvoke, openTerminal,
     openPullRequest, browserBack, browserForward, canGoBack, canGoForward, onProjectDrop, onThreadDrop, update,
     hostLabel, blocked, toggleScheduledTasks, closeScheduledTasks, stage } = props;
@@ -461,8 +462,8 @@ export function Sidebar(props: SidebarProps) {
       style={stage?.artwork ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 32%), rgb(0 0 0 / 44%)), url(${JSON.stringify(stage.artwork)})` } : undefined}>
       <IconButton label={t("Toggle main sidebar", "メインサイドバーを切り替え")} title={shortcutHint(t("Toggle main sidebar", "メインサイドバーを切り替え"), "sidebar.toggle")}
         className="tn-sidebar-toggle" onClick={toggleSidebar} data-testid="toggle-sidebar"><PanelLeftClose /></IconButton>
-      <button type="button" className="tn-sidebar-brand" title="HiveVibe Code" aria-label={t("HiveVibe Code home", "HiveVibe Code ホーム")} data-testid="sidebar-home"
-        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong>HiveVibe Code</strong></button>
+      <button type="button" className="tn-sidebar-brand" title={appName} aria-label={t(`${appName} home`, `${appName} ホーム`)} data-testid="sidebar-home"
+        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong className="tn-sidebar-ellipsis">{appName}</strong></button>
       {browserBack && <IconButton label={t("Go back", "戻る")} title={shortcutHint(t("Go back", "戻る"), "navigation.back")} onClick={browserBack} disabled={canGoBack !== true}><ArrowLeft /></IconButton>}
       {browserForward && <IconButton label={t("Go forward", "進む")} title={shortcutHint(t("Go forward", "進む"), "navigation.forward")} onClick={browserForward} disabled={canGoForward !== true}><ArrowRight /></IconButton>}
       {stage?.label && <span className="tn-sidebar-stage-label">{stage.label}</span>}

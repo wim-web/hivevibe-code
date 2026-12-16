@@ -23,7 +23,7 @@ import { launchOptions, loginEnvironment } from "./launch";
 import { allowLocalFonts, appURL, externalURL, frameOrigin, Previews, serveUI, trustedURL } from "./origin";
 import { addFolder } from "./projects";
 import { existsSync, readFileSync } from "node:fs";
-import { product as name, validBuild, type Build } from "../update/release";
+import { appIdentity, validBuild, type Build } from "../update/release";
 import { errorText } from "./state";
 import { Updater } from "../update/updater";
 
@@ -34,7 +34,7 @@ const release: Build | undefined = app.isPackaged && existsSync(metadata)
   ? JSON.parse(readFileSync(metadata, "utf8")) : undefined;
 if (release && !validBuild(release)) throw new Error("Invalid release metadata.");
 const options = launchOptions(process.argv.slice(app.isPackaged ? 1 : 2), home, !!release);
-const profile = release ? name : name + " Preview";
+const { name } = appIdentity(!!release);
 const updater = release && !options.custom ? new Updater(release, resolve(resources, "../.."), state => emit("update", state)) : undefined;
 const preview = new Previews();
 const pendingURLs: string[] = options.url ? [options.url] : [];
@@ -52,7 +52,7 @@ let quitting = false;
 let directClose = false;
 
 app.setName(name);
-app.setPath("userData", join(app.getPath("appData"), options.custom ? profile + "-" + workspaceKey : profile));
+app.setPath("userData", join(app.getPath("appData"), options.custom ? name + "-" + workspaceKey : name));
 protocol.registerSchemesAsPrivileged([
   { scheme: "hvc-app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: "hvc-frame", privileges: { standard: true, secure: true } },
@@ -81,7 +81,7 @@ function buildMenu() {
     ({ label, click: menuAction(command), accelerator });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: name, submenu: [
-      item(t("About HiveVibe Code", "HiveVibe Code について"), "about"),
+      item(t(`About ${name}`, `${name} について`), "about"),
       item(t("Settings…", "設定…"), "settings", "CmdOrCtrl+,"),
       item(t("Appearance Settings…", "外観設定…"), "appearance"),
       { type: "separator" }, { role: "services" }, { type: "separator" },
