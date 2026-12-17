@@ -9,7 +9,7 @@ const { send } = vi.hoisted(() => ({
 export { send };
 vi.mock("@tanstack/react-router", () => ({ Link: () => null, useRouter: () => ({}) }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (call: unknown) => call }));
-vi.mock("../src/api", () => ({ updateApp: send, unpairDevice: vi.fn() }));
+vi.mock("../src/api", () => ({ updateApp: send, unpairDevice: vi.fn(), pushSettings: vi.fn() }));
 
 export function Phone({ update, online }: { update?: AppUpdate; online: boolean }) {
   const session = { appName: "HiveVibe Code", paired: true, device: "iPhone", dev: false, japanese: true };
