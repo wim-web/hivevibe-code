@@ -4,6 +4,7 @@ import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
 import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
 import { remoteFork, remoteGithub, type RemoteGithub } from "../../Desktop/src/remote/threadRequests";
+import { updateRequest, type UpdateRequest } from "../../Desktop/src/remote/updateRequest";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
   type PermissionChange, type PermissionMode, type PushUpdate, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
@@ -327,6 +328,14 @@ export const refreshLimits = createServerFn({ method: "POST" }).handler((): Prom
   if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
   return hub.request(device, { type: "refreshLimits" });
 });
+
+export const updateApp = createServerFn({ method: "POST" })
+  .validator((data: UpdateRequest) => updateRequest.parse(data))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "appUpdate", request: data });
+  });
 
 export const stopTurn = createServerFn({ method: "POST" })
   .validator((data: { threadID: string }) => ({ threadID: thread(data?.threadID) }))

@@ -11,6 +11,37 @@ import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, ty
 import { Browser, host, origin, pair, startHost, threadID } from "./harness";
 
 describe("the gate", () => {
+  test("binds app updates to a paired device and replays the Mac's progress on reconnect", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const version = "2026.12.17-3155965";
+    const install = { action: "install", version, confirmRestart: true };
+    expect(await browser.call("updateApp", "POST", install)).toEqual({ ok: false, error: "unpaired" });
+    const device = await pair(server, browser);
+    for (const invalid of [{ ...install, confirmRestart: false }, { action: "install", version },
+      { action: "download", version: "../app" }, { ...install, url: "https://example.org" }]) {
+      await expect(browser.call("updateApp", "POST", invalid)).rejects.toBeTruthy();
+    }
+    await expect(browser.call("updateApp", "POST", install, { origin: "https://other.example" })).rejects.toMatchObject({ status: 403 });
+    expect(server.heard("appUpdate")).toHaveLength(0);
+    const update = { current: "2026.12.14-e628552", status: "downloading", version, percent: 42 } as const;
+    server.hub.handle({ type: "appUpdate", update });
+    const stream = await browser.events();
+    expect(await stream.next()).toEqual({ event: "appUpdate", data: update });
+    server.hub.handle({ type: "appUpdate", update: { ...update, status: "ready" } });
+    expect(await stream.next()).toMatchObject({ event: "appUpdate", data: { status: "ready" } });
+    await stream.close();
+    for (const [index, request] of [{ action: "check" }, { action: "download", version }, install].entries()) {
+      const result = browser.call("updateApp", "POST", request);
+      await expect.poll(() => server.heard("appUpdate")[index]).toMatchObject({ device: device.id, request });
+      server.hub.handle({ type: "result", id: server.heard("appUpdate")[index]!.id });
+      expect(await result).toEqual({ ok: true });
+    }
+    server.hub.handle({ type: "revoke", id: device.id });
+    expect(await browser.call("updateApp", "POST", install)).toEqual({ ok: false, error: "unpaired" });
+    expect(server.heard("appUpdate")).toHaveLength(3);
+  });
+
   test("only paired devices can fork or use GitHub, and retries of the same write have one result", async () => {
     const server = await startHost();
     const browser = server.browser();

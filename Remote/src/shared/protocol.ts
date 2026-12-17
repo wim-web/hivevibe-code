@@ -5,9 +5,10 @@ import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch"
 import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
 import type { BrowserSubscription } from "../../../Desktop/src/remote/pushSubscription";
 import type { RemoteGithub, RemoteGithubResult } from "../../../Desktop/src/remote/threadRequests";
+import type { UpdateRequest } from "../../../Desktop/src/remote/updateRequest";
 
-export type { RemoteGithub, RemoteGithubResult };
-export type { BrowserSubscription };
+export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, UpdateRequest };
+
 export const notificationKinds = ["done", "failed", "approval", "question"] as const;
 export type NotificationKind = typeof notificationKinds[number];
 export interface PushUpdate {
@@ -19,6 +20,17 @@ export interface PushSettings {
   publicKey: string;
   enabled: boolean;
   kinds: NotificationKind[];
+}
+
+export interface AppUpdate {
+  current: string;
+  status: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error" | "restarting";
+  version?: string;
+  changes?: string[];
+  omitted?: number;
+  percent?: number;
+  busy?: "agent" | "terminal";
+  cancelled?: boolean;
 }
 export interface LinkedItem {
   ref: GithubItemRef;
@@ -438,6 +450,7 @@ export type AppRequest =
   | { type: "permission"; threadID: string; change?: PermissionChange }
   | { type: "draftPermission"; projectID: string | null; choice?: ModelChoice; change?: PermissionChange }
   | { type: "refreshLimits" }
+  | { type: "appUpdate"; request: UpdateRequest }
   | { type: "row"; threadID: string; action: RowAction }
   | { type: "snoozeOptions"; threadID: string }
   | { type: "snooze"; threadID: string; preset: string }
@@ -467,6 +480,7 @@ export type AppCommand =
   | ({ type: "threads" } & ThreadList)
   | ({ type: "thread"; threadID: string } & Partial<ThreadUpdate>)
   | { type: "limits"; accounts: AccountLimits[] }
+  | { type: "appUpdate"; update: AppUpdate }
   | { type: "result"; id: string; error?: string | null; threadID?: string | null; picker?: ModelPicker | null;
       workspace?: WorkspacePicker | null; permission?: PermissionPicker | null; snoozes?: SnoozeOption[] | null;
       suggestions?: Suggestion[] | null; github?: RemoteGithubResult; push?: PushSettings };

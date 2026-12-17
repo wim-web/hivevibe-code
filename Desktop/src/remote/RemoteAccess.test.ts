@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { generateRequestDetails, generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { AppCommand, AppRequest, Outcome } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
-import { RemoteAccess } from "./RemoteAccess";
+import { RemoteAccess, type RemoteAccessOptions } from "./RemoteAccess";
 import { RemoteThreadFeed, buildThreadList } from "./RemoteThreadFeed";
 import { rasterSVG } from "./raster";
 import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRows";
@@ -280,11 +280,13 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     });
   });
 
-  async function makeAccess(root: string, fake = tailscaleFixture(), perform = vi.fn(async (_request: RemoteAction): Promise<Outcome> => ({ ok: true })),
-    clock?: () => number) {
+  async function makeAccess(root: string, { fake = tailscaleFixture(), clock, updates }: {
+    fake?: ReturnType<typeof tailscaleFixture>; clock?: () => number; updates?: RemoteAccessOptions["updates"];
+  } = {}) {
+    const perform = vi.fn(async (_request: RemoteAction): Promise<Outcome> => ({ ok: true }));
     const source = makeSnapshot(root);
     const access = new RemoteAccess({
-      root: join(root, "access"), nodePath: process.execPath, entry, snapshot: () => source, perform, clock,
+      root: join(root, "access"), nodePath: process.execPath, entry, snapshot: () => source, perform, clock, updates,
       findTailscale: () => fake.cli, layout: () => ({ grouped: true, machine: { kind: "laptop", label: "Fixture Mac" } }),
       readSentImage: async ({ attachmentID: wanted }) => wanted === attachmentID ? Buffer.from("fixture image") : undefined,
       resizeImage: async (bytes) => bytes,
@@ -423,6 +425,38 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     send.mockClear();
   });
 
+  test("routes updates separately from thread commands and rechecks the pairing before restart", async () => {
+    const current = "2026.12.14-e628552";
+    const version = "2026.12.17-3155965";
+    const run = vi.fn<NonNullable<RemoteAccessOptions["updates"]>["run"]>().mockResolvedValue({ ok: true });
+    const updates = { state: () => ({ status: "ready" as const, current, version }), run };
+    const { access, perform, port } = await makeAccess(await fixture(), { updates });
+    await access.invoke({ type: "setEnabled", enabled: true });
+    const browser = new Browser(await port());
+    const request = { action: "install", version, confirmRestart: true } as const;
+    expect(await browser.perform({ type: "appUpdate", request })).toEqual({ ok: false, error: "unpaired" });
+    const pin = (await access.invoke({ type: "startPairing" })).pairing!;
+    expect(await browser.pair(pin.code)).toEqual({ ok: true });
+    const stream = await browser.got("/api/events");
+    const reader = stream.body!.getReader();
+    let received = "";
+    while (!received.includes(version)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      received += Buffer.from(value).toString("utf8");
+    }
+    expect(received).toContain("event: appUpdate");
+    expect(received).toContain(current);
+    await reader.cancel();
+    expect(await browser.perform({ type: "appUpdate", request })).toEqual({ ok: true });
+    expect(perform).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledWith(request, expect.any(Function));
+    const available = run.mock.calls[0]![1];
+    expect(available()).toBe(true);
+    await access.invoke({ type: "removeDevice", id: access.status().devices[0]!.id });
+    expect(available()).toBe(false);
+  });
+
   test("pairs, streams scoped changes, stages previews and uploads, revokes the cookie, and persists consent", async () => {
     const root = await fixture();
     const { access, source, perform, port, fake } = await makeAccess(root);
@@ -447,6 +481,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(foreign.status).toBe(403);
     await foreign.text();
     expect(await browser.pair(pin!.code)).toEqual({ ok: true });
+    expect(await browser.perform({ type: "appUpdate", request: { action: "check" } })).toEqual({ ok: false, error: "updateUnavailable" });
     await vi.waitFor(() => expect(access.status()).toMatchObject({ pairing: undefined, devices: [{ name: "iPhone", login: "fixture@example.invalid" }] }));
     const id = access.status().devices[0]!.id;
     expect(access.status().devices[0]).not.toHaveProperty("tokenHash");
@@ -532,7 +567,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     const root = await fixture();
     const fake = tailscaleFixture();
     fake.disconnect();
-    const { access, port } = await makeAccess(root, fake, undefined, () => milliseconds);
+    const { access, port } = await makeAccess(root, { fake, clock: () => milliseconds });
     await access.invoke({ type: "setEnabled", enabled: true });
     await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "problem", problem: { kind: "tailscaleStopped" } }));
     expect(fake.mounts.size).toBe(0);

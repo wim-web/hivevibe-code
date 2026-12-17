@@ -40,8 +40,11 @@ function Root() {
   const session = Route.useLoaderData();
   const router = useRouter();
   useEffect(() => {
-    // A stream the server closed for good: ask again whether this device is still paired.
-    live.onRefused = () => void router.invalidate();
+    // Tailscale can refuse streams while the Mac app restarts. Keep the page and its retry loop
+    // mounted until the server actually tells us the pairing is gone.
+    live.onRefused = () => void getSession().then(current => {
+      if (!current.paired) return router.invalidate();
+    }).catch(() => {});
     return () => {
       live.onRefused = null;
     };

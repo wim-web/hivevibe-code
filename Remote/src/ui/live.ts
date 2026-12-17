@@ -1,4 +1,4 @@
-import type { AccountLimits, Message, ThreadList, ThreadState, ThreadUpdate } from "../shared/protocol";
+import type { AccountLimits, AppUpdate, Message, ThreadList, ThreadState, ThreadUpdate } from "../shared/protocol";
 
 // The page's copy of what the Mac shows: the thread list, and the conversation of the thread on screen. One event
 // stream keeps both current; the server sends what changed.
@@ -17,6 +17,8 @@ export interface LiveState {
   list: ThreadList | null;
   /** The accounts the Mac sidebar shows limits for; null until the Mac said. */
   limits: AccountLimits[] | null;
+  /** Present only when the Mac has an in-app updater. */
+  appUpdate?: AppUpdate;
   thread: ThreadView | null;
   /** False while the stream is being reopened. */
   online: boolean;
@@ -96,6 +98,12 @@ export class Live {
     this.state = emptyLive;
   }
 
+  reconnect() {
+    if (this.wanted === undefined) return;
+    this.set({ online: false });
+    this.open();
+  }
+
   private close() {
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
@@ -122,6 +130,11 @@ export class Live {
     source.addEventListener("limits", (event) => {
       heard();
       this.set({ limits: JSON.parse((event as MessageEvent<string>).data) as AccountLimits[] });
+    });
+    source.addEventListener("appUpdate", (event) => {
+      if (this.source !== source) return;
+      this.lastEvent = Date.now();
+      this.set({ online: true, appUpdate: JSON.parse((event as MessageEvent<string>).data) as AppUpdate });
     });
     source.addEventListener("thread", (event) => {
       heard();

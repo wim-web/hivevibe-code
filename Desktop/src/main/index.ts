@@ -36,7 +36,10 @@ const release: Build | undefined = app.isPackaged && existsSync(metadata)
 if (release && !validBuild(release)) throw new Error("Invalid release metadata.");
 const options = launchOptions(process.argv.slice(app.isPackaged ? 1 : 2), home, !!release);
 const { name } = appIdentity(!!release);
-const updater = release && !options.custom ? new Updater(release, resolve(resources, "../.."), state => emit("update", state)) : undefined;
+const updater = release && !options.custom ? new Updater(release, resolve(resources, "../.."), state => {
+  emit("update", state);
+  host?.updateChanged();
+}) : undefined;
 const preview = new Previews();
 const pendingURLs: string[] = options.url ? [options.url] : [];
 const pendingProjects: string[] = options.project ? [options.project] : [];
@@ -131,6 +134,11 @@ async function openWorkspace(restoring: boolean): Promise<Startup> {
         nodePath: join(app.isPackaged ? join(resources, "..") : __dirname, "Helpers/node"),
         server: join(resources, "Server"),
         remoteEntry: join(resources, app.isPackaged ? "Remote" : "Remote/dist", "server/server.js"),
+        updates: release && updater ? {
+          updater, current: release.version,
+          canRestart: () => ready && !closing && !directClose && !quitting && !main.isDestroyed(),
+          close: () => main.close(),
+        } : undefined,
         chooseFolder,
         async confirmTerminalClose() {
           const choice = await dialog.showMessageBox({
@@ -284,7 +292,8 @@ function installIPC() {
   }
   ipcMain.on("tn:finish-close", (event, ok) => {
     if (!isSender(event)) return;
-    if (ok !== true) { updater?.cancelInstall(); quitting = false; directClose = false; return; }
+    const saved = ok === true;
+    if (!(host?.updates?.finishClose(saved) ?? saved)) { updater?.cancelInstall(); quitting = false; directClose = false; return; }
     void shutDown();
   });
 }

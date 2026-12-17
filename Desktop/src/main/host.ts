@@ -16,12 +16,14 @@ import { createProviderHost } from "../providers/host";
 import type { CredentialVault } from "../providers/credentials";
 import { providerRequest } from "../providers/contract";
 import { RemoteAccess, type RemoteAccessOptions } from "../remote/RemoteAccess";
+import { RemoteUpdates, updateBlocker, type UpdateOptions } from "../remote/updates";
 import { startSecretFileSweep } from "../sessions";
 import { createSettingsHost } from "../settings/host";
 import { setLanguage } from "../i18n";
 import { LinkedDelegationClient } from "../tasks/linked";
 import { modelMenuFromProviders, TaskService } from "../tasks/service";
 import { terminalRequest } from "../terminal/contract";
+import { shellHasChildren } from "../terminal/activity";
 import { TerminalService } from "../terminal/service";
 import { createProjectService } from "../workspace/projects";
 import type { WorkspaceStore } from "../workspace/store";
@@ -36,6 +38,7 @@ export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopCh
   nodePath: string;
   server: string;
   remoteEntry: string;
+  updates?: UpdateOptions;
   language: string;
   release?: boolean;
   allowTailscale?: boolean;
@@ -107,7 +110,14 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     ? repos.tool(request, signal, context.permission === "fullAccess")
     : tasks.handleTool(request, signal, context, onWritten);
 
+  const updateChanged = () => remote.updateChanged();
+  const updates = options.updates && new RemoteUpdates(options.updates, fresh => {
+    // The sidebar samples terminal jobs once a second. Recheck the shells before actually closing.
+    if (fresh && terminal.runningShells().some(({ pid }) => shellHasChildren(pid))) return "terminal";
+    return updateBlocker(snapshot());
+  }, updateChanged);
   const remote = new RemoteAccess({
+    updates,
     root, nodePath, env, entry: options.remoteEntry, appName: appIdentity(!!options.release).name, snapshot,
     ...remoteCommands(state, turns, providers, env, {
       stopChild: id => tasks.stopChild(id), linkScheme: options.release ? "hvc" : previewScheme,
@@ -267,7 +277,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   });
   let sweep: (() => void) | undefined;
   return {
-    state, api, terminal, settings, keys, turns, links,
+    state, api, terminal, settings, keys, turns, links, updates, updateChanged,
     start() {
       try { store.clearAbandonedAttachments(); } catch (error) { report(error); }
       sweep = startSecretFileSweep(join(root, "secrets"));

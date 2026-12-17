@@ -2,8 +2,9 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
-import type { AccountLimits, ProjectFolder, ShelfRow, SnoozeOption, ThreadList as ThreadListData, ThreadRow,
+import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
+import { AppUpdateSheet, updateLabel } from "./AppUpdateSheet";
 import { Icon } from "./icons";
 import { emptyLive, live } from "./live";
 import { activeGroup, filtered, useProjectFilter } from "./projects";
@@ -11,7 +12,7 @@ import { ProjectSheet } from "./ProjectSheet";
 import { PushNotifications } from "./PushNotifications";
 import { RowMenu, type RowActions } from "./RowMenu";
 import { Sheet } from "./Sheet";
-import { useText, type Text } from "./text";
+import { useText } from "./text";
 import { attempt, problem } from "./Composer";
 import { ThreadRowView, type RowKind, type RowProps, type SwipeAction } from "./ThreadRows";
 import { useNow } from "./time";
@@ -54,7 +55,7 @@ function useCollapsed() {
 }
 
 export function ThreadList({ session }: { session: Session }) {
-  const { list, limits, online } = useSyncExternalStore(live.subscribe, live.snapshot, () => emptyLive);
+  const { list, limits, online, appUpdate } = useSyncExternalStore(live.subscribe, live.snapshot, () => emptyLive);
   const now = useNow(30_000);
   useEffect(() => live.connect(null), []);
   const run = useServerFn(rowAction);
@@ -65,17 +66,18 @@ export function ThreadList({ session }: { session: Session }) {
     snoozes: (threadID) => presets({ data: { threadID } }),
     snooze: (threadID, preset) => snooze({ data: { threadID, preset } }),
   };
-  return <ThreadListView session={session} list={list} limits={limits} online={online} now={now} actions={actions} />;
+  return <ThreadListView session={session} list={list} limits={limits} appUpdate={appUpdate} online={online} now={now} actions={actions} />;
 }
 
-type Panel = "settings" | "projects" | "usage" | null;
+type Panel = "settings" | "update" | "projects" | "usage" | null;
 
 /**
  * The list as it looks for what the Mac sent. `open` and `chosen` start it with a sheet up or a filter set, and
  * `menu` with a row's menu open (on its Snooze presets, if given), for a preview or a test.
  */
-export function ThreadListView({ session, list, limits = null, online, now, open = null, chosen: initial, actions, menu: shownMenu }: {
+export function ThreadListView({ session, list, limits = null, appUpdate, online, now, open = null, chosen: initial, actions, menu: shownMenu }: {
   session: Session; list: ThreadListData | null; limits?: AccountLimits[] | null; online: boolean; now: number | null;
+  appUpdate?: AppUpdate;
   open?: Panel; chosen?: string[];
   /** What a row's menu asks of the Mac. Without it the rows have no menu. */
   actions?: RowActions;
@@ -157,8 +159,9 @@ export function ThreadListView({ session, list, limits = null, online, now, open
         ) : null}
       </main>
       <footer className="footer">
-        <button type="button" className="icon-button" aria-label={t("Settings", "設定")} aria-haspopup="dialog"
-          aria-expanded={panel === "settings"} onClick={() => setPanel("settings")}>
+        <button type="button" className="icon-button" data-update={appUpdate?.version ? "true" : undefined}
+          aria-label={appUpdate?.version ? t("Settings, update available", "設定、更新あり") : t("Settings", "設定")} aria-haspopup="dialog"
+          aria-expanded={panel === "settings" || panel === "update"} onClick={() => setPanel("settings")}>
           <Icon name="settings" />
         </button>
         {limits && limits.length > 0 ? (
@@ -168,7 +171,9 @@ export function ThreadListView({ session, list, limits = null, online, now, open
           </button>
         ) : null}
       </footer>
-      {panel === "settings" ? <DeviceSheet session={session} close={() => setPanel(null)} /> : null}
+      {panel === "settings" ? <DeviceSheet session={session} update={appUpdate} showUpdate={() => setPanel("update")} close={() => setPanel(null)} /> : null}
+      {panel === "update" && appUpdate ? <AppUpdateSheet appName={session.appName} machine={list?.machine?.label ?? "Mac"}
+        update={appUpdate} online={online} back={() => setPanel("settings")} close={() => setPanel(null)} /> : null}
       {panel === "projects" ? (
         <ProjectSheet label={t("Projects", "プロジェクト")} projects={projects} chosen={narrowed.map((project) => project.id)}
           pick={pick} all={() => choose([])} close={() => setPanel(null)} t={t}
@@ -240,8 +245,9 @@ function Shelf({ title, kind, threads, closed, toggle, rows }: {
   );
 }
 
-/** What the gear opens: which device this is, and the way to disconnect it. */
-function DeviceSheet({ session, close }: { session: Session; close: () => void }) {
+function DeviceSheet({ session, close, update, showUpdate }: {
+  session: Session; close: () => void; update?: AppUpdate; showUpdate: () => void;
+}) {
   const t = useText();
   const router = useRouter();
   const unpair = useServerFn(unpairDevice);
@@ -259,6 +265,11 @@ function DeviceSheet({ session, close }: { session: Session; close: () => void }
   };
   return (
     <Sheet label={t("Settings", "設定")} close={close} className="device-sheet">
+      <header className="settings-heading"><h2>{t("Settings", "設定")}</h2></header>
+      {update ? <button type="button" className="option" onClick={showUpdate}>
+        <Icon name="refresh" size={18} /><span className="option-name">{t("App update", "アプリの更新")}</span>
+        <small className="update-label">{updateLabel(update, t)}</small><Icon name="right" size={16} />
+      </button> : null}
       <p className="muted">{session.device ?? ""}</p>
       <PushNotifications request={push} />
       <button type="button" className="destructive" onClick={disconnect}>{t("Disconnect this device", "このデバイスの接続を解除")}</button>
