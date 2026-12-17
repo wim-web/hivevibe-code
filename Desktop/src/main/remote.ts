@@ -80,7 +80,7 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
         await turns.chat({ action: "send", threadID: id, mode: "send", text: request.text, attachments: request.attachments });
         return { ok: true, threadID: id };
       }
-      if (request.type === "send" || request.type === "approval" || request.type === "stop") {
+      if (request.type === "send" || request.type === "approval" || request.type === "question" || request.type === "stop") {
         const entry = remoteThread(state.workspace(), request.threadID);
         if (!entry || entry.thread.providerSubagent || entry.thread.importedPiSessionID) throw new Error("That thread is no longer available.");
         const threadID = entry.thread.id;
@@ -89,6 +89,10 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
           if (!item) throw new Error("The approval is no longer waiting.");
           await turns.chat({ action: "approval", threadID, turnID: item.turnID, requestID: item.requestID,
             decision: request.approve ? "approve" : "decline" });
+        } else if (request.type === "question") {
+          const item = state.thread(threadID).agentQuestions?.find(q => q.scope.requestID === request.requestID);
+          if (!item || item.secret || item.scope.threadID !== threadID) throw new Error("This question is no longer waiting.");
+          await turns.chat({ action: "question", threadID, turnID: item.scope.turnID, requestID: item.scope.requestID, reply: request.reply });
         } else if (request.type === "send") {
           const message = chatRequest.parse({ action: "send", mode: "queue", threadID, text: request.text, attachments: request.attachments });
           if (message.action !== "send") throw new Error("Invalid message.");

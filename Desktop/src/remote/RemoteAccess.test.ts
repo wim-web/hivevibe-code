@@ -592,6 +592,14 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
   }, 10_000);
 });
 
+test("the phone can answer questions but cannot save secrets or supply the turn", () => {
+  const event = { id: projectID, threadID, device: otherThread, type: "question", requestID: attachmentID,
+    reply: { decision: "answer", answers: [{ questionID: "1", kind: "text", text: "Ocean" }] } };
+  expect(serverEvent(JSON.stringify(event))).toEqual(event);
+  expect(serverEvent(JSON.stringify({ ...event, turnID: otherThread }))).toBeUndefined();
+  expect(serverEvent(JSON.stringify({ ...event, reply: { decision: "save", values: ["private"] } }))).toBeUndefined();
+});
+
 test("accepts only the phone's GitHub operations with the displayed revision and no scope overrides", () => {
   const request = { op: "merge", target: "https://github.com/example/repo/pull/12", expectedHeadSha: "a".repeat(40),
     expectedBase: "main", expectedBaseSha: "b".repeat(40), method: "squash" };

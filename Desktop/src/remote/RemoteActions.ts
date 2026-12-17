@@ -21,7 +21,7 @@ import type { FeedOptions } from "./RemoteThreadFeed";
 import { effortTitle, modelChip, permissionChip, providerLogo } from "./presentation";
 import { applyRowAction, canSnooze, remoteThread, snoozeThread, threadSnoozePresets } from "./threadRows";
 
-type ChatAction = Extract<RemoteAction, { type: "send" | "create" | "stop" | "approval" | "fork" | "github" }>;
+type ChatAction = Extract<RemoteAction, { type: "send" | "create" | "stop" | "approval" | "question" | "fork" | "github" }>;
 export type RemoteWorkspaceAction = Exclude<RemoteAction, ChatAction>;
 type ScopedModelChoice = Omit<Extract<ProviderRequest, { type: "chooseModel" }>, "type" | "target">;
 type RemoteProviderHost = Pick<ReturnType<typeof createProviderHost>, "invoke" | "list" | "cachedList" | "cachedLimits" | "resolveModel">;

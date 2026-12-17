@@ -2,12 +2,13 @@
 import type { ComposerTrigger } from "../../../Desktop/src/chat/logic";
 import type { Suggestion } from "../../../Desktop/src/chat/suggestionItems";
 import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
+import type { AgentQuestion } from "../../../Desktop/src/domain";
 import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
 import type { BrowserSubscription } from "../../../Desktop/src/remote/pushSubscription";
-import type { RemoteGithub, RemoteGithubResult } from "../../../Desktop/src/remote/threadRequests";
+import type { RemoteGithub, RemoteGithubResult, RemoteQuestionReply } from "../../../Desktop/src/remote/threadRequests";
 import type { UpdateRequest } from "../../../Desktop/src/remote/updateRequest";
 
-export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, UpdateRequest };
+export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, UpdateRequest };
 
 export const notificationKinds = ["done", "failed", "approval", "question"] as const;
 export type NotificationKind = typeof notificationKinds[number];
@@ -369,6 +370,11 @@ export interface VisualizationReference {
 
 export type Phase = "closed" | "connecting" | "ready" | "running" | "stopping" | "stopTimedOut";
 
+export interface RemoteQuestion {
+  requestID: string;
+  questions: AgentQuestion["questions"];
+}
+
 /** Everything about a thread but its messages and the reply being written. */
 export interface ThreadState {
   forkOrigin?: string;
@@ -384,7 +390,8 @@ export interface ThreadState {
   activity?: string;
   workingSince?: number;
   approval?: { id: string; title: string; directory?: string; details: string };
-  question?: { questions: string[] };
+  /** Pages left open across a Mac update still read the plain questions. Secrets never have a form. */
+  question?: { questions: string[]; form?: RemoteQuestion };
   error?: string;
   /** The thread was deleted or archived while a device showed it. */
   missing?: boolean;
@@ -443,6 +450,7 @@ export type AppRequest =
   | { type: "send"; threadID: string; text: string; attachments?: Upload[] }
   | { type: "stop"; threadID: string }
   | { type: "approval"; threadID: string; approvalID: string; approve: boolean }
+  | ({ type: "question" } & RemoteQuestionReply)
   | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; model?: ModelChoice; workspace?: WorkspaceChoice }
   | { type: "model"; threadID: string; change?: ModelChange }
   | { type: "draftModel"; projectID: string | null; choice?: ModelChoice; change?: ModelChange }

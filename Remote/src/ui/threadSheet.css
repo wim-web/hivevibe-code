@@ -58,7 +58,7 @@
 .thread-sheet-body > :is(p, h2, .prose, details, code) { margin-bottom: 10px; }
 .thread-sheet-body > :is(.muted, code), .thread-sheet > [role=status] { font-size: 13px; }
 .thread-sheet-body > label { display: block; margin: 12px 0; color: var(--muted); font-size: 13px; }
-.thread-sheet-body :is(input:not([type=checkbox]), select, textarea) {
+.thread-sheet-body :is(input:not([type=checkbox], [type=radio]), select, textarea) {
   display: block;
   width: 100%;
   min-height: 44px;
@@ -78,6 +78,18 @@
 .thread-sheet-actions button { flex: 1; display: flex; gap: 6px; justify-content: center; align-items: center; padding: 6px; }
 .thread-sheet-actions .primary { flex: 1.4; }
 .thread-sheet > .error { max-height: 6em; overflow-y: auto; }
+.question-card.card { flex-direction: row; align-items: center; gap: 12px; }
+.question-card > div { flex: 1; min-width: 0; }
+.question-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.question-head { display: flex; align-items: center; justify-content: space-between; }
+.question { margin: 0; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+.question + .question { margin-top: 20px; }
+.question legend, .question-text, .question-option small { display: block; font-size: 13px; color: var(--muted); }
+.question legend { padding: 0 0 4px; }
+.question-text { margin-top: 8px; }
+.question-option { display: flex; align-items: center; min-height: 44px; gap: 10px; padding: 6px 0; }
+.question-option input { flex: none; margin: 0; width: 18px; height: 18px; accent-color: var(--primary); }
+.question-option small { margin-top: 2px; }
 .fork-excerpt { padding: 10px 12px; background: var(--quiet-fill); border-radius: 12px; -webkit-line-clamp: 3; }
 .github-sheet { height: min(90%, 900px); }
 .github-sheet .thread-sheet-body { flex: 1; }

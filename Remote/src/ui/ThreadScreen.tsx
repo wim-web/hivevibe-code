@@ -10,6 +10,7 @@ import { Icon } from "./icons";
 import { emptyLive, live, type ThreadView } from "./live";
 import { Markdown } from "./Markdown";
 import { ModelSheet, useModelSheet } from "./ModelSheet";
+import { QuestionCard } from "./QuestionCard";
 import { useText, type Text } from "./text";
 import { ThreadImage } from "./ThreadImage";
 import { ThreadPreview } from "./ThreadPreview";
@@ -209,13 +210,15 @@ function Dock({ threadID, state, t }: { threadID: string; state: ThreadState; t:
   return (
     <div className="dock">
       {state.approval ? <ApprovalCard threadID={threadID} approval={state.approval} t={t} fail={setFailure} /> : null}
-      {state.question ? (
+      {state.question?.form && !state.readOnly ? (
+        <QuestionCard key={state.question.form.requestID} threadID={threadID} request={state.question.form} />
+      ) : state.question && (
         <section className="card">
           <h2>{t("The agent is asking you", "エージェントからの質問")}</h2>
           {state.question.questions.map((question, index) => <p key={index}>{question}</p>)}
           <p className="muted">{t("Answer on your Mac.", "Mac で回答してください。")}</p>
         </section>
-      ) : null}
+      )}
       {state.error || failure ? <p className="error" role="alert">{failure || state.error}</p> : null}
       {state.worktree?.failure
         ? <p className="muted">{t("Retry or return to the draft on your Mac.", "Mac で再試行するか、下書きに戻ってください。")}</p>

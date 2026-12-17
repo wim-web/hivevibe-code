@@ -152,8 +152,8 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
       <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="tn-remote-access-description">{t(
-        "Read your threads, start new ones, send messages and files, and answer approvals from a phone or another computer on your tailnet. HiveVibe Code sets up Tailscale Serve and removes it when remote access is off or the app quits.",
-        "tailnet 上のスマートフォンや別のコンピューターから、スレッドの閲覧や作成、メッセージやファイルの送信、承認への応答ができます。HiveVibe Code は Tailscale Serve を設定し、オフにするかアプリを終了すると解除します。",
+        "Read your threads, start new ones, send messages and files, answer questions, and respond to approval requests from a phone or another computer on your tailnet. HiveVibe Code sets up Tailscale Serve and removes it when remote access is off or the app quits.",
+        "tailnet 上のスマートフォンや別のコンピューターから、スレッドの閲覧や作成、メッセージやファイルの送信、質問への回答や承認依頼への応答ができます。HiveVibe Code は Tailscale Serve を設定し、オフにするかアプリを終了すると解除します。",
       )}</span>}>
         <Switch aria-label={label} aria-describedby="tn-remote-access-description" checked={status.enabled} disabled={saving}
           onCheckedChange={enabled => { setCopied(""); setRemoving(undefined); void request({type: "setEnabled", enabled}); }} />

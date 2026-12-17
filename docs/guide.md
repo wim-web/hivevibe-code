@@ -154,7 +154,7 @@ Tap the gear on the phone’s thread list, choose **Turn on notifications** and 
 
 All four notification types start selected. Use the switches to choose **Work finished**, **Errors**, **Approval requests** and **Agent questions** independently for each device. Changes save immediately. Turning notifications off keeps your selections for next time.
 
-With remote access on and the Mac awake, you can close the phone page and still get alerts. Tap an alert to open the thread over Tailscale. Answer questions and approve scheduled fixes on the Mac.
+With remote access on and the Mac awake, you can close the phone page and still get alerts. Tap an alert to open the thread over Tailscale. Approve scheduled fixes on the Mac.
 
 Notifications show the project name and what happened, even on the lock screen. Threads without a project show **No project**. Thread titles, messages and commands stay out of the notification.
 
@@ -162,7 +162,9 @@ The Mac sends the project name, event type and thread ID through the browser’s
 
 ### Work in a thread
 
-Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests. Answer agent questions on the Mac.
+Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests.
+
+When an agent asks a question, tap **Answer**. For each question, select from the choices or type your own answer, then tap **Send answers**. **Decline** dismisses the entire request without answering. Enter secrets only on the Mac.
 
 Tap **Fork from this response** under a finished reply, name the new thread and tap **Fork and open**. The fork includes the conversation through that reply and shares the working files. The Mac keeps its current selection and draft. Tap **Open original thread** to go back.
 
