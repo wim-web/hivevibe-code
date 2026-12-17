@@ -748,14 +748,24 @@ describe("a thread", () => {
     expect(html).toMatch(/<button type="button">拒否<\/button><button type="button" class="primary">承認<\/button>/);
   });
 
-  test("leaves a question to the Mac, and says what went wrong", async () => {
+  test("offers an answer on the phone, and leaves secrets to the Mac", async () => {
+    const question = { questions: ["Branch: どのブランチにしますか"], form: { requestID: "request", questions: [
+      { id: "1", header: "Branch", prompt: "どのブランチにしますか", options: [], multiSelect: false },
+    ] } };
     const html = await render(<ThreadScreenView threadID={threadID} online={false} list={null}
-      thread={thread({ phase: "running", question: { questions: ["Branch: どのブランチにしますか"] }, error: "Pi is unavailable." })} />);
+      thread={thread({ phase: "running", question, error: "Pi is unavailable." })} />);
     expect(html).toContain("回答を待っています…");
-    expect(html).toContain("Branch: どのブランチにしますか");
-    expect(html).toContain("Mac で回答してください。");
+    expect(html).toContain("どのブランチにしますか");
+    expect(html).toContain("回答する");
     expect(html).toContain('<p class="error" role="alert">Pi is unavailable.</p>');
     expect(html).toContain("再接続中…");
+    const secret = await render(<ThreadScreenView threadID={threadID} online list={null}
+      thread={thread({ phase: "running", question: { questions: ["エージェントがシークレットを求めています。"] } })} />);
+    expect(secret).toContain("Mac で回答してください。");
+    expect(secret).not.toContain("回答する");
+    const locked = await render(<ThreadScreenView threadID={threadID} online list={null}
+      thread={thread({ question, readOnly: "独立して実行" })} />);
+    expect(locked).not.toContain("回答する");
   });
 
   test("takes no message where the Mac would not", async () => {

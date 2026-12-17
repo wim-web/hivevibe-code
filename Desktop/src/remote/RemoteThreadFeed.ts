@@ -198,7 +198,7 @@ function remoteMessage(message: ChatMessage): Message | undefined {
 function availableThreadState(snapshot: Snapshot, project: Project, thread: Conversation, options: FeedOptions): RemoteState {
   const state = threadState(snapshot, thread);
   const approval = state?.toolApprovals?.[0];
-  const question = state?.agentQuestions?.[0];
+  const question = state?.agentQuestions?.find(item => !item.secret) ?? state?.agentQuestions?.[0];
   const recorded = new Set(state?.messages.flatMap((message) => message.queuedID?.toUpperCase() ?? []) ?? []);
   const queued = thread.queuedMessages?.filter((item) => !recorded.has(item.id.toUpperCase()))
     .map((item) => ({
@@ -219,8 +219,11 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
     activity: state?.activity || undefined, workingSince: remoteTime(state?.workingSince),
     approval: approval ? { id: approval.requestID, title: approval.title?.trim() || t(`Allow ${approval.tool}?`, `${approval.tool} を許可しますか？`),
       directory: workingDirectory(project, thread), details: approval.details } : undefined,
-    question: question ? { questions: question.secret ? [t("The agent is asking for a secret.", "エージェントがシークレットを求めています。")]
-      : question.questions.map(({ header, prompt }) => [header, prompt].filter(Boolean).join(": ")) } : undefined,
+    question: question?.secret ? { questions: [t("The agent is asking for a secret.", "エージェントがシークレットを求めています。")] }
+      : question ? {
+        questions: question.questions.map(({ header, prompt }) => [header, prompt].filter(Boolean).join(": ")),
+        form: { requestID: question.scope.requestID, questions: question.questions },
+      } : undefined,
     error: state?.error !== thread.worktreeLaunch?.failure ? state?.error : undefined, queued: queued?.length ? queued : undefined,
     model: cloud ? { ...chip, name: cloudLabel(thread) + " · " + chip.name } : chip,
     permission: permissionChip(snapshot.workspace, project, thread, settings),

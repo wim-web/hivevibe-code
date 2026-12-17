@@ -1,8 +1,16 @@
 import { z } from "zod";
+import { threadIDPattern } from "../../../Remote/src/shared/protocol";
+import { questionDecisionSchema } from "../chat/contract";
 import { gitBranch, githubBody, githubCursor, githubKind, githubMergeMethod, githubNumber, githubRepository,
   githubReviewVerdict, githubSha, githubTitle, parseGithubLocation, type GithubResponse } from "../github/contract";
 
-// Both the paired server and the app check these. The app supplies scope, never the page.
+// Both the paired server and the app check these. The app resolves the turn or checkout from the thread.
+const uuid = z.string().regex(threadIDPattern);
+export const remoteQuestion = z.strictObject({
+  threadID: uuid, requestID: uuid, reply: questionDecisionSchema,
+});
+export type RemoteQuestionReply = z.infer<typeof remoteQuestion>;
+
 export const remoteFork = z.strictObject({
   messageID: z.string().min(1).max(512).refine(id => !id.includes("\0")),
   title: z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/),

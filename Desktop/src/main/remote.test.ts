@@ -6,6 +6,7 @@ import { newID } from "../domain";
 import type { GithubRequest, GithubResponse } from "../github/contract";
 import type { GithubExecution } from "../github/service";
 import { modelSettings } from "../providers/model";
+import { RemoteThreadFeed } from "../remote/RemoteThreadFeed";
 import { defaultDeviceSettings } from "../settings/contract";
 import { WorkspaceStore } from "../workspace/store";
 import { remoteCommands } from "./remote";
@@ -24,14 +25,15 @@ function fixture() {
   const stopChild = vi.fn<(id: string) => Promise<boolean>>();
   const github = vi.fn<(request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>>();
   const forkRemote = vi.fn();
-  const remote = remoteCommands(state, { chat: vi.fn(), validateMessage: vi.fn(), enqueue: vi.fn(), stop, forkRemote }, {
+  const chat = vi.fn();
+  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue: vi.fn(), stop, forkRemote }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
   }, {}, { stopChild, linkScheme: "hvc", github });
-  return { state, id, remote, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
+  return { state, id, remote, chat, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
@@ -55,6 +57,44 @@ test("uses task cancellation before stopping a regular turn", async () => {
   expect(f.stop).not.toHaveBeenCalled();
   await expect(f.remote.perform({ type: "stop", threadID: f.id })).resolves.toEqual({ ok: true });
   expect(f.stop).toHaveBeenCalledExactlyOnceWith(f.id);
+});
+
+test("sends the choices to the phone and routes answers only to the pending non-secret question", async () => {
+  using f = fixture();
+  const scope = { threadID: f.id, turnID: newID(), requestID: newID() };
+  const questions = [{ id: "1", header: "Theme", prompt: "Which colors?", multiSelect: true,
+    options: [{ label: "Blue", description: "Ocean" }, { label: "Green" }] }];
+  const card = { type: "agentQuestion" as const, scope, questions };
+  const publish = vi.fn();
+  const feed = new RemoteThreadFeed({ snapshot: f.state.snapshot }, publish);
+  f.state.update(f.id, { agentQuestions: [card], phase: "running" });
+  feed.watch(f.id);
+  expect(publish.mock.lastCall?.[0].question).toEqual({
+    questions: ["Theme: Which colors?"], form: { requestID: scope.requestID, questions },
+  });
+  const request = { type: "question" as const, threadID: f.id, requestID: scope.requestID };
+  const reply = { decision: "answer" as const, answers: [{ kind: "options" as const, questionID: "1", selected: [0, 1] }] };
+  expect(await f.remote.perform({ ...request, reply })).toEqual({ ok: true });
+  expect(f.chat).toHaveBeenCalledExactlyOnceWith({ action: "question", ...scope, reply });
+
+  const next = { ...card, responseMode: "message" as const, scope: { ...scope, requestID: newID() } };
+  f.state.update(f.id, { agentQuestions: [next], phase: "idle" });
+  expect(await f.remote.perform({ ...request, reply })).toMatchObject({ ok: false });
+  const decline = { decision: "decline" as const };
+  expect(await f.remote.perform({ ...request, requestID: next.scope.requestID, reply: decline })).toEqual({ ok: true });
+  expect(f.chat).toHaveBeenLastCalledWith({ action: "question", ...next.scope, reply: decline });
+
+  const secret = { ...card, secret: { label: "Private", reason: "Secret reason", url: undefined } };
+  f.state.update(f.id, { agentQuestions: [secret, next] });
+  feed.flush();
+  expect(publish.mock.lastCall?.[0].question.form.requestID).toBe(next.scope.requestID);
+  f.state.update(f.id, { agentQuestions: [secret] });
+  feed.flush();
+  expect(publish.mock.lastCall?.[0].question).toEqual({ questions: ["The agent is asking for a secret."] });
+  expect(await f.remote.perform({ ...request, reply })).toMatchObject({ ok: false });
+  expect(await f.remote.perform({ ...request, reply: decline })).toMatchObject({ ok: false });
+  expect(f.chat).toHaveBeenCalledTimes(2);
+  feed.stop();
 });
 
 test("uses only the phone thread's scope and rechecks access before writing", async () => {

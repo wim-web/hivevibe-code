@@ -11,6 +11,30 @@ import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, ty
 import { Browser, host, origin, pair, startHost, threadID } from "./harness";
 
 describe("the gate", () => {
+  test("only paired devices can answer or decline questions, without a secret or turn override", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const request = { threadID, requestID: crypto.randomUUID() };
+    const reply = { decision: "answer", answers: [{ questionID: "1", kind: "options", selected: [0, 2] },
+      { questionID: "2", kind: "text", text: "自由回答" }] };
+    const ask = (data: unknown) => browser.call("answerQuestion", "POST", data);
+    expect(await ask({ ...request, reply })).toEqual({ ok: false, error: "unpaired" });
+    const device = await pair(server, browser);
+    for (const invalid of [{ decision: "save", values: ["private"] }, { decision: "answer", answers: [] },
+      { decision: "answer", answers: [{ questionID: "1", kind: "options", selected: [1, 1] }] },
+      { decision: "answer", answers: [{ questionID: "2", kind: "text", text: "    " }] }]) {
+      await expect(ask({ ...request, reply: invalid })).rejects.toBeTruthy();
+    }
+    await expect(ask({ ...request, turnID: crypto.randomUUID(), reply })).rejects.toBeTruthy();
+    expect(server.heard("question")).toHaveLength(0);
+    for (const [index, decision] of [reply, { decision: "decline" }].entries()) {
+      const pending = ask({ ...request, reply: decision });
+      await expect.poll(() => server.heard("question")[index]).toMatchObject({ device: device.id, ...request, reply: decision });
+      server.hub.handle({ type: "result", id: server.heard("question")[index]!.id });
+      expect(await pending).toEqual({ ok: true });
+    }
+  });
+
   test("binds app updates to a paired device and replays the Mac's progress on reconnect", async () => {
     const server = await startHost();
     const browser = server.browser();

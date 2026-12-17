@@ -3,7 +3,7 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
 import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
-import { remoteFork, remoteGithub, type RemoteGithub } from "../../Desktop/src/remote/threadRequests";
+import { remoteFork, remoteGithub, remoteQuestion, type RemoteGithub, type RemoteQuestionReply } from "../../Desktop/src/remote/threadRequests";
 import { updateRequest, type UpdateRequest } from "../../Desktop/src/remote/updateRequest";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
   type PermissionChange, type PermissionMode, type PushUpdate, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
@@ -353,6 +353,14 @@ export const answerApproval = createServerFn({ method: "POST" })
     const { hub, device } = requestScope();
     if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
     return hub.request(device, { type: "approval", ...data });
+  });
+
+export const answerQuestion = createServerFn({ method: "POST" })
+  .validator((data: RemoteQuestionReply) => remoteQuestion.parse(data))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "question", ...data });
   });
 
 /** The response's script nonce while the server renders the page; the browser has no use for it. */

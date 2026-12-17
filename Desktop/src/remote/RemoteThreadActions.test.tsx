@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { fork, github, navigate, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { answerQuestion, fork, github, navigate, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { githubRef, type GithubPermissions } from "../github/contract";
 
 const pr = githubRef("pullRequest", "acme/app", 42);
@@ -63,6 +63,52 @@ async function fill(selector: string, value: string) {
 }
 
 const requests = () => github.mock.calls.map(([{ data }]) => data.request);
+
+test("the phone keeps answers on retry, clears them for a new request and can decline", async () => {
+  const questions = [
+    { id: "1", header: "Color", prompt: "Which color?", options: [{ label: "Red" }, { label: "Blue", description: "Ocean" }], multiSelect: false },
+    { id: "2", header: "Targets", prompt: "Where?", options: [{ label: "Web" }, { label: "App" }], multiSelect: true },
+    { id: "3", header: "Name", prompt: "Project name?", options: [], multiSelect: false },
+  ];
+  const show = (requestID: string) => act(async () => root.render(<ThreadActions question={{ requestID, questions }} />));
+  await show("first");
+  await click("Answer");
+  expect(container.textContent).toContain("Ocean");
+  const choose = async (index: number) => {
+    const input = container.querySelectorAll<HTMLInputElement>(".question-option input")[index]!;
+    await act(async () => input.click());
+  };
+  const submit = () => container.querySelector<HTMLButtonElement>(".thread-sheet-actions .primary")!;
+  await choose(0);
+  await fill("textarea", "Custom");
+  expect(container.querySelector<HTMLInputElement>("input[type=radio]")!.checked).toBe(false);
+  await choose(1);
+  expect(container.querySelector("textarea")!.value).toBe("");
+  await choose(3);
+  await choose(2);
+  expect(container.querySelector(".question-head")?.textContent).toContain("2/3");
+  await fill("fieldset:last-child textarea", "  ");
+  expect(submit().disabled).toBe(true);
+  await fill("fieldset:last-child textarea", "  開発  ");
+  await click("Close");
+  expect(answerQuestion).not.toHaveBeenCalled();
+  await click("Answer");
+  answerQuestion.mockResolvedValueOnce({ ok: false, error: "network" }).mockResolvedValue({ ok: true });
+  await click("Send answers");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Mac");
+  await click("Send answers");
+  expect(answerQuestion.mock.calls[1]).toEqual(answerQuestion.mock.calls[0]);
+  expect(answerQuestion).toHaveBeenCalledWith({ data: { threadID: "SOURCE", requestID: "first", reply: {
+    decision: "answer", answers: [{ questionID: "1", kind: "options", selected: [1] },
+      { questionID: "2", kind: "options", selected: [0, 1] }, { questionID: "3", kind: "text", text: "開発" }],
+  } } });
+  await show("second");
+  await click("Answer");
+  expect(submit().disabled).toBe(true);
+  expect(container.querySelector("input:checked")).toBeNull();
+  await click("Decline");
+  expect(answerQuestion).toHaveBeenLastCalledWith({ data: { threadID: "SOURCE", requestID: "second", reply: { decision: "decline" } } });
+});
 
 test("a fork retries with the original key, then opens the returned thread", async () => {
   fork.mockResolvedValueOnce({ ok: false, error: "network" }).mockResolvedValue({ ok: true, threadID: "CHILD" });

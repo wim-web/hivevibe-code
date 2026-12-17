@@ -60,13 +60,17 @@ const answer = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const questionReplySchema = z.discriminatedUnion("decision", [
+export const questionDecisionSchema = z.discriminatedUnion("decision", [
   z.strictObject({
     decision: z.literal("answer"),
     answers: z.array(answer).min(1).max(100)
       .refine((answers) => new Set(answers.map(({ questionID }) => questionID)).size === answers.length),
   }),
   z.strictObject({ decision: z.literal("decline") }),
+]);
+
+export const questionReplySchema = z.discriminatedUnion("decision", [
+  ...questionDecisionSchema.options,
   z.strictObject({
     decision: z.literal("save"),
     values: z.array(z.string().trim().min(1).max(65_536)).min(1).max(32),
