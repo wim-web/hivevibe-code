@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentText, prepareAttachment, pastedText } from "./attachments";
+import { appendAttachments, attachmentText, prepareAttachment, pastedText } from "./attachments";
 import { chatRequest, maxDraftLength, maxTextAttachmentBytes } from "./contract";
 import { detectTrigger, enterAction, findHits, replaceTrigger, sharedPromptURL } from "./logic";
 
@@ -74,12 +74,33 @@ describe("draft attachments", () => {
     expect(pastedText("a".repeat(65_537))).toBeUndefined();
   });
 
-  it("only prepares supported nonempty UTF-8 file contents", async () => {
+  it("keeps small UTF-8 files inline and stages binary files and larger text by key", async () => {
     const file = new File(["こんばんは"], "notes.txt", { type: "text/plain" });
     const prepared = await prepareAttachment(file, false);
     expect(prepared.payload && attachmentText(prepared.payload)).toBe("こんばんは");
-    await expect(prepareAttachment(new File([new Uint8Array([0, 7, 34])], "binary"), true)).rejects.toThrow("UTF-8");
     await expect(prepareAttachment(new File([""], "empty"), true)).rejects.toThrow("empty");
-    await expect(prepareAttachment(new File(["a".repeat(maxTextAttachmentBytes + 1)], "oversized"), true)).rejects.toThrow("64 KB");
+    const store = async (file: File) => ({ key: crypto.randomUUID(), sizeBytes: file.size });
+    for (const source of [
+      new File([new Uint8Array([0, 7, 34])], "binary"),
+      new File(["%PDF-1.4"], "test.pdf"),
+      new File(["a".repeat(maxTextAttachmentBytes + 1)], "large.log"),
+      new File([new Uint8Array([80, 75, 3, 4, 0])], "test.zip", { type: "application/zip" }),
+    ]) {
+      const item = await prepareAttachment(source, false, store);
+      expect(item.payload).toBeUndefined();
+      expect(item.storedFile?.sizeBytes).toBe(source.size);
+      expect(item.name).toBe(source.name);
+    }
+  });
+
+  it("restricts file references to generated keys up to 2 GB outside the inline byte budget", () => {
+    const item = { id: "file", name: "test.zip", storedFile: { key: crypto.randomUUID() + ".zip", sizeBytes: 2 * 1024 ** 3 } };
+    const send = { action: "send", threadID: "thread", text: "", mode: "send", attachments: appendAttachments([], [item]) };
+    expect(chatRequest.parse(send)).toEqual(send);
+    for (const storedFile of [
+      { ...item.storedFile, sizeBytes: item.storedFile.sizeBytes + 1 },
+      { ...item.storedFile, key: "../secret" }, { ...item.storedFile, path: "/tmp/secret" },
+    ]) expect(chatRequest.safeParse({ ...send, attachments: [{ ...item, storedFile }] }).success).toBe(false);
+    expect(chatRequest.safeParse({ ...send, attachments: [{ ...item, payload: { mimeType: "text/plain", data: "YQ==" } }] }).success).toBe(false);
   });
 });

@@ -11,6 +11,7 @@ import type { ChatAction } from "../../src/chat/contract";
 import { applyChanges } from "../../src/changes";
 import { locate, type ComposerAttachment, type ModelSettings, type Snapshot, type Workspace } from "../../src/domain";
 import type { DesktopHost, HostOptions, createHost as createDesktopHost } from "../../src/main/host";
+import { storedFilePath } from "../../../Server/attachment-files";
 import { WorkspaceStore } from "../../src/workspace/store";
 
 const desktop = join(import.meta.dirname, "../..");
@@ -119,7 +120,10 @@ export function fixture(bundle: HostBundle) {
         },
         files: {}, chooseFolder: outside, openFolder: outside, openExternal: outside, copy: outside,
         readClipboard: () => "", onThreadClosed: () => {}, onSelection: () => {},
-        async saveFile(name, bytes) { savedFiles.push({ name, bytes: Buffer.from(bytes) }); },
+        async saveFile(name, bytes) {
+          savedFiles.push({ name, bytes: bytes instanceof Uint8Array ? Buffer.from(bytes)
+            : readFileSync(storedFilePath(join(target, "attachments"), bytes)) });
+        },
         emit(channel, value) {
           if (channel !== "changes") return;
           const patch = structuredClone(value) as Changes;
@@ -184,7 +188,7 @@ export function fixture(bundle: HostBundle) {
       });
   }
   return {
-    threadID, otherID, projectPath, draft, attachment, oldHistory, savedFiles, readKey,
+    threadID, otherID, projectPath, draft, attachment, oldHistory, savedFiles, readKey, workspaceRoot: target,
     start, stop, git, chat, send, messages, thread, wire,
     editWhileStopped(edit: (workspace: Workspace) => void) {
       if (host) throw new Error("Stop the fixture before editing its saved state.");

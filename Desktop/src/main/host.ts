@@ -260,6 +260,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   return {
     state, api, terminal, settings, keys, turns, links,
     start() {
+      try { store.clearAbandonedAttachments(); } catch (error) { report(error); }
       sweep = startSecretFileSweep(join(root, "secrets"));
       if (!currentID) {
         try { restoreSelection(state); }

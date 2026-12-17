@@ -8,7 +8,7 @@ import { cn } from "../ui/cn";
 import { ContextChip, ContextChipLabel } from "../ui/ContextChip";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { attachmentImage } from "./attachments";
+import { attachmentImage, fileSizeLabel } from "./attachments";
 import type { AttachmentPreviewItem } from "./AttachmentPreview";
 import { middleTruncateAttachmentName } from "./composerInlineChip";
 
@@ -23,6 +23,7 @@ const previewLabel = (name: string) => t("Preview " + name, name + " をプレ�
 
 // The card shows bytes, while the inline chip rounds up to whole KB, like the draft editor.
 function fileSize(bytes: number) {
+  if (bytes >= 1024 ** 2) return fileSizeLabel(bytes);
   if (bytes < 1024) return bytes + " B";
   const kb = bytes / 1024;
   return kb.toFixed(Number(kb.toFixed(2)) < 10 ? 2 : 1) + " KB";
@@ -30,7 +31,7 @@ function fileSize(bytes: number) {
 
 export function SentFileChip({ file, open }: { file: SentFile; open: Open }) {
   const { name, sizeBytes } = file.attachment;
-  const size = sizeBytes != null ? Math.max(1, Math.ceil(sizeBytes / 1024)) + " KB" : undefined;
+  const size = sizeBytes != null ? fileSizeLabel(sizeBytes) : undefined;
   const label = [t("File attachment", "添付ファイル"), name, size].filter(Boolean).join(t(", ", "、"));
   return <Tooltip>
     <TooltipTrigger data-slot="context-chip" render={
@@ -64,7 +65,7 @@ function SentFileCard({ file, open, last }: { file: SentFile; open: Open; last: 
           </span>
         </span>
       </button>
-      {save && hasText && <Tooltip>
+      {save && (hasText || file.attachment.storedFile) && <Tooltip>
         <TooltipTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={download} disabled={busy}
           onClick={async () => {
             setBusy(true);

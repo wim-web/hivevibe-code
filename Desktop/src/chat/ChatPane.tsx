@@ -266,8 +266,8 @@ export function ChatPane(chat: ChatProps) {
   </div>;
   const footer = hideComposer ? readOnly : <Composer chat={chat} invoke={invoke} field={composer} draftLayout={hero} queueHost={queueHost}
     onSend={goLatest} onDraftPresence={setHasDraft}
-    onPreview={(attachment, remove) => setPreview({ name: attachment.name, payload: attachment.payload, remove, draft: true,
-      save: attachment.payload?.mimeType === "text/plain" && chat.onSaveDraftFile
+    onPreview={(attachment, remove) => setPreview({ name: attachment.name, payload: attachment.payload, storedFile: attachment.storedFile, remove, draft: true,
+      save: (attachment.storedFile || attachment.payload?.mimeType === "text/plain") && chat.onSaveDraftFile
         ? () => chat.onSaveDraftFile!(attachment.id) : undefined })} />;
 
   return <section ref={main} className={`tn-chat ${compact ? "is-compact" : ""}`} data-compact={!!compact}

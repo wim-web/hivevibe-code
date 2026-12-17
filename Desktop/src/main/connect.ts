@@ -93,7 +93,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   const ceiling = side ? permission(state.workspace(), project, thread, undefined, connectedParent) : undefined;
   const merged = new Set(side ? [] : thread.contextTransfers?.filter(item => item.status === "consumed").map(item => item.sourceThreadID));
   const open: OpenSession = {
-    cwd, sessionDir, threadID, config,
+    cwd, sessionDir, threadID, config, attachmentDirectory: join(store.root, "attachments"),
     toolPermission: permission(state.workspace(), project, thread, config, ceiling),
     contextWindows: config ? runtime.contextWindows?.(config.provider) : undefined,
     forkMessageID: side ? undefined : thread.forkOrigin?.messageID,

@@ -1,3 +1,4 @@
+import { attachmentKeyPattern } from "../../../Server/attachment-reference";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { workspaceSchema, type Workspace } from "../domain";
@@ -108,6 +109,21 @@ export class WorkspaceStore {
     if (indexData) this.reconcileRewind(workspace, indexData);
     try { this.recoverHistory(workspace); } catch {}
     return workspace;
+  }
+
+  // Only at startup, before the composer can stage another file. Both indexes can restore drafts.
+  clearAbandonedAttachments() {
+    this.files.within(["attachments"], directory => {
+      const drafts = directory.entries().filter(({ name, type }) =>
+        type === "file" && name.startsWith(".draft-") && attachmentKeyPattern.test(name.slice(7)));
+      if (!drafts.length) return;
+      const current = this.files.read(indexName);
+      const previous = this.files.read(previousIndexName);
+      for (const { name } of drafts) {
+        const key = name.slice(7);
+        if (!current?.includes(key) && !previous?.includes(key)) directory.remove(name);
+      }
+    });
   }
 
   save(workspace: Workspace): void {

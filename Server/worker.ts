@@ -10,6 +10,8 @@ import type {
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { prepareStoredFile } from "./attachment-files.ts";
+import type { StoredFile } from "./attachment-reference.ts";
 import { createAgentQuestions } from "./agent-questions.ts";
 import type { AnswerReply, QuestionScope } from "./agent-questions.ts";
 import { agentHistory, readAgentRecords, sentAttachment } from "./agent-transcript.ts";
@@ -83,6 +85,7 @@ interface Route {
 }
 
 interface InputAttachment {
+  storedFile?: StoredFile;
   messageQuote?: PiAttachment["messageQuote"];
   id?: unknown;
   name?: unknown;
@@ -149,6 +152,7 @@ interface WorkerCommand extends PullRequestContentInput {
   exists?: boolean;
   error?: unknown;
   cwd?: string;
+  attachmentDirectory?: string;
   sessionDir?: string;
   threadID?: string;
   messageID?: string;
@@ -293,6 +297,7 @@ let textRequest: AbortController | undefined;
 const steeredMessages = new WeakMap<object, Receipt>();
 const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 const directMcpTools = new Set(["mcp__hvc_threads__read_thread", "mcp__hvc_secrets__request_secret"]);
+let attachmentDirectory: string | undefined;
 const maxAttachments = 100;
 // The app shrinks images under Pi's default resize budget, strictly below 4.5 MiB of base64. Text has its own limit.
 const maxAttachmentBase64 = 4.5 * 1024 * 1024;
@@ -491,9 +496,10 @@ function history() {
       id: entry.id, role, text, queuedID: workspaceQueuedID, submissionID: workspaceSubmissionID,
       automationTaskID: workspaceAutomationTaskID,
       ...(workspaceQueuedID && !entry.message.workspaceModel && !workspaceSubmissionID && { steered: true }),
-      attachments: attachments?.map(({ id, name, mimeType, textData, messageQuote }) => {
+      attachments: attachments?.map(({ id, name, mimeType, textData, messageQuote, storedFile }) => {
         const file = sentTextFile({ mimeType, textData });
         return { id, name, mimeType, hasImage: images.has(id), ...(messageQuote && { messageQuote }),
+          ...(storedFile && { storedFile, sizeBytes: storedFile.sizeBytes }),
           hasText: mimeType === "text/plain" ? Boolean(file) : undefined,
           ...(file && { sizeBytes: Buffer.byteLength(textData!, "base64") }) };
       }),
@@ -623,8 +629,18 @@ function prepareInput(text: unknown, attachments: InputAttachment[] = []): Prepa
   for (const attachment of attachments) {
     const { id, name, payload } = attachment ?? {};
     const { mimeType, data } = payload ?? {};
-    if (!validID(id) || ids.has(id) || typeof name !== "string" || !name ||
-        typeof data !== "string" || data.length >= maxAttachmentBase64) {
+    if (!validID(id) || ids.has(id) || typeof name !== "string" || !name) {
+      throw new Error("Attach the unavailable files again or remove them to send.");
+    }
+    if (attachment.storedFile) {
+      if (payload || attachment.messageQuote) throw new Error("Invalid file attachment.");
+      const file = prepareStoredFile(attachmentDirectory, id, redact(name), attachment.storedFile);
+      parts.push(file.prompt);
+      metadata.push(file.metadata);
+      ids.add(id);
+      continue;
+    }
+    if (typeof data !== "string" || data.length >= maxAttachmentBase64) {
       throw new Error("Attach the unavailable files again or remove them to send.");
     }
     const decoded = Buffer.from(data, "base64");
@@ -904,6 +920,7 @@ async function generateTextResponse(command: TextCommand) {
 }
 
 async function open(command: OpenCommand) {
+  attachmentDirectory = command.attachmentDirectory;
   const { cwd, sessionDir, threadID, config, toolPermission, forkMessageID, sideChatSource } = command;
   if (!validID(threadID)) throw new Error("This conversation has an invalid ID.");
   if (!toolPermissions.includes(toolPermission)) throw new Error("This thread has unknown permissions.");

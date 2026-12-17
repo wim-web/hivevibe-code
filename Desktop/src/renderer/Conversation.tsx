@@ -136,6 +136,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         const result = await bridge.workspace({ action: "attachment", ...scope, messageID, attachmentID });
         if (result.type === "attachment") return result.payload;
       }}
+      storeAttachment={bridge.storeAttachment}
       onSaveDraftFile={async attachmentID => {
         await bridge.workspace({ action: "saveDraftFile", ...scope, attachmentID });
       }}

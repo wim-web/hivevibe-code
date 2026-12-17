@@ -43,6 +43,7 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   onSideChat?: (question: string, attachments: ComposerAttachment[]) => Promise<void> | void;
   onPreviewFile?: (messageID: string, attachmentID: string, name: string) => void;
   onLoadAttachment?: (messageID: string, attachmentID: string) => Promise<ComposerAttachment["payload"]>;
+  storeAttachment?: import("../bridge").Desktop["storeAttachment"];
   onSaveDraftFile?: (attachmentID: string) => Promise<void>;
   onSaveAttachment?: (messageID: string, attachmentID: string) => Promise<void>;
   onLoadWidget?: (id: string) => Promise<string | undefined>;

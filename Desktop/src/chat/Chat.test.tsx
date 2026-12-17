@@ -563,6 +563,23 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("Main draft");
   });
 
+  it("drops and sends a ZIP on its own after the copy is ready", async () => {
+    const storedFile = { key: crypto.randomUUID() + ".zip", sizeBytes: 5 };
+    const storeAttachment = vi.fn(async () => storedFile);
+    await render({ storeAttachment });
+    const file = new File([new Uint8Array([80, 75, 3, 4, 0])], "archive.zip", { type: "application/zip" });
+    await act(async () => {
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: { files: [file], types: ["Files"], getData: () => "" } });
+      prompt().closest("[data-composer-surface]")!.dispatchEvent(drop);
+      await vi.waitFor(() => expect(storeAttachment).toHaveBeenCalled());
+    });
+    expect(storeAttachment).toHaveBeenCalledWith(file);
+    expect(button("Attached file, archive.zip, 1 KB")).toBeTruthy();
+    await click(button("Send message"));
+    expect(calls("send").at(-1)).toMatchObject({ text: "", attachments: [{ name: file.name, storedFile }] });
+  });
+
   it("attaches a large paste and previews and removes the attachment", async () => {
     await render();
     const text = "sample\n".repeat(5_000);

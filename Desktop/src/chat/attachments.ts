@@ -1,3 +1,4 @@
+import { maxStoredFileBytes, type StoredFile } from "../../../Server/attachment-reference";
 import { newID, type ComposerAttachment } from "../domain";
 import { t } from "../i18n";
 import {
@@ -17,7 +18,7 @@ function base64(bytes: Uint8Array) {
 }
 
 export function inlineAttachment(item: ComposerAttachment) {
-  return !item.messageQuote && item.payload?.mimeType === "text/plain";
+  return !item.messageQuote && (item.payload?.mimeType === "text/plain" || !!item.storedFile);
 }
 
 export function attachmentSize(payload: NonNullable<ComposerAttachment["payload"]>) {
@@ -108,30 +109,38 @@ async function prepareImage(
   }
 }
 
-export async function prepareAttachment(file: File, supportsImages: boolean): Promise<ComposerAttachment> {
-  const invalid = t("Choose a PNG, JPEG, or UTF-8 text file.", "PNG、JPEG、UTF-8テキストファイルを選んでください。");
-  const textTooLarge = t("Text files must be 64 KB or smaller.", "テキストファイルは64 KB以下にしてください。");
+export function isInlineText(name: string, bytes: Uint8Array) {
+  if (bytes.length > maxTextAttachmentBytes || bytes.includes(0) || /\.(zip|pdf|xlsx?|docx?|pptx?|gz|7z|rar)$/i.test(name)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch { return false; }
+}
+
+export function fileSizeLabel(bytes: number) {
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + " GB";
+  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
+  return Math.max(1, Math.ceil(bytes / 1024)) + " KB";
+}
+
+export async function prepareAttachment(
+  file: File, supportsImages: boolean, store?: (file: File) => Promise<StoredFile>,
+): Promise<ComposerAttachment> {
   if (!file.size) throw new Error(t("The file is empty.", "ファイルが空です。"));
-  if (file.size > maxSourceBytes) throw new Error(t("The file is too large to attach.", "添付するにはファイルが大きすぎます。"));
-  const buffer = await readBytes(file);
+  if (file.size > maxStoredFileBytes) throw new Error(t("Files must be 2 GB or smaller.", "ファイルは2 GB以下にしてください。"));
+  const small = file.size <= maxTextAttachmentBytes;
+  const buffer = await readBytes(small ? file : file.slice(0, 8));
   const bytes = new Uint8Array(buffer);
   const mimeType = imageMime(bytes);
-  let payload: NonNullable<ComposerAttachment["payload"]>;
   if (mimeType) {
     if (!supportsImages) throw new Error(t("This model does not accept images.", "このモデルは画像を受け付けません。"));
-    payload = await prepareImage(buffer, mimeType);
-  } else {
-    if (file.type.startsWith("image/")) throw new Error(invalid);
-    const sample = bytes.subarray(0, maxTextAttachmentBytes);
-    if (sample.includes(0)) throw new Error(invalid);
-    try {
-      new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: bytes.length > sample.length });
-    } catch {
-      throw new Error(invalid);
-    }
-    if (bytes.length > maxTextAttachmentBytes) throw new Error(textTooLarge);
-    payload = { mimeType: "text/plain", data: base64(bytes) };
+    if (file.size > maxSourceBytes) throw new Error(t("Images must be 50 MB or smaller.", "画像は50 MB以下にしてください。"));
+    const payload = await prepareImage(small ? buffer : await readBytes(file), mimeType);
+    return { id: newID(), name: file.name || (mimeType === "image/png" ? "image.png" : "image.jpg"), payload };
   }
-  const name = file.name || (payload.mimeType === "text/plain" ? "text.txt" : payload.mimeType === "image/png" ? "image.png" : "image.jpg");
-  return { id: newID(), name, payload };
+  if (small && !/^(image|video|audio)\//.test(file.type) && isInlineText(file.name, bytes)) {
+    return { id: newID(), name: file.name || "text.txt", payload: { mimeType: "text/plain", data: base64(bytes) } };
+  }
+  if (!store) throw new Error(t("File storage is unavailable.", "ファイルを保存できません。"));
+  return { id: newID(), name: file.name || "Attachment", storedFile: await store(file) };
 }

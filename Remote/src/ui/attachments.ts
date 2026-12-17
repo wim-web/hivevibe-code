@@ -21,8 +21,6 @@ export interface Attachment {
 
 export type UploadOutcome = { ok: true; id: string } | { ok: false; error: string };
 
-/** The Mac composer's limit for a text file. */
-export const maxTextBytes = 64 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/tiff"]);
 const none: Attachment[] = [];
 
@@ -38,28 +36,14 @@ async function post(file: Blob): Promise<UploadOutcome> {
   }
 }
 
-/** What the Mac composer would say of a file it does not take, before the file is sent anywhere. */
-export async function refusal(file: { type: string; size: number; arrayBuffer: () => Promise<ArrayBuffer> }, t: Text): Promise<string | null> {
+export function refusal(file: Pick<File, "size">, t: Text): string | null {
   if (file.size === 0) return t("The file is empty.", "ファイルが空です。");
-  if (imageTypes.has(file.type)) {
-    return file.size > maxUploadBytes ? t("Image sources must be 50 MB or smaller.", "画像のソースは 50 MB 以下にしてください。") : null;
-  }
-  const unsupported = t("Choose a PNG, JPEG, or UTF-8 text file.", "PNG、JPEG、または UTF-8 のテキストファイルを選択してください。");
-  if (file.type.startsWith("image/") || file.type.startsWith("video/") || file.type.startsWith("audio/")) return unsupported;
-  if (file.size > maxTextBytes) return t("Text files must be 64 KB or smaller.", "テキストファイルは 64 KB 以下にしてください。");
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.includes(0)) return unsupported;
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return null;
-  } catch {
-    return unsupported;
-  }
+  return file.size > maxUploadBytes ? uploadProblem("size", t) : null;
 }
 
 function uploadProblem(error: string, t: Text) {
   switch (error) {
-    case "size": return t("Image sources must be 50 MB or smaller.", "画像のソースは 50 MB 以下にしてください。");
+    case "size": return t("Files must be 50 MB or smaller.", "ファイルは 50 MB 以下にしてください。");
     case "busy": return t("Too many files are waiting to be sent. Send or remove some first.", "送信待ちのファイルが多すぎます。先に送信するか、いくつか外してください。");
     case "unpaired": return t("This device is no longer paired.", "このデバイスはペアリングされていません。");
     case "network": return t("Can’t reach your Mac.", "Mac に接続できません。");
@@ -164,7 +148,7 @@ export class Attachments {
   }
 
   private async send(draft: string, key: string, file: File, t: Text) {
-    const refused = await refusal(file, t);
+    const refused = refusal(file, t);
     if (refused) {
       this.change(draft, key, { state: "failed", error: refused });
       return;

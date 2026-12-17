@@ -130,7 +130,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const canCompact = !!state.compactBeforeSendTokens && !isWorking && !editing && side === undefined && !freshSession;
   const supportsImages = state.supportsImages !== false;
   const incompatibleImage = !supportsImages && draft.attachments.some(({ payload }) => payload?.mimeType.startsWith("image/"));
-  const missingAttachment = draft.attachments.some(({ payload }) => !payload);
+  const missingAttachment = draft.attachments.some(({ payload, storedFile }) => !payload && !storedFile);
   const hasDraft = hasContent(draft);
   const visibleAttachments = draft.attachments.filter(item => !inlineAttachment(item));
   const references = draft.attachments.filter(inlineAttachment);
@@ -280,7 +280,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       let failure = "";
       for (const file of files) {
         try {
-          const attachment = await prepareAttachment(file, supportsImages);
+          const attachment = await prepareAttachment(file, supportsImages, chat.storeAttachment);
           appendAttachments(activeDraft().attachments, [...accepted, attachment]);
           accepted.push(attachment);
         } catch (problem) { failure ||= `${file.name} · ${errorText(problem)}`; }

@@ -485,16 +485,18 @@ describe("a message's files", () => {
     new File([typeof bytes === "number" ? new Uint8Array(bytes).fill(97) : bytes], name, { type });
   const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-  test("are refused as the Mac composer refuses them, before they are sent anywhere", async () => {
-    expect(await refusal(file("photo.jpeg", "image/jpeg", 10), japanese)).toBeNull();
-    expect(await refusal(file("notes.md", "text/markdown", 10), japanese)).toBeNull();
-    expect(await refusal(file("build.log", "", 10), japanese)).toBeNull();
-    expect(await refusal(file("empty.txt", "text/plain", 0), japanese)).toBe("ファイルが空です。");
-    expect(await refusal(file("photo.heic", "image/heic", 10), japanese)).toBe("PNG、JPEG、または UTF-8 のテキストファイルを選択してください。");
-    expect(await refusal(file("clip.mov", "video/quicktime", 10), english)).toBe("Choose a PNG, JPEG, or UTF-8 text file.");
-    expect(await refusal(file("data.bin", "", new Uint8Array([1, 0, 2])), english)).toBe("Choose a PNG, JPEG, or UTF-8 text file.");
-    expect(await refusal(file("latin1.txt", "text/plain", new Uint8Array([0xe9, 0x20])), english)).toBe("Choose a PNG, JPEG, or UTF-8 text file.");
-    expect(await refusal(file("long.txt", "text/plain", 64 * 1024 + 1), japanese)).toBe("テキストファイルは 64 KB 以下にしてください。");
+  test("accept any file format up to the remote upload limit", () => {
+    expect(refusal(file("photo.jpeg", "image/jpeg", 10), japanese)).toBeNull();
+    expect(refusal(file("notes.md", "text/markdown", 10), japanese)).toBeNull();
+    expect(refusal(file("build.log", "", 10), japanese)).toBeNull();
+    expect(refusal(file("empty.txt", "text/plain", 0), japanese)).toBe("ファイルが空です。");
+    expect(refusal(file("photo.heic", "image/heic", 10), japanese)).toBeNull();
+    expect(refusal(file("clip.mov", "video/quicktime", 10), english)).toBeNull();
+    expect(refusal(file("data.zip", "application/zip", new Uint8Array([1, 0, 2])), english)).toBeNull();
+    expect(refusal(file("latin1.txt", "text/plain", new Uint8Array([0xe9, 0x20])), english)).toBeNull();
+    expect(refusal(file("long.txt", "text/plain", 64 * 1024 + 1), japanese)).toBeNull();
+    expect(refusal({ size: 50 * 1024 ** 2 }, japanese)).toBeNull();
+    expect(refusal({ size: 50 * 1024 ** 2 + 1 }, english)).toContain("50 MB");
     expect(sizeLabel(1)).toBe("1 KB");
     expect(sizeLabel(1536)).toBe("2 KB");
     expect(sizeLabel(3 * 1024 * 1024)).toBe("3.0 MB");
@@ -523,10 +525,10 @@ describe("a message's files", () => {
     expect(store.list("other")).toEqual([]);
 
     // One the Mac would not take stays with its reason, and holds the message back until it is removed.
-    store.add("draft", [file("clip.mov", "video/quicktime", 10)], japanese);
+    store.add("draft", [file("empty.zip", "application/zip", 0)], japanese);
     await settled();
     const [, refused] = store.list("draft");
-    expect(refused).toMatchObject({ state: "failed", error: "PNG、JPEG、または UTF-8 のテキストファイルを選択してください。" });
+    expect(refused).toMatchObject({ state: "failed", error: "ファイルが空です。" });
     expect(sent).toHaveLength(1);
     expect(store.ready("draft")).toBeNull();
     store.remove("draft", refused?.key ?? "");
@@ -585,13 +587,13 @@ describe("a message's files", () => {
   test("show above the text as the Mac composer shows them: pictures as tiles, files a row each", async () => {
     attachments.picture = () => "data:image/png;base64,AAAA";
     attachments.upload = async () => ({ ok: true, id: "id" });
-    attachments.add(threadID, [file("shot.png", "image/png", 10), file("verify.log", "text/plain", 2048), file("clip.mov", "video/quicktime", 10)], japanese);
+    attachments.add(threadID, [file("shot.png", "image/png", 10), file("verify.log", "text/plain", 2048), file("empty.zip", "application/zip", 0)], japanese);
     await settled();
     const html = await render(<ThreadScreenView threadID={threadID} list={list} online thread={thread({})} />);
     attachments.sent(threadID);
     expect(html).toMatch(/<div class="tile ready" title="shot.png"><img src="data:image\/png;base64,AAAA" alt="shot.png"\/><button[^>]*aria-label="shot.png を削除"/);
     expect(html).toMatch(/<div class="file-row ready">.*?<span class="file-name">verify.log<\/span><span class="file-size">2 KB<\/span><button[^>]*aria-label="verify.log を削除"/);
-    expect(html).toContain('<p class="error" role="alert">clip.mov: PNG、JPEG、または UTF-8 のテキストファイルを選択してください。</p>');
+    expect(html).toContain('<p class="error" role="alert">empty.zip: ファイルが空です。</p>');
     // One file cannot go, so nothing is sent yet.
     expect(html).toMatch(/<button type="submit" class="primary-round" disabled=""/);
     expect(html).not.toMatch(/\sstyle="/);

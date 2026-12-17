@@ -57,6 +57,7 @@ export type Desktop = DesktopCommands & {
   linkScheme?: import("./links/contract").LinkScheme;
   showContextMenu?: import("./contextMenu").ShowContextMenu;
   on: <K extends keyof Notifications>(channel: K, callback: (event: Notifications[K]) => void) => () => void;
+  storeAttachment?: (file: File) => Promise<import("../../Server/attachment-reference").StoredFile>;
   droppedPaths: (files: File[]) => string[];
   ready: () => void;
   preview: (html: string) => Promise<string>;

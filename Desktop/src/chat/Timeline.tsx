@@ -119,7 +119,7 @@ const TimelineRow = memo(function TimelineRow({
   const attachments = useMemo(() => (message.attachments ?? []).map((attachment) => ({
     attachment,
     preview: {
-      name: attachment.name,
+      name: attachment.name, storedFile: attachment.storedFile,
       source: attachment.hasText ? { messageID: message.id, attachmentID: attachment.id } : undefined,
       load: onLoadAttachment && (attachment.hasImage || attachment.hasText)
         ? () => onLoadAttachment(message.id, attachment.id) : undefined,
@@ -351,9 +351,9 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
   }), [loadAttachment, saveAttachment, widget, automation, copy]);
   const launch = !sideChatID && worktreeProgress(thread, messages);
   const launchAttachments = launch && launch.message ? thread.composerAttachments : undefined;
-  const launchFiles = useMemo(() => (launchAttachments ?? []).map(({ id, name, payload, messageQuote }) => ({
-    attachment: { id, name, mimeType: payload?.mimeType ?? "", hasImage: payload?.mimeType.startsWith("image/"), messageQuote },
-    preview: { name, payload, load: async () => payload },
+  const launchFiles = useMemo(() => (launchAttachments ?? []).map(({ id, name, payload, messageQuote, storedFile }) => ({
+    attachment: { id, name, storedFile, sizeBytes: storedFile?.sizeBytes, mimeType: payload?.mimeType ?? "", hasImage: payload?.mimeType.startsWith("image/"), messageQuote },
+    preview: { name, payload, storedFile, load: async () => payload },
   })), [launchAttachments]);
   const showForkFrom = !sideChatID && thread.forkOrigin;
   function threadRow(other: Conversation) {

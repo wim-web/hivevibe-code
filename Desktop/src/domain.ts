@@ -22,7 +22,7 @@ export const permissionSchema = z.enum(["supervised", "autoAcceptEdits", "auto",
 export type ToolPermission = z.infer<typeof permissionSchema>;
 const savedPermission = z.preprocess(value => value === "shellAndEdits" ? "fullAccess" : value, permissionSchema);
 const permissions = z.record(z.string(), savedPermission);
-export const attachmentSchema = chatAttachmentSchema.extend({ id: uuid });
+export const attachmentSchema = chatAttachmentSchema.safeExtend({ id: uuid });
 export type ComposerAttachment = z.infer<typeof attachmentSchema>;
 const attachments = z.array(attachmentSchema);
 const defaulted = <T extends z.ZodType>(schema: T, fallback: z.infer<T>) =>

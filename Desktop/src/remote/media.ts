@@ -2,7 +2,9 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { maxUploadBytes, threadIDPattern, type ImageRequest, type PreviewRequest, type Upload } from "../../../Remote/src/shared/protocol";
-import { maxAttachmentBytes, maxImageAttachmentBytes, maxTextAttachmentBytes } from "../chat/contract";
+import { isInlineText } from "../chat/attachments";
+import { storeAttachment } from "../main/attachments";
+import { maxAttachmentBytes, maxImageAttachmentBytes } from "../chat/contract";
 import { newID, workingDirectory, type ComposerAttachment } from "../domain";
 import { canonicalWorkspacePath, withWorkspaceFile } from "../files/disk";
 import { isWorkspaceRelativePath } from "../files/links";
@@ -75,23 +77,14 @@ function singleFrameTIFF(bytes: Buffer, littleEndian: boolean): boolean {
   return next + 4 <= bytes.length && int32(next) === 0;
 }
 
-async function attachmentPayload(bytes: Buffer, resize: ResizeImage | undefined): Promise<NonNullable<ComposerAttachment["payload"]>> {
+async function attachmentPayload(name: string, bytes: Buffer, resize: ResizeImage | undefined): Promise<ComposerAttachment["payload"]> {
   const start = bytes.subarray(0, 4);
   const isPNG = bytes.subarray(0, 8).equals(pngSignature);
   const isJPEG = bytes.subarray(0, 3).equals(jpegSignature);
   const littleTIFF = start.equals(littleEndianTIFF);
   const isTIFF = littleTIFF || start.equals(bigEndianTIFF);
   if (!isPNG && !isJPEG && !isTIFF) {
-    const sample = bytes.subarray(0, maxTextAttachmentBytes);
-    try {
-      if (sample.includes(0)) throw unavailable();
-      new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: bytes.length > sample.length });
-    } catch {
-      throw new Error(t("Choose a PNG, JPEG, or UTF-8 text file.", "PNG、JPEG、または UTF-8 テキストファイルを選択してください。"));
-    }
-    if (bytes.length > sample.length) {
-      throw new Error(t("Text files must be 64 KB or smaller.", "テキストファイルは 64 KB 以下にしてください。"));
-    }
+    if (!isInlineText(name, bytes)) return;
     return { mimeType: "text/plain", data: bytes.toString("base64") };
   }
   if ((isPNG && !singleFramePNG(bytes)) || (isTIFF && !singleFrameTIFF(bytes, littleTIFF))) {
@@ -116,14 +109,18 @@ async function attachmentPayload(bytes: Buffer, resize: ResizeImage | undefined)
   throw new Error(t("The image is too large to attach, even after compression.", "圧縮しても画像が大きすぎて添付できません。"));
 }
 
-export async function loadAttachments(folder: string, uploads: Upload[], resize?: ResizeImage): Promise<ComposerAttachment[]> {
+export async function loadAttachments(root: string, folder: string, uploads: Upload[], resize?: ResizeImage): Promise<ComposerAttachment[]> {
   const attachments: ComposerAttachment[] = [];
   let total = 0;
   for (const upload of uploads) {
     const name = displayName(upload.name);
     try {
       const bytes = await readUpload(folder, upload.id);
-      const payload = await attachmentPayload(bytes, resize);
+      const payload = await attachmentPayload(name, bytes, resize);
+      if (!payload) {
+        attachments.push({ id: newID(), name, storedFile: await storeAttachment(root, name, bytes) });
+        continue;
+      }
       total += Buffer.from(payload.data, "base64").length;
       if (total > maxAttachmentBytes) throw new Error(t("The attachments total more than 20 MB.", "添付ファイルの合計が 20 MB を超えています。"));
       const extension = extname(name);

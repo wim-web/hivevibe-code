@@ -35,6 +35,11 @@ const bridge: Desktop = {
     ipcRenderer.on("tn:" + channel, receive);
     return () => { ipcRenderer.off("tn:" + channel, receive); };
   },
+  async storeAttachment(file) {
+    const path = webUtils.getPathForFile(file);
+    if (!path && file.size > 50 * 1024 ** 2) throw new Error("Choose the file from disk to attach files over 50 MB.");
+    return ipcRenderer.invoke("tn:attach", file.name, path || new Uint8Array(await file.arrayBuffer()));
+  },
   droppedPaths: files => files.map(file => webUtils.getPathForFile(file)).filter(Boolean),
   ready: () => ipcRenderer.send("tn:ready"),
   showContextMenu: request => ipcRenderer.invoke("tn:context-menu", request),

@@ -372,6 +372,16 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(perform).toHaveBeenCalledWith({ type: "send", threadID, text: "next message", attachments: [
       expect.objectContaining({ name: "notes.txt", payload: { mimeType: "text/plain", data: Buffer.from("Attachment text").toString("base64") } }),
     ] });
+    const zip = "PK\x03\x04\0data";
+    const archive = await browser.got("/api/upload", { method: "POST", body: zip,
+      headers: { "content-type": "application/octet-stream", "sec-fetch-site": "same-origin" } });
+    const { id: zipID } = await archive.json() as { id: string };
+    expect(await browser.perform({ type: "send", threadID, text: "",
+      attachments: [{ id: zipID, name: "../report.zip" }] })).toEqual({ ok: true });
+    const sent = perform.mock.calls.at(-1)?.[0];
+    const file = sent?.type === "send" ? sent.attachments[0] : undefined;
+    expect(file).toMatchObject({ name: "report.zip", storedFile: { sizeBytes: zip.length } });
+    expect(await readFile(join(root, "access", "attachments", ".draft-" + file!.storedFile!.key), "utf8")).toBe(zip);
     expect(await browser.perform({ type: "stop", threadID: otherThread })).toEqual({ ok: false, error: "This thread is no longer available." });
 
     await access.invoke({ type: "removeDevice", id });
