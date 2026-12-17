@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attachmentKeyPattern, maxStoredFileBytes } from "../../../Server/attachment-reference";
 
 export const maxDraftLength = 120_000;
 export const maxAttachmentCount = 100;
@@ -23,13 +24,19 @@ export const attachmentPayloadSchema = z.strictObject({
   "Attachment exceeds its size limit",
 );
 
+export const storedFileSchema = z.strictObject({
+  key: z.string().regex(attachmentKeyPattern),
+  sizeBytes: z.number().int().positive().max(maxStoredFileBytes),
+});
+
 export const chatAttachmentSchema = z.strictObject({
   id,
   name: z.string().min(1).max(1024).refine((value) => !value.includes("\0")),
   payload: attachmentPayloadSchema.optional(),
+  storedFile: storedFileSchema.optional(),
   sideChatReference: z.boolean().optional(),
   messageQuote: quoteSourceSchema.optional(),
-});
+}).refine(file => !file.storedFile || !(file.payload || file.sideChatReference || file.messageQuote), "Invalid file attachment");
 
 const attachments = z.array(chatAttachmentSchema).max(maxAttachmentCount).superRefine((entries, context) => {
   if (entries.reduce((sum, entry) => sum + byteCount(entry.payload?.data ?? ""), 0) > maxAttachmentBytes) {

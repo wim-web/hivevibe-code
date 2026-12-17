@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Download, Trash2, X } from "lucide-react";
+import { ChevronRight, Download, File, Trash2, X } from "lucide-react";
 import type { ComposerAttachment } from "../domain";
 import { t } from "../i18n";
-import { attachmentImage, attachmentText, attachmentSize } from "./attachments";
+import { attachmentImage, attachmentText, attachmentSize, fileSizeLabel } from "./attachments";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -16,6 +16,7 @@ export interface AttachmentPreviewItem {
   draft?: boolean;
   source?: { messageID: string; attachmentID: string };
   payload?: Payload;
+  storedFile?: ComposerAttachment["storedFile"];
   load?: () => Promise<Payload>;
   save?: () => Promise<void>;
   remove?: () => void;
@@ -60,7 +61,7 @@ export function AttachmentPreview({ item, close, copy, embedded }: {
     </TooltipTrigger><TooltipPopup>{label}</TooltipPopup></Tooltip>;
   const tools = <>
     {text !== undefined && <CopyButton text={text} label={t("Copy contents", "内容をコピー")} write={copy} size="icon-sm" />}
-    {item.save && value && action(t("Save File", "ファイルを保存"), Download, save, busy)}
+    {item.save && (value || item.storedFile) && action(t("Save File", "ファイルを保存"), Download, save, busy)}
     {item.remove && action(t("Remove from Draft", "下書きから削除"), Trash2, () => { item.remove?.(); close(); })}
   </>;
   const actions = <>{tools}{!embedded && action(t("Close", "閉じる"), X, close)}</>;
@@ -70,11 +71,16 @@ export function AttachmentPreview({ item, close, copy, embedded }: {
         <span className="shrink-0 px-0.5 text-muted-foreground">{item.draft ? t("Draft", "下書き") : t("Attachment", "添付ファイル")}</span>
         <ChevronRight className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
         <span className="min-w-0 truncate px-0.5 font-medium text-foreground">{item.name}</span>
+        {item.storedFile && <span className="ml-2 shrink-0 text-muted-foreground">{fileSizeLabel(item.storedFile.sizeBytes)}</span>}
         {value && <span className="ml-2 shrink-0 text-muted-foreground">{attachmentSize(value)}</span>}
       </div>
       {actions}
     </div>
-    {text !== undefined ? <pre className="tn-chat-text-file min-h-0 overflow-auto whitespace-pre-wrap wrap-anywhere py-2 font-mono text-[length:var(--code-size)] leading-5">
+    {item.storedFile ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm">
+      <File className="size-10 text-muted-foreground" />
+      <span className="max-w-full break-all font-medium">{item.name}</span>
+      <p className="text-muted-foreground">{t("The agent receives a path to a saved copy.", "エージェントには保存したコピーのパスが渡されます。")}</p>
+    </div> : text !== undefined ? <pre className="tn-chat-text-file min-h-0 overflow-auto whitespace-pre-wrap wrap-anywhere py-2 font-mono text-[length:var(--code-size)] leading-5">
       {lines && lines.length <= 4096
         ? lines.map((line, index) => <span className="relative block min-h-5 ps-[42px] pe-3" key={index} data-line={index + 1}>
           {line}{index < lines.length - 1 ? "\n" : ""}

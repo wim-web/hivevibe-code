@@ -15,6 +15,7 @@ function sameDraft(left: Draft, right: Draft) {
     && left.attachments.every((entry, index) => {
       const other = right.attachments[index];
       return other?.id === entry.id && other.name === entry.name && other.payload?.data === entry.payload?.data
+        && other.storedFile?.key === entry.storedFile?.key && other.storedFile?.sizeBytes === entry.storedFile?.sizeBytes
         && other.payload?.mimeType === entry.payload?.mimeType && other.sideChatReference === entry.sideChatReference;
     });
 }

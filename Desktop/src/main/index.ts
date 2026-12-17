@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { exportAttachment, storeAttachment } from "./attachments";
 import { popupContextMenu } from "./contextMenu";
 import { BrowserService } from "../browser/service";
 import { browserRequest } from "../browser/contract";
@@ -157,7 +158,9 @@ async function openWorkspace(restoring: boolean): Promise<Startup> {
         readClipboard: () => clipboard.readText(),
         async saveFile(name, bytes) {
           const path = await chooseSavePath(name);
-          if (path) await writeFile(path, bytes, { mode: 0o600 });
+          if (!path) return;
+          if (bytes instanceof Uint8Array) await writeFile(path, bytes, { mode: 0o600 });
+          else await exportAttachment(options.root, bytes, path);
         },
         resizeImage(bytes, max, format, quality) {
           const image = nativeImage.createFromBuffer(Buffer.from(bytes));
@@ -247,6 +250,14 @@ function installIPC() {
     assertSender(event);
     if (!window || closing) return null;
     return popupContextMenu({Menu, nativeImage}, window, request);
+  });
+  ipcMain.handle("tn:attach", (event, name: unknown, source: unknown) => {
+    assertSender(event);
+    if (!host || closing) throw new Error("The workspace is closed.");
+    if (typeof name !== "string" || !(typeof source === "string" || source instanceof Uint8Array)) {
+      throw new Error("Invalid attachment.");
+    }
+    return storeAttachment(options.root, name, source);
   });
   ipcMain.handle("tn:preview", (event, value: unknown) => {
     assertSender(event);

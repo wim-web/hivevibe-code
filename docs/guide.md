@@ -48,7 +48,12 @@ Type a prefix in the composer, then search and press Return or Tab to select a r
 | `$` | A skill available to the selected agent |
 | `#` | A pull request by number or title. Requires the [GitHub CLI](#review-pull-requests-and-issues). |
 
-Drop UTF-8 text files, PNGs or JPEGs into the composer. A large paste may become a text attachment. Press ⌘⇧V to paste inline. To save a prompt and its attachments for later, press ⌘S in the composer. Choose **Stash** to restore it.
+Drop files into the composer or use the paperclip. You can attach up to 100 files per message.
+
+- For ZIPs, PDFs, large logs and other files up to 2 GB each, HiveVibe Code saves a copy in the app workspace and gives the agent its local path. The agent needs file access to inspect it. You can save a copy from the message later.
+- UTF-8 text files up to 64 KB go directly into the prompt. PNG and JPEG images up to 50 MB are resized as needed for models that accept images. These text and image attachments can total up to 20 MB per message.
+
+A large paste may become a text attachment. Press ⌘⇧V to paste inline. To save a prompt and its attachments for later, press ⌘S in the composer. Choose **Stash** to restore it.
 
 During a turn, **Steer** sends instructions to the running agent when supported. **Queue** saves the message for the next turn. Hold ⌘ to switch actions or set your preference under **Settings → Chat**. After stopping a turn or reopening the app, choose **Resume thread** to restart a paused queue.
 
@@ -132,7 +137,7 @@ Keep the Mac awake with HiveVibe Code running. Sign in to the same [Tailscale](h
 3. Open the address on the phone or scan the QR code. On iPhone or iPad, choose **Share → Add to Home Screen** and open the Home Screen app before pairing. It keeps a separate sign-in from Safari.
 4. Enter the pairing code. Open a thread or tap the pencil to start one. Choose the project, checkout and model before sending.
 
-Use the paperclip for images or text files. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests. Answer agent questions on the Mac.
+Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests. Answer agent questions on the Mac.
 
 Tap **Fork from this response** under a finished reply, name the new thread and tap **Fork and open**. The fork includes the conversation through that reply and shares the working files. The Mac keeps its current selection and draft. Tap **Open original thread** to go back.
 

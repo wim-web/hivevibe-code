@@ -188,7 +188,7 @@ export interface SystemActions {
   chooseFolder(initial?: string): Promise<string | undefined>;
   openExternal(url: string): Promise<void>;
   copy(text: string): void | Promise<void>;
-  saveFile(name: string, bytes: Uint8Array): Promise<void>;
+  saveFile(name: string, bytes: Uint8Array | NonNullable<ComposerAttachment["storedFile"]>): Promise<void>;
   openFolder(threadID: string, editor?: string): Promise<void>;
   closeThread(threadID: string): Promise<void>;
   stopChild(threadID: string): Promise<void>;
@@ -448,18 +448,20 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           ? thread.sideChats?.find(item => item.id === req.sideChatID)?.attachments?.find(item => item.id === req.attachmentID)
           : thread.composerAttachments?.find(item => item.id === req.attachmentID)
             ?? thread.queuedMessages?.flatMap(item => item.attachments ?? []).find(item => item.id === req.attachmentID);
-        if (!file || file.payload?.mimeType !== "text/plain") throw new Error("Draft attachment unavailable.");
+        if (!file || (!file.storedFile && file.payload?.mimeType !== "text/plain")) throw new Error("Draft attachment unavailable.");
         const name = basename(file.name);
-        await system.saveFile(!name || name === "." || name === ".." ? "Attachment.txt" : name, Buffer.from(file.payload.data, "base64"));
+        await system.saveFile(!name || name === "." || name === ".." ? "Attachment" : name,
+          file.storedFile ?? Buffer.from(file.payload!.data, "base64"));
         break;
       }
       case "attachment": {
-        const value = await turns.attachment(req, req.messageID, req.attachmentID);
-        const payload = value && attachmentPayloadSchema.parse(value);
-        if (payload && req.save) {
-          const file = state.thread(req.sideChatID ?? req.threadID).messages.find(m => m.id === req.messageID)
-            ?.attachments?.find(a => a.id === req.attachmentID);
-          await system.saveFile(basename(file?.name || "Attachment"), Buffer.from(payload.data, "base64"));
+        const file = turns.sentAttachment(req, req.messageID, req.attachmentID);
+        const value = file && !file.storedFile && await turns.attachment(req, req.messageID, req.attachmentID);
+        const payload = value ? attachmentPayloadSchema.parse(value) : undefined;
+        if (req.save && file && (payload || file.storedFile)) {
+          const name = basename(file.name);
+          await system.saveFile(!name || name === "." || name === ".." ? "Attachment" : name,
+            file.storedFile ?? Buffer.from(payload!.data, "base64"));
         }
         return { type: "attachment", payload };
       }

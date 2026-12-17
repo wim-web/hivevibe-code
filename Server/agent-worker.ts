@@ -7,6 +7,8 @@ import type {
   AgentCommand, AgentHost, AgentRuntime, AgentSession, AgentSkill, ApprovalRequest, BackgroundTask, CompactionDetails,
   OpenAgent, Permission, TurnImage
 } from "./agent-adapter.ts";
+import { prepareStoredFile } from "./attachment-files.ts";
+import type { StoredFile } from "./attachment-reference.ts";
 import { createAgentQuestions } from "./agent-questions.ts";
 import type { AnswerReply, QuestionScope, Redact } from "./agent-questions.ts";
 import { isSlashCommand, recoveryContext } from "./context-handoff.ts";
@@ -141,6 +143,7 @@ const contextReporter = createContextUsageReporter(emit);
 // Agents sign in on their own; nothing of the app's needs removing from what they say.
 const redact: Redact = (text) => text;
 const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
+let attachmentDirectory: string | undefined;
 const maxAttachments = 100;
 // The app shrinks images under Pi's default resize budget, strictly below 4.5 MiB of base64. Text has its own limit.
 const maxAttachmentBase64 = 4.5 * 1024 * 1024;
@@ -165,6 +168,7 @@ interface OpenCommand {
   runtime?: RuntimeSettings;
   sideChatSource?: { cutoff?: string };
   threadID: string;
+  attachmentDirectory?: string;
   sessionDir: string;
   requireHistory?: boolean;
   forkMessageID?: string;
@@ -187,6 +191,7 @@ interface GenerateTextCommand extends CommitPromptInput, PullRequestContentInput
 }
 
 interface InputAttachment {
+  storedFile?: StoredFile;
   messageQuote?: SentAttachment["messageQuote"];
   id?: string;
   name?: string;
@@ -399,8 +404,18 @@ function prepareInput(text: string, attachments: InputAttachment[] = []) {
   for (const attachment of attachments) {
     const { id, name, payload } = attachment ?? {};
     const { mimeType, data } = payload ?? {};
-    if (!validID(id) || ids.has(id) || typeof name !== "string" || !name ||
-        typeof data !== "string" || data.length >= maxAttachmentBase64) {
+    if (!validID(id) || ids.has(id) || typeof name !== "string" || !name) {
+      throw new Error("Attach the unavailable files again or remove them to send.");
+    }
+    if (attachment.storedFile) {
+      if (payload || attachment.messageQuote) throw new Error("Invalid file attachment.");
+      const file = prepareStoredFile(attachmentDirectory, id, redact(name), attachment.storedFile);
+      parts.push(file.prompt);
+      saved.push(file.metadata);
+      ids.add(id);
+      continue;
+    }
+    if (typeof data !== "string" || data.length >= maxAttachmentBase64) {
       throw new Error("Attach the unavailable files again or remove them to send.");
     }
     const decoded = Buffer.from(data, "base64");
@@ -444,6 +459,7 @@ async function open(command: OpenCommand) {
   const { cwd, config, toolPermission, runtime, sideChatSource } = command;
   threadID = command.threadID;
   sessionDir = command.sessionDir;
+  attachmentDirectory = command.attachmentDirectory;
   if (!validID(threadID)) throw new Error("This conversation has an invalid ID.");
   if (!toolPermissions.includes(toolPermission)) throw new Error("This thread has unknown permissions.");
   const providerKind = agentProviderKind(config?.provider);

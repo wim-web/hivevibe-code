@@ -1,3 +1,4 @@
+import { storedFilePath } from "../../../Server/attachment-files";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { WorkspaceDirectory } from "../workspace/io";
@@ -191,12 +192,17 @@ export class Turns {
     }
   }
 
+  sentAttachment(scope: Scope, messageID: string, attachmentID: string) {
+    target(this.state, scope);
+    return this.state.thread(scopeID(scope)).messages.find(m => m.id === messageID && m.role === "user")
+      ?.attachments?.find(a => a.id === attachmentID);
+  }
+
   async attachment(scope: Scope, messageID: string, attachmentID: string) {
     const id = scopeID(scope);
     const { thread, project, side } = target(this.state, scope);
-    const attachment = this.state.thread(id).messages.find(m => m.id === messageID && m.role === "user")
-      ?.attachments?.find(a => a.id === attachmentID);
-    if (!attachment) return;
+    const attachment = this.sentAttachment(scope, messageID, attachmentID);
+    if (!attachment || attachment.storedFile) return;
     const session = this.connections.get(id);
     const live = await session?.readSentAttachment(attachment.hasImage ? "readSentImage" : "readSentFile", messageID, attachmentID);
     if (live) return live;
@@ -742,6 +748,11 @@ export class Turns {
     try {
       const files: ComposerAttachment[] = [];
       for (const file of message.attachments ?? []) {
+        if (file.storedFile) {
+          storedFilePath(join(this.state.store.root, "attachments"), file.storedFile);
+          files.push({ id: file.id, name: file.name, storedFile: file.storedFile });
+          continue;
+        }
         const payload = await this.attachment({ threadID: id }, messageID, file.id);
         if (!payload || !["text/plain", "image/jpeg", "image/png"].includes(payload.mimeType)) {
           throw new Error("The original attachment is unavailable.");

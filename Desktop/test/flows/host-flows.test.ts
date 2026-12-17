@@ -1,3 +1,4 @@
+import { storeAttachment } from "../../src/main/attachments";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -48,6 +49,43 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     await app.chat({ action: "draft", text: "Updated", attachments: [] });
     await expect(app.api.workspace(save)).rejects.toThrow("unavailable");
   });
+
+  test("sends a private ZIP copy by path, then exports and rewinds after a restart", async () => {
+    await ready();
+    const { workspaceRoot, projectPath, threadID } = app;
+    const bytes = Buffer.from("504b0506" + "00".repeat(18), "hex");
+    const name = "資料 1.zip";
+    const source = join(projectPath, name);
+    writeFileSync(source, bytes);
+    const storedFile = await storeAttachment(workspaceRoot, name, source);
+    const item = { id: randomUUID().toUpperCase(), name, storedFile };
+    writeFileSync(source, "changed");
+    await app.chat({ action: "draft", text: "", attachments: [item] });
+    await app.stop();
+    app.start();
+    await ready();
+    expect(app.thread().composerAttachments).toEqual([item]);
+    await app.api.workspace({ action: "saveDraftFile", threadID, attachmentID: item.id });
+    await app.send("", { attachments: [item] });
+    await waitFor(() => expect(app.messages()).toHaveLength(2));
+    await ready();
+    const path = join(workspaceRoot, "attachments", storedFile.key);
+    expect(readFileSync(path)).toEqual(bytes);
+    const wire = JSON.stringify(app.wire("turn/start"));
+    expect(wire).toContain(path);
+    expect(wire).not.toContain(source);
+    expect(wire).not.toContain(bytes.toString("base64"));
+    await app.stop();
+    app.start();
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    expect(app.messages()[0]).toMatchObject({ text: "", attachments: [{ ...item, sizeBytes: bytes.length }] });
+    const messageID = app.messages()[0]!.id;
+    await app.api.workspace({ action: "attachment", threadID, messageID, attachmentID: item.id, save: true });
+    expect(app.savedFiles).toEqual([{ name, bytes }, { name, bytes }]);
+    await app.chat({ action: "rewind", messageID, resend: false });
+    await waitFor(() => expect(app.thread().composerAttachments).toEqual([item]));
+  }, 30_000);
 
   test("submits a saved Japanese draft and exports its attachment after reopening", async () => {
     const { threadID, otherID, draft, attachment, oldHistory } = app;
@@ -159,6 +197,12 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
       await waitFor(() => expect(texts().at(-1)).toBe("Reply from test-pi turn 2"));
       expect(app.readKey.mock.calls).toEqual([["local:" + account.settings.endpoint]]);
       expect(account.turns[1]?.prompts).toEqual(["ローカルの質問", "もう一つ"]);
+      const storedFile = await storeAttachment(app.workspaceRoot, "report.pdf", Buffer.from("%PDF-1.4"));
+      const attachment = { id: randomUUID().toUpperCase(), name: "report.pdf", storedFile };
+      await app.send("PDF", { attachments: [attachment] });
+      await waitFor(() => expect(texts().at(-1)).toBe("Reply from test-pi turn 3"));
+      expect(account.turns[2]?.prompts.at(-1)).toContain(join(app.workspaceRoot, "attachments", storedFile.key));
+      expect(app.messages().at(-2)).toMatchObject({ text: "PDF", attachments: [attachment] });
       expect(JSON.stringify(app.snapshot())).not.toContain(account.key);
       expect(app.wire("turn/start")).toHaveLength(0);
       expect(app.savedTranscript()).toBe(app.oldTranscript);

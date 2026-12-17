@@ -311,7 +311,7 @@ export const maxSuggestionQuery = 256;
 
 /** The most files a message from a device carries. The Mac composer takes more, but a phone's picker does not need them. */
 export const maxFilesPerMessage = 10;
-/** The largest file a device sends: the Mac composer reads an image of up to 50 MB and shrinks it to fit. */
+/** The largest file a device can upload to the Mac. */
 export const maxUploadBytes = 50 * 1024 * 1024;
 
 /** A file a device sent ahead of the message it goes with. */

@@ -16,6 +16,7 @@ import { piWidget } from "./visualize-tools.ts";
 // what its own session has not seen from a context handoff ahead of the next message (context-handoff.ts).
 
 export interface PiAttachment {
+  storedFile?: SentAttachment["storedFile"];
   id: string;
   name?: string;
   mimeType?: string;
@@ -189,10 +190,10 @@ function sentAttachments(message: PiMessage): SentAttachment[] | undefined {
   const attachments = message.workspaceInput?.attachments;
   if (!Array.isArray(attachments) || !attachments.length) return;
   const images = piSentImages(message);
-  return attachments.map(({ id, name, mimeType, textData, messageQuote }) => {
+  return attachments.map(({ id, name, mimeType, textData, messageQuote, storedFile }) => {
     const image = images.get(id);
     return image ? { id, name, mimeType: image.mimeType, imageData: image.data }
-      : { id, name, mimeType, ...(typeof textData === "string" && { textData }), ...(messageQuote && { messageQuote }) };
+      : { id, name, mimeType, ...(storedFile && { storedFile }), ...(typeof textData === "string" && { textData }), ...(messageQuote && { messageQuote }) };
   });
 }
 

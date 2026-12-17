@@ -43,6 +43,7 @@ import { copyWidgets } from "./visualize-tools.ts";
 // and widgets of its turns. The agent's session is then owed those messages, as after a move between agents.
 
 export interface SentAttachment {
+  storedFile?: import("./attachment-reference.ts").StoredFile;
   id?: string;
   name?: string;
   mimeType?: string;
@@ -141,6 +142,7 @@ interface AgentThreadFile {
 }
 
 export interface HistoryAttachment {
+  storedFile?: SentAttachment["storedFile"];
   id?: string;
   name?: string;
   mimeType?: string;
@@ -350,6 +352,7 @@ export function agentHistory(records: AgentRecord[]): AgentHistoryMessage[] {
     attachments: attachments?.map((attachment) => ({
       id: attachment.id, name: attachment.name, mimeType: attachment.mimeType,
       ...(attachment.messageQuote && { messageQuote: attachment.messageQuote }),
+      ...(attachment.storedFile && { storedFile: attachment.storedFile, sizeBytes: attachment.storedFile.sizeBytes }),
       hasImage: Boolean(sentImage(attachment)),
       hasText: attachment.mimeType === "text/plain" ? Boolean(sentText(attachment)) : undefined,
       ...(sentText(attachment) && { sizeBytes: Buffer.byteLength(attachment.textData!, "base64") }),

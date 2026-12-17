@@ -21,7 +21,7 @@ import { ProjectIcon } from "../sidebar/controls";
 import { ContextChip, ContextChipLabel } from "../ui/ContextChip";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { attachmentSize } from "./attachments";
+import { attachmentSize, fileSizeLabel } from "./attachments";
 import { SkillChipIcon, middleTruncateAttachmentName } from "./composerInlineChip";
 import { maxDraftLength } from "./contract";
 import { editorPosition, promptContent, promptSkills, promptText, referenceIDs, type PromptToken } from "./promptDocument";
@@ -63,7 +63,8 @@ function TokenView({ node }: NodeViewProps) {
   const context = useContext(actions);
   const side = kind === "side";
   const attachment = kind === "file" && context?.references.find(item => item.id === target);
-  const size = attachment && attachment.payload ? attachmentSize(attachment.payload) : "";
+  const size = attachment && attachment.storedFile ? fileSizeLabel(attachment.storedFile.sizeBytes)
+    : attachment && attachment.payload ? attachmentSize(attachment.payload) : "";
   const title = kind === "file" ? t("Attached file, " + label + ", " + size, "添付ファイル、" + label + "、" + size)
     : kind === "mention" ? t("Preview " + target, target + " をプレビュー")
     : side || kind === "thread" ? t("Thread, " + label, "スレッド、" + label) : label;

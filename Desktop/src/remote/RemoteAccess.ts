@@ -372,7 +372,7 @@ export class RemoteAccess {
       let action: RemoteAction;
       if (request.type === "send" || request.type === "create") {
         const { attachments, ...message } = request;
-        const files = await loadAttachments(server.uploads, attachments ?? [], this.options.resizeImage);
+        const files = await loadAttachments(this.options.root, server.uploads, attachments ?? [], this.options.resizeImage);
         if (!available()) {
           reply({ error: "unpaired" });
           return;
