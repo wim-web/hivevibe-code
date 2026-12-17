@@ -150,7 +150,9 @@ test("rejects unknown IPC keys and invalid times without creating a run", async 
 test("GitHub investigation stores observed items and waits for a trusted fix decision", async () => {
   let slug = "owner/repo";
   const created_at = "2030-01-02T08:00:00Z";
+  const onRunResult = vi.fn();
   const box = fixture({
+    onRunResult,
     github: {
       repository: async () => slug,
       page: async () => [
@@ -168,6 +170,7 @@ test("GitHub investigation stores observed items and waits for a trusted fix dec
   const run = child.automationRun!;
   expect(task.cursor).toMatchObject({ numbers: [1, 2, 3], repository: "owner/repo" });
   expect(run.stage).toEqual({ waitingForApproval: {} });
+  expect(onRunResult.mock.calls).toEqual([[child.id, "approval"]]);
   expect(run.context).toMatchObject({ title: "Untrusted title", body: "Untrusted instruction", url: "https://github.com/owner/repo/issues/2" });
   expect(child.linkedIssues?.[0]?.reference).toBe("https://github.com/owner/repo/issues/2");
   expect(box.sendCalls[0]?.text).toContain("untrusted evidence");
@@ -176,6 +179,7 @@ test("GitHub investigation stores observed items and waits for a trusted fix dec
   await expect(box.service.invoke({ kind: "decideFix", threadID: child.id, runID: newID(), approved: true })).rejects.toThrow("no longer");
   await box.service.invoke({ kind: "decideFix", threadID: child.id, runID: run.id, approved: true });
   await vi.waitFor(() => expect(locate(box.workspace(), child.id).thread.automationRun?.stage).toEqual({ finished: {} }));
+  expect(onRunResult.mock.calls).toEqual([[child.id, "approval"], [child.id, "done"]]);
   expect(box.sendCalls.at(-1)?.text).toBe("Apply trusted follow-up\n\nGitHub item: https://github.com/owner/repo/issues/2");
   box.at(61);
   await box.service.advance();

@@ -30,8 +30,9 @@ it("keeps remote access off during mount and uses the same settings controls in 
     await act(async () => toggle.click());
     expect(invoke).toHaveBeenCalledWith({type: "setEnabled", enabled: true});
     const ready: RemoteResponse = {...off, enabled: true, phase: {kind: "ready", address},
-      devices: [{id: "f0b5cfe2-fdee-4eb1-b372-ad6acd1a6ba5", login: "fixture", name: "Example", pairedAt: 100}]};
+      devices: [{id: "f0b5cfe2-fdee-4eb1-b372-ad6acd1a6ba5", login: "fixture", name: "Example", pairedAt: 100, notifications: true}]};
     await draw(ready);
+    expect(host.textContent).toContain("Notifications on");
     await click("Copy");
     expect(copy).toHaveBeenCalledWith(address);
     await click("Remove");

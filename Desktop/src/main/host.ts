@@ -100,6 +100,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       if (result === "stopped") throw new Error("The turn stopped before it finished.");
     },
     stop: turns.stop, approve: turns.events.requestApproval,
+    onRunResult: (id, kind) => remote.notify(id, kind),
     readHistory: id => turns.history(id),
     providerMenu: async () => modelMenuFromProviders(await providers.list()),
     validatePrompt: (model, text) => providers.validateDraft(model, text),
@@ -135,6 +136,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       multiline: settings.device().sidebarFolderRowsMultiline,
     }),
   });
+  turns.events.notify = (id, kind) => remote.notify(id, kind);
   const links = createLinkService({
     state, turns, env, scheme: options.release ? "hvc" : previewScheme, copy: options.copy, readClipboard: options.readClipboard, emit: event => emit("link", event),
     canNavigate: () => turns.canNavigateLinks(), validateDraft: providers.validateDraft,

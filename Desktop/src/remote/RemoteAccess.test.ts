@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { generateRequestDetails, generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { AppCommand, AppRequest, Outcome } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
 import { RemoteAccess, type RemoteAccessOptions } from "./RemoteAccess";
@@ -16,6 +17,11 @@ import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRo
 import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
 import { remoteRequest, type RemoteAction } from "./contract";
 import { serverEvent } from "./serverEvents";
+
+vi.mock("web-push", async importOriginal => ({
+  ...await importOriginal<typeof import("web-push")>(),
+  sendNotification: vi.fn(),
+}));
 
 const host = "mac.fixture.ts.net";
 const origin = `https://${host}`;
@@ -292,6 +298,132 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     };
     return { source, access, perform, fake, port };
   }
+
+  test("sends only to opted-in devices without an open page, persists settings and forgets expired subscriptions", async () => {
+    const root = await fixture();
+    const { access, port, source } = await makeAccess(root);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    const browser = new Browser(await port());
+    await browser.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
+    const settings = await browser.perform({ type: "push" });
+    const kinds = ["done", "failed", "approval", "question"];
+    expect(settings).toEqual({ ok: true, push: { publicKey: expect.any(String), enabled: false, kinds } });
+    const subscription = { endpoint: "https://web.push.apple.com/test",
+      keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString("base64url") } };
+    const send = vi.mocked(sendNotification);
+    send.mockResolvedValue({ statusCode: 201, headers: {}, body: "" });
+    access.notify(threadID, "done");
+    expect(send).not.toHaveBeenCalled();
+    const enable = { type: "push", subscription } as const;
+    send.mockRejectedValueOnce(new Error("private details"));
+    expect(await browser.perform(enable)).toEqual({ ok: false, error: "push" });
+    expect(access.status().devices[0]?.notifications).toBe(false);
+    expect(await browser.perform(enable)).toMatchObject({ ok: true, push: { enabled: true } });
+    expect(access.status().devices[0]?.notifications).toBe(true);
+    expect(JSON.stringify(access.status())).not.toContain(subscription.endpoint);
+    expect(access.status().openPages).toBe(0);
+    expect(JSON.parse(String(send.mock.calls.at(-1)?.[1]))).toEqual({ appName: "Notifications", kind: "enabled" });
+    send.mockClear();
+    access.notify(otherThread, "failed");
+    access.notify(threadID, "approval");
+    expect(send).toHaveBeenCalledOnce();
+    const [target, message, options] = send.mock.calls[0]!;
+    expect(target).toEqual(subscription);
+    expect(JSON.parse(String(message))).toEqual({ projectName: "Fixture repo", appName: "Fixture repo", kind: "approval", threadID });
+    const encrypted = generateRequestDetails(target, String(message), options);
+    expect(encrypted.headers["Content-Encoding"]).toBe("aes128gcm");
+    expect(encrypted.body.includes(threadID)).toBe(false);
+    expect(encrypted.body.includes("Fixture repo")).toBe(false);
+    const project = source.workspace.projects[0]!;
+    project.title = "  決済\nサービス  ";
+    access.notify(threadID, "question");
+    expect(JSON.parse(String(send.mock.calls.at(-1)?.[1]))).toMatchObject({ projectName: "決済 サービス" });
+    project.kind = "scratch";
+    access.notify(threadID, "failed");
+    expect(JSON.parse(String(send.mock.calls.at(-1)?.[1]))).toEqual({ appName: "No project", kind: "failed", threadID });
+    send.mockClear();
+    await access.terminate();
+    access.notify(threadID, "done");
+    expect(send).not.toHaveBeenCalled();
+
+    const restarted = await makeAccess(root);
+    restarted.access.start();
+    await restarted.port();
+    const current = restarted.access;
+    expect(await browser.perform({ type: "push" })).toEqual({ ok: true,
+      push: { publicKey: settings.ok && settings.push?.publicKey, enabled: true, kinds } });
+    current.notify(threadID, "done");
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[2]?.vapidDetails).toEqual(options?.vapidDetails);
+    expect(await browser.perform({ type: "push", subscription: null })).toEqual(settings);
+    current.notify(threadID, "failed");
+    expect(send).toHaveBeenCalledOnce();
+    await browser.perform(enable);
+    send.mockRejectedValueOnce(new WebPushError("expired", 410, {}, "", subscription.endpoint));
+    current.notify(threadID, "question");
+    await vi.waitFor(() => expect(current.status().devices[0]?.notifications).toBe(false));
+    await browser.perform(enable);
+    const pairedAgain = new Browser(await restarted.port());
+    await pairedAgain.pair((await current.invoke({ type: "startPairing" })).pairing!.code);
+    await pairedAgain.perform(enable);
+    expect(await browser.perform({ type: "push" })).toEqual(settings);
+    send.mockClear();
+    current.notify(threadID, "done");
+    expect(send).toHaveBeenCalledOnce();
+    await current.invoke({ type: "removeDevice", id: current.status().devices[1]!.id });
+    send.mockClear();
+    current.notify(threadID, "done");
+    expect(send).not.toHaveBeenCalled();
+    expect(await readFile(join(root, "access", "remote-access.json"), "utf8")).not.toContain(subscription.endpoint);
+  });
+
+  test("filters notifications per device, keeps preferences when off, and defaults existing subscriptions to all kinds", async () => {
+    const root = await fixture();
+    const { access, port } = await makeAccess(root);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    const phone = new Browser(await port());
+    const tablet = new Browser(await port());
+    const send = vi.mocked(sendNotification);
+    send.mockReset().mockResolvedValue({ statusCode: 201, headers: {}, body: "" });
+    const subscription = (name: string) => ({ endpoint: "https://web.push.apple.com/" + name,
+      keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString("base64url") } });
+    const first = subscription("phone");
+    const second = subscription("tablet");
+    await phone.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
+    await tablet.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
+    const kinds = ["approval", "question"] as const;
+    expect(await phone.perform({ type: "push", kinds: [...kinds] })).toMatchObject({ push: { enabled: false, kinds } });
+    expect(send).not.toHaveBeenCalled();
+    expect(await phone.perform({ type: "push", subscription: first })).toMatchObject({ push: { enabled: true, kinds } });
+    await tablet.perform({ type: "push", subscription: second });
+    send.mockClear();
+    await tablet.perform({ type: "push", kinds: ["done", "failed"] });
+    expect(send).not.toHaveBeenCalled();
+    for (const kind of ["done", "failed", "approval", "question"] as const) access.notify(threadID, kind);
+    expect(send.mock.calls.map(([target, body]) => [target.endpoint, JSON.parse(String(body)).kind])).toEqual([
+      [second.endpoint, "done"], [second.endpoint, "failed"], [first.endpoint, "approval"], [first.endpoint, "question"],
+    ]);
+    await phone.perform({ type: "push", subscription: null });
+    expect(await phone.perform({ type: "push", subscription: first })).toMatchObject({ push: { enabled: true, kinds } });
+    await tablet.perform({ type: "push", kinds: [] });
+    send.mockClear();
+    access.notify(threadID, "done");
+    expect(send).not.toHaveBeenCalled();
+    expect(access.status().devices[1]?.notifications).toBe(false);
+    await access.terminate();
+    const file = join(root, "access", "remote-access.json");
+    const legacy = JSON.parse(await readFile(file, "utf8"));
+    delete legacy.devices[1].pushKinds;
+    await writeFile(file, JSON.stringify(legacy));
+    const restarted = await makeAccess(root);
+    restarted.access.start();
+    await restarted.port();
+    expect(await phone.perform({ type: "push" })).toMatchObject({ push: { enabled: true, kinds } });
+    expect(await tablet.perform({ type: "push" })).toMatchObject({ push: { enabled: true, kinds: ["done", "failed", "approval", "question"] } });
+    restarted.access.notify(threadID, "done");
+    expect(send.mock.calls.map(([target]) => target.endpoint)).toEqual([second.endpoint]);
+    send.mockClear();
+  });
 
   test("routes updates separately from thread commands and rechecks the pairing before restart", async () => {
     const current = "2026.12.14-e628552";

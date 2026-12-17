@@ -219,6 +219,7 @@ test("a hidden open draft stays hidden while editing and appears when sent", asy
 test("only finishing, stopping or failing a turn advances the last finished turn", async () => {
   await using f = setup();
   const { state, threadID, turns } = f;
+  const notify = turns.events.notify = vi.fn();
   const thread = () => state.thread(threadID);
   await turns.open({ threadID });
   expect(thread().lastFinishedTurnID).toBeUndefined();
@@ -236,6 +237,20 @@ test("only finishing, stopping or failing a turn advances the last finished turn
   const third = newID();
   await expect(turns.send({ threadID }, { text: "crash", turnID: third })).rejects.toThrow();
   expect(thread()).toMatchObject({ phase: "failed", lastFinishedTurnID: third });
+  expect(notify.mock.calls).toEqual([[threadID, "done"], [threadID, "failed"]]);
+});
+
+test("a question notifies once without its contents, and automatic compaction stays quiet", async () => {
+  await using f = setup();
+  const { state, threadID, turns } = f;
+  const notify = turns.events.notify = vi.fn();
+  await turns.send({ threadID }, { text: "first", submissionID: newID() });
+  await turns.send({ threadID }, { text: "/compact", idleCompaction: "beforeCacheExpires" });
+  const pending = turns.send({ threadID }, { text: "questions" });
+  await vi.waitFor(() => expect(state.thread(threadID).agentQuestions).toHaveLength(1));
+  turns.stop(threadID);
+  await pending;
+  expect(notify.mock.calls).toEqual([[threadID, "done"], [threadID, "question"]]);
 });
 
 test("a warning stays until dismissed individually or superseded by a new user turn", async () => {
@@ -266,6 +281,7 @@ test("a warning stays until dismissed individually or superseded by a new user t
 test("approval is scoped to the issuing turn and queued work stays with its background thread", async () => {
   await using f = setup();
   const { state, threadID, turns } = f;
+  const notify = turns.events.notify = vi.fn();
   await turns.chat({ threadID, action: "send", text: "approvals", attachments: [], mode: "send" });
   await vi.waitFor(() => expect(state.thread(threadID).toolApprovals).toHaveLength(1));
   const { requestID, turnID } = state.thread(threadID).toolApprovals![0]!;
@@ -278,6 +294,7 @@ test("approval is scoped to the issuing turn and queued work stays with its back
   const saved = state.store.load().projects[0]!.conversations.find(t => t.id === threadID)!;
   expect(saved.queuedMessages?.length ?? 0).toBe(0);
   expect(saved.unseenTurnEnd).toBe("done");
+  expect(notify.mock.calls).toEqual([[threadID, "approval"], [threadID, "done"]]);
   expect(state.thread(threadID).messages.filter(m => m.role === "user").map(m => m.text)).toEqual(["approvals", "second"]);
 });
 

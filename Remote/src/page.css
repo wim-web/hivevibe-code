@@ -404,6 +404,11 @@ a.icon-button { text-decoration: none; }
 /* A sheet's own heading, outside its list, lines up with the rows under it. */
 .sheet > .sheet-label { padding-left: 0; padding-right: 0; }
 .sheet-note { margin: 0; color: var(--muted); font-size: 12px; }
+.device-sheet { overflow-y: auto; overscroll-behavior: contain; }
+.device-sheet button { flex-shrink: 0; }
+.device-notifications { flex: none; display: grid; gap: 6px; padding-bottom: 8px; }
+.device-notifications [role="group"] { border-radius: 10px; background: var(--quiet-fill); padding: 0 4px; }
+.device-notifications .option-name { white-space: normal; }
 
 /* The model picker (ComposerModelPicker) in one sheet: the search, the rail on its side, the models, then the
    chosen model's effort and options, and its speeds and Ultracode at the foot. */

@@ -1,7 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
+import { pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
 import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
 import { AppUpdateSheet, updateLabel } from "./AppUpdateSheet";
@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { emptyLive, live } from "./live";
 import { activeGroup, filtered, useProjectFilter } from "./projects";
 import { ProjectSheet } from "./ProjectSheet";
+import { PushNotifications } from "./PushNotifications";
 import { RowMenu, type RowActions } from "./RowMenu";
 import { Sheet } from "./Sheet";
 import { useText } from "./text";
@@ -250,6 +251,7 @@ function DeviceSheet({ session, close, update, showUpdate }: {
   const t = useText();
   const router = useRouter();
   const unpair = useServerFn(unpairDevice);
+  const push = useServerFn(pushSettings);
   const disconnect = async () => {
     if (!window.confirm(t("Disconnect this device? You will need a new pairing code to use it again.",
       "このデバイスの接続を解除しますか？もう一度使うには、新しいペアリングコードが必要です。"))) return;
@@ -262,13 +264,14 @@ function DeviceSheet({ session, close, update, showUpdate }: {
     await router.invalidate();
   };
   return (
-    <Sheet label={t("Settings", "設定")} close={close}>
+    <Sheet label={t("Settings", "設定")} close={close} className="device-sheet">
       <header className="settings-heading"><h2>{t("Settings", "設定")}</h2></header>
       {update ? <button type="button" className="option" onClick={showUpdate}>
         <Icon name="refresh" size={18} /><span className="option-name">{t("App update", "アプリの更新")}</span>
         <small className="update-label">{updateLabel(update, t)}</small><Icon name="right" size={16} />
       </button> : null}
       <p className="muted">{session.device ?? ""}</p>
+      <PushNotifications request={push} />
       <button type="button" className="destructive" onClick={disconnect}>{t("Disconnect this device", "このデバイスの接続を解除")}</button>
       <button type="button" onClick={close}>{t("Close", "閉じる")}</button>
     </Sheet>

@@ -73,7 +73,8 @@ function deviceDetails(device: RemoteDevice) {
   const paired = new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date(device.pairedAt));
   const seen = device.lastSeenAt === undefined ? undefined
     : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date(device.lastSeenAt));
-  return [device.login, t(`Paired ${paired}`, `ペアリング日 ${paired}`), seen ? t(`Last seen ${seen}`, `前回の接続 ${seen}`) : undefined]
+  return [device.login, t(`Paired ${paired}`, `ペアリング日 ${paired}`), seen ? t(`Last seen ${seen}`, `前回の接続 ${seen}`) : undefined,
+    device.notifications ? t("Notifications on", "通知オン") : undefined]
     .filter(Boolean).join(" · ");
 }
 
@@ -192,6 +193,10 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
     }>
       {status.pairing && ready && <PairingCard key={status.pairing.code} address={ready} {...status.pairing} busy={saving}
         cancel={() => void request({ type: "cancelPairing" })} />}
+      {status.devices.length > 0 && <p className="text-xs text-muted-foreground">{t(
+        "To get notifications, open Settings on your phone’s thread list.",
+        "スマホで通知を受け取るには、スマホのスレッド一覧から設定を開いてください。",
+      )}</p>}
       {status.devices.map(device => <div key={device.id}>
         <Row title={device.name} description={deviceDetails(device)}>
           <Button size="sm" variant="destructive-outline" disabled={saving || removing === device.id} onClick={() => setRemoving(device.id)}>
