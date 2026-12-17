@@ -50,6 +50,7 @@ const preferences = z.looseObject({
 export type ProviderPreferences = z.infer<typeof preferences>;
 const queued = z.looseObject({
   id: uuid, text: z.string(), attachments: attachments.optional(), skipCompaction: flag, isTerminalReport: flag, freshContext: flag,
+  remoteDeviceID: z.uuid().optional(),
 });
 export type QueuedMessage = z.infer<typeof queued>;
 const sideChat = z.looseObject({
@@ -185,6 +186,7 @@ export type ThreadState = {
   messages: ChatMessage[];
   phase: "idle" | "starting" | "running" | "stopping" | "failed";
   turnID?: string;
+  remoteDeviceID?: string;
   lastFinishedTurnID?: string;
   partial?: string;
   activity?: string;

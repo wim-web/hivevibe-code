@@ -14,18 +14,26 @@ test("phone switches save individually without subscribing, revert on failure an
   vi.stubGlobal("PushManager", class {});
   const pushManager = { getSubscription: async () => null, subscribe: vi.fn() };
   vi.stubGlobal("navigator", { serviceWorker: { register: async () => {}, ready: Promise.resolve({ pushManager }) } });
-  const request = vi.fn(async ({ data }: { data: PushUpdate }): Promise<Outcome> => ({
-    ok: true, push: { publicKey: "test", enabled: false, kinds: data.kinds ?? [...notificationKinds] },
-  }));
+  let push = { publicKey: "test", enabled: false, kinds: [...notificationKinds], thisDeviceOnly: false };
+  const request = vi.fn(async ({ data }: { data: PushUpdate }): Promise<Outcome> => {
+    push = { ...push, ...data };
+    return { ok: true, push };
+  });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
     await act(async () => root.render(<LanguageProvider value={true}><PushNotifications request={request} /></LanguageProvider>));
-    const switches = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="通知の種類"] [role="switch"]')];
+    const source = host.querySelector<HTMLButtonElement>('[aria-label="依頼元"] [role="switch"]')!;
     const selected = () => switches.filter(button => button.getAttribute("aria-checked") === "true").map(button => button.textContent);
     const toggle = async (index: number) => act(async () => switches[index]!.click());
     const enable = host.querySelector<HTMLButtonElement>("button")!;
     expect(selected()).toEqual(["作業完了", "エラー", "承認待ち", "エージェントからの質問"]);
+    expect(source.textContent).toBe("この端末からの依頼のみ");
+    expect(source.getAttribute("aria-checked")).toBe("false");
+    await act(async () => source.click());
+    expect(request).toHaveBeenLastCalledWith({ data: { thisDeviceOnly: true } });
+    expect(source.getAttribute("aria-checked")).toBe("true");
     await toggle(0);
     expect(request).toHaveBeenLastCalledWith({ data: { kinds: ["failed", "approval", "question"] } });
     request.mockResolvedValueOnce({ ok: false, error: "save" });
@@ -39,6 +47,14 @@ test("phone switches save individually without subscribing, revert on failure an
     await toggle(2);
     expect(selected()).toEqual(["承認待ち"]);
     expect(enable.disabled).toBe(false);
+    request.mockResolvedValueOnce({ ok: false, error: "save" });
+    await act(async () => source.click());
+    expect(source.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => source.click());
+    expect(request).toHaveBeenLastCalledWith({ data: { thisDeviceOnly: false } });
+    expect(source.getAttribute("aria-checked")).toBe("false");
+    expect(selected()).toEqual(["承認待ち"]);
     expect(requestPermission).not.toHaveBeenCalled();
     expect(pushManager.subscribe).not.toHaveBeenCalled();
   } finally {

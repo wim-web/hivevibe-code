@@ -77,7 +77,8 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
             } else thread.location = { project: {} };
           },
         });
-        await turns.chat({ action: "send", threadID: id, mode: "send", text: request.text, attachments: request.attachments });
+        await turns.chat({ action: "send", threadID: id, mode: "send", text: request.text, attachments: request.attachments },
+          request.remoteDeviceID);
         return { ok: true, threadID: id };
       }
       if (request.type === "send" || request.type === "approval" || request.type === "question" || request.type === "stop") {
@@ -92,12 +93,13 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
         } else if (request.type === "question") {
           const item = state.thread(threadID).agentQuestions?.find(q => q.scope.requestID === request.requestID);
           if (!item || item.secret || item.scope.threadID !== threadID) throw new Error("This question is no longer waiting.");
-          await turns.chat({ action: "question", threadID, turnID: item.scope.turnID, requestID: item.scope.requestID, reply: request.reply });
+          await turns.chat({ action: "question", threadID, turnID: item.scope.turnID, requestID: item.scope.requestID, reply: request.reply },
+            request.remoteDeviceID);
         } else if (request.type === "send") {
           const message = chatRequest.parse({ action: "send", mode: "queue", threadID, text: request.text, attachments: request.attachments });
           if (message.action !== "send") throw new Error("Invalid message.");
           await turns.validateMessage(threadID, message.text, message.attachments);
-          turns.enqueue(threadID, message.text, message.attachments);
+          turns.enqueue(threadID, message.text, message.attachments, { remoteDeviceID: request.remoteDeviceID });
         } else if (!await stopChild?.(threadID)) turns.stop(threadID);
         return { ok: true };
       }

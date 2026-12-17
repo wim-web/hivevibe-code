@@ -307,7 +307,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     await browser.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
     const settings = await browser.perform({ type: "push" });
     const kinds = ["done", "failed", "approval", "question"];
-    expect(settings).toEqual({ ok: true, push: { publicKey: expect.any(String), enabled: false, kinds } });
+    expect(settings).toEqual({ ok: true, push: { publicKey: expect.any(String), enabled: false, kinds, thisDeviceOnly: false } });
     const subscription = { endpoint: "https://web.push.apple.com/test",
       keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString("base64url") } };
     const send = vi.mocked(sendNotification);
@@ -351,7 +351,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     await restarted.port();
     const current = restarted.access;
     expect(await browser.perform({ type: "push" })).toEqual({ ok: true,
-      push: { publicKey: settings.ok && settings.push?.publicKey, enabled: true, kinds } });
+      push: { publicKey: settings.ok && settings.push?.publicKey, enabled: true, kinds, thisDeviceOnly: false } });
     current.notify(threadID, "done");
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]?.[2]?.vapidDetails).toEqual(options?.vapidDetails);
@@ -403,8 +403,9 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(send.mock.calls.map(([target, body]) => [target.endpoint, JSON.parse(String(body)).kind])).toEqual([
       [second.endpoint, "done"], [second.endpoint, "failed"], [first.endpoint, "approval"], [first.endpoint, "question"],
     ]);
+    await phone.perform({ type: "push", thisDeviceOnly: true });
     await phone.perform({ type: "push", subscription: null });
-    expect(await phone.perform({ type: "push", subscription: first })).toMatchObject({ push: { enabled: true, kinds } });
+    expect(await phone.perform({ type: "push", subscription: first })).toMatchObject({ push: { enabled: true, kinds, thisDeviceOnly: true } });
     await tablet.perform({ type: "push", kinds: [] });
     send.mockClear();
     access.notify(threadID, "done");
@@ -414,14 +415,29 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     const file = join(root, "access", "remote-access.json");
     const legacy = JSON.parse(await readFile(file, "utf8"));
     delete legacy.devices[1].pushKinds;
+    delete legacy.devices[1].pushThisDeviceOnly;
     await writeFile(file, JSON.stringify(legacy));
     const restarted = await makeAccess(root);
     restarted.access.start();
     await restarted.port();
-    expect(await phone.perform({ type: "push" })).toMatchObject({ push: { enabled: true, kinds } });
-    expect(await tablet.perform({ type: "push" })).toMatchObject({ push: { enabled: true, kinds: ["done", "failed", "approval", "question"] } });
-    restarted.access.notify(threadID, "done");
-    expect(send.mock.calls.map(([target]) => target.endpoint)).toEqual([second.endpoint]);
+    expect(await phone.perform({ type: "push" })).toMatchObject({ push: { enabled: true, kinds, thisDeviceOnly: true } });
+    expect(await tablet.perform({ type: "push" })).toMatchObject({ push: {
+      enabled: true, kinds: ["done", "failed", "approval", "question"], thisDeviceOnly: false,
+    } });
+    const [phoneDevice, tabletDevice] = restarted.access.status().devices;
+    restarted.access.notify(threadID, "question");
+    restarted.access.notify(threadID, "approval", tabletDevice!.id);
+    restarted.access.notify(threadID, "done", phoneDevice!.id);
+    restarted.access.notify(threadID, "question", phoneDevice!.id);
+    expect(send.mock.calls.map(([target, body]) => [target.endpoint, JSON.parse(String(body)).kind])).toEqual([
+      [second.endpoint, "question"], [second.endpoint, "approval"], [second.endpoint, "done"],
+      [first.endpoint, "question"], [second.endpoint, "question"],
+    ]);
+    expect(JSON.stringify(send.mock.calls)).not.toContain(phoneDevice!.id);
+    send.mockClear();
+    await phone.perform({ type: "push", thisDeviceOnly: false });
+    restarted.access.notify(threadID, "approval");
+    expect(send.mock.calls.map(([target]) => target.endpoint)).toEqual([first.endpoint, second.endpoint]);
     send.mockClear();
   });
 
@@ -536,7 +552,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     const { id: uploadID } = await uploaded.json() as { id: string };
     expect(await browser.perform({ type: "send", threadID: threadID.toLowerCase(), text: "  next message  ",
       attachments: [{ id: uploadID, name: "folder/notes.txt" }] })).toEqual({ ok: true });
-    expect(perform).toHaveBeenCalledWith({ type: "send", threadID, text: "next message", attachments: [
+    expect(perform).toHaveBeenCalledWith({ type: "send", threadID, remoteDeviceID: id, text: "next message", attachments: [
       expect.objectContaining({ name: "notes.txt", payload: { mimeType: "text/plain", data: Buffer.from("Attachment text").toString("base64") } }),
     ] });
     const zip = "PK\x03\x04\0data";

@@ -136,7 +136,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       multiline: settings.device().sidebarFolderRowsMultiline,
     }),
   });
-  turns.events.notify = (id, kind) => remote.notify(id, kind);
+  turns.events.notify = (id, kind, remoteDeviceID) => remote.notify(id, kind, remoteDeviceID);
   const links = createLinkService({
     state, turns, env, scheme: options.release ? "hvc" : previewScheme, copy: options.copy, readClipboard: options.readClipboard, emit: event => emit("link", event),
     canNavigate: () => turns.canNavigateLinks(), validateDraft: providers.validateDraft,
@@ -155,7 +155,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       if (event.kind === "activity") state.publish({ terminalJobs: terminal.runningJobsByThread() });
       emit("terminal", event);
     },
-    report: (id, text) => turns.enqueue(id, text, [], true),
+    report: (id, text) => turns.enqueue(id, text, [], { isTerminalReport: true }),
   });
   const files = createFileHost({
     ...options.files,

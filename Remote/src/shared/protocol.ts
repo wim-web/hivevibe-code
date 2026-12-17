@@ -16,11 +16,13 @@ export interface PushUpdate {
   /** Omit to keep the subscription, pass null to turn notifications off. */
   subscription?: BrowserSubscription | null;
   kinds?: NotificationKind[];
+  thisDeviceOnly?: boolean;
 }
 export interface PushSettings {
   publicKey: string;
   enabled: boolean;
   kinds: NotificationKind[];
+  thisDeviceOnly: boolean;
 }
 
 export interface AppUpdate {
