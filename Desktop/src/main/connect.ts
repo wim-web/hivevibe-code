@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { account, effectiveModel, locate, permission, workingDirectory, type ModelSettings, type ToolPermission } from "../domain";
+import { account, cloudSettings, effectiveModel, locate, permission, workingDirectory, type ModelSettings, type ToolPermission } from "../domain";
 import type { ProviderHost } from "../providers/host";
 import { agentFamily, enabled, normalizeLocalEndpoint } from "../providers/model";
 import { Session, type OpenSession, type SessionEvent, type SessionToolRequest, type ThreadContext } from "../sessions";
@@ -72,7 +72,11 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   if (project.detached || thread.providerSubagent) throw new Error("This thread cannot start an agent.");
   store.recoverRewind();
   const imported = !!thread.importedPiSessionID;
-  const config = imported ? undefined : { ...await runtime.providers.selectableModel(model, !!thread.historyModel) };
+  const codexCloud = cloudSettings(thread);
+  const config = imported ? undefined : { ...await runtime.providers.selectableModel(model, !!codexCloud || !!thread.historyModel) };
+  if (codexCloud && (!config || agentFamily(config.provider) !== "codex" || side || thread.delegatedPermission || thread.automationRun)) {
+    throw new Error("This thread cannot run on Codex Cloud.");
+  }
   if (config && !enabled(state.workspace(), config.provider)) throw new Error("Enable the provider in Settings first.");
   if (config && (!config.model.trim() || (thread.historyModel && !thread.modelSelection && !side &&
     account(config) !== account(thread.historyModel)))) throw new Error("Choose the model to use in this thread.");
@@ -84,7 +88,7 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   const directory = store.history(project.id, thread.id);
   if (existsSync(join(directory, "codex-thread.json"))) throw new Error("This earlier Codex conversation cannot be opened.");
   const sessionDir = side ? store.sideChatHistory({ projectID: project.id, parentID: thread.id, id: side.id }) : directory;
-  const tools = !side && !thread.archived && !!config && (config.provider !== "local" || config.localTools === true);
+  const tools = !codexCloud && !side && !thread.archived && !!config && (config.provider !== "local" || config.localTools === true);
   const automationContext = thread.automationRun?.context;
   const checkoutReady = !thread.location || !("newWorktree" in thread.location);
   const appTools = tools && !automationContext && checkoutReady;
@@ -93,13 +97,15 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   const ceiling = side ? permission(state.workspace(), project, thread, undefined, connectedParent) : undefined;
   const merged = new Set(side ? [] : thread.contextTransfers?.filter(item => item.status === "consumed").map(item => item.sourceThreadID));
   const open: OpenSession = {
-    cwd, sessionDir, threadID, config, attachmentDirectory: join(store.root, "attachments"),
+    cwd, sessionDir, threadID, config,
+    attachmentDirectory: codexCloud ? undefined : join(store.root, "attachments"),
+    codexCloud: codexCloud && { environmentID: codexCloud.environment?.id },
     toolPermission: permission(state.workspace(), project, thread, config, ceiling),
     contextWindows: config ? runtime.contextWindows?.(config.provider) : undefined,
     forkMessageID: side ? undefined : thread.forkOrigin?.messageID,
     requireHistory: side ? side.hasStarted : imported,
     sideChatSource: side ? { threadID: thread.id, sessionDir: directory, cutoff: side.cutoff } : undefined,
-    readableThreads: imported || thread.delegatedPermission || automationContext ? [] : threadContexts(state, threadID, { restore: merged }),
+    readableThreads: codexCloud || imported || thread.delegatedPermission || automationContext ? [] : threadContexts(state, threadID, { restore: merged }),
     pullRequestTools: appTools, delegationTools: appTools,
     automationTools: tools && canSchedule(thread),
     automationContext, interactionMode: thread.delegatedInteractionMode,

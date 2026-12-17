@@ -503,6 +503,91 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(app.wire("turn/start")).toHaveLength(2);
   }, 30_000);
 
+  test("persists a Cloud environment across restart, uses it only for creation and locks it after sending", async () => {
+    const { threadID } = app;
+    const request = { threadID, provider: "codex" };
+    const list = () => app.api.provider({ type: "codexEnvironments", ...request });
+    const pick = (environmentID: string | null) => app.api.provider({ type: "chooseCodexEnvironment", ...request, environmentID });
+    await ready();
+    expect(await list()).toMatchObject({ type: "error" });
+    expect(await app.api.provider({ type: "codexDestination", threadID, destination: "cloud" })).toEqual({ type: "ok" });
+    await waitFor(() => expect(app.thread().location).toHaveProperty("codexCloud"));
+    await ready();
+    expect(await list()).toMatchObject({ type: "codexEnvironments", error: "signed_out" });
+    app.mockCloudEnvironments();
+    const environment = { id: "asenvcfg_frontend", name: "frontend-dev", shared: false };
+    expect(await list()).toMatchObject({ type: "codexEnvironments", environments: expect.arrayContaining([environment]) });
+    await expect(pick("--help")).rejects.toThrow();
+    expect(await pick("asenvcfg_unknown")).toMatchObject({ type: "error" });
+    expect(await pick(environment.id)).toEqual({ type: "ok" });
+    await waitFor(() => expect(app.thread().location).toMatchObject({ codexCloud: { environment } }));
+    await app.stop();
+    app.start();
+    await ready();
+    expect(app.thread().location).toMatchObject({ codexCloud: { environment } });
+    await app.send("first");
+    await waitFor(() => expect(texts()).toEqual(["first", "Cloud reply"]));
+    await ready();
+    expect(await pick(null)).toMatchObject({ type: "error" });
+    await app.stop();
+    app.start();
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    expect(app.thread().location).toEqual({ codexCloud: { environment } });
+    await app.send("follow up");
+    await waitFor(() => expect(texts()).toEqual(["first", "Cloud reply", "follow up", "Cloud reply"]));
+    expect(app.wire("cloud/exec")).toMatchObject([
+      { argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "--model", "gpt-test", "--env", environment.id, "-"] },
+      { argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "resume", "aabbccdd-1111-2222-3333-444455556666", "-"] },
+    ]);
+  }, 30_000);
+
+  test("runs on Codex Cloud without a local worktree, resumes after restart and never retries failures locally", async () => {
+    const { threadID, projectPath } = app;
+    const choose = (destination: "cloud" | "local") => app.api.provider({ type: "codexDestination", threadID, destination });
+    await ready();
+    await app.api.git({ action: "setWorkspace", threadID,
+      choice: { kind: "newWorktree", branch: "unused", base: "refs/heads/main" } });
+    await waitFor(() => expect(app.thread().location).toHaveProperty("newWorktree"));
+    await ready();
+    expect(await choose("cloud")).toEqual({ type: "ok" });
+    await waitFor(() => expect(app.thread().location).toHaveProperty("codexCloud"));
+    await ready();
+    await expect(app.api.git({ action: "status", threadID })).rejects.toThrow("Codex Cloud");
+    const storedFile = await storeAttachment(app.workspaceRoot, "report.pdf", Buffer.from("%PDF-1.4"));
+    await expect(app.send("read this", { attachments: [
+      { id: randomUUID().toUpperCase(), name: "report.pdf", storedFile },
+    ] })).rejects.toThrow("Codex Cloud");
+    expect(app.wire("cloud/exec")).toHaveLength(0);
+    const data = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
+    await app.send("クラウドで実行", { attachments: [{ id: randomUUID().toUpperCase(), name: "pic.png", payload: { mimeType: "image/png", data } }] });
+    await waitFor(() => expect(texts()).toEqual(["クラウドで実行", "Cloud reply"]));
+    await ready();
+    expect(app.wire("cloud/exec")).toEqual([expect.objectContaining({
+      cwd: projectPath, prompt: "クラウドで実行", image: data,
+      argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "--model", "gpt-test", "--image", expect.any(String), "-"],
+    })]);
+    expect(app.git(projectPath, "worktree", "list", "--porcelain")).not.toContain("unused");
+    expect(await choose("local")).toMatchObject({ type: "error" });
+    expect(await app.api.provider({ type: "inheritModel", target: { scope: "thread", threadID } })).toMatchObject({ type: "error" });
+    await app.stop();
+    app.start();
+    await app.api.workspace({ action: "select", threadID });
+    await ready();
+    expect(app.thread().location).toEqual({ codexCloud: {} });
+    await app.send("refuse");
+    await waitFor(() => expect(threadState()).toMatchObject({ phase: "failed", error: "Cloud approval required" }));
+    expect(app.wire("cloud/exec")[1]).toMatchObject({
+      argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "resume", "aabbccdd-1111-2222-3333-444455556666", "-"],
+    });
+    await app.send("wait");
+    await waitFor(() => expect(threadState()?.activity).toBe("cloud command"));
+    await app.chat({ action: "stop" });
+    await ready();
+    expect(app.wire("cloud/interrupt")).toHaveLength(1);
+    expect(app.wire("turn/start")).toHaveLength(0);
+  }, 30_000);
+
   test("routes a changed model and first send to a new worktree while preserving the project checkout", async () => {
     const { threadID, otherID, projectPath } = app;
     await ready();

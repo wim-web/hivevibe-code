@@ -3,7 +3,7 @@ import type { DesktopCommands, Notifications } from "../bridge";
 import { changes } from "../changes";
 import { chatRequest } from "../chat/contract";
 import { workspaceRequest } from "../commands";
-import { locate, selected, workingDirectory, type Workspace } from "../domain";
+import { isCodexCloud, locate, selected, workingDirectory, type Workspace } from "../domain";
 import { createFileHost, type FileHostOptions } from "../files/host";
 import { fileRequest } from "../files/contract";
 import { gitRequest } from "../git/contract";
@@ -133,6 +133,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   const terminal = new TerminalService({
     resolve(id) {
       const { project, thread } = state.writable(id);
+      if (isCodexCloud(thread)) throw new Error("Local terminals are unavailable on Codex Cloud.");
       if (thread.worktreeLaunch || thread.location && "newWorktree" in thread.location) {
         throw new Error("Wait for the checkout to be ready before opening a terminal.");
       }
@@ -148,6 +149,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     ...options.files,
     workingDirectory(id) {
       const { project, thread } = locate(workspace(), id);
+      if (isCodexCloud(thread)) throw new Error("Local files are unavailable on Codex Cloud.");
       if (project.detached || thread.archived) throw new Error("This checkout is no longer open.");
       return workingDirectory(project, thread);
     },
@@ -195,6 +197,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     async terminal(request) { return terminal.handle(terminalRequest.parse(request)); },
     async git(value) {
       const request = gitRequest.parse(value);
+      if (isCodexCloud(locate(workspace(), request.threadID).thread)) throw new Error("Local Git operations are unavailable on Codex Cloud.");
       const changesCheckout = ["switchBranch", "createBranch", "setWorkspace"].includes(request.action);
       if (changesCheckout && settings.device().confirmTerminalClose &&
         terminal.runningShells().some(shell => shell.threadID === request.threadID) &&
@@ -215,6 +218,10 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     },
     provider: async raw => {
       const request = providerRequest.parse(raw);
+      if (request.type === "codexDestination" && request.destination === "cloud" &&
+          terminal.runningShells().some(shell => shell.threadID === request.threadID)) {
+        return { type: "error", error: "Close this thread’s local terminals before switching to Codex Cloud." };
+      }
       const result = await providers.invoke(request);
       if (result.type === "providerLimits") remote.changed();
       if (result.type !== "error" && ["loginAnswer", "saveKey", "saveServerPassword"].includes(request.type)) {

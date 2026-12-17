@@ -1,4 +1,4 @@
-import { account, type ModelSettings, type ProviderPreferences, type ToolPermission, type Workspace } from "../domain";
+import { account, awaitsFirstSend, cloudSettings, type Conversation, type ModelSettings, type ProviderPreferences, type ToolPermission, type Workspace } from "../domain";
 import { nativeProviders, type CatalogProvider, type ProviderEntry, type ProviderModel } from "./contract";
 import { t } from "../i18n";
 
@@ -19,6 +19,17 @@ const defaults: Record<string, string> = {
 export function agentFamily(provider: string) {
   return nativeProviders.find((family) => provider === family ||
     ((family === "codex" || family === "claude") && provider.startsWith(family + ":")));
+}
+
+export function canChooseCodexDestination(thread: Conversation, model: ModelSettings) {
+  return agentFamily(model.provider) === "codex" && awaitsFirstSend(thread) && !thread.archived &&
+    !thread.delegatedPermission && !thread.automationRun && !thread.providerSubagent && !thread.importedPiSessionID &&
+    !thread.forkOrigin && !thread.queuedMessages?.length && !thread.sideChats?.length;
+}
+
+export function cloudLabel(thread: Conversation) {
+  const environment = cloudSettings(thread)?.environment;
+  return "Codex Cloud · " + (environment?.name ?? t("Default environment", "デフォルト環境"));
 }
 
 export function namedAccount(provider: string): boolean {

@@ -3,7 +3,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ModelSettings, Workspace } from "../domain";
-import { agentStatus, catalogProvider, limitRetryAt, nativeProviders, providerID, providerLimit, type AgentStatus,
+import { agentStatus, catalogProvider, cloudCatalog, limitRetryAt, nativeProviders, providerID, providerLimit, type AgentStatus, type CloudEnvironment,
   type AgentRuntime, type CatalogProvider, type ProviderEntry, type ProviderLimit, type ProviderList, type ProviderModel } from "./contract";
 import { readJSON, savedLogins, serverPasswordAccount, type CredentialVault } from "./credentials";
 import { accountName, agentFamily, authKind, defaultModelID, enabled, legacyPiProviders, localModel, modelSettings,
@@ -87,6 +87,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
   const statuses = new Map<string, {signature: string; status: AgentStatus}>();
   const generations = new Map<string, number>();
   const limits = new Map<string, ProviderLimit>();
+  const clouds = new Map<string, { signature: string; entries: CloudEnvironment[] }>();
   const catalogPath = join(root, "pi-catalog.json");
   const agentEnv = {PI_CODING_AGENT_DIR: undefined, HVC_PI_HOME: undefined, HVC_LOGIN_DIR: undefined, PI_OFFLINE: undefined, PI_TELEMETRY: undefined};
   const piEnv = {PI_CODING_AGENT_DIR: join(root, "pi-config"), PI_OFFLINE: "1", PI_TELEMETRY: "0", HVC_LOGIN_DIR: loginDirectory};
@@ -152,6 +153,22 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
 
   async function probes(providers: string[]) {
     return Promise.all(providers.map(async (provider) => ({provider, ...await agentRuntime(workspace(), provider, vault)})));
+  }
+
+  async function cloudEnvironments(provider: string) {
+    const key = signature(provider);
+    const events = await transport.request("agent-status.ts", agentEnv, {
+      type: "codexEnvironments", agents: await probes([provider]), cancelOnDisconnect: true,
+    }, isDone);
+    const result = cloudCatalog.parse(events[0]);
+    if (key !== signature(provider)) throw new Error("The Codex account has changed.");
+    clouds.set(provider, { signature: key, entries: result.environments ?? [] });
+    return result;
+  }
+
+  function cloudEnvironment(provider: string, id: string) {
+    const found = clouds.get(provider);
+    return found?.signature === signature(provider) ? found.entries.find(item => item.id === id) : undefined;
   }
 
   async function probeAgents() {
@@ -286,12 +303,13 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
   }
 
   return {
-    profiles, list, refresh, checkAgents, refreshLocal, readLimits,
+    profiles, list, refresh, checkAgents, refreshLocal, readLimits, cloudEnvironments, cloudEnvironment,
     cachedList: () => lastList, cachedLimits: () => [...limits.values()],
     catalogFor: (provider: string) => catalog.get(piCatalogID(provider) ?? ""),
     invalidate(provider: string) {
       generations.set(provider, (generations.get(provider) ?? 0) + 1);
       statuses.delete(provider);
+      clouds.delete(provider);
       limits.delete(provider);
     },
     piEnv,

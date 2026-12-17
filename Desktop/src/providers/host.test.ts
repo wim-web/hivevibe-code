@@ -110,6 +110,29 @@ async function fixture() {
 }
 
 describe("provider host", () => {
+  it("keeps Cloud opt-in per unsent Codex thread and restores the draft checkout when switching back", async () => {
+    const {host, workspace} = await fixture();
+    const thread = workspace.projects[0]!.conversations[0]!;
+    const choose = (destination: "local" | "cloud") => host.invoke({type: "codexDestination", threadID, destination});
+    delete thread.delegatedPermission;
+    expect((await choose("cloud")).type).toBe("error");
+    workspace.model = modelSettings("codex", "codex-fixture");
+    const location = {newWorktree: {branch: "keep-me", base: "origin/main"}};
+    thread.location = location;
+    thread.worktreeStartsFromRemote = false;
+    expect((await choose("cloud")).type).toBe("ok");
+    expect(thread.location).toHaveProperty("codexCloud");
+    expect(workspace.lastPickedModel).toBeUndefined();
+    expect(thread.modelSelection?.provider).toBe("codex");
+    expect((await host.invoke({type: "chooseModel", target: {scope: "thread", threadID},
+      provider: "opencode", model: "codex-fixture"})).type).toBe("error");
+    expect((await choose("local")).type).toBe("ok");
+    expect(thread.location).toEqual(location);
+    expect(thread.worktreeStartsFromRemote).toBe(false);
+    thread.isDraft = false;
+    expect((await choose("cloud")).type).toBe("error");
+  });
+
   it("preserves discovered models when a visual edit normalizes an explicit default", async () => {
     const {host, workspace} = await fixture();
     workspace.providers = {codex: {enabled: true}};

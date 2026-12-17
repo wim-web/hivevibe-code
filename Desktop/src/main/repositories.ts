@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { createTracking } from "../tracking";
-import { effectiveModel, locate, newID, workingDirectory, worktreesStartFromRemote, type Conversation, type ModelSettings } from "../domain";
+import { effectiveModel, isCodexCloud, locate, newID, workingDirectory, worktreesStartFromRemote, type Conversation, type ModelSettings } from "../domain";
 import { createGitService, type GitContext } from "../git/service";
 import { discardPendingCheckout, prepareWorktree } from "../git/worktree";
 import { createCommentReceiptStore, createIssueReceiptStore } from "../github/receipts";
@@ -37,7 +37,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       baseRef: plan?.base ?? checkout?.base, worktreeBranch: plan?.branch,
       previousWorktree: previousWorktree(project, id)?.path,
       startFromRemote: thread.worktreeStartsFromRemote, defaultStartFromRemote: worktreesStartFromRemote(data, project),
-      canChangeWorkspace: !!thread.isDraft && !thread.worktreeLaunch && !thread.composerSubmission && !state.busy(id),
+      canChangeWorkspace: !isCodexCloud(thread) && !!thread.isDraft && !thread.worktreeLaunch && !thread.composerSubmission && !state.busy(id),
       blockedReason: thread.importedPiSessionID || thread.providerSubagent ? "This is a read-only thread."
         : thread.worktreeLaunch ? "Wait for worktree setup to finish."
         : state.busy(id) ? "Wait for this turn to finish." : undefined,
@@ -175,6 +175,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       if (state.busy(id) || (reason !== "branchCheckout" && !context(id).canChangeWorkspace)) throw new Error("Only an unsent draft can change its checkout.");
       await turns.connections.close(id);
       editThread(id, thread => {
+        if (isCodexCloud(thread)) throw new Error("This thread runs on Codex Cloud.");
         thread.location = selection.location;
         thread.worktreeStartsFromRemote = selection.startFromRemote;
       });

@@ -68,7 +68,7 @@ export function fixture(bundle: HostBundle) {
   const oldTranscript = jsonLines(oldHistory);
   const draft = "下書きから続ける";
   const attachment = textAttachment("移行したメモ\nwith a second line\n");
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     HOME: home, TMPDIR: root, PATH: `${bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: join(home, ".config"),
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "file", GIT_TERMINAL_PROMPT: "0",
     CODEX_HOME: join(home, ".codex"), CODEX_FIXTURE_ACCOUNT: "apiKey", CODEX_FIXTURE_LOG: logPath,
@@ -190,6 +190,9 @@ export function fixture(bundle: HostBundle) {
   return {
     threadID, otherID, projectPath, draft, attachment, oldHistory, savedFiles, readKey, workspaceRoot: target,
     start, stop, git, chat, send, messages, thread, wire,
+    mockCloudEnvironments() {
+      env.HVC_TEST_AGENT_STATUS = join(server, "fixtures/cloud-catalog.ts");
+    },
     editWhileStopped(edit: (workspace: Workspace) => void) {
       if (host) throw new Error("Stop the fixture before editing its saved state.");
       const store = new WorkspaceStore(target);

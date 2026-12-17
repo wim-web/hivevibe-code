@@ -7,7 +7,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { Project, Workspace } from "../domain";
+import { isCodexCloud, type Project, type Workspace } from "../domain";
 import { ModelPicker } from "../providers/ComposerControls";
 import type { ProviderInvoke } from "../providers/contract";
 import { t } from "../i18n";
@@ -75,7 +75,7 @@ export function TaskEditor({ task, preferredProject, workspace, projects, provid
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const project = projects.find(({ id }) => id === draft.projectID);
-  const available = project?.conversations.filter((thread) => !thread.archived && !thread.isDraft && !thread.importedPiSessionID)
+  const available = project?.conversations.filter((thread) => !isCodexCloud(thread) && !thread.archived && !thread.isDraft && !thread.importedPiSessionID)
     .sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0)) ?? [];
   const retained = draft.threadID && !available.some(({ id }) => id === draft.threadID)
     ? project?.conversations.find(({ id }) => id === draft.threadID) : undefined;

@@ -1,12 +1,12 @@
 import { AlarmClock, Bot, Check, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleDotDashed, CircleX, Clock, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
+  CircleDotDashed, CircleX, Clock, Cloud, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
   GitPullRequestDraft, GitBranch, Laptop, MessageCircleQuestion, Pin, PinOff, Quote, RotateCcw, ShieldQuestion, SquarePen,
   FolderOpen, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type DragEventHandler, type MouseEvent } from "react";
-import { date, effectiveModel, now, type Snapshot } from "../domain";
+import { date, effectiveModel, isCodexCloud, now, type Snapshot } from "../domain";
 import { t } from "../i18n";
 import { ProviderMark } from "../providers/ProviderMark";
-import { providerName } from "../providers/model";
+import { cloudLabel, providerName } from "../providers/model";
 import type { GitInvoke } from "../git/contract";
 import { useGitStatus } from "../git/rendererState";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -95,6 +95,8 @@ function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke }: {
   row: Row; snapshot: Snapshot; hostLabel?: string; gitInvoke?: GitInvoke;
 }) {
   const { project, thread, title } = row;
+  const MachineIcon = isCodexCloud(thread) ? Cloud : Laptop;
+  const machine = isCodexCloud(thread) ? cloudLabel(thread) : hostLabel ?? t("This Mac", "このMac");
   const model = effectiveModel(snapshot.workspace, project, thread);
   const branch = thread.location && "newWorktree" in thread.location
     ? thread.location.newWorktree.branch : thread.worktreeLaunch?.checkout?.branch;
@@ -105,11 +107,11 @@ function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke }: {
     <div className="tn-sidebar-hover-card-rows">
       <div className="tn-sidebar-hover-card-row"><ProjectIcon project={project} size={12} />
         <span className="tn-sidebar-ellipsis">{projectTitle(project)}</span></div>
-      <div className="tn-sidebar-hover-card-row"><Laptop aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{hostLabel ?? t("This Mac", "このMac")}</span></div>
+      <div className="tn-sidebar-hover-card-row"><MachineIcon aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{machine}</span></div>
       {branch && <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
         <span className="tn-sidebar-ellipsis">{branch}</span></div>}
-      {!branch && !project.kind && gitInvoke && <HoverBranch threadID={thread.id} invoke={gitInvoke} />}
+      {!isCodexCloud(thread) && !branch && !project.kind && gitInvoke && <HoverBranch threadID={thread.id} invoke={gitInvoke} />}
       {worktree && <div className="tn-sidebar-hover-card-row"><FolderOpen aria-hidden="true" />
         <span className="tn-sidebar-ellipsis">{worktree}</span></div>}
       {terminals > 0 && <div className="tn-sidebar-hover-card-row"><Terminal aria-hidden="true" />
@@ -136,6 +138,8 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   disabled, disableTooltip, canSnooze, canClearDraft, onSelect, onRename, onCancelRename, onCommitRename, onContextMenu,
   snoozeItems, gitInvoke, onOperation, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
   const { project, thread, title } = row;
+  const MachineIcon = isCodexCloud(thread) ? Cloud : Laptop;
+  const machine = isCodexCloud(thread) ? cloudLabel(thread) : hostLabel ?? t("This Mac", "このMac");
   const trigger = useRef<HTMLButtonElement>(null);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const draft = thread.isDraft;
@@ -274,8 +278,8 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
         </div>
       </div>}
       {multiline && <div className="tn-sidebar-thread-details">
-        <span className="tn-sidebar-host tn-sidebar-ellipsis" title={hostLabel ?? t("This Mac", "このMac")}>
-          <Laptop aria-hidden="true" size={14} /><span className="tn-sidebar-ellipsis">{hostLabel ?? t("This Mac", "このMac")}</span>
+        <span className="tn-sidebar-host tn-sidebar-ellipsis" title={machine}>
+          <MachineIcon aria-hidden="true" size={14} /><span className="tn-sidebar-ellipsis">{machine}</span>
         </span>{terminal}{subagents}{prElement()}{issues}
         {provider && <span className="tn-sidebar-provider" title={providerName(provider)}><ProviderMark provider={provider} size={13} /></span>}
       </div>}

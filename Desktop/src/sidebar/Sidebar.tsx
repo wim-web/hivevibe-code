@@ -6,7 +6,7 @@ import { appendAttachments, prepareAttachment } from "../chat/attachments";
 import { useQuoteDrop } from "../chat/MessageQuote";
 import { maxAttachmentCount, type ChatRequest } from "../chat/contract";
 import type { WorkspaceInvoke, WorkspaceRequest } from "../commands";
-import { locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
+import { isCodexCloud, locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
 import type { GitInvoke } from "../git/contract";
 import { t } from "../i18n";
 import { effectiveShortcutLabel } from "../keys/config";
@@ -211,11 +211,11 @@ export function Sidebar(props: SidebarProps) {
     }) })), { label: t("Custom…", "カスタム…"), icon: <AlarmClock />, choose: () => setCustomSnooze(row) }];
   }
   function copyMenu({ project, thread }: Row): MenuItem {
-    const path = workingDirectory(project, thread);
+    const path = isCodexCloud(thread) ? undefined : workingDirectory(project, thread);
     const base = thread.location && "newWorktree" in thread.location ? thread.location.newWorktree.base : undefined;
     const items: MenuItem[] = [];
     if (path) items.push({ label: t("Path", "パス"), choose: () => perform({ action: "copy", text: path }) });
-    if (base || (gitInvoke && !project.kind && (!thread.isDraft || thread.location && "worktree" in thread.location))) {
+    if (base || (path && gitInvoke && !project.kind && (!thread.isDraft || thread.location && "worktree" in thread.location))) {
       items.push({ label: t("Branch", "ブランチ"), choose: () => run(async () => {
         const status = !base ? await gitInvoke?.({ action: "status", threadID: thread.id }) : undefined;
         const branch = base?.replace(/^(?:refs\/(?:heads|remotes)\/)/, "") || (status?.action === "status" ? status.status.branch : undefined);

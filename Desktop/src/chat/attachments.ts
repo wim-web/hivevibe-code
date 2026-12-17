@@ -1,5 +1,5 @@
 import { maxStoredFileBytes, type StoredFile } from "../../../Server/attachment-reference";
-import { newID, type ComposerAttachment } from "../domain";
+import { isCodexCloud, newID, type ComposerAttachment, type Conversation } from "../domain";
 import { t } from "../i18n";
 import {
   maxAttachmentBytes, maxAttachmentCount, maxImageAttachmentBytes, maxTextAttachmentBytes,
@@ -8,6 +8,13 @@ import {
 const maxSourceBytes = 50 * 1024 * 1024;
 const maxImageEdge = 2_000;
 export const pastedTextThreshold = 32 * 1024;
+
+export function cloudAttachmentError(thread: Conversation, attachments: readonly ComposerAttachment[]) {
+  if (isCodexCloud(thread) && attachments.some(item => item.storedFile)) {
+    return t("Codex Cloud accepts inline text and images only. Remove the local file before sending.",
+      "Codex Cloud に添付できるのはテキストと画像のみです。送信前にローカルファイルを取り除いてください。");
+  }
+}
 
 function base64(bytes: Uint8Array) {
   let binary = "";

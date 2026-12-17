@@ -1,4 +1,4 @@
-import { newID, newThreadsUseWorktree, now, worktreesStartFromRemote, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
+import { isCodexCloud, newID, newThreadsUseWorktree, now, worktreesStartFromRemote, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
 import { compareSidebarOrder } from "./remote/threadRows";
 
 export function canReceiveQuote(thread: Conversation, sourceID: string) {
@@ -29,11 +29,13 @@ export function openThread(data: Workspace, project: Project, thread: Conversati
 export function createThread(data: Workspace, project: Project, options: { select?: boolean; reuse?: boolean; draft?: Conversation } = {}) {
   if (project.detached) throw new Error("The project is no longer available.");
   const reusable = !options.draft && options.reuse && project.conversations.find(t =>
-    t.isDraft && !t.archived && !t.worktreeLaunch && !t.composerSubmission && !t.composerText?.trim()
+    t.isDraft && !t.archived && !isCodexCloud(t) && !t.worktreeLaunch && !t.composerSubmission && !t.composerText?.trim()
     && !t.composerAttachments?.length && !t.linkedIssues?.length && !t.linkedPullRequests?.length);
   const thread: Conversation = options.draft || reusable || { id: newID(), title: "New thread", archived: false, isDraft: true };
+  // A moved draft must not return to a checkout from its previous project.
+  if (options.draft && isCodexCloud(thread)) thread.location = { codexCloud: {} };
   const useWorktree = newThreadsUseWorktree(data, project);
-  if (!(thread.location && "worktree" in thread.location) && (!reusable || project.selectedConversation !== thread.id)) {
+  if (!isCodexCloud(thread) && !(thread.location && "worktree" in thread.location) && (!reusable || project.selectedConversation !== thread.id)) {
     thread.location = useWorktree ? { newWorktree: { branch: "thread-" + thread.id.slice(0, 8).toLowerCase(), base: "" } } : undefined;
     thread.worktreeStartsFromRemote = useWorktree ? worktreesStartFromRemote(data, project) : undefined;
   }

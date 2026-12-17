@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ChatMessage, Conversation, ModelSettings, Project, Snapshot, ToolPermission, Workspace } from "../domain";
-import { effectiveModel, locate, newID, now, permission, workingDirectory } from "../domain";
+import { effectiveModel, isCodexCloud, locate, newID, now, permission, workingDirectory } from "../domain";
 import { GitRepository, localPrefix } from "../git/repository";
 import { prepareWorktree, recordBranchBase } from "../git/worktree";
 import { orderedProjects } from "../workspace/project-order";
@@ -256,7 +256,7 @@ export class TaskService {
     const bound = boundThread(task);
     if (bound && (!sameID(bound, previous && boundThread(previous)) || previous?.projectID !== task.projectID)) {
       const { project, thread } = this.thread(bound);
-      if (project.id !== task.projectID || thread.isDraft || thread.importedPiSessionID) {
+      if (project.id !== task.projectID || isCodexCloud(thread) || thread.isDraft || thread.importedPiSessionID) {
         throw new Error("Choose a thread in the task’s project that isn’t archived.");
       }
       task.threadID = thread.id;

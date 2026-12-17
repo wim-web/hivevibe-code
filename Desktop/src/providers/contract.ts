@@ -10,6 +10,16 @@ export const idleCompactionMode = z.enum(["onReturn", "beforeCacheExpires", "off
 const modelOptionValue = z.union([z.boolean(), id]);
 const loginID = z.string().uuid();
 const nullableText = id.nullable().optional();
+const environmentID = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.~-]{0,255}$/).refine(id => id !== "asenvcfg_base");
+export const cloudEnvironmentSchema = z.object({
+  id: environmentID, name: z.string().trim().min(1).max(512), shared: z.boolean(),
+});
+export type CloudEnvironment = z.infer<typeof cloudEnvironmentSchema>;
+export const cloudCatalog = z.object({
+  type: z.literal("codexEnvironments"),
+  environments: z.array(cloudEnvironmentSchema).optional(),
+  error: z.enum(["signed_out", "unavailable"]).optional(),
+});
 
 const prefs = z.strictObject({
   enabled: z.boolean().optional(), displayName: nullableText, accentColor: nullableText,
@@ -46,6 +56,9 @@ export const providerRequest = z.discriminatedUnion("type", [
   z.strictObject({type: z.literal("chooseModel"), target: modelScope, provider: providerID, model: id, account: id.optional(),
     thinkingLevel: thinkingLevel.nullable().optional(), options: z.record(id, modelOptionValue.nullable()).optional()}),
   z.strictObject({type: z.literal("inheritModel"), target: modelScope}),
+  z.strictObject({type: z.literal("codexDestination"), threadID: id, destination: z.enum(["local", "cloud"])}),
+  z.strictObject({type: z.literal("codexEnvironments"), threadID: id, provider: providerID}),
+  z.strictObject({type: z.literal("chooseCodexEnvironment"), threadID: id, provider: providerID, environmentID: environmentID.nullable()}),
   z.strictObject({type: z.literal("projectPermission"), projectID: id, provider: providerID, permission: permissionMode.nullable()}),
   z.strictObject({type: z.literal("delegatedPermission"), threadID: id, permission: permissionMode}),
   z.strictObject({type: z.literal("saveKey"), provider: providerID, key: id}),
@@ -169,6 +182,7 @@ export interface UsageRecord {
 }
 
 export type ProviderResponse =
+  | z.infer<typeof cloudCatalog>
   | {type: "providers"; list: ProviderList}
   | {type: "providerLimits"; limits: ProviderLimit[]}
   | {type: "providerUsage"; usage: UsageRecord[]}

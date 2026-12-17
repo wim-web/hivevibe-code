@@ -1,9 +1,9 @@
-import { ChevronDown, CircleDot, CircleDotDashed, FileDiff, Folder, FolderGit2, GitMerge, GitPullRequest,
+import { Cloud, ChevronDown, CircleDot, CircleDotDashed, FileDiff, Folder, FolderGit2, GitMerge, GitPullRequest,
   GitPullRequestClosed, GitPullRequestDraft, Laptop, Monitor, SlidersHorizontal, Unplug } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { WorkspaceRequest } from "../commands";
-import { effectiveModel, workingDirectory, type ThreadState } from "../domain";
+import { effectiveModel, isCodexCloud, workingDirectory, type ThreadState } from "../domain";
 import { parseGithubLocation, type GithubLink } from "../github/contract";
 import type { GitResponse } from "../git/contract";
 import { GitActionsControl, resolveQuickAction } from "../git/GitActionsControl";
@@ -16,6 +16,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import type { ProviderInvoke, ProviderLimit } from "../providers/contract";
 import { ProviderMark } from "../providers/ProviderMark";
+import { cloudLabel } from "../providers/model";
 import { detailItems, showsThreadDetail, type DetailItem } from "../settings/Appearance";
 import { boundThread } from "../tasks/contract";
 import { ThreadTasks } from "../tasks/Tasks";
@@ -110,13 +111,14 @@ function Details(props: ThreadDetailsProps) {
   const model = effectiveModel(snapshot.workspace, project, thread);
   const mode = thread.location && "newWorktree" in thread.location ? "newWorktree"
     : thread.location && "worktree" in thread.location ? "worktree" : "local";
-  const branch = !project.kind && show("branch");
+  const cloud = isCodexCloud(thread);
+  const branch = !cloud && !project.kind && show("branch");
   const environment = show("environment");
   const git: GitControlProps = { threadID, invoke: bridge.git,
     revision: `${path}:${mode}:${state?.lastFinishedTurnID ?? ""}` };
   const boundTasks = snapshot.workspace.automationTasks?.some(task => boundThread(task) === threadID);
-  const hasGit = !project.kind && mode !== "newWorktree" && (show("gitActions") || show("changes"));
-  const hasControl = environment || show("openIn") || branch || hasGit;
+  const hasGit = !cloud && !project.kind && mode !== "newWorktree" && (show("gitActions") || show("changes"));
+  const hasControl = environment || (!cloud && show("openIn")) || branch || hasGit;
   const MachineIcon = /book|laptop|notebook/i.test(props.machine ?? "") ? Laptop : Monitor;
   const openSettings = (id: string) => onOpenSettings?.("scheduled-tasks", undefined, id);
 
@@ -186,13 +188,15 @@ function Details(props: ThreadDetailsProps) {
       </Button>
     </section>}
     {hasControl && <section className="tn-thread-detail-section">
-      {environment && <DetailRow icon={<MachineIcon size={18} />} label={t(`Run context: ${props.machine ?? t("This device", "このデバイス")}`, "実行環境")}
+      {environment && cloud && <DetailRow icon={<Cloud size={18} />} label={t("Run context: Codex Cloud", "実行環境")}
+        title={cloudLabel(thread)}>{cloudLabel(thread)}</DetailRow>}
+      {environment && !cloud && <DetailRow icon={<MachineIcon size={18} />} label={t(`Run context: ${props.machine ?? t("This device", "このデバイス")}`, "実行環境")}
         title={mode === "newWorktree" ? t("New worktree", "新しいワークツリー") : path}
         detail={mode === "local" ? <Folder size={16} /> : <FolderGit2 size={16} />}>
         {props.machine ?? t("This device", "このデバイス")}
       </DetailRow>}
-      {show("openIn") && mode !== "newWorktree" && <EditorRow {...props} invoke={invoke} perform={perform} />}
-      {!project.kind && (branch || environment) && <div className="tn-thread-workspace-pickers" data-workspace={environment} data-branch={branch}>
+      {!cloud && show("openIn") && mode !== "newWorktree" && <EditorRow {...props} invoke={invoke} perform={perform} />}
+      {!cloud && !project.kind && (branch || environment) && <div className="tn-thread-workspace-pickers" data-workspace={environment} data-branch={branch}>
         <GitWorkspacePicker panel {...git} workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote}
           busy={working} shortcuts={false} receiveCommands={false} />
       </div>}
@@ -206,9 +210,9 @@ function Details(props: ThreadDetailsProps) {
     </section>}
     {environment && <section className="tn-thread-detail-section">
       <DetailRow icon={<ProviderMark provider={model.provider} size={14} />} label={t(`Model: ${model.model}`, `モデル：${model.model}`)}
-        title={[model.provider, model.model, model.thinkingLevel].filter(Boolean).join(" · ")}>{model.model}</DetailRow>
+        title={[model.provider, model.model, !cloud && model.thinkingLevel].filter(Boolean).join(" · ")}>{model.model}</DetailRow>
     </section>}
-    {!draft && show("servers") && <div className="tn-thread-detail-section tn-thread-servers">
+    {!cloud && !draft && show("servers") && <div className="tn-thread-detail-section tn-thread-servers">
       <ThreadServers key={threadID} threadID={threadID} invoke={bridge.browser} onOpen={() => props.onSurface?.("browser")} />
     </div>}
     {!draft && show("automations") && (boundTasks || thread.automationRun) && <div className="tn-thread-detail-section">

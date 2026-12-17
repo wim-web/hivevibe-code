@@ -163,6 +163,7 @@ type RuntimeSettings = Omit<AgentRuntime, "namedClaude" | "env">;
 interface OpenCommand {
   type: "open";
   cwd: string;
+  codexCloud?: { environmentID?: string };
   config: ProviderConfig;
   toolPermission: Permission;
   runtime?: RuntimeSettings;
@@ -463,6 +464,7 @@ async function open(command: OpenCommand) {
   if (!validID(threadID)) throw new Error("This conversation has an invalid ID.");
   if (!toolPermissions.includes(toolPermission)) throw new Error("This thread has unknown permissions.");
   const providerKind = agentProviderKind(config?.provider);
+  if (command.codexCloud && providerKind !== "codex") throw new Error("Codex Cloud requires a Codex account.");
   if (!providerKind || typeof config.model !== "string" || !config.model.trim()) {
     throw new Error("Choose a provider and a model in Settings.");
   }
@@ -495,8 +497,10 @@ async function open(command: OpenCommand) {
     delegation = createDelegationTools({ enabled: command.delegationTools === true, threadID, currentTurn, emit, redact });
     automations = createAutomationTools({ enabled: command.automationTools === true, context: command.automationContext,
       threadID, currentTurn, emit, redact });
-    const visualize = createVisualizeTools({ cwd, toolPermission, sessionDir, currentTurn, onShown: showWidget });
-    mcpServers = await startThreadMcpServers({ threadReader, secrets, pullRequests, delegation, automations, visualize });
+    if (!command.codexCloud) {
+      const visualize = createVisualizeTools({ cwd, toolPermission, sessionDir, currentTurn, onShown: showWidget });
+      mcpServers = await startThreadMcpServers({ threadReader, secrets, pullRequests, delegation, automations, visualize });
+    }
   } catch {
     throw new Error("HiveVibe Code's tools could not start.");
   }
@@ -505,7 +509,9 @@ async function open(command: OpenCommand) {
     return;
   }
 
-  const openAgent = await loadAdapter(providerKind);
+  const openAgent: OpenAgent = command.codexCloud
+    ? async options => (await import("./codex-cloud.ts")).open(options, command.codexCloud?.environmentID)
+    : await loadAdapter(providerKind);
   const session = await openAgent({
     cwd,
     model: config.model.trim(),

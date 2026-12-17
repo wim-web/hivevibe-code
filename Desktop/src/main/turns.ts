@@ -3,9 +3,10 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { WorkspaceDirectory } from "../workspace/io";
 import { isDeepStrictEqual } from "node:util";
+import { cloudAttachmentError } from "../chat/attachments";
 import { attachmentPayloadSchema, chatRequest, maxDraftLength, type ChatRequest, type QuestionAnswer } from "../chat/contract";
 import {
-  effectiveModel, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
+  effectiveModel, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
   type Conversation, type Project, type QueuedMessage, type ThreadState,
 } from "../domain";
 import {
@@ -257,6 +258,8 @@ export class Turns {
         }
         return;
       case "send": {
+        const attachmentError = cloudAttachmentError(thread, request.attachments);
+        if (attachmentError) throw new Error(attachmentError);
         if (sideChatID && this.running.has(id)) throw new Error("Wait for the side chat to finish.");
         const text = request.text.trim();
         const attachments = request.attachments.length ? request.attachments : undefined;
@@ -534,7 +537,7 @@ export class Turns {
           }
         });
       }
-      const allowReferences = !prompt.questionResponse && !thread.automationRun?.context && !thread.delegatedPermission;
+      const allowReferences = !isCodexCloud(thread) && !prompt.questionResponse && !thread.automationRun?.context && !thread.delegatedPermission;
       const contexts = allowReferences ? threadContexts(this.state, id, { prompt: prompt.text }) : [];
       const contextHandoff = allowReferences && transfer?.context ? { context: transfer.context,
         thread: threadContexts(this.state, id, { handoff: transfer.sourceThreadID })[0] } : undefined;
@@ -578,7 +581,7 @@ export class Turns {
           questions: result.asyncQuestions };
       }
       success = true;
-      if (!side && !signal.aborted && !prompt.idleCompaction) this.suggestTitle(id);
+      if (!side && !isCodexCloud(thread) && !signal.aborted && !prompt.idleCompaction) this.suggestTitle(id);
       return signal.aborted ? "stopped" : "completed";
     } catch (error) {
       if (!this.closed) {
@@ -629,6 +632,7 @@ export class Turns {
 
   async startSideChat(threadID: string, text: string, attachments: ComposerAttachment[]) {
     const { project, thread } = this.state.writable(threadID);
+    if (isCodexCloud(thread)) throw new Error("Side chats are unavailable on Codex Cloud.");
     if (thread.isDraft) throw new Error("Send the first message before opening a side chat.");
     const model = effectiveModel(this.state.workspace(), project, thread);
     await this.runtime.providers.validateDraft(model, text, attachments);

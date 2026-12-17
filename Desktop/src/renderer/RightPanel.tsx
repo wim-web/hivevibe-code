@@ -10,7 +10,7 @@ import { Kbd } from "../ui/kbd";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { useStableCallback } from "../ui/useStableCallback";
 import { BrowserPanel } from "../browser/BrowserPanel";
-import { workingDirectory, type Conversation as Thread, type Workspace } from "../domain";
+import { isCodexCloud, workingDirectory, type Conversation as Thread, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { appendFileMention } from "../files/links";
 import { openGitBranchPicker } from "../git/GitWorkspacePicker";
@@ -85,8 +85,9 @@ export function RightPanel(props: Props) {
   const child = active?.kind === "thread" ? panelThread(snapshot.workspace, active.id) : undefined;
   const side = active?.kind === "side" ? thread.sideChats?.find(s => s.id === active.id) : undefined;
   const chatAvailable = !!(child || side);
+  const cloud = isCodexCloud(thread);
   const needsWorktree = !!thread.location && "newWorktree" in thread.location;
-  const canUseTerminal = !needsWorktree && !thread.providerSubagent && !thread.importedPiSessionID;
+  const canUseTerminal = !cloud && !needsWorktree && !thread.providerSubagent && !thread.importedPiSessionID;
   const [waiting, setWaiting] = useState(false);
   const [deletingSide, setDeletingSide] = useState<string>();
   const launcher = useRef<HTMLElement>(null);
@@ -108,9 +109,9 @@ export function RightPanel(props: Props) {
   const openBrowser = useCallback(() => show({ kind: "browser" }), [threadID]);
   const options: { panel: Panel; disabled?: boolean; label?: string }[] = [
     { panel: { kind: "browser" } }, { panel: { kind: "terminal", surface: "" }, disabled: !canUseTerminal },
-    { panel: { kind: "files" } }, { panel: { kind: "changes" }, disabled: needsWorktree },
+    { panel: { kind: "files" }, disabled: cloud }, { panel: { kind: "changes" }, disabled: cloud || needsWorktree },
     { panel: linkedItems },
-    ...(!thread.isDraft && !thread.providerSubagent && !thread.importedPiSessionID
+    ...(!cloud && !thread.isDraft && !thread.providerSubagent && !thread.importedPiSessionID
       ? [{ panel: { kind: "side", id: "" } as Panel }] : []),
     ...(thread.sideChats ?? []).map(sideChat => ({
       panel: { kind: "side", id: sideChat.id } as Panel,
@@ -223,6 +224,9 @@ export function RightPanel(props: Props) {
   }
 
   function unavailable() {
+    if (cloud && (active?.kind === "files" || active?.kind === "terminal" || active?.kind === "changes")) {
+      return <div className="tn-panel-empty" role="status">{t("Local tools are unavailable in a Codex Cloud thread.", "Codex Cloud のスレッドではこの Mac のツールは使えません。")}</div>;
+    }
     return <div className="tn-panel-empty" role="status">{t("This thread is no longer available.", "このスレッドは利用できません。")}</div>;
   }
 
@@ -293,12 +297,13 @@ export function RightPanel(props: Props) {
       </div>
     </header>
     <Suspense fallback={null}>
+      {cloud && (active?.kind === "changes" || active?.kind === "terminal") && unavailable()}
       {active?.kind === "attachment" && <SentFilePanel key={panels.key(active)} panel={active} bridge={bridge}
         close={() => closeTab(active)} />}
-      {active?.kind === "files" && (source ? <FilesPanel threadID={source.thread.id} invoke={bridge.files} requestedPath={active.location} onLocationChange={fileSelected}
+      {active?.kind === "files" && (source && !isCodexCloud(source.thread) ? <FilesPanel threadID={source.thread.id} invoke={bridge.files} requestedPath={active.location} onLocationChange={fileSelected}
         workingDirectoryKey={workingDirectory(source.project, source.thread)} projectName={source.project.title} onOpenExternalLink={openExternal}
         onMention={canEditSource ? path => updateDraft(source.thread, draft => appendFileMention(draft, path)) : undefined} /> : unavailable())}
-      {active?.kind === "changes" && <SourceControl key={workingDirectory(project, thread)} threadID={threadID} invoke={bridge.git}
+      {active?.kind === "changes" && !cloud && <SourceControl key={workingDirectory(project, thread)} threadID={threadID} invoke={bridge.git}
         revision={snapshot.threads[threadID]?.lastFinishedTurnID} onOpenFile={openFile} onOpenBranch={openBranch}
         ignoreWhitespaceDefault={device.ignoreWhitespace} wordWrapDefault={device.wordWrap} />}
       {active?.kind === "github" && panels.items.map(panel => {
@@ -314,7 +319,7 @@ export function RightPanel(props: Props) {
           observation={snapshot.githubPullRequest} trackingRevision={snapshot.githubLinkRevision} showGuide={snapshot.workspace.pullRequestGuide?.isEnabled} />;
       })}
     </Suspense>
-    {active?.kind === "terminal" && <TerminalDrawer threadID={threadID} surface={active.surface}
+    {active?.kind === "terminal" && !cloud && <TerminalDrawer threadID={threadID} surface={active.surface}
       checkoutKey={workingDirectory(project, thread)} invoke={bridge.terminal}
       subscribe={subscribe} confirmClose={device.confirmTerminalClose} reservedHeight={0}
       terminalSurfaces={panels.items.flatMap(panel => panel.kind === "terminal" ? [panel.surface] : [])}

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { effectiveModel, locate, newID, now, selected, workingDirectory, type Conversation, type Project, type Snapshot } from "../domain";
+import { effectiveModel, isCodexCloud, locate, newID, now, selected, workingDirectory, type Conversation, type Project, type Snapshot } from "../domain";
 import { parseGithubLocation, type GithubDetail, type GithubItemRef, type GithubObservation as Observation, type GithubLink, type GithubLinks, type GithubLinkSnapshot } from "../github/contract";
 import { pullRequestSnapshot } from "../github/checks";
 import { GithubCLI } from "../github/cli";
@@ -36,7 +36,7 @@ function checkout({ project, thread }: TrackedThread) {
 }
 
 function checkoutReady(thread: Conversation) {
-  return !thread.worktreeLaunch && !(thread.location && "newWorktree" in thread.location);
+  return !isCodexCloud(thread) && !thread.worktreeLaunch && !(thread.location && "newWorktree" in thread.location);
 }
 
 function sameLinkStatus(a: GithubLink[], b: GithubLink[]) {

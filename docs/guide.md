@@ -88,7 +88,18 @@ Open **Settings → Providers** to connect an account. The model picker shows ea
 
 By default new threads use the last model you picked. To prefer a project's model, open **Settings → Threads → New threads**, select the project, set **Model** and choose **Project model** under **Start new threads with**.
 
-Switch agents in an existing thread by picking another model. On the next message, **Context handoff** shows which agents exchanged conversation history. Switching back resumes the earlier session with the intervening messages.
+Switch agents in an existing local thread by picking another model. On the next message, **Context handoff** shows which agents exchanged conversation history. Switching back resumes the earlier session with the intervening messages.
+
+### Run a thread in Codex Cloud
+
+Use Codex CLI 0.175.0 or later with a ChatGPT account that has [Codex Cloud access](https://learn.chatgpt.com/docs/environments/cloud-environments). In a new desktop thread, choose a Codex model, then select **This Mac → Codex Cloud** below the composer. The **Cloud environment** menu opens beside the destination.
+
+- **Default environment** uses the project's GitHub `origin` when available. Without one, the task can start without a repository if your account allows it.
+- **Saved environments** lists published environments from your Codex account and workspace. Choose one to use its repositories and setup. If the list fails to load, check the selected account's ChatGPT sign-in and choose **Retry**. Changing accounts or moving a draft to another project resets the environment to the default.
+
+You can change the destination, environment and model before sending. The first message fixes these choices for that thread. The environment name stays below the composer, including after you reopen the thread. New threads still default to this Mac. Cloud accepts inline text, PNGs and JPEGs. Files that require a local path, such as ZIPs and PDFs, are unavailable in Cloud. Local changes and Cloud edits don’t sync automatically.
+
+Cloud manages permissions. Local tools, terminals and worktrees are unavailable in the Cloud thread. If the CLI reports that a task needs approval or more information, check the thread in Codex before retrying. HiveVibe Code resumes the same Cloud conversation for follow-ups and never retries a failed Cloud turn locally.
 
 For a long Codex task, choose **Effort → Persistent** if offered. A single request can run for hours and use considerably more tokens.
 

@@ -3,7 +3,7 @@ import { basename, isAbsolute } from "node:path";
 import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, PermissionChange, PermissionPicker,
   PickerOption, PickerProvider, PickerSpeed, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
 import { foundItems, pullRequestItems, slashItems, threadItems } from "../chat/suggestionItems";
-import { account, effectiveModel, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
+import { account, effectiveModel, isCodexCloud, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
   type ThreadState, type Workspace } from "../domain";
 import { WorkspaceDisk } from "../files/disk";
 import { searchPaths } from "../files/search";
@@ -319,7 +319,8 @@ export class RemoteActions {
           const scope = remoteThread(workspace, request.threadID);
           if (!scope) throw gone();
           return { ok: true, suggestions: await this.suggestions(request.trigger, {
-            thread: scope.thread, directory: workingDirectory(scope.project, scope.thread), github: { threadId: scope.thread.id },
+            thread: scope.thread, directory: isCodexCloud(scope.thread) ? undefined : workingDirectory(scope.project, scope.thread),
+            github: { threadId: scope.thread.id },
             commands: () => threads[scope.thread.id]?.commands,
           }) };
         }
@@ -423,7 +424,7 @@ export class RemoteActions {
     const { project, thread } = scope;
     if (thread.providerSubagent) throw new Error(t("Runs on its own", "独立して実行されます"));
     const phase = snapshot.threads[thread.id]?.phase;
-    const disabled = thread.importedPiSessionID || thread.worktreeLaunch || thread.composerSubmission
+    const disabled = isCodexCloud(thread) || thread.importedPiSessionID || thread.worktreeLaunch || thread.composerSubmission
       || phase === "starting" || phase === "stopping";
     return { ...scope, workspace: snapshot.workspace, current: effectiveModel(snapshot.workspace, project, thread),
       disabled: disabled ? t("Model picker is disabled", "モデルを選択できません") : undefined };

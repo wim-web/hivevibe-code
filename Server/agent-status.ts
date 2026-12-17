@@ -44,6 +44,7 @@ export interface AgentStatusOptions {
 export interface AgentStatusModule {
   status(options: AgentStatusOptions): Promise<StatusInput>;
   readLimits(options: AgentStatusOptions): Promise<StatusInput>;
+  readCloudEnvironments?(options: AgentStatusOptions): Promise<StatusInput>;
 }
 
 interface AgentConfig {
@@ -61,7 +62,7 @@ interface ErrorLike {
 }
 
 interface StatusCommand {
-  type?: unknown;
+  type: "status" | "limits" | "codexEnvironments";
   cancelOnDisconnect?: unknown;
   agents?: AgentConfig[];
 }
@@ -134,7 +135,7 @@ function cleaned(result: StatusInput | undefined) {
 
 async function check(
   { provider, binaryPath, launchArgs, home, serverUrl, serverPassword }: AgentConfig,
-  limits: boolean
+  type: StatusCommand["type"]
 ): Promise<StatusInput> {
   const kind = agentProviderKind(provider);
   // OpenCode's settings are a binary path, and a server URL and its password for a server it does not start.
@@ -146,7 +147,13 @@ async function check(
   const override = process.env.HVC_TEST_AGENT_STATUS;
   const module: AgentStatusModule = await import(override ? pathToFileURL(override).href : modules[kind!]);
   const options = { runtime, cwd: process.env.HOME || homedir(), provider };
-  if (limits) return module.readLimits(options);
+  if (type === "limits") return module.readLimits(options);
+  if (type === "codexEnvironments") {
+    if (kind !== "codex" || !module.readCloudEnvironments) return { error: "unavailable" };
+    // Match exec --cloud, which uses the selected account without local app-server overrides.
+    runtime.launchArgs = undefined;
+    return module.readCloudEnvironments(options);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<StatusInput>((resolve) => {
     timer = setTimeout(() => resolve({ installed: true, auth: "unknown", models: [],
@@ -168,20 +175,20 @@ input.once("line", async (line: string) => {
   let command: StatusCommand | undefined;
   try { command = JSON.parse(line); } catch { /* handled below */ }
   if (command?.cancelOnDisconnect) input.once("close", stop);
-  const limits = command?.type === "limits";
-  const agents = (limits || command?.type === "status") && Array.isArray(command!.agents)
-    ? command!.agents.filter((agent) => agentProviderKind(agent?.provider)) : [];
+  const type = command?.type;
+  const agents = Array.isArray(command?.agents) ? command.agents.filter(agent => agentProviderKind(agent?.provider)) : [];
   await Promise.all(agents.map(async (agent) => {
+    if (type !== "limits" && type !== "status" && type !== "codexEnvironments") return;
     let result: Record<string, unknown>;
     try {
-      const reading = await check(agent, limits);
-      result = limits ? reading : cleaned(reading);
+      const reading = await check(agent, type);
+      result = type === "status" ? cleaned(reading) : reading;
     } catch (error) {
-      result = limits ? { error: "unavailable" }
+      result = type !== "status" ? { error: "unavailable" }
         : cleaned({ installed: (error as ErrorLike | undefined)?.code !== "invalid_home", error: (error as ErrorLike | undefined)?.message || "Could not check the provider." });
     }
-    const signIn = !limits && result?.executablePath && isNamedClaude(agent.provider) ? { signInUnsetEnv: claudeSignInUnsetEnv } : {};
-    emit({ ...result, ...signIn, type: limits ? "limits" : "agentStatus", provider: agent.provider });
+    const signIn = type === "status" && result?.executablePath && isNamedClaude(agent.provider) ? { signInUnsetEnv: claudeSignInUnsetEnv } : {};
+    emit({ ...result, ...signIn, type: type === "status" ? "agentStatus" : type, provider: agent.provider });
   }));
   input.off("close", stop);
   input.close();

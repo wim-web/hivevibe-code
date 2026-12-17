@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { account, effectiveModel, locate, permission, type ComposerAttachment, type ModelSettings,
+import { account, cloudSettings, effectiveModel, locate, permission, type ComposerAttachment, type ModelSettings,
   type Project, type ProviderPreferences, type Workspace } from "../domain";
 import { providerRequest, providerID, thinkingLevel, type ModelScope, type ProviderPreferencePatch,
   type ProviderRequest, type ProviderResponse } from "./contract";
@@ -13,7 +13,7 @@ import { canonicalPath, expandHome, keyringVault, piLoginDirectory, serverPasswo
 import { agentProviders, agentRuntime, createDiscovery, defaultProviders, piProviders } from "./discovery";
 import { piLaunchArguments } from "./launchArguments";
 import { providerLogin, validateKey } from "./login";
-import { agentFamily, authKind, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
+import { agentFamily, authKind, canChooseCodexDestination, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
   normalizeLocalEndpoint, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
 import { serverTransport } from "./server";
 import { savedUsage } from "./usage";
@@ -212,8 +212,13 @@ export function createProviderHost(options: ProviderHostOptions) {
       return;
     }
     if (target.scope === "thread") {
-      scopedModel(ws, target);
+      const previous = scopedModel(ws, target);
       const {thread} = locate(ws, target.threadID);
+      const cloud = cloudSettings(thread);
+      if (cloud && (!next || !canChooseCodexDestination(thread, next) || options.isThreadBusy?.(target.threadID))) {
+        throw new Error("Choose a Codex model before sending the first message to Codex Cloud.");
+      }
+      if (cloud && previous.provider !== next?.provider) delete cloud.environment;
       if (next) ws.lastPickedModel = next;
       thread.modelSelection = next;
       return;
@@ -449,6 +454,61 @@ export function createProviderHost(options: ProviderHostOptions) {
             savePreferences(ws, provider, prefs);
           });
           return {type: "ok"};
+        }
+        case "codexEnvironments":
+        case "chooseCodexEnvironment": {
+          const { threadID, provider } = request;
+          const draft = (ws: Workspace) => {
+            const model = scopedModel(ws, { scope: "thread", threadID });
+            const { thread } = locate(ws, threadID);
+            const cloud = cloudSettings(thread);
+            if (!cloud || provider !== model.provider || !enabled(ws, provider) || !canChooseCodexDestination(thread, model)) {
+              throw new Error("Choose an environment in an unsent Codex Cloud thread.");
+            }
+            return cloud;
+          };
+          if (request.type === "codexEnvironments") {
+            draft(workspace());
+            const result = await discovery.cloudEnvironments(provider);
+            draft(workspace());
+            return result;
+          }
+          edit(ws => {
+            const cloud = draft(ws);
+            if (options.isThreadBusy?.(threadID)) throw new Error("Wait for the thread to be ready.");
+            if (request.environmentID === null) {
+              delete cloud.environment;
+              return;
+            }
+            const environment = discovery.cloudEnvironment(provider, request.environmentID);
+            if (!environment) throw new Error("Reopen the Cloud environment menu and choose an available environment.");
+            cloud.environment = environment;
+          });
+          return { type: "ok" };
+        }
+        case "codexDestination": {
+          const { threadID, destination } = request;
+          edit(ws => {
+            const model = scopedModel(ws, { scope: "thread", threadID });
+            const { thread } = locate(ws, threadID);
+            if (!canChooseCodexDestination(thread, model) || options.isThreadBusy?.(threadID)) {
+              throw new Error("Choose a destination in an unsent Codex thread.");
+            }
+            const location = thread.location;
+            if (location && "codexCloud" in location) {
+              if (destination === "local") {
+                thread.location = location.codexCloud.previous ?? { project: {} };
+                thread.worktreeStartsFromRemote = location.codexCloud.startFromRemote;
+              }
+            } else if (destination === "cloud") {
+              // Pin the account too. Another draft can change the workspace's last picked model.
+              thread.modelSelection = model;
+              thread.location = { codexCloud: { previous: location, startFromRemote: thread.worktreeStartsFromRemote } };
+              delete thread.worktreeStartsFromRemote;
+            }
+          });
+          options.onModelChanged?.(threadID);
+          return { type: "ok" };
         }
         case "chooseModel":
         case "inheritModel": {

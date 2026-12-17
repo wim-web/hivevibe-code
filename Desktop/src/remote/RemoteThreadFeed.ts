@@ -3,9 +3,10 @@ import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type { AccountLimits, AppCommand, LinkedItem, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
 import { worktreeProgress } from "../chat/worktreeLaunch";
-import { effectiveModel, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
+import { effectiveModel, isCodexCloud, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
 import { parseGithubLocation, type GithubLinks } from "../github/contract";
 import { t } from "../i18n";
+import { cloudLabel } from "../providers/model";
 import { visualizationReferences } from "./markdownReferences";
 import { modelChip, permissionChip, providerLogo } from "./presentation";
 import { projectMonogram } from "./projectMonogram";
@@ -206,7 +207,8 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
   const settings = effectiveModel(snapshot.workspace, project, thread);
   const providerSubagent = thread.providerSubagent;
   const current = providerSubagent?.model ? { ...settings, model: providerSubagent.model } : settings;
-  const chip = (options.model ?? modelChip)(current);
+  const cloud = isCodexCloud(thread);
+  const chip = cloud ? modelChip({ ...current, thinkingLevel: undefined, options: undefined }) : (options.model ?? modelChip)(current);
   if (providerSubagent?.effort) chip.effort = providerSubagent.effort;
   const phase = state?.phase === "starting" ? "connecting" : state?.phase === "running" || state?.phase === "stopping" ? state.phase : "ready";
   return {
@@ -220,7 +222,8 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
     question: question ? { questions: question.secret ? [t("The agent is asking for a secret.", "エージェントがシークレットを求めています。")]
       : question.questions.map(({ header, prompt }) => [header, prompt].filter(Boolean).join(": ")) } : undefined,
     error: state?.error !== thread.worktreeLaunch?.failure ? state?.error : undefined, queued: queued?.length ? queued : undefined,
-    model: chip, permission: permissionChip(snapshot.workspace, project, thread, settings),
+    model: cloud ? { ...chip, name: cloudLabel(thread) + " · " + chip.name } : chip,
+    permission: permissionChip(snapshot.workspace, project, thread, settings),
     readOnly: providerSubagent ? t("Runs on its own", "独立して実行されます")
       : thread.importedPiSessionID ? t("Imported Pi session · Read only", "インポートしたPiセッション · 読み取り専用") : undefined,
   };
