@@ -148,6 +148,20 @@ Keep the Mac awake with HiveVibe Code running. Sign in to the same [Tailscale](h
 3. Open the address on the phone or scan the QR code. On iPhone or iPad, choose **Share → Add to Home Screen** and open the Home Screen app before pairing. It keeps a separate sign-in from Safari.
 4. Enter the pairing code. Open a thread or tap the pencil to start one. Choose the project, checkout and model before sending.
 
+### Get notifications on your phone
+
+Tap the gear on the phone’s thread list, choose **Turn on notifications** and allow notifications when prompted. Look for a confirmation on that device. On [iPhone or iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), open HiveVibe Code from the Home Screen first.
+
+All four notification types start selected. Use the switches to choose **Work finished**, **Errors**, **Approval requests** and **Agent questions** independently for each device. Changes save immediately. Turning notifications off keeps your selections for next time.
+
+With remote access on and the Mac awake, you can close the phone page and still get alerts. Tap an alert to open the thread over Tailscale. Answer questions and approve scheduled fixes on the Mac.
+
+Notifications show the project name and what happened, even on the lock screen. Threads without a project show **No project**. Thread titles, messages and commands stay out of the notification.
+
+The Mac sends the project name, event type and thread ID through the browser’s push service (Apple, Google or Mozilla) in an encrypted message. Alerts can reach the phone even when it is disconnected from Tailscale. To stop alerts, choose **Turn off notifications** on that phone or remove it from **Devices** on the Mac.
+
+### Work in a thread
+
 Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests. Answer agent questions on the Mac.
 
 Tap **Fork from this response** under a finished reply, name the new thread and tap **Fork and open**. The fork includes the conversation through that reply and shares the working files. The Mac keeps its current selection and draft. Tap **Open original thread** to go back.

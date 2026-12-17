@@ -2,9 +2,10 @@ import { createIsomorphicFn, createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
+import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
 import { remoteFork, remoteGithub, type RemoteGithub } from "../../Desktop/src/remote/threadRequests";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
-  type PermissionChange, type PermissionMode, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
+  type PermissionChange, type PermissionMode, type PushUpdate, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
 // What the page asks the server. Each runs behind the gate, which named the Tailscale account and the paired
 // device of the request; anything that reads or changes a thread refuses a request without a paired device.
@@ -44,6 +45,14 @@ export const unpairDevice = createServerFn({ method: "POST" }).handler(() => {
   setResponseHeader("set-cookie", clearedCookie);
   return { ok: true as const };
 });
+
+export const pushSettings = createServerFn({ method: "POST" })
+  .validator((data: PushUpdate) => pushUpdate.parse(data))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "push", ...data });
+  });
 
 const thread = (value: unknown) => {
   const id = String(value ?? "");

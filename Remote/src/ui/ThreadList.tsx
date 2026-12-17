@@ -1,13 +1,14 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
+import { pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
 import type { AccountLimits, ProjectFolder, ShelfRow, SnoozeOption, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
 import { Icon } from "./icons";
 import { emptyLive, live } from "./live";
 import { activeGroup, filtered, useProjectFilter } from "./projects";
 import { ProjectSheet } from "./ProjectSheet";
+import { PushNotifications } from "./PushNotifications";
 import { RowMenu, type RowActions } from "./RowMenu";
 import { Sheet } from "./Sheet";
 import { useText, type Text } from "./text";
@@ -244,6 +245,7 @@ function DeviceSheet({ session, close }: { session: Session; close: () => void }
   const t = useText();
   const router = useRouter();
   const unpair = useServerFn(unpairDevice);
+  const push = useServerFn(pushSettings);
   const disconnect = async () => {
     if (!window.confirm(t("Disconnect this device? You will need a new pairing code to use it again.",
       "このデバイスの接続を解除しますか？もう一度使うには、新しいペアリングコードが必要です。"))) return;
@@ -256,8 +258,9 @@ function DeviceSheet({ session, close }: { session: Session; close: () => void }
     await router.invalidate();
   };
   return (
-    <Sheet label={t("Settings", "設定")} close={close}>
+    <Sheet label={t("Settings", "設定")} close={close} className="device-sheet">
       <p className="muted">{session.device ?? ""}</p>
+      <PushNotifications request={push} />
       <button type="button" className="destructive" onClick={disconnect}>{t("Disconnect this device", "このデバイスの接続を解除")}</button>
       <button type="button" onClick={close}>{t("Close", "閉じる")}</button>
     </Sheet>

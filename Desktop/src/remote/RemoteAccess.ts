@@ -5,22 +5,32 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import { z } from "zod";
-import type { AppCommand, AppEvent, Outcome } from "../../../Remote/src/shared/protocol";
+import { notificationKinds, type AppCommand, type AppEvent, type BrowserSubscription, type NotificationKind, type Outcome,
+  type PushUpdate } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
+import { t } from "../i18n";
+import { repository } from "../update/release";
 import { remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
 import { RemoteTailscale } from "./RemoteTailscale";
 import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
+import { pushKinds, pushSubscription } from "./pushSubscription";
 import { device, port, serverEvent } from "./serverEvents";
 import { remoteThread } from "./threadRows";
 
-const savedDevice = device.extend({ pairedAt: z.number(), lastSeenAt: z.number().nullish().transform((value) => value ?? undefined) });
+const savedDevice = device.extend({
+  pairedAt: z.number(), lastSeenAt: z.number().nullish().transform((value) => value ?? undefined),
+  push: pushSubscription.optional().catch(undefined),
+  pushKinds: pushKinds.optional().catch([]),
+});
 const settingsSchema = z.object({
   enabled: z.boolean().nullish().transform((value) => value ?? false),
   port: port.nullish().transform((value) => value ?? undefined),
   served: z.object({ httpsPort: port, localPort: port }).nullish().transform((value) => value ?? undefined),
   devices: z.array(savedDevice).nullish().transform((value) => value ?? []),
+  vapid: z.strictObject({ publicKey: z.string().length(87), privateKey: z.string().length(43) }).optional().catch(undefined),
 });
 type Settings = z.infer<typeof settingsSchema>;
 type RequestEvent = Extract<AppEvent, { id: string; device: string }>;
@@ -106,7 +116,8 @@ export class RemoteAccess {
     return {
       enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
       pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
-      devices: this.settings.devices.map(({ id, name, login, pairedAt, lastSeenAt }) => ({ id, name, login, pairedAt, lastSeenAt })),
+      devices: this.settings.devices.map(({ id, name, login, pairedAt, lastSeenAt, push, pushKinds }) =>
+        ({ id, name, login, pairedAt, lastSeenAt, notifications: Boolean(push) && pushKinds?.length !== 0 })),
     };
   }
 
@@ -158,6 +169,75 @@ export class RemoteAccess {
 
   changed(): void {
     this.server?.feed?.changed();
+  }
+
+  notify(threadID: string, kind: NotificationKind): void {
+    if (this.phase.kind !== "ready" || !this.settings.vapid) return;
+    const scope = remoteThread(this.options.snapshot().workspace, threadID, { includeWorktreeLaunch: true });
+    if (!scope || scope.thread.providerSubagent || scope.thread.importedPiSessionID) return;
+    // Scheduled runs can still be waiting for a decision or child agents when a turn ends.
+    const stage = scope.thread.automationRun?.stage;
+    if ((kind === "done" || kind === "failed") && stage && ("investigating" in stage || "fixing" in stage)) return;
+    // Thread titles can include a prompt. Only use the project's display name on the lock screen.
+    const name = scope.project.kind === "scratch" ? "" : scope.project.title.replace(/\s+/g, " ").trim();
+    const projectName = Array.from(name).slice(0, 120).join("") || undefined;
+    for (const device of this.settings.devices) {
+      const subscription = device.push;
+      if (!subscription || (device.pushKinds && !device.pushKinds.includes(kind))) continue;
+      void this.push(subscription, { kind, threadID, projectName }).catch(error => {
+        // A late response must never turn off a replacement subscription.
+        if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)
+            && device.push === subscription && this.settings.devices.includes(device)) {
+          delete device.push;
+          this.save();
+        }
+      });
+    }
+  }
+
+  private async push(subscription: BrowserSubscription, alert: { kind: NotificationKind; threadID: string; projectName?: string } | { kind: "enabled" }) {
+    const keys = this.settings.vapid;
+    if (!keys) throw new Error("missing push key");
+    // Phones with the previous service worker still read the heading from appName.
+    const heading = alert.kind === "enabled" ? t("Notifications", "通知設定") : alert.projectName ?? t("No project", "プロジェクトなし");
+    const payload = JSON.stringify({ ...alert, appName: heading });
+    await sendNotification(subscription, payload, {
+      vapidDetails: { ...keys, subject: `https://github.com/${repository}` },
+      TTL: 300, urgency: "high", timeout: 8_000,
+    });
+  }
+
+  private async pushSettings(server: Server, id: string, update: PushUpdate): Promise<Pick<Result, "push" | "error">> {
+    const entry = this.settings.devices.find(item => item.id === id);
+    if (!entry) return { error: "unpaired" };
+    const keys = this.settings.vapid ??= generateVAPIDKeys();
+    const { subscription } = update;
+    const kinds = update.kinds ?? entry.pushKinds ?? [...notificationKinds];
+    const push = subscription === undefined ? entry.push : subscription ?? undefined;
+    const result = { push: { publicKey: keys.publicKey, enabled: Boolean(push), kinds } };
+    if (subscription === undefined && update.kinds === undefined) return result;
+    if (subscription) {
+      try {
+        await this.push(subscription, { kind: "enabled" });
+      } catch {
+        return { error: "push" };
+      }
+      // The device may have disconnected or turned notifications off while the test was in flight.
+      if (!this.available(server, id) || !this.settings.devices.includes(entry)) return { error: "unavailable" };
+    }
+    const previous = this.settings.devices;
+    this.settings.devices = previous.map(device => {
+      if (device === entry) return { ...device, push, pushKinds: kinds };
+      // Re-pairing the same browser can reuse its old endpoint.
+      if (subscription && device.push?.endpoint === subscription.endpoint) return { ...device, push: undefined };
+      return device;
+    });
+    this.save();
+    if (this.saveError) {
+      this.settings.devices = previous;
+      return { error: "save" };
+    }
+    return result;
   }
 
   async terminate(): Promise<void> {
@@ -360,6 +440,10 @@ export class RemoteAccess {
       return;
     }
     try {
+      if (request.type === "push") {
+        reply(await this.pushSettings(server, device, request));
+        return;
+      }
       if (request.type === "image" || request.type === "preview") {
         const source = () => server.feed?.messageSource(request.threadID, request.messageID);
         const saved = await stageMedia({

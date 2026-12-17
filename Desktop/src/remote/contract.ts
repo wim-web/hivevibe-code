@@ -32,6 +32,7 @@ export interface RemotePairing {
 }
 
 export interface RemoteDevice extends Omit<Device, "tokenHash"> {
+  notifications?: boolean;
   // Timestamps in the persisted settings use seconds since 2001.
   pairedAt: number;
   lastSeenAt?: number;
@@ -53,5 +54,5 @@ type WithAttachments<T extends MessageAction> = T extends MessageAction
   : never;
 
 export type RemoteAction =
-  | Exclude<AppRequest, { type: "send" | "create" | "image" | "preview" }>
+  | Exclude<AppRequest, { type: "send" | "create" | "image" | "preview" | "push" }>
   | WithAttachments<MessageAction>;

@@ -489,7 +489,7 @@ export class Turns {
     const queuedID = queue?.find(item => item.id === prompt.queuedID)?.id;
     this.state.update(id, { ...ended, phase: "starting", interruptedAfter: undefined, turnID, error: undefined,
       queuePaused: paused, queueDelivery: queuedID ? { [queuedID]: "sending" } : undefined, workingSince: now() });
-    let success = false;
+    let completion: "skipped" | "completed" | undefined;
     let followUp: AgentQuestion | undefined;
     try {
       const before = this.state.writable(threadID);
@@ -518,7 +518,7 @@ export class Turns {
       await this.runtime.providers.validateDraft(config, prompt.text, prompt.attachments);
       signal.throwIfAborted();
       if (queuedID && !thread.queuedMessages?.some(q => q.id === queuedID)) {
-        success = true;
+        completion = "skipped";
         return "completed";
       }
       const transfer = !side ? pendingTransfer(thread, prompt.text, prompt.freshContext) : undefined;
@@ -580,7 +580,7 @@ export class Turns {
         followUp = { type: "agentQuestion", responseMode: "message", scope: { threadID: id, turnID, requestID: newID() },
           questions: result.asyncQuestions };
       }
-      success = true;
+      completion = "completed";
       if (!side && !isCodexCloud(thread) && !signal.aborted && !prompt.idleCompaction) this.suggestTitle(id);
       return signal.aborted ? "stopped" : "completed";
     } catch (error) {
@@ -591,7 +591,10 @@ export class Turns {
           const side = t.sideChats?.find(s => s.id === sideChatID);
           if (side) side.submissionID = undefined;
         });
-        if (!signal.aborted) this.fail(id, error);
+        if (!signal.aborted) {
+          this.fail(id, error);
+          if (!sideChatID && !prompt.idleCompaction) this.events.notify?.(id, "failed");
+        }
       }
       if (!signal.aborted) throw error;
       return "stopped";
@@ -600,16 +603,17 @@ export class Turns {
       this.settled.get(id)?.resolve();
       this.settled.delete(id);
       this.events.clear(id);
-      if (!this.closed && (success || signal.aborted) && this.state.thread(id).phase !== "failed") {
+      if (!this.closed && (completion || signal.aborted) && this.state.thread(id).phase !== "failed") {
         const last = this.state.thread(id).messages.at(-1);
         this.state.update(id, { ...ended, phase: "idle", agentQuestions: followUp && !signal.aborted ? [followUp] : undefined,
           ...(!prompt.idleCompaction && { lastFinishedTurnID: turnID }),
           queuePaused: signal.aborted || this.state.thread(id).queuePaused,
           interruptedAfter: signal.aborted && this.state.thread(id).phase === "stopping" ? last?.id : undefined });
         if (!sideChatID && !this.resume(threadID)) {
+          const finished = !!completion && !signal.aborted && !prompt.idleCompaction;
+          if (finished && completion === "completed") this.events.notify?.(id, followUp ? "question" : "done");
           this.events.context.hydrate(id);
-          this.events.context.arm(id, this.connections.model(id)?.provider, this.state.thread(id).messages,
-            success && !signal.aborted && !prompt.idleCompaction);
+          this.events.context.arm(id, this.connections.model(id)?.provider, this.state.thread(id).messages, finished);
         }
       }
     }

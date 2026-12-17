@@ -324,7 +324,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     } else if (wanted.type === "draftWorkspace") {
       if (!threadIDPattern.test(wanted.projectID)) return Promise.resolve({ ok: false, error: "project" });
       asked = { ...wanted, projectID: wanted.projectID.toUpperCase() };
-    } else if (wanted.type === "refreshLimits") {
+    } else if (wanted.type === "refreshLimits" || wanted.type === "push") {
       asked = wanted;
     } else {
       if (!threadIDPattern.test(wanted.threadID)) return Promise.resolve({ ok: false, error: "thread" });
@@ -479,7 +479,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
         return updateThread(command);
       case "result":
         return settle(command.id, command.error ? { ok: false, error: command.error }
-          : { ok: true, ...(command.github ? { github: command.github } : {}),
+          : { ok: true, ...(command.github ? { github: command.github } : {}), ...(command.push ? { push: command.push } : {}),
               ...(command.threadID ? { threadID: command.threadID } : {}), ...(command.picker ? { picker: command.picker } : {}),
               ...(command.workspace ? { workspace: command.workspace } : {}), ...(command.permission ? { permission: command.permission } : {}),
               ...(command.snoozes ? { snoozes: command.snoozes } : {}), ...(command.suggestions ? { suggestions: command.suggestions } : {}) });

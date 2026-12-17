@@ -260,7 +260,7 @@ function secure(response: Response, nonce?: string, preview = false) {
   const headers = new Headers(response.headers);
   const scripts = nonce ? `'self' 'nonce-${nonce}'` : "'self'";
   headers.set("content-security-policy", preview ? previewPolicy : `default-src 'none'; script-src ${scripts}; style-src 'self'; ` +
-    "img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; " +
+    "img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; " +
     "form-action 'none'; frame-ancestors 'none'");
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", preview ? "SAMEORIGIN" : "DENY");

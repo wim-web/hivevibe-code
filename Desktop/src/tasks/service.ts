@@ -50,6 +50,7 @@ export interface TaskServiceOptions {
   linked?: LinkedDelegation;
   clock?(): number;
   onError?(error: unknown): void;
+  onRunResult?(threadID: string, kind: "approval" | "failed" | "done"): void;
 }
 
 export function modelMenuFromProviders(list: ProviderList): ModelMenu[] {
@@ -355,13 +356,18 @@ export class TaskService {
   }
 
   private updateRun(threadID: string, runID: string, change: (run: AutomationRun, thread: Conversation) => void) {
+    let result: "approval" | "failed" | "done" | undefined;
     this.options.edit((workspace) => {
       const { thread } = locate(workspace, threadID);
       const run = thread.automationRun;
       if (!run || run.id !== runID) return;
       change(run, thread);
       updateRunRecord(workspace, thread, run);
+      if ("waitingForApproval" in run.stage) result = "approval";
+      else if ("failed" in run.stage) result = "failed";
+      else if ("finished" in run.stage) result = "done";
     });
+    if (result) this.options.onRunResult?.(threadID, result);
   }
 
   private updateChild(taskID: string, change: (task: DelegatedTask, workspace: Workspace) => void) {

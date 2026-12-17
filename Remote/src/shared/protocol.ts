@@ -3,9 +3,23 @@ import type { ComposerTrigger } from "../../../Desktop/src/chat/logic";
 import type { Suggestion } from "../../../Desktop/src/chat/suggestionItems";
 import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
 import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
+import type { BrowserSubscription } from "../../../Desktop/src/remote/pushSubscription";
 import type { RemoteGithub, RemoteGithubResult } from "../../../Desktop/src/remote/threadRequests";
 
 export type { RemoteGithub, RemoteGithubResult };
+export type { BrowserSubscription };
+export const notificationKinds = ["done", "failed", "approval", "question"] as const;
+export type NotificationKind = typeof notificationKinds[number];
+export interface PushUpdate {
+  /** Omit to keep the subscription, pass null to turn notifications off. */
+  subscription?: BrowserSubscription | null;
+  kinds?: NotificationKind[];
+}
+export interface PushSettings {
+  publicKey: string;
+  enabled: boolean;
+  kinds: NotificationKind[];
+}
 export interface LinkedItem {
   ref: GithubItemRef;
   title: string;
@@ -411,6 +425,7 @@ export type PreviewRequest = { type: "preview"; threadID: string; messageID: str
 export type AppRequest =
   | ImageRequest
   | PreviewRequest
+  | ({ type: "push" } & PushUpdate)
   | { type: "fork"; threadID: string; messageID: string; title: string }
   | { type: "github"; threadID: string; request: RemoteGithub }
   | { type: "send"; threadID: string; text: string; attachments?: Upload[] }
@@ -454,7 +469,7 @@ export type AppCommand =
   | { type: "limits"; accounts: AccountLimits[] }
   | { type: "result"; id: string; error?: string | null; threadID?: string | null; picker?: ModelPicker | null;
       workspace?: WorkspacePicker | null; permission?: PermissionPicker | null; snoozes?: SnoozeOption[] | null;
-      suggestions?: Suggestion[] | null; github?: RemoteGithubResult };
+      suggestions?: Suggestion[] | null; github?: RemoteGithubResult; push?: PushSettings };
 
 /**
  * How a request to the app ended; `threadID` names the thread a `create` started, `picker`, `workspace`,
@@ -462,7 +477,7 @@ export type AppCommand =
  */
 export type Outcome =
   | { ok: true; threadID?: string; picker?: ModelPicker; workspace?: WorkspacePicker; permission?: PermissionPicker; snoozes?: SnoozeOption[];
-      suggestions?: Suggestion[]; github?: RemoteGithubResult }
+      suggestions?: Suggestion[]; github?: RemoteGithubResult; push?: PushSettings }
   | { ok: false; error: string };
 
 export const threadIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
