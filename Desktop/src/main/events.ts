@@ -8,7 +8,7 @@ import { WorkspaceState } from "./state";
 export class TurnEvents {
   private approvals = new Map<string, (approve: boolean) => void>();
   readonly children: ProviderChildren;
-  notify?: (threadID: string, kind: "approval" | "question" | "done" | "failed") => void;
+  notify?: (threadID: string, kind: "approval" | "question" | "done" | "failed", remoteDeviceID?: string) => void;
 
   constructor(private state: WorkspaceState, readonly context: ThreadContexts) {
     this.children = new ProviderChildren(state);
@@ -47,7 +47,7 @@ export class TurnEvents {
   private addApproval(approval: ToolApproval) {
     const id = approval.threadID;
     this.state.update(id, { toolApprovals: [...this.state.thread(id).toolApprovals ?? [], approval] });
-    this.notify?.(id, "approval");
+    this.notify?.(id, "approval", this.state.thread(id).remoteDeviceID);
   }
 
   removeApproval(id: string, requestID: string) {
@@ -74,7 +74,7 @@ export class TurnEvents {
       case "toolApprovalEnded": return this.removeApproval(id, event.requestID);
       case "agentQuestion":
         update({ agentQuestions: [...current.agentQuestions ?? [], event] });
-        return this.notify?.(id, "question");
+        return this.notify?.(id, "question", current.remoteDeviceID);
       case "agentQuestionEnded":
         return update({ agentQuestions: current.agentQuestions?.filter(q => q.scope.requestID !== event.scope.requestID) });
       case "agentQuestionRejected": return update({ error: "Answer every question and try again." });

@@ -54,5 +54,5 @@ type WithAttachments<T extends MessageAction> = T extends MessageAction
   : never;
 
 export type RemoteAction =
-  | Exclude<AppRequest, { type: "send" | "create" | "image" | "preview" | "appUpdate" | "push" }>
-  | WithAttachments<MessageAction>;
+  | Exclude<AppRequest, { type: "send" | "create" | "question" | "image" | "preview" | "appUpdate" | "push" }>
+  | ((WithAttachments<MessageAction> | Extract<AppRequest, { type: "question" }>) & { remoteDeviceID: string });

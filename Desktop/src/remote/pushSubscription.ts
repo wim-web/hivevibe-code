@@ -20,4 +20,6 @@ export type BrowserSubscription = z.infer<typeof pushSubscription>;
 export const pushKinds = z.array(z.enum(notificationKinds)).max(notificationKinds.length)
   .refine(kinds => new Set(kinds).size === kinds.length);
 
-export const pushUpdate = z.object({ subscription: pushSubscription.nullish(), kinds: pushKinds.optional() });
+export const pushUpdate = z.object({
+  subscription: pushSubscription.nullish(), kinds: pushKinds.optional(), thisDeviceOnly: z.boolean().optional(),
+});

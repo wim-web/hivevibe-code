@@ -26,6 +26,7 @@ const savedDevice = device.extend({
   pairedAt: z.number(), lastSeenAt: z.number().nullish().transform((value) => value ?? undefined),
   push: pushSubscription.optional().catch(undefined),
   pushKinds: pushKinds.optional().catch([]),
+  pushThisDeviceOnly: z.boolean().optional().catch(true),
 });
 const settingsSchema = z.object({
   enabled: z.boolean().nullish().transform((value) => value ?? false),
@@ -185,7 +186,7 @@ export class RemoteAccess {
     this.send(server, { type: "appUpdate", update });
   }
 
-  notify(threadID: string, kind: NotificationKind): void {
+  notify(threadID: string, kind: NotificationKind, remoteDeviceID?: string): void {
     if (this.phase.kind !== "ready" || !this.settings.vapid) return;
     const scope = remoteThread(this.options.snapshot().workspace, threadID, { includeWorktreeLaunch: true });
     if (!scope || scope.thread.providerSubagent || scope.thread.importedPiSessionID) return;
@@ -198,6 +199,7 @@ export class RemoteAccess {
     for (const device of this.settings.devices) {
       const subscription = device.push;
       if (!subscription || (device.pushKinds && !device.pushKinds.includes(kind))) continue;
+      if (device.pushThisDeviceOnly && device.id !== remoteDeviceID) continue;
       void this.push(subscription, { kind, threadID, projectName }).catch(error => {
         // A late response must never turn off a replacement subscription.
         if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)
@@ -227,9 +229,10 @@ export class RemoteAccess {
     const keys = this.settings.vapid ??= generateVAPIDKeys();
     const { subscription } = update;
     const kinds = update.kinds ?? entry.pushKinds ?? [...notificationKinds];
+    const thisDeviceOnly = update.thisDeviceOnly ?? entry.pushThisDeviceOnly ?? false;
     const push = subscription === undefined ? entry.push : subscription ?? undefined;
-    const result = { push: { publicKey: keys.publicKey, enabled: Boolean(push), kinds } };
-    if (subscription === undefined && update.kinds === undefined) return result;
+    const result = { push: { publicKey: keys.publicKey, enabled: Boolean(push), kinds, thisDeviceOnly } };
+    if (subscription === undefined && update.kinds === undefined && update.thisDeviceOnly === undefined) return result;
     if (subscription) {
       try {
         await this.push(subscription, { kind: "enabled" });
@@ -241,7 +244,7 @@ export class RemoteAccess {
     }
     const previous = this.settings.devices;
     this.settings.devices = previous.map(device => {
-      if (device === entry) return { ...device, push, pushKinds: kinds };
+      if (device === entry) return { ...device, push, pushKinds: kinds, pushThisDeviceOnly: thisDeviceOnly };
       // Re-pairing the same browser can reuse its old endpoint.
       if (subscription && device.push?.endpoint === subscription.endpoint) return { ...device, push: undefined };
       return device;
@@ -482,7 +485,9 @@ export class RemoteAccess {
           return;
         }
         if (!message.text.trim() && !files.length) throw new Error("Type a message first.");
-        action = { ...message, text: message.text.trim(), attachments: files };
+        action = { ...message, text: message.text.trim(), attachments: files, remoteDeviceID: device };
+      } else if (request.type === "question") {
+        action = { ...request, remoteDeviceID: device };
       } else action = request;
       const scoped = this.resolveScope(action);
       const outcome = scoped.type === "github" || scoped.type === "fork"

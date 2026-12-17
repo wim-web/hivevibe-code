@@ -4,6 +4,7 @@ import { useText } from "./text";
 
 type DevicePush = PushSettings & { manager: PushManager; subscription: PushSubscription | null };
 type State = "loading" | "unsupported" | "unavailable" | DevicePush;
+type Preference = NotificationKind | "thisDeviceOnly";
 
 // Prepare the worker and key ahead of the tap. The permission prompt needs a user gesture.
 async function prepare(read: () => Promise<PushSettings>): Promise<State> {
@@ -37,7 +38,7 @@ export async function enablePush(device: DevicePush, save: (subscription: Browse
 export function PushNotifications({ request }: { request: (options: { data: PushUpdate }) => Promise<Outcome> }) {
   const t = useText();
   const [state, setState] = useState<State>("loading");
-  const [pending, setPending] = useState<NotificationKind | "subscription" | null>(null);
+  const [pending, setPending] = useState<Preference | "subscription" | null>(null);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
 
@@ -66,8 +67,9 @@ export function PushNotifications({ request }: { request: (options: { data: Push
     failed: t("Errors", "エラー"),
     approval: t("Approval requests", "承認待ち"),
     question: t("Agent questions", "エージェントからの質問"),
+    thisDeviceOnly: t("Only requests from this device", "この端末からの依頼のみ"),
   };
-  const change = async (target: NotificationKind | "subscription") => {
+  const change = async (target: Preference | "subscription") => {
     setPending(target);
     setError("");
     const save = async (data: PushUpdate) => {
@@ -77,9 +79,11 @@ export function PushNotifications({ request }: { request: (options: { data: Push
     };
     try {
       if (target !== "subscription") {
-        const kinds = state.kinds.includes(target) ? state.kinds.filter(kind => kind !== target) : [...state.kinds, target];
-        setState({ ...state, kinds });
-        const settings = await save({ kinds });
+        const update = target === "thisDeviceOnly"
+          ? { thisDeviceOnly: !state.thisDeviceOnly }
+          : { kinds: state.kinds.includes(target) ? state.kinds.filter(kind => kind !== target) : [...state.kinds, target] };
+        setState({ ...state, ...update });
+        const settings = await save(update);
         setState({ ...state, ...settings });
       } else if (enabled) {
         const settings = await save({ subscription: null });
@@ -98,6 +102,14 @@ export function PushNotifications({ request }: { request: (options: { data: Push
       setPending(null);
     }
   };
+  const preference = (target: Preference) => {
+    const on = target === "thisDeviceOnly" ? state.thisDeviceOnly : state.kinds.includes(target);
+    return <button type="button" key={target} className="option" role="switch" aria-checked={on}
+      disabled={pending !== null} onClick={() => change(target)}>
+      <span className="option-name">{labels[target]}</span>
+      <span className={on ? "switch on" : "switch"} aria-hidden="true" />
+    </button>;
+  };
   return <div className="device-notifications">
     <button type="button" onClick={() => change("subscription")} disabled={pending !== null || (!enabled && (denied || !state.kinds.length))}>
       {pending === "subscription" ? t("Updating…", "変更中…") : enabled ? t("Turn off notifications", "通知をオフにする") : t("Turn on notifications", "通知をオンにする")}
@@ -108,14 +120,10 @@ export function PushNotifications({ request }: { request: (options: { data: Push
       : enabled ? t("Notifications show the project name and event.", "通知にはプロジェクト名と作業状況が表示されます。")
       : t("Notifications show the project name. Turning them on sends a test notification.", "通知にはプロジェクト名が表示されます。オンにすると確認通知が届きます。")}</p>
     <div role="group" aria-label={t("Notification types", "通知の種類")}>
-      {notificationKinds.map(kind => {
-        const on = state.kinds.includes(kind);
-        return <button type="button" key={kind} className="option" role="switch" aria-checked={on}
-          disabled={pending !== null} onClick={() => change(kind)}>
-          <span className="option-name">{labels[kind]}</span>
-          <span className={on ? "switch on" : "switch"} aria-hidden="true" />
-        </button>;
-      })}
+      {notificationKinds.map(preference)}
+    </div>
+    <div role="group" aria-label={t("Request source", "依頼元")}>
+      {preference("thisDeviceOnly")}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
   </div>;

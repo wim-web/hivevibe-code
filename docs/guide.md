@@ -154,6 +154,8 @@ Tap the gear on the phone’s thread list, choose **Turn on notifications** and 
 
 All four notification types start selected. Use the switches to choose **Work finished**, **Errors**, **Approval requests** and **Agent questions** independently for each device. Changes save immediately. Turning notifications off keeps your selections for next time.
 
+Turn on **Only requests from this device** to get alerts only for work you send from this phone. Requests sent from the Mac or another paired device stay silent on this phone, even in the same thread. This switch is off by default.
+
 With remote access on and the Mac awake, you can close the phone page and still get alerts. Tap an alert to open the thread over Tailscale. Approve scheduled fixes on the Mac.
 
 Notifications show the project name and what happened, even on the lock screen. Threads without a project show **No project**. Thread titles, messages and commands stay out of the notification.

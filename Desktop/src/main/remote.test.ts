@@ -72,17 +72,18 @@ test("sends the choices to the phone and routes answers only to the pending non-
   expect(publish.mock.lastCall?.[0].question).toEqual({
     questions: ["Theme: Which colors?"], form: { requestID: scope.requestID, questions },
   });
-  const request = { type: "question" as const, threadID: f.id, requestID: scope.requestID };
+  const remoteDeviceID = newID();
+  const request = { type: "question" as const, threadID: f.id, requestID: scope.requestID, remoteDeviceID };
   const reply = { decision: "answer" as const, answers: [{ kind: "options" as const, questionID: "1", selected: [0, 1] }] };
   expect(await f.remote.perform({ ...request, reply })).toEqual({ ok: true });
-  expect(f.chat).toHaveBeenCalledExactlyOnceWith({ action: "question", ...scope, reply });
+  expect(f.chat).toHaveBeenCalledExactlyOnceWith({ action: "question", ...scope, reply }, remoteDeviceID);
 
   const next = { ...card, responseMode: "message" as const, scope: { ...scope, requestID: newID() } };
   f.state.update(f.id, { agentQuestions: [next], phase: "idle" });
   expect(await f.remote.perform({ ...request, reply })).toMatchObject({ ok: false });
   const decline = { decision: "decline" as const };
   expect(await f.remote.perform({ ...request, requestID: next.scope.requestID, reply: decline })).toEqual({ ok: true });
-  expect(f.chat).toHaveBeenLastCalledWith({ action: "question", ...next.scope, reply: decline });
+  expect(f.chat).toHaveBeenLastCalledWith({ action: "question", ...next.scope, reply: decline }, remoteDeviceID);
 
   const secret = { ...card, secret: { label: "Private", reason: "Secret reason", url: undefined } };
   f.state.update(f.id, { agentQuestions: [secret, next] });

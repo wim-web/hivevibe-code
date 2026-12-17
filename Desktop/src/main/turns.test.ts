@@ -10,6 +10,7 @@ import { WorkspaceState } from "./state";
 import { WorkspaceStore } from "../workspace/store";
 import { createThread, sidebarRows } from "../threads";
 import { Turns } from "./turns";
+import { remoteCommands } from "./remote";
 import { sessionOptions, type Runtime } from "./connect";
 import { addFolder, createCommands, newThread, restoreSelection, type SystemActions } from "./projects";
 
@@ -237,7 +238,7 @@ test("only finishing, stopping or failing a turn advances the last finished turn
   const third = newID();
   await expect(turns.send({ threadID }, { text: "crash", turnID: third })).rejects.toThrow();
   expect(thread()).toMatchObject({ phase: "failed", lastFinishedTurnID: third });
-  expect(notify.mock.calls).toEqual([[threadID, "done"], [threadID, "failed"]]);
+  expect(notify.mock.calls).toEqual([[threadID, "done", undefined], [threadID, "failed", undefined]]);
 });
 
 test("a question notifies once without its contents, and automatic compaction stays quiet", async () => {
@@ -250,7 +251,39 @@ test("a question notifies once without its contents, and automatic compaction st
   await vi.waitFor(() => expect(state.thread(threadID).agentQuestions).toHaveLength(1));
   turns.stop(threadID);
   await pending;
-  expect(notify.mock.calls).toEqual([[threadID, "done"], [threadID, "question"]]);
+  expect(notify.mock.calls).toEqual([[threadID, "done", undefined], [threadID, "question", undefined]]);
+});
+
+test("notifications follow each request through the queue, even when devices share a thread", async () => {
+  await using f = setup();
+  const { state, projectID, turns } = f;
+  const remote = remoteCommands(state, turns, {
+    cachedLimits: vi.fn(), cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
+  }, {});
+  const notify = turns.events.notify = vi.fn();
+  const phone = crypto.randomUUID(), tablet = crypto.randomUUID();
+  const created = await remote.perform({ type: "create", projectID, remoteDeviceID: phone, text: "approvals", attachments: [] });
+  if (!created.ok || !created.threadID) throw new Error("Phone could not start a thread");
+  const { threadID } = created;
+  await vi.waitFor(() => expect(state.thread(threadID).toolApprovals).toHaveLength(1));
+  const { requestID, turnID } = state.thread(threadID).toolApprovals![0]!;
+  expect(await remote.perform({ type: "send", threadID, remoteDeviceID: tablet, text: "questions", attachments: [] })).toEqual({ ok: true });
+  expect(locate(state.store.load(), threadID).thread.queuedMessages?.[0]?.remoteDeviceID).toBe(tablet);
+  await turns.chat({ threadID, action: "approval", requestID, turnID, decision: "approve" });
+  await vi.waitFor(() => expect(state.thread(threadID).agentQuestions).toHaveLength(1));
+  const { scope } = state.thread(threadID).agentQuestions![0]!;
+  await turns.chat({ ...scope, action: "question", reply: { decision: "decline" } });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).remoteDeviceID).toBeUndefined();
+  await turns.chat({ threadID, action: "send", mode: "send", text: "from Mac", attachments: [] });
+  await turns.whenStopped(threadID);
+  expect(await remote.perform({ type: "send", threadID, remoteDeviceID: phone, text: "crash", attachments: [] })).toEqual({ ok: true });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).remoteDeviceID).toBeUndefined();
+  expect(notify.mock.calls).toEqual([
+    [threadID, "approval", phone], [threadID, "question", tablet], [threadID, "done", tablet],
+    [threadID, "done", undefined], [threadID, "failed", phone],
+  ]);
 });
 
 test("a warning stays until dismissed individually or superseded by a new user turn", async () => {
@@ -294,7 +327,7 @@ test("approval is scoped to the issuing turn and queued work stays with its back
   const saved = state.store.load().projects[0]!.conversations.find(t => t.id === threadID)!;
   expect(saved.queuedMessages?.length ?? 0).toBe(0);
   expect(saved.unseenTurnEnd).toBe("done");
-  expect(notify.mock.calls).toEqual([[threadID, "approval"], [threadID, "done"]]);
+  expect(notify.mock.calls).toEqual([[threadID, "approval", undefined], [threadID, "done", undefined]]);
   expect(state.thread(threadID).messages.filter(m => m.role === "user").map(m => m.text)).toEqual(["approvals", "second"]);
 });
 
@@ -328,7 +361,7 @@ test("terminal output and phone follow-ups cannot release a paused queue", async
   const { threadID, state, turns } = f;
   state.editThread(threadID, thread => { thread.queuedMessages = [{ id: newID(), text: "waiting" }]; });
   await turns.open({ threadID });
-  turns.enqueue(threadID, "terminal", [], true);
+  turns.enqueue(threadID, "terminal", [], { isTerminalReport: true });
   turns.enqueue(threadID, "mobile");
   expect(state.thread(threadID).queuePaused).toBe(true);
   expect(state.busy(threadID)).toBe(false);

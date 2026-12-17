@@ -22,16 +22,18 @@ test("only the paired browser can change its subscription and only at a push ser
   for (const kinds of [["unknown"], ["done", "done"], "all", null]) {
     await expect(call({ kinds })).rejects.toBeTruthy();
   }
+  await expect(call({ thisDeviceOnly: "true" })).rejects.toBeTruthy();
   expect(server.heard("push")).toHaveLength(0);
-  for (const [subscription, kinds] of [[undefined, undefined], [{ endpoint, keys }, undefined],
-    [undefined, ["question"]], [undefined, []], [null, undefined]] as const) {
-    const pending = call({ subscription, kinds, device: "another device" });
+  for (const [subscription, kinds, thisDeviceOnly] of [[undefined, undefined], [{ endpoint, keys }, undefined],
+    [undefined, ["question"]], [undefined, []], [null, undefined], [undefined, undefined, true], [undefined, undefined, false]] as const) {
+    const pending = call({ subscription, kinds, thisDeviceOnly, device: "another device" });
     await expect.poll(() => server.heard("push").length).toBe(1);
     const event = server.heard("push")[0]!;
     expect(event.device).toBe(device.id);
     expect(event.subscription).toEqual(subscription);
     expect(event.kinds).toEqual(kinds);
-    const push = { publicKey, enabled: Boolean(subscription), kinds: [...kinds ?? notificationKinds] };
+    expect(event.thisDeviceOnly).toBe(thisDeviceOnly);
+    const push = { publicKey, enabled: Boolean(subscription), kinds: [...kinds ?? notificationKinds], thisDeviceOnly: thisDeviceOnly ?? false };
     server.hub.handle({ type: "result", id: event.id, push });
     expect(await pending).toEqual({ ok: true, push });
     server.events.length = 0;
@@ -44,7 +46,8 @@ test("asks for permission before subscribing and forwards only the endpoint and 
   try {
     const subscribe = vi.fn().mockResolvedValue({ endpoint, toJSON: () => ({ endpoint, expirationTime: null, keys }) });
     const save = vi.fn().mockResolvedValue({ publicKey, enabled: true });
-    const device = { manager: { subscribe } as unknown as PushManager, publicKey, enabled: false, subscription: null, kinds: [...notificationKinds] };
+    const device = { manager: { subscribe } as unknown as PushManager, publicKey, enabled: false, subscription: null,
+      kinds: [...notificationKinds], thisDeviceOnly: false };
     await expect(enablePush(device, save)).rejects.toThrow("permission");
     expect(subscribe).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();

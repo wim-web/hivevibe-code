@@ -22,9 +22,9 @@ import { TurnEvents } from "./events";
 import { acknowledge, pendingTransfer, sameDraft, setDraft, sideCutoff } from "./history";
 import { emptyState, errorText, WorkspaceState } from "./state";
 
-type MessageInput = Omit<PromptInput, "turnID"> & { turnID?: string };
+type MessageInput = Omit<PromptInput, "turnID"> & { turnID?: string; remoteDeviceID?: string };
 const ended: Partial<ThreadState> = {
-  turnID: undefined, activity: undefined, workingSince: undefined, partial: undefined,
+  turnID: undefined, remoteDeviceID: undefined, activity: undefined, workingSince: undefined, partial: undefined,
   inputMode: undefined, toolApprovals: undefined, agentQuestions: undefined, queueDelivery: undefined,
 };
 
@@ -212,14 +212,14 @@ export class Turns {
     return readAttachment(this.runtime.serverPath, folder, messageID, attachmentID);
   }
 
-  async chat(raw: unknown) {
+  async chat(raw: unknown, remoteDeviceID?: string) {
     const request = chatRequest.parse(raw);
     const id = scopeID(request);
     if (this.closed) throw new Error("The workspace is closing.");
     if (request.action === "stop" || request.action === "approval" || request.action === "question") {
-      return this.command(request);
+      return this.command(request, remoteDeviceID);
     }
-    return this.serializeEdit(id, () => this.command(request));
+    return this.serializeEdit(id, () => this.command(request, remoteDeviceID));
   }
 
   private async serializeEdit<T>(id: string, work: () => Promise<T>) {
@@ -230,7 +230,7 @@ export class Turns {
     finally { if (this.writes.get(id) === next) this.writes.delete(id); }
   }
 
-  private async command(request: ChatRequest) {
+  private async command(request: ChatRequest, remoteDeviceID?: string) {
     const { threadID, sideChatID } = request;
     const scope = { threadID, sideChatID };
     const id = scopeID(scope);
@@ -264,7 +264,7 @@ export class Turns {
         const text = request.text.trim();
         const attachments = request.attachments.length ? request.attachments : undefined;
         if (this.running.has(id)) {
-          const item: QueuedMessage = { id: newID(), text, attachments,
+          const item: QueuedMessage = { id: newID(), text, attachments, remoteDeviceID,
             skipCompaction: request.keepFullHistory, freshContext: request.newSession };
           if (item.freshContext) pendingTransfer(thread, text, true);
           this.state.editThread(threadID, t => {
@@ -286,12 +286,12 @@ export class Turns {
         });
         if (shouldCompact) {
           this.state.editThread(threadID, current => {
-            (current.queuedMessages ??= []).unshift({ id: newID(), text, attachments });
+            (current.queuedMessages ??= []).unshift({ id: newID(), text, attachments, remoteDeviceID });
             setDraft(current, undefined, "", []);
           });
           this.launch(scope, { text: "/compact", idleCompaction: "onReturn" });
         } else {
-          this.launch(scope, { text, attachments, submissionID: newID(), freshContext: request.newSession,
+          this.launch(scope, { text, attachments, remoteDeviceID, submissionID: newID(), freshContext: request.newSession,
             skipCompaction: request.keepFullHistory });
         }
         return;
@@ -322,7 +322,7 @@ export class Turns {
             throw new Error("This question is no longer waiting.");
           }
           if (request.reply.decision === "decline") this.state.update(id, { agentQuestions: undefined });
-          else this.launch(scope, { text: answerMessage(card, request.reply.answers), questionResponse: true });
+          else this.launch(scope, { text: answerMessage(card, request.reply.answers), questionResponse: true, remoteDeviceID });
           return;
         }
         const accepted = request.reply.decision === "save" ? await session?.saveSecret(address, request.reply.values)
@@ -420,7 +420,7 @@ export class Turns {
     const { thread } = this.state.writable(id);
     const first = thread.queuedMessages?.[0];
     if (!first) return false;
-    this.launch({ threadID: id }, { text: first.text, attachments: first.attachments, queuedID: first.id,
+    this.launch({ threadID: id }, { text: first.text, attachments: first.attachments, queuedID: first.id, remoteDeviceID: first.remoteDeviceID,
       skipCompaction: first.skipCompaction, freshContext: first.freshContext });
     return true;
   }
@@ -457,11 +457,12 @@ export class Turns {
     this.events.clear(id);
   };
 
-  enqueue(id: string, text: string, attachments: ComposerAttachment[] = [], terminal = false) {
+  enqueue(id: string, text: string, attachments: ComposerAttachment[] = [],
+    source: Pick<QueuedMessage, "isTerminalReport" | "remoteDeviceID"> = {}) {
     const { thread } = this.state.writable(id);
     const paused = !!thread.queuedMessages?.length && this.state.thread(id).queuePaused !== false;
     this.state.editThread(id, t => {
-      (t.queuedMessages ??= []).push({ id: newID(), text, attachments, isTerminalReport: terminal || undefined });
+      (t.queuedMessages ??= []).push({ id: newID(), text, attachments, ...source });
     });
     this.state.update(id, { queuePaused: paused });
     this.resume(id);
@@ -473,7 +474,7 @@ export class Turns {
     });
   }
 
-  async send(scope: Scope, prompt: MessageInput): Promise<"completed" | "stopped"> {
+  async send(scope: Scope, { remoteDeviceID, ...prompt }: MessageInput): Promise<"completed" | "stopped"> {
     const id = scopeID(scope);
     const { threadID, sideChatID } = scope;
     if (this.running.has(id) || this.closed) throw new Error("The thread is busy.");
@@ -487,7 +488,7 @@ export class Turns {
     const queue = !sideChatID ? locate(this.state.workspace(), threadID).thread.queuedMessages : undefined;
     const paused = !!this.state.thread(id).queuePaused && !!queue?.length;
     const queuedID = queue?.find(item => item.id === prompt.queuedID)?.id;
-    this.state.update(id, { ...ended, phase: "starting", interruptedAfter: undefined, turnID, error: undefined,
+    this.state.update(id, { ...ended, phase: "starting", interruptedAfter: undefined, turnID, remoteDeviceID, error: undefined,
       queuePaused: paused, queueDelivery: queuedID ? { [queuedID]: "sending" } : undefined, workingSince: now() });
     let completion: "skipped" | "completed" | undefined;
     let followUp: AgentQuestion | undefined;
@@ -593,7 +594,7 @@ export class Turns {
         });
         if (!signal.aborted) {
           this.fail(id, error);
-          if (!sideChatID && !prompt.idleCompaction) this.events.notify?.(id, "failed");
+          if (!sideChatID && !prompt.idleCompaction) this.events.notify?.(id, "failed", remoteDeviceID);
         }
       }
       if (!signal.aborted) throw error;
@@ -611,7 +612,7 @@ export class Turns {
           interruptedAfter: signal.aborted && this.state.thread(id).phase === "stopping" ? last?.id : undefined });
         if (!sideChatID && !this.resume(threadID)) {
           const finished = !!completion && !signal.aborted && !prompt.idleCompaction;
-          if (finished && completion === "completed") this.events.notify?.(id, followUp ? "question" : "done");
+          if (finished && completion === "completed") this.events.notify?.(id, followUp ? "question" : "done", remoteDeviceID);
           this.events.context.hydrate(id);
           this.events.context.arm(id, this.connections.model(id)?.provider, this.state.thread(id).messages, finished);
         }
