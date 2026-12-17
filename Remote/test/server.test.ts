@@ -11,6 +11,40 @@ import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, ty
 import { Browser, host, origin, pair, startHost, threadID } from "./harness";
 
 describe("the gate", () => {
+  test("only paired devices can fork or use GitHub, and retries of the same write have one result", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const key = crypto.randomUUID();
+    const fork = { threadID, key, messageID: "reply", title: " Alternate " };
+    const request = { op: "merge", target: "https://github.com/example/repo/pull/12", expectedHeadSha: "a".repeat(40),
+      expectedBase: "main", expectedBaseSha: "b".repeat(40), method: "squash" };
+    const merge = { threadID, key, request };
+    for (const [name, data] of [["threadGithub", merge], ["forkThread", fork]] as const) {
+      expect(await browser.call(name, "POST", data)).toEqual({ ok: false, error: "unpaired" });
+    }
+    const device = await pair(server, browser);
+    await expect(browser.call("forkThread", "POST", { ...fork, title: " " })).rejects.toBeTruthy();
+    await expect(browser.call("threadGithub", "POST", { ...merge, request: { ...request, admin: true } })).rejects.toBeTruthy();
+    const pending = browser.call("forkThread", "POST", fork);
+    await expect.poll(() => server.heard("fork").length).toBe(1);
+    const event = server.heard("fork")[0]!;
+    expect(event).toMatchObject({ device: device.id, threadID, title: "Alternate", messageID: "reply" });
+    const child = crypto.randomUUID();
+    server.hub.handle({ type: "result", id: event.id, threadID: child });
+    expect(await pending).toEqual({ ok: true, threadID: child });
+    expect(await browser.call("forkThread", "POST", fork)).toEqual({ ok: true, threadID: child });
+    expect(server.heard("fork")).toHaveLength(1);
+    const merging = browser.call("threadGithub", "POST", merge);
+    await expect.poll(() => server.heard("github").length).toBe(1);
+    const action = server.heard("github")[0]!;
+    expect(action).toMatchObject({ threadID, device: device.id, request });
+    const github = { type: "updated", ref: { kind: "pullRequest", repository: "example/repo", number: 12, url: request.target } } as const;
+    server.hub.handle({ type: "result", id: action.id, github });
+    expect(await merging).toEqual({ ok: true, github });
+    expect(await browser.call("threadGithub", "POST", merge)).toEqual({ ok: true, github });
+    expect(server.heard("github")).toHaveLength(1);
+  });
+
   test("turns away what did not come through its address or Tailscale", async () => {
     const server = await startHost();
     const wrongHost = await server.respond(new Request("http://evil.example/", { headers: { host: "evil.example", "tailscale-user-login": "me@example.com" } }));

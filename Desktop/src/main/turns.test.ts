@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
@@ -71,6 +71,42 @@ test("persists a complete project order for desktop and remote without moving th
   workspace.projects.push({ id: added, title: "New", path: "/new", conversations: [] });
   expect(sidebarProjects(workspace).map(p => p.id)).toEqual([two, one, empty, other, projectID, added]);
 });
+
+test("a phone forks a saved reply without opening the new thread on the Mac or moving its draft", async () => {
+  await using f = setup();
+  const { state, turns, threadID, projectID, runtime } = f;
+  runtime.serverPath = join(import.meta.dirname, "../../../Server");
+  state.editThread(threadID, thread => {
+    thread.isDraft = false;
+    thread.composerText = "still writing";
+  });
+  const dir = state.store.history(projectID, threadID);
+  mkdirSync(dir, { recursive: true });
+  const timestamp = new Date().toISOString();
+  const saved = [
+    { type: "session", id: threadID, version: 3, cwd: state.store.root, timestamp },
+    { type: "message", id: "q", parentId: null, timestamp, message: { role: "user", content: "First" } },
+    { type: "message", id: "a", parentId: "q", timestamp, message: {
+      role: "assistant", content: [{ type: "text", text: "Answer" }], stopReason: "stop",
+    } },
+    { type: "message", id: "later", parentId: "a", timestamp, message: { role: "user", content: "Later" } },
+  ];
+  writeFileSync(join(dir, threadID + ".jsonl"), saved.map(entry => JSON.stringify(entry)).join("\n") + "\n");
+  state.update(threadID, { messages: [
+    { id: "q", role: "user", text: "First" }, { id: "a", role: "assistant", text: "Answer", canFork: true },
+    { id: "later", role: "user", text: "Later" },
+  ] });
+  const validate = vi.fn();
+  await expect(turns.forkRemote(threadID, "later", "Bad", validate)).rejects.toThrow("finished reply");
+  const child = await turns.forkRemote(threadID, "a", "Alternate", validate);
+  const workspace = state.store.load();
+  expect(selected(workspace).thread).toMatchObject({ id: threadID, composerText: "still writing" });
+  expect(locate(workspace, child).thread).toMatchObject({ title: "Alternate", forkOrigin: { threadID, messageID: "a" } });
+  expect(turns.connections.get(child)).toBeUndefined();
+  await turns.open({ threadID: child });
+  expect(state.thread(child).messages.map(m => m.text)).toEqual(["First", "Answer"]);
+  expect(state.thread(threadID).messages.at(-1)?.text).toBe("Later");
+}, 15_000);
 
 test("quotes append snapshots of selected messages without opening or sending the destination draft", async () => {
   await using f = setup();

@@ -4,6 +4,8 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStor
 import { answerApproval, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
 import type { Message, ThreadList, ThreadState } from "../shared/protocol";
 import { attempt, Composer, problem } from "./Composer";
+import { ForkSheet } from "./ForkSheet";
+import { GithubSheet, PullRequestButton, type GithubTarget } from "./GithubSheet";
 import { Icon } from "./icons";
 import { emptyLive, live, type ThreadView } from "./live";
 import { Markdown } from "./Markdown";
@@ -23,7 +25,7 @@ const runningPhases = new Set(["running", "stopping", "stopTimedOut", "connectin
 export function ThreadScreen({ threadID }: { threadID: string }) {
   const { thread, list, online } = useSyncExternalStore(live.subscribe, live.snapshot, () => emptyLive);
   useEffect(() => live.connect(threadID), [threadID]);
-  return <ThreadScreenView threadID={threadID} thread={thread} list={list} online={online} />;
+  return <ThreadScreenView key={threadID} threadID={threadID} thread={thread} list={list} online={online} />;
 }
 
 /** The thread as it looks for what the Mac sent. */
@@ -36,6 +38,11 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
   const router = useRouter();
   const view = thread?.id === threadID.toUpperCase() ? thread : null;
   const state = view?.state;
+  const [fork, setFork] = useState<Message>();
+  const [github, setGithub] = useState<GithubTarget>();
+  const linked = state?.github;
+  const pull = linked?.find(item => item.ref.kind === "pullRequest");
+  const canFork = !state?.readOnly && !state?.worktree && !state?.missing;
 
   // Until the thread arrives, the list already names it.
   let title = state?.title;
@@ -61,15 +68,26 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
         {project ? <span className="bar-project">{project}</span> : null}
         {project ? <span className="bar-slash">/</span> : null}
         <span className="bar-title">{title ?? ""}</span>
+        {linked && <PullRequestButton pull={pull} open={setGithub} />}
       </header>
+      {state?.forkOrigin && <Link className="fork-origin" to="/t/$threadId" params={{ threadId: state.forkOrigin }} replace>
+        <Icon name="fork" size={14} />{t("Open original thread", "分岐元の会話を開く")}<Icon name="right" size={13} />
+      </Link>}
       {online ? null : <div className="banner" role="status">{t("Reconnecting…", "再接続中…")}</div>}
-      {view ? <Conversation key={view.id} view={view} t={t} now={now} /> : <main className="transcript" />}
+      {view ? <Conversation key={view.id} view={view} t={t} now={now} onFork={canFork ? setFork : undefined}
+        openGithub={setGithub} /> : <main className="transcript" />}
       {view && state && (view.loaded || state.worktree) && !state.missing ? <Dock threadID={view.id} state={state} t={t} /> : null}
+      {fork && canFork && <ForkSheet threadID={threadID} title={title ?? ""} message={fork}
+        valid={!!view?.messages.some(m => m.id === fork.id && m.canFork && m.text === fork.text)}
+        close={() => setFork(undefined)} />}
+      {github && linked && <GithubSheet threadID={threadID} initial={github} linked={linked} close={() => setGithub(undefined)} />}
     </div>
   );
 }
 
-function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: number }) {
+function Conversation({ view, t, now, onFork, openGithub }: {
+  view: ThreadView; t: Text; now?: number; onFork?: (message: Message) => void; openGithub: (target: GithubTarget) => void;
+}) {
   const { messages, partial, state } = view;
   const scroller = useRef<HTMLElement>(null);
   const lane = useRef<HTMLDivElement>(null);
@@ -92,6 +110,7 @@ function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: numbe
   }, []);
 
   const running = runningPhases.has(state.phase);
+  const pull = state.github?.find(item => item.ref.kind === "pullRequest");
   const quiet = view.loaded && !state.missing && !state.worktree && messages.length === 0 && partial === "" && !running;
   return (
     <main className="transcript" ref={scroller} onScroll={(event) => {
@@ -103,10 +122,11 @@ function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: numbe
         {state.missing ? <p className="notice">{t("This thread is no longer available.", "このスレッドは利用できなくなりました。")}</p> : null}
         {quiet ? <p className="notice">{t("No messages yet.", "メッセージはまだありません。")}</p> : null}
         {messages.map((message, index) => (
-          <MessageRow key={`${message.id}:${index}`} threadID={view.id} message={message}
+          <MessageRow key={`${message.id}:${index}`} threadID={view.id} message={message} onFork={onFork}
             endsTurn={message.role === "user" || messages[index + 1]?.role === "user" || (index === messages.length - 1 && !running)} />
         ))}
         {partial ? <div className="reply"><Markdown text={partial} /></div> : null}
+        {pull && !running && <PullRequestButton card pull={pull} open={openGithub} />}
         {state.worktree ? <WorktreeLaunch progress={state.worktree} t={t} />
           : running ? <WorkingRow state={state} t={t} fixed={now} /> : null}
         {(state.queued ?? []).map((item) => (
@@ -120,7 +140,9 @@ function Conversation({ view, t, now }: { view: ThreadView; t: Text; now?: numbe
   );
 }
 
-const MessageRow = memo(function MessageRow({ threadID, message, endsTurn }: { threadID: string; message: Message; endsTurn: boolean }) {
+const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFork }: {
+  threadID: string; message: Message; endsTurn: boolean; onFork?: (message: Message) => void;
+}) {
   const t = useText();
   const spacing = endsTurn ? "row-gap-wide" : "row-gap";
   const imageMessage = { threadID, messageID: message.id };
@@ -153,6 +175,10 @@ const MessageRow = memo(function MessageRow({ threadID, message, endsTurn }: { t
       {message.incomplete ? (
         <span className="capsule">{message.incomplete === "interrupted" ? t("interrupted", "中断") : t("truncated", "切り詰め")}</span>
       ) : null}
+      {onFork && message.canFork && !message.incomplete && !message.widget &&
+        <button type="button" className="fork-reply" onClick={() => onFork(message)}>
+          <Icon name="fork" size={15} />{t("Fork from this response", "この回答から分岐")}
+        </button>}
     </div>
   );
 });

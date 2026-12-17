@@ -116,6 +116,7 @@ describe("GitHub subprocess service", () => {
     await expect(service.handle({ op: "discoverPullRequest", scope })).resolves.toMatchObject({ type: "discovery", link: { source: "branch", reference: prUrl } });
     await service.handle({ op: "watch", scope, target: "#42", until: "merged" });
     expect(links.pullRequests).toHaveLength(1);
+    expect(links.pullRequests[0]?.snapshot?.stats).toEqual({ files: 1, additions: 1, deletions: 1, passing: 0, total: 1 });
     expect(links.watches).toMatchObject([{ reference: prUrl, cursor: { head: sha, checks: "failed" } }]);
     const watchId = links.watches?.[0]?.id;
     await tool("watch_pull_request", { number: 42 }, { beforeWrite: async () => {} });
@@ -284,6 +285,9 @@ describe("GitHub subprocess service", () => {
     await expect(service.handle(request)).rejects.toThrow(/push remote/);
     expect(await writes()).toHaveLength(0);
     await configure({ pushUrl: "git@github.com:octo/widget.git" });
+    await expect(service.handle({ ...request, expectedBranch: "other" })).rejects.toThrow(/checkout/);
+    await expect(service.handle({ ...request, expectedRepository: "other/repo" })).rejects.toThrow(/checkout/);
+    expect(await writes()).toHaveLength(0);
     await expect(service.handle(request)).resolves.toMatchObject({ type: "updated", created: true, ref: { url: prUrl } });
     await expect(service.handle(request)).resolves.toMatchObject({ type: "updated", created: false, ref: { url: prUrl } });
     const operations = await writes();
@@ -291,6 +295,15 @@ describe("GitHub subprocess service", () => {
     expect(operations[0]?.args).toContain(sha + ":refs/heads/feature");
     expect(operations[1]?.input).toEqual({ title: "Widget", body: "Fix it", base: "main", head: "feature", draft: false });
     expect(links.pullRequests).toMatchObject([{ reference: prUrl, source: "created" }]);
+  });
+
+  it("restricts phone reads and writes to the thread's checkout", async () => {
+    const target = "https://github.com/other/repo/pull/42";
+    await expect(service.handle({ op: "overview", kind: "pullRequest", scope, target }, { checkoutOnly: true })).rejects.toThrow(/checkout/);
+    await expect(service.handle({ op: "merge", scope, target, ...revision }, { checkoutOnly: true })).rejects.toThrow(/checkout/);
+    await expect(service.handle({ op: "updateIssue", scope, target: target.replace("pull", "issues"), state: "closed" },
+      { checkoutOnly: true })).rejects.toThrow(/checkout/);
+    expect(await writes()).toHaveLength(0);
   });
 
   it("cancels a pending authorization before sending the request", async () => {

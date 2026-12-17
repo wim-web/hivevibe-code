@@ -24,7 +24,7 @@ import {
   githubReaction, type GithubReaction, type GithubReactionGroup, type GithubActivity, type GithubCheck, type GithubComment, type GithubDetail, type GithubInvoke,
   type GithubLocation, type GithubMergeBlock, type GithubOverview, type GithubRequest, type GithubResponse, type GithubReviewThread, type GithubScope,
 } from "./contract";
-import { checkSummary, isRunning } from "./checks";
+import { checkSummary, isRunning, mergeBlockLabel } from "./checks";
 import { CodeView } from "./CodeView";
 import { commentAnchor, timelineCounts, timelineEntries, timelineRows, type TimelineEvent, type TimelineRow } from "./timelineRows";
 import {
@@ -446,23 +446,8 @@ function InlineMergeButton({ label, disabled, merging, onMerge }: {
   </Tooltip>;
 }
 
-function mergeBlockLabel(block: GithubMergeBlock) {
-  switch (block) {
-    case "permission": return t("No permission to merge", "マージする権限がありません");
-    case "queued": return t("Waiting in the merge queue", "マージキューで待機中です");
-    case "autoMerge": return t("Waiting to auto-merge", "自動マージを待っています");
-    case "conflict": return t("Resolve conflicts to merge", "コンフリクトの解消が必要です");
-    case "checking": return t("GitHub is checking mergeability", "マージできるか GitHub が確認中です");
-    case "behind": return t("Update the branch to merge", "ブランチの更新が必要です");
-    case "changesRequested": return t("Changes requested", "変更を求めるレビューがあります");
-    case "review": return t("Approval required", "レビューの承認が必要です");
-    case "checks": return t("Checks must pass to merge", "チェックが通るまでマージできません");
-    case "rules": return t("Blocked by branch rules", "ブランチのルールでマージできません");
-  }
-}
-
 function MergeBlockNote({ block }: { block: GithubMergeBlock }) {
-  const label = mergeBlockLabel(block);
+  const label = mergeBlockLabel(block, t);
   const Icon = block === "queued" || block === "autoMerge" || block === "checking" ? Clock : CircleAlert;
   return <Tooltip>
     <TooltipTrigger render={<span tabIndex={0} role="note" aria-label={label}

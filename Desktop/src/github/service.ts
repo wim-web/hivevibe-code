@@ -53,6 +53,7 @@ export type GithubServiceOptions = {
   };
 };
 export type GithubExecution = {
+  checkoutOnly?: boolean;
   signal?: AbortSignal;
   beforeWrite?: (label: string) => Promise<void>;
   validateWrite?: () => void;
@@ -199,7 +200,7 @@ export class GithubService {
     const kind = "kind" in request ? githubKind.parse(request.kind) : request.op === "updateIssue" ? "issue" : "pullRequest";
     const ref = await this.resolveTarget(cli, kind, request.target);
     const pr = ref.kind === "pullRequest";
-    const requireCheckout = execution.agent && pr;
+    const requireCheckout = execution.checkoutOnly || execution.agent && pr;
     if (requireCheckout) await this.verifyCheckout(cli, ref.repository);
     switch (request.op) {
       case "viewPullRequest":
@@ -437,7 +438,9 @@ export class GithubService {
 
   private async createFromCheckout(prepared: Prepared, request: Extract<GithubRequest, { op: "createPullRequest" }>): Promise<GithubResponse> {
     const target = await this.prepareCreation(prepared.cli, request.base);
-    if (request.expectedHeadSha && request.expectedHeadSha.toLowerCase() !== target.headSha.toLowerCase()) throw new Error(checkoutChanged);
+    if ((request.expectedHeadSha && request.expectedHeadSha.toLowerCase() !== target.headSha.toLowerCase()) ||
+        (request.expectedRepository && request.expectedRepository !== target.repository) ||
+        (request.expectedBranch && request.expectedBranch !== target.branch)) throw new Error(checkoutChanged);
     await prepared.before(`https://github.com/${target.repository}\n${target.branch} → ${target.base}\n${target.headSha}`);
     const result = await this.createPrepared(prepared, target, request.title, request.body, request.draft ?? false);
     return { type: "updated", ...result };

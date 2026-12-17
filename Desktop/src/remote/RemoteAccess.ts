@@ -68,7 +68,7 @@ export interface RemoteAccessOptions extends FeedOptions {
   appName?: string;
   dev?: boolean;
   snapshot: () => Snapshot;
-  perform: (request: RemoteAction) => Promise<Outcome>;
+  perform: (request: RemoteAction, available?: () => boolean) => Promise<Outcome>;
   resizeImage?: ResizeImage;
   readSentImage?: ReadSentImage;
   onChange?: () => void;
@@ -380,7 +380,9 @@ export class RemoteAccess {
         if (!message.text.trim() && !files.length) throw new Error("Type a message first.");
         action = { ...message, text: message.text.trim(), attachments: files };
       } else action = request;
-      const outcome = await this.options.perform(this.resolveScope(action));
+      const scoped = this.resolveScope(action);
+      const outcome = scoped.type === "github" || scoped.type === "fork"
+        ? await this.options.perform(scoped, available) : await this.options.perform(scoped);
       if (outcome.ok) {
         const { ok: _, ...result } = outcome;
         reply(result);

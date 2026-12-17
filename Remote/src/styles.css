@@ -1,6 +1,7 @@
 /* The page's own styles come first, so that the Mac composer's parts (ui/prompt.css) are styled over them. */
 @layer page, theme, base, components, utilities;
 @import "./page.css" layer(page);
+@import "./ui/threadSheet.css" layer(page);
 
 /*
  * The prompt in this page's composer (ui/Prompt.tsx): the Mac's editor, sized as the field between Attach and Send.

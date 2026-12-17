@@ -134,6 +134,14 @@ Keep the Mac awake with HiveVibe Code running. Sign in to the same [Tailscale](h
 
 Use the paperclip for images or text files. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests. Answer agent questions on the Mac.
 
+Tap **Fork from this response** under a finished reply, name the new thread and tap **Fork and open**. The fork includes the conversation through that reply and shares the working files. The Mac keeps its current selection and draft. Tap **Open original thread** to go back.
+
+In a project thread, tap **PR** to browse the checkout's pull requests and issues. If the button shows a PR number, it opens that pull request directly. Tap **List** to see the other items. These controls use the [GitHub CLI on your Mac](#review-pull-requests-and-issues).
+
+- Use **Diff** and **CI** to inspect the changes and checks. **Review** sends a comment, approval or change request. **Merge…** lets you choose a merge method before confirming.
+- From the list, **Create pull request** shows the current branch, base and commit. **Push and create** pushes the committed changes and links the PR to the thread.
+- Open an issue to edit its title and description, close it or reopen it.
+
 **Changing permissions on the phone also changes the Mac setting** for every thread that follows it. A delegated thread changes only its own mode.
 
 **Devices** lists each paired device with the Tailscale account it paired from. A device keeps working only while it is signed in to that account. Select **Remove** to sign a device out, or tap the gear on the phone’s thread list and choose **Disconnect this device**.

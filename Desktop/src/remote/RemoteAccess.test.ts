@@ -15,6 +15,7 @@ import { rasterSVG } from "./raster";
 import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRows";
 import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
 import { remoteRequest, type RemoteAction } from "./contract";
+import { serverEvent } from "./serverEvents";
 
 const host = "mac.fixture.ts.net";
 const origin = `https://${host}`;
@@ -412,6 +413,42 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(access.status().phase).toEqual({ kind: "off" });
     await vi.waitFor(() => expect(fake.mounts.size).toBe(0));
   }, 10_000);
+});
+
+test("accepts only the phone's GitHub operations with the displayed revision and no scope overrides", () => {
+  const request = { op: "merge", target: "https://github.com/example/repo/pull/12", expectedHeadSha: "a".repeat(40),
+    expectedBase: "main", expectedBaseSha: "b".repeat(40), method: "squash" };
+  const event = { id: projectID, threadID, device: otherThread, type: "github", request };
+  expect(serverEvent(JSON.stringify(event))).toEqual(event);
+  for (const change of [{ admin: true }, { auto: true }, { scope: { projectId: projectID } }, { expectedBaseSha: undefined },
+    { op: "lifecycle", action: "deleteBranch" }, { target: "https://other.example/org/repo/pull/12" }]) {
+    expect(serverEvent(JSON.stringify({ ...event, request: { ...request, ...change } }))).toBeUndefined();
+  }
+});
+
+test("publishes linked items, the available parent and only finished fork points to a phone", () => {
+  const snapshot = makeSnapshot("/fixture");
+  const [thread, parent] = snapshot.workspace.projects[0]!.conversations;
+  thread!.forkOrigin = { threadID: otherThread, messageID };
+  thread!.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/12", title: "Search",
+    snapshot: { state: "open", checks: "passed", readAt: 0, title: "Search" } }];
+  const messages = snapshot.threads[threadID]!.messages;
+  messages[1]!.canFork = true;
+  messages.push({ id: "progress", role: "assistant", text: "Working", isProgress: true, canFork: true });
+  const commands: AppCommand[] = [];
+  const links = structuredClone(thread!.linkedPullRequests);
+  const feed = new RemoteThreadFeed({ snapshot: () => snapshot, readLinks: () => ({ pullRequests: links, issues: [] }) },
+    command => commands.push(command));
+  feed.watch(threadID);
+  expect(commands[0]).toMatchObject({ type: "thread", forkOrigin: undefined, github: [
+    { title: "Search", ref: { kind: "pullRequest", number: 12 }, checks: "passed" },
+  ], messages: [{ canFork: undefined }, { canFork: true }, { canFork: undefined }] });
+  parent!.archived = false;
+  links[0]!.snapshot!.stats = { files: 2, additions: 5, deletions: 1, passing: 3, total: 3 };
+  feed.flush();
+  expect(commands.at(-1)).toMatchObject({ type: "thread", forkOrigin: otherThread, messages: [],
+    github: [{ stats: { passing: 3, total: 3 } }] });
+  feed.stop();
 });
 
 test("feeds only changed UTF-16 text and reports an archived watch as missing", () => {

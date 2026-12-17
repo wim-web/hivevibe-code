@@ -2,6 +2,7 @@ import { createIsomorphicFn, createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
+import { remoteFork, remoteGithub, type RemoteGithub } from "../../Desktop/src/remote/threadRequests";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
   type PermissionChange, type PermissionMode, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
@@ -158,6 +159,29 @@ export const createThread = createServerFn({ method: "POST" })
   .handler(({ data }): Promise<Outcome> =>
     deliver(data.text, data.attachments, data.key, (attachments) => ({ type: "create", projectID: data.projectID, text: data.text,
       attachments, ...(data.model ? { model: data.model } : {}), ...(data.workspace ? { workspace: data.workspace } : {}) })));
+
+export const forkThread = createServerFn({ method: "POST" })
+  .validator((data: { threadID: string; messageID: string; title: string; key: string }) => ({
+    threadID: thread(data.threadID), key: thread(data.key),
+    ...remoteFork.parse({ messageID: data.messageID, title: data.title }),
+  }))
+  .handler(({ data: { key, ...fork } }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.once(device, "fork:" + key, { slow: true }, () => hub.request(device, { type: "fork", ...fork }, { patient: true }));
+  });
+
+export const threadGithub = createServerFn({ method: "POST" })
+  .validator((data: { threadID: string; request: RemoteGithub; key: string }) => ({
+    threadID: thread(data.threadID), key: thread(data.key), request: remoteGithub.parse(data.request),
+  }))
+  .handler(({ data: { key, threadID, request } }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    const read = request.op === "overview" || request.op === "list" || request.op === "files" || request.op === "preparePullRequest";
+    return hub.once(device, read ? null : "github:" + key, { slow: true },
+      () => hub.request(device, { type: "github", threadID, request }, { patient: true }));
+  });
 
 /** Where a thread about to start in the project can run, and where New thread starts there. */
 export const draftWorkspace = createServerFn({ method: "POST" })

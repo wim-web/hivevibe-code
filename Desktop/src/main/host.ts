@@ -110,11 +110,12 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     root, nodePath, env, entry: options.remoteEntry, appName: appIdentity(!!options.release).name, snapshot,
     ...remoteCommands(state, turns, providers, env, {
       stopChild: id => tasks.stopChild(id), linkScheme: options.release ? "hvc" : previewScheme,
-      github: request => repos.github.handle(githubRequest.parse(request)),
+      github: (request, execution) => repos.github.handle(githubRequest.parse(request), execution),
     }),
     findTailscale: options.allowTailscale ? undefined : () => undefined,
     resizeImage: options.resizeImage,
     watchThread: id => turns.hydrate(id),
+    readLinks: repos.tracking.options.readLinks,
     readSentImage: async request => {
       const payload = await turns.attachment({ threadID: request.threadID }, request.messageID, request.attachmentID);
       if (payload?.mimeType.startsWith("image/")) return Buffer.from(payload.data, "base64");

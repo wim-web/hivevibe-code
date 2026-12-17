@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fork, github, navigate, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { githubRef, type GithubPermissions } from "../github/contract";
+
+const pr = githubRef("pullRequest", "acme/app", 42);
+const issue = githubRef("issue", "acme/app", 7);
+const sha = "a".repeat(40);
+const revision = { target: pr.url, expectedHeadSha: sha, expectedBaseSha: "b".repeat(40), expectedBase: "main" };
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  github.mockImplementation(async ({ data: { request } }) => {
+    const ref = "kind" in request && request.kind === "issue" ? issue : pr;
+    const item = { ref, title: "Improve search", state: "open" as const, draft: false, labels: [], assignees: [] };
+    switch (request.op) {
+      case "list": return { ok: true, github: { type: "list", repository: pr.repository, items: [item] } };
+      case "overview": return { ok: true, github: { type: "overview", overview: {
+        detail: { ...item, body: "Details", headSha: sha, headBranch: "feature", baseBranch: "main", baseSha: revision.expectedBaseSha,
+          checksAvailable: true, checks: [{ name: "TypeScript", status: "SUCCESS", phase: "passed" }], reviewers: [], changedFiles: 1 },
+        permissions: { review: true, approve: false, merge: true, defaultMergeMethod: "squash", mergeMethods: ["squash"],
+          update: true, close: true } as GithubPermissions, linkedPullRequests: [],
+      } } };
+      case "files": return { ok: true, github: { type: "files", files: [{ path: "search.ts", status: "modified", additions: 1,
+        deletions: 1, digest: "id", legacyDigest: "old", patch: "@@ -1 +1 @@\n-old text\n+new text" }] } };
+      case "preparePullRequest": return { ok: true, github: { type: "creation", target: {
+        repository: pr.repository, remote: "origin", branch: "feature", base: "main", headSha: sha,
+      } } };
+      default: return { ok: true, github: { type: "updated", ref: request.op === "updateIssue" ? issue : pr } };
+    }
+  });
+  await act(async () => root.render(<ThreadActions />));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+async function click(label: string) {
+  const button = Array.from(container.querySelectorAll("button")).find(item =>
+    item.getAttribute("aria-label") === label || item.textContent.trim() === label);
+  expect(button, label).toBeTruthy();
+  expect(button!.disabled, label).toBe(false);
+  await act(async () => button!.click());
+}
+
+async function fill(selector: string, value: string) {
+  const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(".thread-sheet " + selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const requests = () => github.mock.calls.map(([{ data }]) => data.request);
+
+test("a fork retries with the original key, then opens the returned thread", async () => {
+  fork.mockResolvedValueOnce({ ok: false, error: "network" }).mockResolvedValue({ ok: true, threadID: "CHILD" });
+  await click("Fork from this response");
+  await fill("input", "Alternate");
+  await click("Fork and open");
+  expect(navigate).not.toHaveBeenCalled();
+  await click("Fork and open");
+  expect(fork.mock.calls[1]).toEqual(fork.mock.calls[0]);
+  expect(fork).toHaveBeenCalledWith({ data: { threadID: "SOURCE", messageID: "cut", title: "Alternate", key: expect.any(String) } });
+  expect(navigate).toHaveBeenCalledWith({ to: "/t/$threadId", params: { threadId: "CHILD" }, replace: true });
+});
+
+test("the phone reviews and confirms a merge against the exact revision displayed in Diff", async () => {
+  await click("Pull requests and issues");
+  await click("Improve search#42 Open");
+  await click("Diff 1");
+  expect(requests().at(-1)).toEqual({ op: "files", ...revision, page: 1 });
+  expect(container.querySelector(".addition")?.textContent).toContain("new text");
+  await click("CI 1/1");
+  expect(container.textContent).toContain("TypeScript");
+  await click("Review");
+  expect(container.querySelector('[value="approve"]')).toBeNull();
+  await fill("textarea", "Looks good");
+  await click("Submit review");
+  expect(requests()).toContainEqual({ op: "review", ...revision, verdict: "comment", body: "Looks good" });
+  await click("Merge…");
+  expect(requests().some(r => r.op === "merge")).toBe(false);
+  await click("Confirm merge");
+  expect(requests()).toContainEqual({ op: "merge", ...revision, method: "squash" });
+});
+
+test("issue updates change only edited fields and PR creation confirms the Mac checkout", async () => {
+  await click("Pull requests and issues");
+  await click("Issue");
+  await click("Improve search#7 Open");
+  await click("Edit");
+  await fill("input", "Changed");
+  await click("Save");
+  expect(requests()).toContainEqual({ op: "updateIssue", title: "Changed", target: issue.url });
+  await click("Close issue…");
+  await click("Close issue");
+  expect(requests()).toContainEqual({ op: "updateIssue", target: issue.url, state: "closed" });
+  await click("List");
+  await click("Pull requests");
+  await click("Create pull request");
+  await fill("input", "New pull request");
+  await click("Push and create");
+  expect(requests()).toContainEqual({ op: "createPullRequest", expectedBranch: "feature", expectedHeadSha: sha, base: "main",
+    expectedRepository: pr.repository, title: "New pull request", body: "", draft: false });
+});

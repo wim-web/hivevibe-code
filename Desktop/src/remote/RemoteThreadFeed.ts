@@ -1,15 +1,15 @@
 import { sidebarProjects } from "../workspace/project-order";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
-import type { AccountLimits, AppCommand, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
+import type { AccountLimits, AppCommand, LinkedItem, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
 import { worktreeProgress } from "../chat/worktreeLaunch";
 import { effectiveModel, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
-import { parseGithubLocation } from "../github/contract";
+import { parseGithubLocation, type GithubLinks } from "../github/contract";
 import { t } from "../i18n";
 import { visualizationReferences } from "./markdownReferences";
 import { modelChip, permissionChip, providerLogo } from "./presentation";
 import { projectMonogram } from "./projectMonogram";
-import { canSnoozeConversation, compareSidebarOrder, remoteThread, remoteTime } from "./threadRows";
+import { canSnoozeConversation, compareSidebarOrder, remoteGithubAvailable, remoteThread, remoteTime } from "./threadRows";
 
 export interface FeedOptions {
   snapshot: () => Snapshot;
@@ -17,6 +17,7 @@ export interface FeedOptions {
   limits?: () => AccountLimits[];
   model?: (settings: ModelSettings) => ModelName;
   watchThread?: (threadID: string) => void | Promise<void>;
+  readLinks?: (threadID: string) => GithubLinks;
   clock?: () => number;
 }
 
@@ -85,6 +86,17 @@ function linkedBadges(thread: Conversation): Pick<ThreadRow, "pullRequest" | "is
       label: issues.length === 1 ? issue.title : t(`${issues.length} issues`, `${issues.length}件の Issue`),
     } : undefined,
   };
+}
+
+function linkedItems(thread: Conversation, readLinks?: FeedOptions["readLinks"]): LinkedItem[] {
+  // The live checks can advance without changing the persisted sidebar badge.
+  const { pullRequests, issues } = readLinks?.(thread.id) ?? { pullRequests: thread.linkedPullRequests ?? [], issues: thread.linkedIssues ?? [] };
+  return [...pullRequests, ...issues].flatMap(({ reference, title, snapshot }) => {
+    const ref = parseGithubLocation(reference)?.ref;
+    if (!ref) return [];
+    return [{ ref, title, stats: snapshot?.stats, state: snapshot?.state === "unknown" ? undefined : snapshot?.state,
+      checks: snapshot?.checks === "unknown" || snapshot?.checks === "none" ? undefined : snapshot?.checks }];
+  });
 }
 
 function row(
@@ -175,13 +187,14 @@ function remoteMessage(message: ChatMessage): Message | undefined {
     ? visualizationReferences(message.text).map(({ line, title }) => ({ line, title })) : undefined;
   return {
     id: message.id, role: message.role, text: message.text, progress: message.isProgress || undefined,
+    canFork: message.role === "assistant" && !widget && !message.isProgress && !message.incompleteReply && message.canFork || undefined,
     incomplete: message.incompleteReply, attachments: names?.length ? names : undefined,
     imageAttachments: images?.length ? images : undefined, widget: widget || undefined,
     visualizations: visualizations?.length ? visualizations : undefined,
   };
 }
 
-function availableThreadState(snapshot: Snapshot, project: Project, thread: Conversation, model: NonNullable<FeedOptions["model"]>): RemoteState {
+function availableThreadState(snapshot: Snapshot, project: Project, thread: Conversation, options: FeedOptions): RemoteState {
   const state = threadState(snapshot, thread);
   const approval = state?.toolApprovals?.[0];
   const question = state?.agentQuestions?.[0];
@@ -193,11 +206,13 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
   const settings = effectiveModel(snapshot.workspace, project, thread);
   const providerSubagent = thread.providerSubagent;
   const current = providerSubagent?.model ? { ...settings, model: providerSubagent.model } : settings;
-  const chip = model(current);
+  const chip = (options.model ?? modelChip)(current);
   if (providerSubagent?.effort) chip.effort = providerSubagent.effort;
   const phase = state?.phase === "starting" ? "connecting" : state?.phase === "running" || state?.phase === "stopping" ? state.phase : "ready";
   return {
     title: threadTitle(thread), project: projectTitle(project), monogram: monogram(project),
+    forkOrigin: thread.forkOrigin && remoteThread(snapshot.workspace, thread.forkOrigin.threadID)?.thread.id,
+    github: remoteGithubAvailable(project, thread) ? linkedItems(thread, options.readLinks) : undefined,
     phase, worktree: worktreeProgress(thread, state?.messages ?? []),
     activity: state?.activity || undefined, workingSince: remoteTime(state?.workingSince),
     approval: approval ? { id: approval.requestID, title: approval.title?.trim() || t(`Allow ${approval.tool}?`, `${approval.tool} を許可しますか？`),
@@ -206,7 +221,8 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
       : question.questions.map(({ header, prompt }) => [header, prompt].filter(Boolean).join(": ")) } : undefined,
     error: state?.error !== thread.worktreeLaunch?.failure ? state?.error : undefined, queued: queued?.length ? queued : undefined,
     model: chip, permission: permissionChip(snapshot.workspace, project, thread, settings),
-    readOnly: providerSubagent ? t("Runs on its own", "独立して実行されます") : undefined,
+    readOnly: providerSubagent ? t("Runs on its own", "独立して実行されます")
+      : thread.importedPiSessionID ? t("Imported Pi session · Read only", "インポートしたPiセッション · 読み取り専用") : undefined,
   };
 }
 
@@ -293,7 +309,7 @@ export class RemoteThreadFeed {
     // the normal draft restrictions still apply to commands, history loading and file access.
     const scope = remoteThread(snapshot.workspace, threadID, { includeWorktreeLaunch: true });
     const data = scope ? threadState(snapshot, scope.thread) : undefined;
-    const state: RemoteState = scope ? availableThreadState(snapshot, scope.project, scope.thread, this.options.model ?? modelChip)
+    const state: RemoteState = scope ? availableThreadState(snapshot, scope.project, scope.thread, this.options)
       : { missing: true, phase: "ready" };
     const transcript = data?.messages;
     const messages = transcript === watch.transcript ? watch.messages : transcript?.flatMap((message) => remoteMessage(message) ?? []) ?? [];

@@ -24,6 +24,7 @@ const sha = state.head;
 const checkUrl = prUrl.slice(0, prUrl.indexOf("/pull/")) + "/actions/runs/123/job/456";
 const pr = {
   number: 42, title: "Improve the widget", body: "**Details**", state: state.prState ?? "OPEN", isDraft: false,
+  changedFiles: 1, additions: 1, deletions: 1,
   url: prUrl, headRefOid: sha, baseRefOid: "b".repeat(40), headRefName: "feature", baseRefName: "main",
   author: { login: "octocat" }, labels: [{ name: "bug" }], extra: "ignored", reviewRequests: [{ login: "person" }],
   statusCheckRollup: [{ name: "Build", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: checkUrl, workflowName: "CI" }],

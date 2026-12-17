@@ -2,30 +2,58 @@ import type { Outcome } from "../../../Remote/src/shared/protocol";
 import { chatRequest } from "../chat/contract";
 import { locate, worktreesStartFromRemote } from "../domain";
 import { defaultWorktreeBranch } from "../git/worktree";
-import type { GithubInvoke } from "../github/contract";
+import type { GithubRequest, GithubResponse } from "../github/contract";
+import type { GithubExecution } from "../github/service";
 import type { LinkScheme } from "../links/contract";
 import type { ProviderHost } from "../providers/host";
 import { sidebarLimitProviders } from "../providers/sidebarLimits";
 import { RemoteActions } from "../remote/RemoteActions";
 import type { RemoteAction } from "../remote/contract";
-import { remoteThread } from "../remote/threadRows";
+import { remoteGithubAvailable, remoteThread } from "../remote/threadRows";
 import { newThread } from "./projects";
 import { previousWorktree } from "./repositories";
 import { type WorkspaceState, errorText } from "./state";
 import type { Turns } from "./turns";
 
-type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop">;
+type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop" | "forkRemote">;
+type RemoteGithubInvoke = (request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>;
 type RemoteProvider = Pick<ProviderHost, "cachedList" | "cachedLimits" | "invoke" | "list" | "resolveModel" | "validateDraft">;
 
 export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provider: RemoteProvider, env: NodeJS.ProcessEnv,
-  { stopChild, linkScheme, github }: { stopChild?: (id: string) => Promise<boolean>; linkScheme?: LinkScheme; github?: GithubInvoke } = {}) {
+  { stopChild, linkScheme, github }: { stopChild?: (id: string) => Promise<boolean>; linkScheme?: LinkScheme; github?: RemoteGithubInvoke } = {}) {
   const actions = new RemoteActions({
     snapshot: state.snapshot, updateWorkspace: state.edit, provider, env, isBusy: state.busy, linkScheme, github,
     limitProviders: () => sidebarLimitProviders(state.snapshot().deviceSettings?.sidebarLimits),
   });
 
-  async function perform(request: RemoteAction): Promise<Outcome> {
+  async function perform(request: RemoteAction, available?: () => boolean): Promise<Outcome> {
     try {
+      if (request.type === "fork" || request.type === "github") {
+        const check = () => {
+          if (available && !available()) throw new Error("unpaired");
+          const entry = remoteThread(state.workspace(), request.threadID);
+          if (!entry || entry.thread.providerSubagent || entry.thread.importedPiSessionID || entry.thread.worktreeLaunch ||
+            (request.type === "github" && !remoteGithubAvailable(entry.project, entry.thread))) {
+            throw new Error("That thread is no longer available.");
+          }
+          return entry.thread.id;
+        };
+        const threadID = check();
+        if (request.type === "fork") {
+          return { ok: true, threadID: await turns.forkRemote(threadID, request.messageID, request.title, check) };
+        }
+        if (!github) throw new Error("GitHub is unavailable.");
+        const action = request.request;
+        const result = await github({ ...action, scope: { threadId: threadID },
+          ...(action.op === "list" && { state: "all" as const, order: "updated" as const, limit: 20 }) },
+          { checkoutOnly: true, validateWrite: check });
+        check();
+        switch (result.type) {
+          case "list": case "overview": case "files": case "creation": case "updated":
+            return { ok: true, github: result };
+          default: throw new Error("Unexpected GitHub response.");
+        }
+      }
       if (request.type === "create") {
         const model = await actions.resolveModel(request.projectID, request.model);
         await provider.validateDraft(model, request.text, request.attachments);

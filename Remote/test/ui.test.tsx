@@ -631,6 +631,25 @@ describe("a thread", () => {
     expect(failed).not.toContain("メッセージはまだありません");
   });
 
+  test("offers the earlier finished reply during a turn, and a way back from a fork", async () => {
+    const ref = { kind: "pullRequest" as const, repository: "octo/app", number: 8, url: "https://github.com/octo/app/pull/8" };
+    const messages = [{ id: "done", role: "assistant" as const, text: "Done", canFork: true },
+      ...conversation.map(m => ({ ...m, canFork: true }))];
+    const parent = "11111111-1111-4111-8111-111111111111";
+    const renderThread = (state: Partial<ThreadState>) => render(<ThreadScreenView threadID={threadID} list={list} online
+      thread={thread(state, { messages })} />);
+    const html = await renderThread({ phase: "running", forkOrigin: parent, github: [{ ref, title: "Search", state: "open" }] });
+    expect(html.match(/この回答から分岐/g)).toHaveLength(1);
+    expect(html).toContain("分岐元の会話を開く");
+    expect(html).toContain("/t/" + parent);
+    expect(html).toContain("PR #8 · Search");
+    const idle = await renderThread({ github: [{ ref, title: "Search", checks: "passed",
+      stats: { files: 2, additions: 5, deletions: 1, passing: 3, total: 3 } }] });
+    expect(idle).toMatch(/linked-pull.*CI 3\/3.*2 ファイル.*\+5.*−1/);
+    expect(await renderThread({ readOnly: "Read only" })).not.toMatch(/この回答から分岐|thread-github/);
+    expect(await renderThread({ github: [] })).toContain("プルリクエストと Issue");
+  });
+
   test("names its project and title, and draws the conversation as the Mac does", async () => {
     const html = await render(<ThreadScreenView threadID={threadID} thread={thread({}, { messages: conversation })} list={null} online />);
     expect(html).toContain('<span class="bar-project">HiveVibe Code</span><span class="bar-slash">/</span><span class="bar-title">リモートアクセスの段階 2</span>');

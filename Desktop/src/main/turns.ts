@@ -53,7 +53,7 @@ export class Turns {
   private readonly running = new Map<string, AbortController>();
   private readonly settled = new Map<string, PromiseWithResolvers<void>>();
   private readonly editing = new Map<string, string>();
-  private readonly writes = new Map<string, Promise<void>>();
+  private readonly writes = new Map<string, Promise<unknown>>();
   private closed = false;
   private historyMutation = false;
 
@@ -212,14 +212,14 @@ export class Turns {
     if (request.action === "stop" || request.action === "approval" || request.action === "question") {
       return this.command(request);
     }
-    return this.serializeEdit(id, request);
+    return this.serializeEdit(id, () => this.command(request));
   }
 
-  private async serializeEdit(id: string, request: ChatRequest) {
+  private async serializeEdit<T>(id: string, work: () => Promise<T>) {
     const before = this.writes.get(id);
-    const next = (before ?? Promise.resolve()).catch(() => {}).then(() => this.command(request));
+    const next = (before ?? Promise.resolve()).catch(() => {}).then(work);
     this.writes.set(id, next);
-    try { await next; }
+    try { return await next; }
     finally { if (this.writes.get(id) === next) this.writes.delete(id); }
   }
 
@@ -323,7 +323,8 @@ export class Turns {
       }
       case "fork":
         if (sideChatID) throw new Error("Select a main thread to fork.");
-        return this.fork(threadID, request.messageID);
+        await this.fork(threadID, request.messageID);
+        return;
       case "rewind":
         if (sideChatID) throw new Error("Select a main thread to edit.");
         return this.rewind(threadID, request.messageID, request.resend);
@@ -684,35 +685,50 @@ export class Turns {
     });
   }
 
-  private async fork(id: string, messageID: string) {
+  forkRemote(id: string, messageID: string, title: string, validate: () => void) {
+    return this.serializeEdit(id, () => this.fork(id, messageID, { title, validate }));
+  }
+
+  private async fork(id: string, messageID: string, remote?: { title: string; validate: () => void }) {
+    if (this.closed) throw new Error("The workspace is closing.");
     if (this.historyMutation) throw new Error("Wait for the current history operation to finish.");
+    remote?.validate();
     const { project, thread } = this.state.writable(id);
-    if (!this.state.thread(id).messages.some(m => m.id === messageID && m.canFork)) throw new Error("Choose a finished reply.");
+    const reply = this.state.thread(id).messages.find(m => m.id === messageID);
+    if (reply?.role !== "assistant" || !reply.canFork || reply.incompleteReply || reply.widget || reply.isProgress) {
+      throw new Error("Choose a finished reply.");
+    }
     const threadID = newID();
     const pending = { projectID: project.id, threadID };
     const store = this.state.store;
     this.historyMutation = true;
     try {
-      const session = this.connections.get(id) ?? await this.connections.connect({ threadID: id });
+      // A phone may have read this thread from disk without ever opening its worker on the Mac.
+      this.scopes.set(id, { threadID: id });
+      const current = this.connections.get(id);
+      const session = current?.ready ? current : await this.connections.connect({ threadID: id });
+      remote?.validate();
       store.prepareHistory(pending, this.state.workspace());
       await session.fork(threadID, messageID);
       if (!store.forkHasHistory(pending)) throw new Error("The fork history is missing.");
+      remote?.validate();
       this.state.edit(w => {
         const targetProject = locate(w, id).project;
         const model = this.connections.model(id) ?? effectiveModel(w, project, thread);
         const fork: Conversation = {
-          id: threadID, title: thread.title + " fork", archived: false, location: thread.location, lastActiveAt: now(),
+          id: threadID, title: remote?.title.trim() || thread.title + " fork", archived: false, location: thread.location, lastActiveAt: now(),
           historyModel: model, modelSelection: model, forkOrigin: { threadID: id, messageID, sourceContext: this.events.context.forkSource(id, messageID) },
           delegatedPermission: thread.delegatedPermission,
         };
         targetProject.conversations.unshift(fork);
-        openThread(w, targetProject, fork);
+        if (!remote) openThread(w, targetProject, fork);
       });
     } finally {
       this.historyMutation = false;
       store.recoverHistory(this.state.workspace());
     }
-    await this.open({ threadID });
+    if (!remote) await this.open({ threadID });
+    return threadID;
   }
 
   private async rewind(id: string, messageID: string, resend: boolean) {
