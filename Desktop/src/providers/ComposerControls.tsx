@@ -7,7 +7,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Kbd } from "../ui/kbd";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronRight, Lock, PenLine, RotateCcw, Search, ShieldCheck, ShieldOff, Star, Workflow, Zap } from "lucide-react";
-import { account, effectiveModel, permission, type ModelSettings, type ToolPermission, type Workspace } from "../domain";
+import { account, effectiveModel, isCodexCloud, permission, type ModelSettings, type ToolPermission, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { modelPickerJumps } from "../keys/commands";
 import { effectiveShortcutLabel } from "../keys/config";
@@ -125,11 +125,12 @@ export function ComposerPermissions({workspace, threadID, invoke, disabled, onOp
 export function ComposerModelPicker(props: ComposerProviderProps & Pick<ModelPickerProps, "onProviders">) {
   const {workspace, threadID} = props;
   const {project, thread} = scopeOf(workspace, threadID);
-  return <ModelPicker {...props} model={effectiveModel(workspace, project, thread)}
+  return <ModelPicker {...props} codexCloud={isCodexCloud(thread)} model={effectiveModel(workspace, project, thread)}
     target={{scope: "thread", threadID}} disabled={props.disabled || Boolean(thread?.importedPiSessionID || thread?.providerSubagent || thread?.archived)}/>;
 }
 
 export interface ModelPickerProps {
+  codexCloud?: boolean;
   onProviders?: (entries: ProviderEntry[]) => void;
   workspace: Workspace;
   model: ModelSettings;
@@ -145,7 +146,7 @@ function matches(row: {entry: ProviderEntry; model: ProviderModel}, query: strin
 
 // Picker layout and controls adapted from apps/web/src/components/chat/ProviderModelPicker.tsx,
 // ComposerModelEffort.tsx, and ComposerFooterControls.tsx; T3 Code v0.1.16 (MIT).
-export function ModelPicker({workspace, model, target, invoke, disabled, onOpenSettings, onProviders}: ModelPickerProps) {
+export function ModelPicker({workspace, model, target, invoke, disabled, onOpenSettings, onProviders, codexCloud}: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<ProviderList>();
   const [tab, setTab] = useState(model.provider);
@@ -161,15 +162,16 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const keyContext = { ...useKeybindingContext(), platform: keyboardPlatform, modelPickerOpen: true };
   const favorites = workspace.favoriteModels ?? [];
   const currentKey = modelKey(account(model), model.model);
-  const entries = list?.entries.filter((entry) => entry.enabled || entry.id === model.provider) ?? [];
+  const entries = list?.entries.filter(entry => (entry.enabled || entry.id === model.provider) &&
+    (!codexCloud || agentFamily(entry.id) === "codex")) ?? [];
   const current = entries.find(({id}) => id === model.provider);
   const descriptor = current?.models.find(({id}) => id === model.model);
   const activeName = accountName(current ?? {id: model.provider, name: providerName(model.provider), preferences: workspace.providers?.[model.provider] ?? {}});
   const modelName = descriptor?.name ?? model.model;
-  const levels = (descriptor?.efforts ?? descriptor?.levels ?? []).filter((item) => thinkingLevel.safeParse(item).success);
+  const levels = codexCloud ? [] : (descriptor?.efforts ?? descriptor?.levels ?? []).filter((item) => thinkingLevel.safeParse(item).success);
   const selectedLevel = model.thinkingLevel ?? descriptor?.defaultEffort ?? (levels.includes("medium") ? "medium" : levels[0]);
   const composerTarget = target.scope === "thread" || target.scope === "side";
-  const optionDescriptors = descriptor?.options ?? [];
+  const optionDescriptors = codexCloud ? [] : descriptor?.options ?? [];
   const footerOptionIDs = composerTarget ? new Set(["serviceTier", "fastMode", "ultracode"]) : new Set<string>();
   const serviceTier = composerTarget ? optionDescriptors.find((option): option is Extract<ModelOption, {type: "select"}> =>
     option.id === "serviceTier" && option.type === "select") : undefined;
@@ -322,7 +324,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       if (row?.enabled && !saving) void choose(row);
     }
   };
-  const showEffort = levels.length > 1 || (!descriptor && !!model.thinkingLevel);
+  const showEffort = !codexCloud && (levels.length > 1 || (!descriptor && !!model.thinkingLevel));
   const title = [activeName, modelName, showEffort ? effortName(selectedLevel) : undefined].filter(Boolean).join(" ");
   const inlineModelName = composerTarget && /^gpt-/i.test(modelName)
     ? modelName.replace(/^GPT-/i, "").replace(/-/g, " ").replace(/\b[a-z]/g, value => value.toUpperCase())
@@ -344,7 +346,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       {chipAccount && <span className="provider-chip-account">{chipAccount}</span>}
       <span>{chipModelName}
         {showEffort && <span className="provider-effort-label"> {effortName(selectedLevel)}</span>}</span>
-      {Boolean(model.options?.fastMode || model.options?.serviceTier === "fast") && <Zap size={12}/>}
+      {!codexCloud && Boolean(model.options?.fastMode || model.options?.serviceTier === "fast") && <Zap size={12}/>}
       {!composerTarget && <ChevronDown size={12}/>}
       </PopoverTrigger>
       <PopoverPopup ref={ref} initialFocus={search} side={composerTarget ? "top" : "bottom"} align="end" padding="none"
@@ -457,7 +459,8 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
           })}
         </div> : null}
       </div>
-      <footer className={`provider-picker-footer${target.scope === "thread" ? " provider-picker-footer-composer" : ""}`}>
+      {codexCloud && error && <span className="provider-error" role="alert">{error}</span>}
+      {!codexCloud && <footer className={`provider-picker-footer${target.scope === "thread" ? " provider-picker-footer-composer" : ""}`}>
         <span className={composerTarget && !error ? "provider-picker-title sr-only" : "provider-picker-title"} title={title}>
           {error ? <span className="provider-error" role="alert">{error}</span> : title}
         </span>
@@ -494,7 +497,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
         </button>}
         {target.scope === "thread" && <ComposerPermissions workspace={workspace} threadID={target.threadID} invoke={invoke}
           disabled={disabled} onOpenSettings={onOpenSettings}/>}
-      </footer>
+      </footer>}
         </div>
       </PopoverPopup>
     </Popover>

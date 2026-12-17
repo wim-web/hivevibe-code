@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ComponentProps } fro
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
 import type { WorkspaceRequest } from "../commands";
-import { now } from "../domain";
+import { isCodexCloud, now } from "../domain";
 import { useGitStatus } from "../git/rendererState";
 import { t } from "../i18n";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -181,7 +181,7 @@ function Header(props: ThreadHeaderProps) {
           pressed={detailsVisible} aria-expanded={detailsVisible} aria-haspopup={inlineDetails ? undefined : "dialog"}
           onClick={() => toggleDetails(!detailsVisible)}><SquareMenu size={16} /></HeaderButton>
         {!props.panelControlsMoved && onToggleTerminal && <HeaderButton label={t("Toggle terminal drawer", "ターミナルドロワーを開閉")} command="terminal.toggle"
-          disabled={needsWorktree} pressed={Boolean(terminalOpen)} onClick={onToggleTerminal}><PanelBottom size={16} /></HeaderButton>}
+          disabled={needsWorktree || isCodexCloud(thread)} pressed={Boolean(terminalOpen)} onClick={onToggleTerminal}><PanelBottom size={16} /></HeaderButton>}
         {!props.panelControlsMoved && onToggleRightPanel && <HeaderButton command="rightPanel.toggle"
           label={t("Toggle right panel", "右パネルを開閉")} pressed={Boolean(rightPanelOpen)} onClick={onToggleRightPanel}
           onKeyDown={onSurface ? event => {
@@ -202,7 +202,7 @@ function Header(props: ThreadHeaderProps) {
       snoozeCustom={() => setCustomSnooze(true)} canArchive={canArchive} working={working} report={report} />)}
     {surfaces && onSurface && <SidebarMenu label={t("Open a surface", "パネルを開く")} anchor={surfaces}
       close={keyboard => { if (keyboard) restorePopupFocus(surfaces); setSurfaces(undefined); }}
-      items={surfaceMenu(onSurface, needsWorktree, Boolean(thread.linkedIssues?.length || thread.linkedPullRequests?.length))} />}
+      items={surfaceMenu(onSurface, needsWorktree, isCodexCloud(thread), Boolean(thread.linkedIssues?.length || thread.linkedPullRequests?.length))} />}
     {detailsVisible && !inlineDetails && detailsTrigger && <ThreadDetailsPopover {...props} anchor={detailsTrigger}
       close={focus => { toggleDetails(false); if (focus) detailsTrigger.focus(); }} />}
     {archive && <ChatDialog title={t("Archive thread?", "スレッドをアーカイブしますか？")} onClose={() => { if (!archiving) setArchive(false); }}
@@ -273,11 +273,11 @@ function TitleEditor({ title, onCommit, onClose }: { title: string; onCommit: (t
     }} />;
 }
 
-function surfaceMenu(open: (surface: ThreadSurface) => void, needsWorktree: boolean, hasLinks: boolean): MenuItem[] {
+function surfaceMenu(open: (surface: ThreadSurface) => void, needsWorktree: boolean, cloud: boolean, hasLinks: boolean): MenuItem[] {
   return [
     { label: t("Browser", "ブラウザー"), icon: <Globe />, choose: () => open("browser") },
-    { label: t("Files", "ファイル"), icon: <Folder />, choose: () => open("files") },
-    { label: t("Changes", "変更"), icon: <GitBranch />, disabled: needsWorktree, choose: () => open("changes") },
+    { label: t("Files", "ファイル"), icon: <Folder />, disabled: cloud, choose: () => open("files") },
+    { label: t("Changes", "変更"), icon: <GitBranch />, disabled: cloud || needsWorktree, choose: () => open("changes") },
     { label: t("Linked items", "リンクされた項目"), icon: <ListTree />, disabled: !hasLinks, choose: () => open("linkedItems") },
   ];
 }
@@ -290,7 +290,7 @@ function ThreadActionsMenu({ snapshot, project, thread, bridge, onFind, onOpenSe
   }) {
   const threadID = thread.id;
   const { value: git } = useGitStatus({ threadID, invoke: bridge.git });
-  const branch = !project.kind && (thread.location && "newWorktree" in thread.location
+  const branch = !isCodexCloud(thread) && !project.kind && (thread.location && "newWorktree" in thread.location
     ? Boolean(thread.location.newWorktree.base) : !git || Boolean(git.branch));
   const send = (request: WorkspaceRequest) => { void bridge.workspace(request).catch(report); };
   const invoke = (request: WorkspaceRequest) => () => send(request);
@@ -336,7 +336,7 @@ function ThreadActionsMenu({ snapshot, project, thread, bridge, onFind, onOpenSe
   if (project.kind) items.push({ label: t("Turn into project", "プロジェクトに変換"), icon: <Folder />,
     disabled: working, choose: invoke({ action: "convert", threadID }) });
   items.push("separator", { label: t("Copy", "コピー"), icon: <Copy />, items: [
-    { label: t("Path", "パス"), icon: <Folder />, choose: copy("path") },
+    { label: t("Path", "パス"), icon: <Folder />, disabled: isCodexCloud(thread), choose: copy("path") },
     ...(branch ? [{ label: t("Branch", "ブランチ"), icon: <GitBranch />, choose: copy("branch") }] : []),
     { label: t("Thread", "スレッド"), icon: <Link />, choose: () => { void bridge.link({ action: "copyThread", threadID }).catch(report); } },
     { label: t("Thread ID", "スレッド ID"), icon: <Hash />, choose: copy("id") },

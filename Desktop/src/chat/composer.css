@@ -35,7 +35,7 @@
 .tn-chat-composer-actions { display: flex; align-items: center; gap: 8px; }
 .tn-chat button.tn-chat-send { border: 0; padding: 0; flex-shrink: 0; }
 .tn-chat .tn-chat-context-row { min-height: 32px; overflow: visible; gap: 4px; font-size: .75rem; line-height: 1rem; }
-.tn-chat-workspace-picker { flex: 1; min-width: 0; }
+.tn-chat-workspace-picker { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .tn-chat-workspace-picker .git-workspace-picker[data-worktree-draft] { justify-content: flex-start; gap: 6px; }
 .tn-chat-workspace-picker [data-worktree-draft] [data-git-control="branch"]::before {
   content: "";

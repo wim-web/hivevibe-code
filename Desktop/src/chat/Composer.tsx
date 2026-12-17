@@ -13,7 +13,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PromptEditor, promptSelection, type PromptElement } from "./PromptEditor";
 import { ComposerStash } from "./ComposerStash";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
-import { inlineAttachment, appendAttachments, attachmentImage, attachmentText, pastedText, prepareAttachment } from "./attachments";
+import { inlineAttachment, appendAttachments, attachmentImage, attachmentText, cloudAttachmentError, pastedText, prepareAttachment } from "./attachments";
 import type { ChatInvoke, ChatProps } from "./Chat";
 import { maxAttachmentCount, maxDraftLength } from "./contract";
 import {
@@ -131,10 +131,11 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const supportsImages = state.supportsImages !== false;
   const incompatibleImage = !supportsImages && draft.attachments.some(({ payload }) => payload?.mimeType.startsWith("image/"));
   const missingAttachment = draft.attachments.some(({ payload, storedFile }) => !payload && !storedFile);
+  const cloudError = cloudAttachmentError(thread, draft.attachments);
   const hasDraft = hasContent(draft);
   const visibleAttachments = draft.attachments.filter(item => !inlineAttachment(item));
   const references = draft.attachments.filter(inlineAttachment);
-  const canSubmit = !busy && !importing && !lockedDraft && !incompatibleImage && !missingAttachment &&
+  const canSubmit = !busy && !importing && !lockedDraft && !incompatibleImage && !missingAttachment && !cloudError &&
     (hasDraft || side !== undefined) && (editing || side !== undefined || !isWorking || isFollowing);
   const shortcut = chat.sendShortcut === "modEnter" ? "mod-enter" : chat.sendShortcut ?? "enter";
   const followUp = chat.followUp ?? "steer";
@@ -662,8 +663,8 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
               </button>}
         </div>
       </div>
-      {(error || storage.saveError || incompatibleImage || missingAttachment) && <div className="tn-chat-composer-error" role="alert">
-        {error || storage.saveError || (incompatibleImage ? t("This model does not accept images.", "このモデルは画像を受け付けません。")
+      {(error || storage.saveError || cloudError || incompatibleImage || missingAttachment) && <div className="tn-chat-composer-error" role="alert">
+        {error || storage.saveError || cloudError || (incompatibleImage ? t("This model does not accept images.", "このモデルは画像を受け付けません。")
           : t("Remove unavailable attachments before sending.", "送信前に利用できない添付を削除してください。"))}
         {storage.saveError && <button type="button" disabled={busy} onClick={() => void storage.save(storage.current.current)}>
           {t("Retry Saving", "保存を再試行")}

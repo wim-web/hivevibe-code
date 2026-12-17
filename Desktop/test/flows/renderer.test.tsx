@@ -277,6 +277,75 @@ test("New thread → Back → Add project and the group editor persist the added
   expect(app.savedTranscript()).toBe(app.oldTranscript);
 }, 20_000);
 
+test("the Codex destination menu switches a draft and shows the Cloud destination after sending", async () => {
+  const provider = vi.fn(desktop.provider);
+  desktop.provider = provider;
+  async function waitForCatalog() {
+    const index = provider.mock.calls.findLastIndex(([request]) => request.type === "codexEnvironments");
+    expect(index).toBeGreaterThanOrEqual(0);
+    await act(async () => { await provider.mock.results[index]!.value; });
+  }
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  async function choose(from: string, to: string) {
+    await clickControl(`[aria-label="Run in: ${from}"]`);
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(row => row.textContent === to);
+    expect(item).toBeDefined();
+    await act(async () => {
+      item!.click();
+      await waitFor(() => {
+        expect(app.thread().location).toHaveProperty(to === "Codex Cloud" ? "codexCloud" : "project");
+        expect(app.snapshot().threads[app.threadID]).toMatchObject({ phase: "idle", sessionReady: true });
+      });
+    });
+  }
+  await choose("This Mac", "Codex Cloud");
+  const retry = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(item => item.textContent === "Retry");
+  await waitForCatalog();
+  expect(retry()).toBeDefined();
+  expect(document.body.textContent).toContain("Sign in to Codex with ChatGPT.");
+  app.mockCloudEnvironments();
+  await act(async () => retry()!.click());
+  async function pickEnvironment(name: string, id?: string) {
+    const option = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find(item => item.textContent?.startsWith(name));
+    await waitForCatalog();
+    expect(option()).toBeDefined();
+    await act(async () => {
+      option()!.click();
+      await waitFor(() => {
+        const location = app.thread().location;
+        expect(location && "codexCloud" in location && location.codexCloud.environment?.id).toBe(id);
+      });
+    });
+    expect(container.querySelector(`[aria-label="Cloud environment: ${name}"]`)).not.toBeNull();
+  }
+  await pickEnvironment("frontend-dev", "asenvcfg_frontend");
+  await clickControl('[aria-label="Cloud environment: frontend-dev"]');
+  await pickEnvironment("Default environment");
+  expect(container.querySelector(".git-workspace-picker")).toBeNull();
+  expect(container.querySelector(".provider-permission-chip")).toBeNull();
+  await clickControl(".provider-model-chip");
+  expect(document.querySelector(".provider-picker-footer")).toBeNull();
+  expect(document.querySelector(".provider-traits")).toBeNull();
+  await clickControl(".provider-model-chip");
+  await choose("Codex Cloud", "This Mac");
+  expect(container.querySelector(".provider-permission-chip")).not.toBeNull();
+  await choose("This Mac", "Codex Cloud");
+  await pickEnvironment("backend-dev", "ws~asenvcfg_backend");
+  expect(draftText(composer())).toBe(app.draft);
+  await act(async () => {
+    composer().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await waitFor(() => expect(app.messages().at(-1)?.text).toBe("Cloud reply"));
+  });
+  expect(container.querySelector('[aria-label^="Run in:"]')).toBeNull();
+  expect(container.querySelector('[aria-label^="Cloud environment:"]')).toBeNull();
+  expect(container.querySelector(".tn-chat")?.textContent).toContain("Codex Cloud · backend-dev");
+  expect(app.wire("cloud/exec")[0]).toMatchObject({
+    argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "--model", "gpt-test", "--env", "ws~asenvcfg_backend", "-"],
+    prompt: expect.stringContaining("移行したメモ"),
+  });
+}, 20_000);
+
 test("a saved draft reaches the Server through the mounted renderer and comes back as a saved response", async () => {
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
   expect(draftText(composer())).toBe(app.draft);

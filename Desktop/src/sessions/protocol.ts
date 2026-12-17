@@ -22,6 +22,7 @@ export interface AgentRuntime {
 export interface OpenSession {
   attachmentDirectory?: string;
   cwd: string;
+  codexCloud?: { environmentID?: string };
   sessionDir: string;
   threadID: string;
   config?: ModelSettings;

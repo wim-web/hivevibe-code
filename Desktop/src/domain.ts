@@ -2,6 +2,7 @@ import { fromUnixMillis, workspaceDate } from "./workspace/time";
 import { z } from "zod";
 import { snoozeOptionSchema } from "./remote/snoozeOption";
 import { chatAttachmentSchema } from "./chat/contract";
+import { cloudEnvironmentSchema } from "./providers/contract";
 import { githubLinkSchema, githubWatchSchema, type GithubObservation } from "./github/contract";
 import { automationRunSchema, automationTaskSchema, delegatedTaskSchema } from "./tasks/contract";
 import { contextUsage, type SessionEvent } from "./sessions/protocol";
@@ -68,10 +69,16 @@ const providerSubagent = z.looseObject({
   status: z.enum(["pending", "running", "waiting", "idle", "completed", "failed", "cancelled", "interrupted"]).catch("interrupted").optional(),
   progress: text, result: text, startedAt: time, completedAt: time, parentMessageID: text,
 });
-const locationSchema = z.union([
+const localLocation = z.union([
   z.strictObject({ project: z.object({}) }),
   z.strictObject({ newWorktree: z.object({ branch: z.string(), base: z.string() }) }),
   z.strictObject({ worktree: z.object({ path: z.string(), base: text }) }),
+]);
+const locationSchema = z.union([
+  localLocation,
+  z.strictObject({ codexCloud: z.object({
+    previous: localLocation.optional(), startFromRemote: flag, environment: cloudEnvironmentSchema.optional(),
+  }) }),
 ]);
 const worktreeLaunch = z.looseObject({
   prompt: z.string(), id, originalDraft: text, stage: z.enum(["createCheckout", "openThread", "sendPrompt"]),
@@ -112,6 +119,15 @@ const conversation = z.looseObject({
   }) })]).optional(),
 });
 export type Conversation = z.infer<typeof conversation>;
+
+export function cloudSettings(thread?: Conversation) {
+  return thread?.location && "codexCloud" in thread.location ? thread.location.codexCloud : undefined;
+}
+
+export function isCodexCloud(thread?: Conversation) {
+  return !!cloudSettings(thread);
+}
+
 export const projectIcon = z.union([
   z.strictObject({ symbol: z.strictObject({ _0: z.string(), _1: z.string() }) }),
   z.strictObject({ monogram: z.strictObject({ _0: z.string(), _1: z.string() }) }),

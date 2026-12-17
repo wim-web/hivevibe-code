@@ -13,7 +13,7 @@ import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
 import { ThreadDetails } from "../details/ThreadDetails";
 import { ThreadHeader } from "../details/ThreadHeader";
-import { date, selected, workingDirectory } from "../domain";
+import { date, isCodexCloud, selected, workingDirectory } from "../domain";
 import { flushFileEdits } from "../files/drafts";
 import { openGitBranchPicker, openGitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
@@ -59,7 +59,7 @@ export function App({ bridge: raw, startup, device }: Props) {
   const { snapshot, machine } = startup;
   const { project, thread } = selected(snapshot.workspace);
   const threadID = thread?.id;
-  const canUseTerminal = !!thread && !thread.providerSubagent && !thread.importedPiSessionID &&
+  const canUseTerminal = !!thread && !isCodexCloud(thread) && !thread.providerSubagent && !thread.importedPiSessionID &&
     !thread.worktreeLaunch && !(thread.location && "newWorktree" in thread.location);
   const { visits, set: setVisits } = useVisits(threadID);
   const [settings, setSettings] = useState<Destination>();

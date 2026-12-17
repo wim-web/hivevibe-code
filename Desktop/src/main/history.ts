@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { locate, newID, now, type ChatMessage, type ComposerAttachment, type Conversation, type ModelSettings } from "../domain";
+import { cloudSettings, locate, newID, now, type ChatMessage, type ComposerAttachment, type Conversation, type ModelSettings } from "../domain";
 import type { Scope } from "./connect";
 import { WorkspaceState } from "./state";
 import { agentFamily } from "../providers/model";
@@ -73,6 +73,11 @@ export function acknowledge(state: WorkspaceState, scope: Scope, messages: ChatM
     }
     current.queuedMessages = remaining.length ? remaining : undefined;
     if (!recorded.length && !handled) return;
+    const cloud = cloudSettings(current);
+    if (current.isDraft && cloud) {
+      delete cloud.previous;
+      delete cloud.startFromRemote;
+    }
     current.isDraft = false;
     current.historyModel = model ?? current.historyModel;
     current.sidebarAnchorAt ??= current.lastActiveAt ?? now();

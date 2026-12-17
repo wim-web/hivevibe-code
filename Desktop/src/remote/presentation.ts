@@ -1,5 +1,5 @@
 import type { ModelName, PermissionName, ProviderLogoName } from "../../../Remote/src/shared/protocol";
-import { permission, type Conversation, type ModelSettings, type Project, type Workspace } from "../domain";
+import { isCodexCloud, permission, type Conversation, type ModelSettings, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { permissionLabel } from "../providers/model";
 
@@ -71,7 +71,7 @@ export function modelChip(settings: ModelSettings, name = settings.model): Model
 
 export function permissionChip(workspace: Workspace, project: Project | undefined, thread: Conversation | undefined,
   model: ModelSettings): PermissionName | undefined {
-  if ((model.provider === "local" && model.localTools !== true) || thread?.providerSubagent) return;
+  if ((model.provider === "local" && model.localTools !== true) || thread?.providerSubagent || isCodexCloud(thread)) return;
   const mode = permission(workspace, project, thread, model);
   const source = thread?.automationRun?.context ? t("Scheduled task", "スケジュール済みタスク")
     : thread?.delegatedPermission ? t("Delegated thread", "委任されたスレッド")

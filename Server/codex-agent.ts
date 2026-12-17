@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative } from "node:path";
 import { AgentError, agentEnvironment, expandHome, findAgent, launchArguments, programVersion } from "./agent-exec.ts";
 import { minutes, retryBudgetMs } from "./agent-failure.ts";
 import { withChatInstructions } from "./chat-instructions.ts";
+import { cloudEnvironments } from "./codex-environments.ts";
 import { tokenCount } from "./context-usage.ts";
 import { JsonRpcProcess } from "./json-rpc.ts";
 import type { JsonRpcError, JsonRpcOptions } from "./json-rpc.ts";
@@ -365,7 +366,7 @@ export function turnPermissions(permission: string) {
   throw new Error("This thread has unknown permissions.");
 }
 
-function findCodex({ binaryPath, cwd, env }: { binaryPath?: string; cwd?: string; env: NodeJS.ProcessEnv }) {
+export function findCodex({ binaryPath, cwd, env }: { binaryPath?: string; cwd?: string; env: NodeJS.ProcessEnv }) {
   try {
     return findAgent("codex", { binaryPath, cwd, env, label });
   } catch (error) {
@@ -492,6 +493,15 @@ function subscriptionLimits(response?: RateLimitsResponse) {
   }
   const plan = text(snapshot.planType);
   return { ...(plan && { plan }), windows };
+}
+
+export async function readCloudEnvironments({ runtime, cwd }: AgentStatusOptions) {
+  const { rpc } = await connect({ runtime, cwd: probeFolder(cwd, runtime.env ?? process.env), timeoutMs: 10_000 });
+  try {
+    return await cloudEnvironments(rpc);
+  } finally {
+    await rpc.close();
+  }
 }
 
 export async function readLimits({ runtime = {}, cwd }: Partial<AgentStatusOptions> = {}): Promise<StatusInput> {

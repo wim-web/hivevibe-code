@@ -1,16 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Square } from "lucide-react";
+import { Lock, Square } from "lucide-react";
 import type { Desktop } from "../bridge";
 import { Chat } from "../chat/Chat";
 import { DraftHero } from "../chat/DraftHero";
 import { githubPullRequestURL } from "../chat/logic";
-import { date, effectiveModel, selected, type Conversation as Thread, type Project, type Snapshot } from "../domain";
+import { date, effectiveModel, isCodexCloud, selected, type Conversation as Thread, type Project, type Snapshot } from "../domain";
 import type { FileLocation } from "../files/contract";
 import { GitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
 import { findGithubPullRequests } from "../github/find";
 import { t } from "../i18n";
 import { ComposerModelPicker, ComposerPermissions, ModelPicker } from "../providers/ComposerControls";
+import { CodexDestination } from "../providers/CodexDestination";
+import { canChooseCodexDestination, cloudLabel } from "../providers/model";
 import type { ProviderEntry } from "../providers/contract";
 import { ComposerProviderLimits } from "../providers/LimitIndicators";
 import type { DeviceSettings, SettingsPage } from "../settings/contract";
@@ -115,16 +117,19 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const onOpenAutomation = (id: string) => settings("scheduled-tasks", undefined, id);
   const tasks = { snapshot, threadID, invoke: bridge.tasks, openThread, openScheduledTask: onOpenAutomation, openExternal: onExternalLink };
   const location = thread.location;
+  const cloud = isCodexCloud(thread);
+  const chooseDestination = !side && !compact && !state.turnID && !state.messages.length && canChooseCodexDestination(thread, model);
   const mode = location && "newWorktree" in location ? "newWorktree" : location && "worktree" in location ? "worktree" : "local";
-  const canRunCode = !project.detached && !thread.archived && !thread.providerSubagent && !thread.importedPiSessionID &&
+  const fixedCloudModel = cloud && !chooseDestination;
+  const canRunCode = !cloud && !project.detached && !thread.archived && !thread.providerSubagent && !thread.importedPiSessionID &&
     !thread.worktreeLaunch && mode !== "newWorktree";
   return <>
     <Chat {...{ workspace, project, thread, state, sideChatID, compact, findMessageID, providerEntries }}
       invoke={bridge.chat} sendShortcut={device.sendShortcut} followUp={device.followUpBehavior}
       threadLinkScope={snapshot.threadLinkScope} managedShortcuts focusComposer={!compact || !!sideChatID}
-      onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={onFileLink} onThreadLink={openThread}
-      onLoadMarkdownImage={onLoadMarkdownImage} onLoadVisualization={onLoadVisualization} onLoadWidget={onLoadWidget}
-      onFindFiles={onFindFiles} onFindPullRequests={onFindPullRequests}
+      onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={cloud ? undefined : onFileLink} onThreadLink={openThread}
+      onLoadMarkdownImage={cloud ? undefined : onLoadMarkdownImage} onLoadVisualization={cloud ? undefined : onLoadVisualization} onLoadWidget={onLoadWidget}
+      onFindFiles={cloud ? undefined : onFindFiles} onFindPullRequests={onFindPullRequests}
       onCopy={async text => { await bridge.workspace({ action: "copy", text }); }}
       onRunCode={canRunCode ? async command => {
         if (compact && !sideChatID) await bridge.workspace({ action: "select", threadID });
@@ -145,11 +150,11 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
       }}
       onReadBackgroundOutput={onReadBackgroundOutput}
       onStopBackgroundWork={async () => { await bridge.workspace({ action: "stopBackground", threadID: sessionID }); }}
-      onSideChat={compact ? undefined : async (text, attachments) => {
+      onSideChat={compact || cloud ? undefined : async (text, attachments) => {
         const result = await bridge.workspace({ action: "newSide", threadID, text, attachments });
         if (result.type === "done" && result.sideChatID) show({ kind: "side", id: result.sideChatID });
       }}
-      canSideChat={!compact && !thread.isDraft}
+      canSideChat={!compact && !cloud && !thread.isDraft}
       readOnlyFooter={thread.providerSubagent ? <div className="tn-chat-read-only">
         {thread.providerSubagent.result ?? thread.providerSubagent.progress ?? t("Subagent", "サブエージェント")}
         {state.stoppable && <button onClick={() => void bridge.workspace({ action: "stopChild", threadID }).catch(report)}>
@@ -170,19 +175,25 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
             void bridge.workspace({ action: "project", operation: target.pinned ? "unpin" : "pin", projectID: target.id }).catch(report);
           },
         } : undefined} />}
-      onModelPicker={side ? undefined : () => parent.current?.querySelector<HTMLButtonElement>(".provider-model-chip")?.click()}
-      modelPicker={<div className="tn-composer-models" ref={parent}>
+      onModelPicker={side || fixedCloudModel ? undefined : () => parent.current?.querySelector<HTMLButtonElement>(".provider-model-chip")?.click()}
+      modelPicker={fixedCloudModel ? <span className="truncate text-xs text-muted-foreground">{model.model}</span> : <div className="tn-composer-models" ref={parent}>
         {side ? <ModelPicker workspace={workspace} model={model} invoke={bridge.provider} onProviders={setProviderEntries}
           target={{ scope: "side", threadID, sideChatID: side.id }} disabled={busy} onOpenSettings={onOpenSettings} />
           : <ComposerModelPicker workspace={workspace} threadID={threadID} invoke={bridge.provider}
             onProviders={setProviderEntries} onOpenSettings={onOpenSettings} />}
       </div>}
-      permissionPicker={!side && <ComposerPermissions workspace={workspace} threadID={threadID}
-        invoke={bridge.provider} onOpenSettings={onOpenSettings} />}
-      workspacePicker={!side && !project.kind && <GitWorkspacePicker threadID={threadID} invoke={bridge.git}
-        workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
-        commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
-        revision={state.lastFinishedTurnID} />}
+      permissionPicker={!side && !cloud && <ComposerPermissions workspace={workspace} threadID={threadID} invoke={bridge.provider} onOpenSettings={onOpenSettings} />}
+      workspacePicker={!side && (chooseDestination || cloud || !project.kind) && <>
+        {chooseDestination && <CodexDestination key={threadID + model.provider} thread={thread} provider={model.provider}
+          busy={busy} invoke={bridge.provider} report={report} />}
+        {fixedCloudModel && <div className="flex min-w-0 items-center gap-1.5 px-2 pt-2 text-xs text-muted-foreground">
+          <Lock className="size-3.5 shrink-0" /><span className="truncate" title={cloudLabel(thread)}>{cloudLabel(thread)}</span>
+        </div>}
+        {!cloud && !project.kind && <GitWorkspacePicker threadID={threadID} invoke={bridge.git}
+          workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
+          commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
+          revision={state.lastFinishedTurnID} />}
+      </>}
       limits={!side && <ComposerProviderLimits invoke={bridge.provider} preferences={workspace.providers} provider={model.provider} lastActivity={lastActivity}
         onOpenUsage={() => settings("usage", undefined, "limits")} />}
     />

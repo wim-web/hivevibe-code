@@ -1,6 +1,6 @@
 // A stand-in `codex app-server` for codex-agent.test.ts. It logs every line it receives to CODEX_FIXTURE_LOG and
 // plays a turn chosen by the prompt's first word.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 interface Params {
@@ -42,6 +42,32 @@ let archived = process.env.CODEX_FIXTURE_ARCHIVED === "1";
 let terminals: Terminal[] = [];
 
 log({ argv: process.argv.slice(2), codexHome: process.env.CODEX_HOME ?? null, cwd: process.cwd(), pid: process.pid });
+if (process.argv[2] === "exec") {
+  const argv = process.argv.slice(2);
+  const prompt = readFileSync(0, "utf8");
+  const image = argv.indexOf("--image");
+  log({ method: "cloud/exec", params: { argv, prompt, cwd: process.cwd(), home: process.env.CODEX_HOME,
+    image: image < 0 ? undefined : readFileSync(argv[image + 1]!, "base64") } });
+  if (!argv.includes("--cloud") || !argv.includes("--json")) process.exit(2);
+  const thread_id = "aabbccdd-1111-2222-3333-444455556666";
+  send({ type: "thread.started", thread_id });
+  send({ type: "turn.started" });
+  if (prompt === "refuse") {
+    send({ type: "turn.failed", error: { message: "Cloud approval required" } });
+    process.exit(1);
+  }
+  if (prompt === "wait") {
+    process.on("SIGINT", () => {
+      log({ method: "cloud/interrupt", params: thread_id });
+      process.exit(1);
+    });
+    send({ type: "item.started", item: { type: "command_execution", command: "cloud command" } });
+    await new Promise(resolve => setTimeout(resolve, 10_000));
+  }
+  send({ type: "item.completed", item: { type: "agent_message", id: "answer", text: "Cloud reply" } });
+  send({ type: "turn.completed" });
+  process.exit(0);
+}
 // Some builds print a banner before the protocol starts.
 process.stdout.write("codex app-server fixture\n");
 
