@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { newID } from "../domain";
-import type { GithubInvoke, GithubResponse } from "../github/contract";
+import type { GithubRequest, GithubResponse } from "../github/contract";
+import type { GithubExecution } from "../github/service";
 import { modelSettings } from "../providers/model";
 import { defaultDeviceSettings } from "../settings/contract";
 import { WorkspaceStore } from "../workspace/store";
@@ -21,15 +22,16 @@ function fixture() {
   });
   const stop = vi.fn();
   const stopChild = vi.fn<(id: string) => Promise<boolean>>();
-  const github = vi.fn<GithubInvoke>();
-  const remote = remoteCommands(state, { chat: vi.fn(), validateMessage: vi.fn(), enqueue: vi.fn(), stop }, {
+  const github = vi.fn<(request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>>();
+  const forkRemote = vi.fn();
+  const remote = remoteCommands(state, { chat: vi.fn(), validateMessage: vi.fn(), enqueue: vi.fn(), stop, forkRemote }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
   }, {}, { stopChild, linkScheme: "hvc", github });
-  return { state, id, remote, stop, stopChild, github, [Symbol.dispose]() {
+  return { state, id, remote, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
@@ -53,6 +55,32 @@ test("uses task cancellation before stopping a regular turn", async () => {
   expect(f.stop).not.toHaveBeenCalled();
   await expect(f.remote.perform({ type: "stop", threadID: f.id })).resolves.toEqual({ ok: true });
   expect(f.stop).toHaveBeenCalledExactlyOnceWith(f.id);
+});
+
+test("uses only the phone thread's scope and rechecks access before writing", async () => {
+  using f = fixture();
+  const child = newID();
+  f.forkRemote.mockResolvedValue(child);
+  const fork = { type: "fork", threadID: f.id, messageID: "reply", title: "Alternate" } as const;
+  await expect(f.remote.perform(fork)).resolves.toEqual({ ok: true, threadID: child });
+  expect(f.forkRemote).toHaveBeenCalledWith(f.id, "reply", "Alternate", expect.any(Function));
+  const github = { type: "github", threadID: f.id, request: { op: "list", kind: "issue" } } as const;
+  const result = { type: "list", repository: "acme/repo", items: [] } as const;
+  f.github.mockResolvedValue({ ...result, items: [] });
+  let paired = true;
+  await expect(f.remote.perform(github, () => paired)).resolves.toEqual({ ok: true, github: result });
+  expect(f.github).toHaveBeenCalledWith({ scope: { threadId: f.id }, ...github.request, state: "all", order: "updated", limit: 20 },
+    expect.objectContaining({ checkoutOnly: true, validateWrite: expect.any(Function) }));
+  const check = f.github.mock.calls[0]![1]!.validateWrite!;
+  paired = false;
+  expect(check).toThrow("unpaired");
+  paired = true;
+  f.state.editThread(f.id, thread => { thread.archived = true; });
+  expect(check).toThrow("available");
+  await expect(f.remote.perform(github)).resolves.toMatchObject({ ok: false });
+  await expect(f.remote.perform(fork)).resolves.toMatchObject({ ok: false });
+  expect(f.github).toHaveBeenCalledOnce();
+  expect(f.forkRemote).toHaveBeenCalledOnce();
 });
 
 test("answers what a device types after @, #, / and $ with the rows of the Mac composer's menu", async () => {

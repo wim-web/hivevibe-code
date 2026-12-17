@@ -166,6 +166,7 @@ const prDetail = itemDetail.extend({
   isDraft: z.boolean(), headRefOid: githubSha, baseRefOid: githubSha.nullish(), headRefName: z.string(), baseRefName: z.string(),
   headRepository: z.object({ nameWithOwner: nullableString }).nullish(), mergeable: nullableString, mergeStateStatus: nullableString,
   statusCheckRollup: z.array(checkRun).nullish(), mergedAt: nullableString, changedFiles: z.number().nullish(),
+  additions: z.number().nullish(), deletions: z.number().nullish(),
   reviewDecision: nullableString, autoMergeRequest: z.object({}).nullish(), maintainerCanModify: nullableBoolean,
   reviewRequests: z.array(z.object({ login: nullableString, name: nullableString, slug: nullableString })).nullish(),
 });
@@ -173,7 +174,7 @@ const issueDetail = itemDetail.extend({
   assignees: z.object({ nodes: users }).nullish(), stateReason: nullableString,
 });
 const detailFields = "number,title,state,author,url,body,labels,createdAt,updatedAt,closedAt";
-const prFields = detailFields + ",isDraft,headRefOid,baseRefOid,headRefName,baseRefName,headRepository,mergeable,mergeStateStatus,statusCheckRollup,mergedAt,changedFiles,reviewDecision,autoMergeRequest,maintainerCanModify,reviewRequests";
+const prFields = detailFields + ",isDraft,headRefOid,baseRefOid,headRefName,baseRefName,headRepository,mergeable,mergeStateStatus,statusCheckRollup,mergedAt,changedFiles,additions,deletions,reviewDecision,autoMergeRequest,maintainerCanModify,reviewRequests";
 
 export async function readDetail(cli: GithubCLI, ref: GithubItemRef): Promise<GithubDetail> {
   const pr = ref.kind === "pullRequest";
@@ -200,6 +201,7 @@ export async function readDetail(cli: GithubCLI, ref: GithubItemRef): Promise<Gi
       ...common, draft: data.isDraft, headSha: data.headRefOid.toLowerCase(), baseSha: data.baseRefOid?.toLowerCase(),
       headBranch: data.headRefName, baseBranch: data.baseRefName, headRepository: data.headRepository?.nameWithOwner?.toLowerCase(),
       mergeability: data.mergeable ?? undefined, mergeState: data.mergeStateStatus ?? undefined, changedFiles: data.changedFiles ?? undefined,
+      additions: data.additions ?? undefined, deletions: data.deletions ?? undefined,
       checks: data.statusCheckRollup?.map(toCheck) ?? [], checksAvailable: data.statusCheckRollup != null,
       reviewDecision: data.reviewDecision ?? undefined, autoMerge: Boolean(data.autoMergeRequest),
       maintainerCanModify: data.maintainerCanModify ?? undefined, mergedAt: data.mergedAt ?? undefined,

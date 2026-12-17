@@ -37,7 +37,7 @@ export const githubInlineComment = z.strictObject({
   body: githubComment,
 }).refine((value) => value.startLine === undefined || value.startLine < value.line);
 export const githubIssueState = githubName;
-const gitBranch = githubName.refine((value) => !value.startsWith("-"));
+export const gitBranch = githubName.refine((value) => !value.startsWith("-"));
 const revision = { expectedHeadSha: githubSha, expectedBase: gitBranch.optional(), expectedBaseSha: githubSha.optional() } as const;
 const commentBaseline = z.strictObject({
   viewer: text(128), previousId: z.number().int().nonnegative(), viewerId: githubId.optional(), targetId: githubId.optional(),
@@ -110,7 +110,8 @@ export const githubRequest = z.discriminatedUnion("op", [
     action: z.enum(["enqueue", "dequeue", "disableAutoMerge", "updateBranch", "rebaseBranch", "deleteBranch", "revert",
       "allowMaintainerEdits", "disallowMaintainerEdits", "approveWorkflows"]) }),
   z.strictObject({ op: z.literal("createPullRequest"), ...scope, title: githubTitle, body: githubBody,
-    base: gitBranch.optional(), draft: z.boolean().optional(), expectedHeadSha: githubSha.optional() }),
+    base: gitBranch.optional(), draft: z.boolean().optional(), expectedHeadSha: githubSha.optional(),
+    expectedRepository: githubRepository.optional(), expectedBranch: gitBranch.optional() }),
   z.strictObject({ op: z.literal("preparePullRequest"), ...scope, base: gitBranch.optional() }),
   z.strictObject({ op: z.literal("createIssue"), ...scope, title: githubTitle, body: githubBody.optional(), expectedRepository: githubRepository.optional(),
     labels: nameSet(50).optional(), assignees: nameSet(25).optional() }),
@@ -187,7 +188,7 @@ export type GithubDetail = GithubListItem & {
   body: string; createdAt?: string; closedAt?: string; mergedAt?: string;
   headSha?: string; headBranch?: string; baseSha?: string; baseBranch?: string;
   headRepository?: string; mergeability?: string; mergeState?: string; checks: GithubCheck[];
-  checksAvailable: boolean; reviewers: string[]; changedFiles?: number;
+  checksAvailable: boolean; reviewers: string[]; changedFiles?: number; additions?: number; deletions?: number;
   autoMerge?: boolean; maintainerCanModify?: boolean; viewerCanUpdate?: boolean;
 };
 // Why GitHub will not merge an open pull request right now. Only the panel shows it.
@@ -225,6 +226,10 @@ export type GithubActivity = {
 const checkState = z.enum(["none", "pending", "failed", "passed"]);
 export const githubLinkSnapshotSchema = z.looseObject({
   title: z.string(),
+  stats: z.object({
+    files: z.number().optional(), additions: z.number().optional(), deletions: z.number().optional(),
+    passing: z.number(), total: z.number(),
+  }).optional(),
   state: z.enum(["open", "draft", "closed", "merged", "unknown"]),
   head: z.string().optional(),
   checks: z.enum(["none", "pending", "failed", "passed", "unknown"]),

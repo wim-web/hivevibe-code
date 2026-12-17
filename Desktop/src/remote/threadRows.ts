@@ -1,7 +1,7 @@
 import { workspaceTime } from "../workspace/time";
 import { z } from "zod";
 import type { RowAction, SnoozeOption } from "../../../Remote/src/shared/protocol";
-import { date, selected, type Conversation, type Snapshot, type ThreadState, type Workspace } from "../domain";
+import { date, selected, type Conversation, type Project, type Snapshot, type ThreadState, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { defaultSnoozeOptions, type SavedSnoozeOption, snoozeDay, snoozeOptionSchema, snoozeWeekdays } from "./snoozeOption";
 
@@ -18,6 +18,11 @@ export function remoteThread(workspace: Workspace, id: string, options?: { inclu
     }
   }
   return undefined;
+}
+
+export function remoteGithubAvailable(project: Project, thread: Conversation) {
+  return project.kind !== "scratch" && !thread.isDraft && !thread.providerSubagent && !thread.importedPiSessionID &&
+    !thread.worktreeLaunch && !(thread.location && "newWorktree" in thread.location);
 }
 
 type Shelf = NonNullable<Conversation["shelf"]>;

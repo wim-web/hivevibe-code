@@ -479,7 +479,8 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
         return updateThread(command);
       case "result":
         return settle(command.id, command.error ? { ok: false, error: command.error }
-          : { ok: true, ...(command.threadID ? { threadID: command.threadID } : {}), ...(command.picker ? { picker: command.picker } : {}),
+          : { ok: true, ...(command.github ? { github: command.github } : {}),
+              ...(command.threadID ? { threadID: command.threadID } : {}), ...(command.picker ? { picker: command.picker } : {}),
               ...(command.workspace ? { workspace: command.workspace } : {}), ...(command.permission ? { permission: command.permission } : {}),
               ...(command.snoozes ? { snoozes: command.snoozes } : {}), ...(command.suggestions ? { suggestions: command.suggestions } : {}) });
     }

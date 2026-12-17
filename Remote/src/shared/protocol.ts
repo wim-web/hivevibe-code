@@ -2,6 +2,17 @@
 import type { ComposerTrigger } from "../../../Desktop/src/chat/logic";
 import type { Suggestion } from "../../../Desktop/src/chat/suggestionItems";
 import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
+import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
+import type { RemoteGithub, RemoteGithubResult } from "../../../Desktop/src/remote/threadRequests";
+
+export type { RemoteGithub, RemoteGithubResult };
+export interface LinkedItem {
+  ref: GithubItemRef;
+  title: string;
+  state?: PullRequestBadge["state"];
+  checks?: PullRequestBadge["checks"];
+  stats?: GithubLinkSnapshot["stats"];
+}
 
 /** The sidebar's status word for a thread (`SidebarRowState.Badge`). */
 export type ThreadStatus = "preparing" | "working" | "waiting" | "approval" | "input" | "failed" | "woke" | "done";
@@ -317,6 +328,7 @@ export interface Message {
   text: string;
   /** An update the agent wrote on the way to its answer. */
   progress?: boolean;
+  canFork?: boolean;
   incomplete?: "interrupted" | "truncated";
   attachments?: string[];
   imageAttachments?: { index: number; id: string }[];
@@ -333,6 +345,9 @@ export type Phase = "closed" | "connecting" | "ready" | "running" | "stopping" |
 
 /** Everything about a thread but its messages and the reply being written. */
 export interface ThreadState {
+  forkOrigin?: string;
+  /** Present for threads that can open the GitHub sheet, including those with no linked items. */
+  github?: LinkedItem[];
   title?: string;
   project?: string;
   monogram?: string;
@@ -396,6 +411,8 @@ export type PreviewRequest = { type: "preview"; threadID: string; messageID: str
 export type AppRequest =
   | ImageRequest
   | PreviewRequest
+  | { type: "fork"; threadID: string; messageID: string; title: string }
+  | { type: "github"; threadID: string; request: RemoteGithub }
   | { type: "send"; threadID: string; text: string; attachments?: Upload[] }
   | { type: "stop"; threadID: string }
   | { type: "approval"; threadID: string; approvalID: string; approve: boolean }
@@ -437,7 +454,7 @@ export type AppCommand =
   | { type: "limits"; accounts: AccountLimits[] }
   | { type: "result"; id: string; error?: string | null; threadID?: string | null; picker?: ModelPicker | null;
       workspace?: WorkspacePicker | null; permission?: PermissionPicker | null; snoozes?: SnoozeOption[] | null;
-      suggestions?: Suggestion[] | null };
+      suggestions?: Suggestion[] | null; github?: RemoteGithubResult };
 
 /**
  * How a request to the app ended; `threadID` names the thread a `create` started, `picker`, `workspace`,
@@ -445,7 +462,7 @@ export type AppCommand =
  */
 export type Outcome =
   | { ok: true; threadID?: string; picker?: ModelPicker; workspace?: WorkspacePicker; permission?: PermissionPicker; snoozes?: SnoozeOption[];
-      suggestions?: Suggestion[] }
+      suggestions?: Suggestion[]; github?: RemoteGithubResult }
   | { ok: false; error: string };
 
 export const threadIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

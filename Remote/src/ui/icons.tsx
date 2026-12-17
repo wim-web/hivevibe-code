@@ -3,6 +3,8 @@ import type { ThreadStatus } from "../shared/protocol";
 // The Mac app's icons are Lucide's strokes; these are the same drawings.
 
 const paths = {
+  fork: "M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm12 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM6 8v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8m-6 4v4m3 3a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
+  refresh: "M3 12a9 9 0 0 1 15-6.7L21 8m0-5v5h-5m5 4a9 9 0 0 1-15 6.7L3 16m0 5v-5h5",
   back: "m15 18-6-6 6-6",
   down: "m6 9 6 6 6-6",
   right: "m9 18 6-6-6-6",

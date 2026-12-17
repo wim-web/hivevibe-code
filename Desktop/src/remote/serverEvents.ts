@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import type { AppEvent } from "../../../Remote/src/shared/protocol";
+import { remoteFork, remoteGithub } from "./threadRequests";
 
 const uuid = z.string().regex(threadIDPattern);
 const thread = { threadID: uuid };
@@ -59,6 +60,8 @@ const eventSchema = z.union([
     z.strictObject({ type: z.literal("watch"), ...thread }),
     z.strictObject({ type: z.literal("unwatch"), ...thread }),
     z.strictObject({ type: z.literal("send"), ...request, ...thread, text, attachments }),
+    z.strictObject({ type: z.literal("fork"), ...request, ...thread, ...remoteFork.shape }),
+    z.strictObject({ type: z.literal("github"), ...request, ...thread, request: remoteGithub }),
     z.strictObject({ type: z.literal("stop"), ...request, ...thread }),
     z.strictObject({ type: z.literal("approval"), ...request, ...thread, approvalID: z.string().min(1).max(2048), approve: z.boolean() }),
     z.strictObject({ type: z.literal("create"), ...request, ...project, text, attachments,
