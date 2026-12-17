@@ -144,6 +144,10 @@ In a project thread, tap **PR** to browse the checkout's pull requests and issue
 
 **Changing permissions on the phone also changes the Mac setting** for every thread that follows it. A delegated thread changes only its own mode.
 
+On a Mac running the standard release, tap the gear on the phone’s thread list and choose **App update**. A dot on the gear means an update is available. Check the version and release notes, then tap **Download on Mac**. You can close the sheet while it downloads.
+
+Choose **Continue to install** and confirm **Update and restart app**. If an agent or terminal command is running, **Wait for work to finish** brings up the confirmation when it finishes. Send or save any unsent phone drafts first. The phone reconnects automatically and checks the running version. **Back to threads** reloads the page, clearing unsent drafts and attachments. If the connection fails, **Reconnect** retries the connection without requesting another install.
+
 **Devices** lists each paired device with the Tailscale account it paired from. A device keeps working only while it is signed in to that account. Select **Remove** to sign a device out, or tap the gear on the phone’s thread list and choose **Disconnect this device**.
 
 Turning remote access off or quitting HiveVibe Code removes the Tailscale Serve entry created by the app.

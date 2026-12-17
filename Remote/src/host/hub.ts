@@ -8,6 +8,7 @@ import {
   type AppCommand,
   type AppEvent,
   type AppRequest,
+  type AppUpdate,
   type Device,
   type ImageRequest,
   type Message,
@@ -124,6 +125,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
   let pairing: { code: string; expiresAt: number; failures: number } | null = null;
   let threadList: ThreadList | null = null;
   let limits: AccountLimits[] | null = null;
+  let appUpdate: AppUpdate | undefined;
   const uploads = createUploads({ directory: () => config?.uploads ?? null, now });
   const watched = new Map<string, Watched>();
   const clients = new Set<Client>();
@@ -214,6 +216,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
         writeText(opened, "retry: 2000\n\n");
         if (threadList) write(opened, "threads", threadList);
         if (limits) write(opened, "limits", limits);
+        if (appUpdate) write(opened, "appUpdate", appUpdate);
         if (opened.threadID) watch(opened);
         reportClients();
       },
@@ -324,7 +327,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     } else if (wanted.type === "draftWorkspace") {
       if (!threadIDPattern.test(wanted.projectID)) return Promise.resolve({ ok: false, error: "project" });
       asked = { ...wanted, projectID: wanted.projectID.toUpperCase() };
-    } else if (wanted.type === "refreshLimits") {
+    } else if (wanted.type === "refreshLimits" || wanted.type === "appUpdate") {
       asked = wanted;
     } else {
       if (!threadIDPattern.test(wanted.threadID)) return Promise.resolve({ ok: false, error: "thread" });
@@ -470,6 +473,10 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
           pinned: command.pinned, active: command.active, projects: command.projects ?? [],
           snoozed: command.snoozed ?? [], settled: command.settled ?? [], groups: command.groups, scratchModel: command.scratchModel };
         for (const client of clients) write(client, "threads", threadList);
+        return;
+      case "appUpdate":
+        appUpdate = command.update;
+        for (const client of clients) write(client, "appUpdate", appUpdate);
         return;
       case "limits":
         limits = Array.isArray(command.accounts) ? command.accounts : [];

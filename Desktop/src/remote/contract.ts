@@ -53,5 +53,5 @@ type WithAttachments<T extends MessageAction> = T extends MessageAction
   : never;
 
 export type RemoteAction =
-  | Exclude<AppRequest, { type: "send" | "create" | "image" | "preview" }>
+  | Exclude<AppRequest, { type: "send" | "create" | "image" | "preview" | "appUpdate" }>
   | WithAttachments<MessageAction>;
