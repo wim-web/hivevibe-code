@@ -5,8 +5,9 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { AppCommand, AppEvent, Outcome } from "../../../Remote/src/shared/protocol";
+import type { AppCommand, AppEvent, AppUpdate, Outcome } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
 import { remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
 import { RemoteTailscale } from "./RemoteTailscale";
@@ -14,6 +15,7 @@ import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
 import { device, port, serverEvent } from "./serverEvents";
 import { remoteThread } from "./threadRows";
+import type { RemoteUpdates } from "./updates";
 
 const savedDevice = device.extend({ pairedAt: z.number(), lastSeenAt: z.number().nullish().transform((value) => value ?? undefined) });
 const settingsSchema = z.object({
@@ -58,6 +60,7 @@ interface Server {
   closed: Promise<void>;
   listeningSince?: number;
   feed?: RemoteThreadFeed;
+  update?: AppUpdate;
 }
 
 export interface RemoteAccessOptions extends FeedOptions {
@@ -68,6 +71,7 @@ export interface RemoteAccessOptions extends FeedOptions {
   appName?: string;
   dev?: boolean;
   snapshot: () => Snapshot;
+  updates?: Pick<RemoteUpdates, "state" | "run">;
   perform: (request: RemoteAction, available?: () => boolean) => Promise<Outcome>;
   resizeImage?: ResizeImage;
   readSentImage?: ReadSentImage;
@@ -158,6 +162,16 @@ export class RemoteAccess {
 
   changed(): void {
     this.server?.feed?.changed();
+    if (this.server?.update?.status === "ready") this.updateChanged();
+  }
+
+  updateChanged(): void {
+    const server = this.server;
+    if (!server || !this.options.updates) return;
+    const update = this.options.updates.state();
+    if (isDeepStrictEqual(server.update, update)) return;
+    server.update = update;
+    this.send(server, { type: "appUpdate", update });
   }
 
   async terminate(): Promise<void> {
@@ -290,6 +304,7 @@ export class RemoteAccess {
           this.save();
         }
         server.feed = new RemoteThreadFeed(this.options, (command) => this.send(server, command));
+        this.updateChanged();
         this.connect(server);
         break;
       case "failed":
@@ -360,6 +375,11 @@ export class RemoteAccess {
       return;
     }
     try {
+      if (request.type === "appUpdate") {
+        const outcome = await this.options.updates?.run(request.request, available);
+        reply(outcome?.ok ? {} : { error: outcome?.error ?? "updateUnavailable" });
+        return;
+      }
       if (request.type === "image" || request.type === "preview") {
         const source = () => server.feed?.messageSource(request.threadID, request.messageID);
         const saved = await stageMedia({

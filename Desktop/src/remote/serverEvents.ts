@@ -2,6 +2,7 @@ import { z } from "zod";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import type { AppEvent } from "../../../Remote/src/shared/protocol";
 import { remoteFork, remoteGithub } from "./threadRequests";
+import { updateRequest } from "./updateRequest";
 
 const uuid = z.string().regex(threadIDPattern);
 const thread = { threadID: uuid };
@@ -73,6 +74,7 @@ const eventSchema = z.union([
     z.strictObject({ type: z.literal("draftPermission"), ...request, ...project, choice: modelChoice.optional(),
       change: permissionChange.optional() }),
     z.strictObject({ type: z.literal("refreshLimits"), ...request }),
+    z.strictObject({ type: z.literal("appUpdate"), ...request, request: updateRequest }),
     z.strictObject({ type: z.literal("row"), ...request, ...thread,
       action: z.enum(["settle", "unsettle", "pin", "unpin", "wake", "dismissWoke"]) }),
     z.strictObject({ type: z.literal("snoozeOptions"), ...request, ...thread }),
