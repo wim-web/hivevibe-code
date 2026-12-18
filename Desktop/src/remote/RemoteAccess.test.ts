@@ -389,8 +389,12 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
       keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString("base64url") } });
     const first = subscription("phone");
     const second = subscription("tablet");
-    await phone.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
-    await tablet.pair((await access.invoke({ type: "startPairing" })).pairing!.code);
+    for (const browser of [phone, tablet]) {
+      const pin = (await access.invoke({ type: "startPairing" })).pairing!;
+      expect(await browser.pair(pin.code)).toEqual({ ok: true });
+      // The HTTP response can arrive before the desktop clears the used code.
+      await vi.waitFor(() => expect(access.status().pairing).toBeUndefined());
+    }
     const kinds = ["approval", "question"] as const;
     expect(await phone.perform({ type: "push", kinds: [...kinds] })).toMatchObject({ push: { enabled: false, kinds } });
     expect(send).not.toHaveBeenCalled();
