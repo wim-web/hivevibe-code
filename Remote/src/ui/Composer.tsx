@@ -7,8 +7,27 @@ import { attachments, sizeLabel, type Attachment } from "./attachments";
 import { Icon } from "./icons";
 import type { Text } from "./text";
 
-/** What was typed in each thread, kept while the page is open, so going back to the list does not lose it. */
-const drafts = new Map<string, string>();
+// A send can outlive the screen. Reopening the thread must see the same pending send and its result.
+interface Draft {
+  text: string;
+  sending?: boolean;
+  retry?: ReturnType<typeof keyFor>;
+  error?: string;
+}
+
+const drafts = new Map<string, Draft>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function saveDraft(id: string, value?: Draft) {
+  if (value) drafts.set(id, value);
+  else drafts.delete(id);
+  for (const listener of listeners) listener();
+}
 
 /** The Mac composer's prompt editor and menu. It works in a browser alone, and is the larger part of the page's script. */
 const Prompt = lazy(() => import("./Prompt"));
@@ -72,15 +91,15 @@ export interface ComposerProps {
 
 export function Composer({ draft, target = "", running = false, stopping = false, disabled, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
   const discard = useServerFn(discardUpload);
-  const [saved, setSaved] = useState(() => drafts.get(draft) ?? "");
-  const [pending, setPending] = useState<"send" | "stop">();
-  const busy = disabled || !!pending;
-  // Keep the draft and uploads intact for a retry, but clear the field as soon as Send is tapped.
-  const text = pending === "send" ? "" : saved;
+  const saved = useSyncExternalStore(subscribe, () => drafts.get(draft), () => undefined);
+  const { text = "", sending = false, error } = saved ?? {};
+  const [stopPending, setStopPending] = useState(false);
+  const busy = disabled || sending || stopPending;
   const picker = useRef<HTMLInputElement>(null);
-  const asked = useRef<{ key: string; message: string } | null>(null);
   const files = useSyncExternalStore(attachments.subscribe, () => attachments.list(draft), () => attachments.list(draft));
-  useEffect(() => setSaved(drafts.get(draft) ?? ""), [draft]);
+  useEffect(() => {
+    if (error) fail(problem(error, t));
+  }, [error, fail, t]);
   useEffect(() => {
     attachments.discard = (id) => void discard({ data: { id } }).catch(() => {});
   }, [discard]);
@@ -88,34 +107,31 @@ export function Composer({ draft, target = "", running = false, stopping = false
   const typed = text.trim() !== "" || files.length > 0;
   const ready = attachments.ready(draft);
   const change = (value: string) => {
-    setSaved(value);
-    if (value) drafts.set(draft, value);
-    else drafts.delete(draft);
+    const current = drafts.get(draft);
+    if (current?.sending) return;
+    saveDraft(draft, value || files.length ? { text: value, retry: current?.retry } : undefined);
   };
   const submit = async () => {
     if (!typed || busy || !ready) return;
-    setPending("send");
     fail("");
     // The same text and files for the same place are the same message, however often Send is tapped for it.
     const quotes = files.flatMap(file => file.quote ?? []);
-    asked.current = keyFor(asked.current, JSON.stringify([draft, target, text, ready.map((file) => file.id), quotes]));
-    const key = asked.current.key;
-    const outcome = await attempt(() => send(text, ready, key, quotes));
-    setPending(undefined);
+    const asked = keyFor(saved?.retry ?? null, JSON.stringify([draft, target, text, ready.map((file) => file.id), quotes]));
+    saveDraft(draft, { text: "", sending: true });
+    const outcome = await attempt(() => send(text, ready, asked.key, quotes));
     if (outcome.ok) {
-      asked.current = null;
-      change("");
       attachments.sent(draft);
+      saveDraft(draft);
     } else {
-      fail(problem(outcome.error, t));
+      saveDraft(draft, { text, retry: asked, error: outcome.error });
     }
   };
   const halt = async () => {
     if (!stop) return;
-    setPending("stop");
+    setStopPending(true);
     fail("");
     const outcome = await attempt(stop);
-    setPending(undefined);
+    setStopPending(false);
     if (!outcome.ok) fail(problem(outcome.error, t));
   };
   const choose = (chosen: FileList | null) => {
@@ -128,7 +144,8 @@ export function Composer({ draft, target = "", running = false, stopping = false
   const label = t("Message", "メッセージ");
   const placeholder = suggest ? t("Ask anything, @ for files, $ for skills, / for commands", "何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド")
     : t("Ask anything...", "何でも聞いてください...");
-  // What stands where the prompt will be until the browser has it: the draft, or the prompt's own placeholder.
+  // Also use the placeholder while sending. A phone can finish IME composition after Send,
+  // so retire that editor before accepting input for the next message.
   const waiting = <div className="prompt"><div className="tn-chat-prompt" role="textbox" aria-label={label} aria-readonly="true"
     data-placeholder={text ? undefined : placeholder}>{text}</div></div>;
 
@@ -137,7 +154,7 @@ export function Composer({ draft, target = "", running = false, stopping = false
       event.preventDefault();
       void submit();
     }}>
-      {pending !== "send" && files.length > 0 ? <AttachmentList files={files} remove={(key) => attachments.remove(draft, key)} t={t} /> : null}
+      {!sending && files.length > 0 ? <AttachmentList files={files} remove={(key) => attachments.remove(draft, key)} t={t} /> : null}
       <input ref={picker} className="file-input" type="file" multiple tabIndex={-1} aria-hidden="true"
         onChange={(event) => choose(event.target.files)} />
       <button type="button" className="ghost attach" aria-label={t("Attach files", "ファイルを添付")} disabled={busy}
@@ -146,8 +163,10 @@ export function Composer({ draft, target = "", running = false, stopping = false
       </button>
       <ClientOnly fallback={waiting}>
         <Suspense fallback={waiting}>
-          <Prompt key={draft} value={text} change={change} suggest={suggest} chooseModel={chooseModel} readOnly={busy}
-            label={label} placeholder={placeholder} t={t} />
+          {sending ? waiting : (
+            <Prompt key={draft} value={text} change={change} suggest={suggest} chooseModel={chooseModel} readOnly={busy}
+              label={label} placeholder={placeholder} t={t} />
+          )}
         </Suspense>
       </ClientOnly>
       {running && !typed && stop ? (

@@ -3,6 +3,7 @@ import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Outcome } from "../../../Remote/src/shared/protocol";
 import { answerQuestion, fork, github, navigate, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
@@ -66,6 +67,45 @@ async function fill(selector: string, value: string) {
 }
 
 const requests = () => github.mock.calls.map(([{ data }]) => data.request);
+const prompt = () => container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
+
+test("sending before the phone keyboard finishes composition clears the message and starts a fresh draft", async () => {
+  send.mockResolvedValue({ ok: true });
+  await act(async () => { await import("../../../Remote/src/ui/Prompt"); });
+  const field = prompt();
+  await act(async () => field.focus());
+  await act(async () => field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  await act(async () => editPrompt(field, "調べて"));
+  await click("Send");
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]![0].data.text).toBe("調べて");
+  await act(async () => field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "調べて" })));
+  expect(draftText(prompt())).toBe("");
+  expect(prompt().textContent).toBe("");
+  await act(async () => prompt().editor!.commands.insertContent("次"));
+  await click("Send");
+  expect(send.mock.calls[1]![0].data.text).toBe("次");
+});
+
+test.each(["success", "failure"])("reopening a phone thread during send keeps the draft in sync on %s", async result => {
+  const answer = Promise.withResolvers<Outcome>();
+  send.mockReturnValueOnce(answer.promise).mockResolvedValue({ ok: true });
+  await act(async () => { await import("../../../Remote/src/ui/Prompt"); });
+  await act(async () => editPrompt(prompt(), "Check this"));
+  await click("Send");
+  await act(async () => root.render(null));
+  await act(async () => root.render(<ThreadActions />));
+  expect(prompt().textContent).toBe("");
+  expect(prompt().getAttribute("aria-readonly")).toBe("true");
+  await act(async () => answer.resolve(result === "success" ? { ok: true } : { ok: false, error: "network" }));
+  if (result === "failure") {
+    expect(draftText(prompt())).toBe("Check this");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Mac");
+    await click("Send");
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  }
+  expect(draftText(prompt())).toBe("");
+});
 
 test("the phone keeps answers on retry, clears them for a new request and can decline", async () => {
   const questions = [

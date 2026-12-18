@@ -62,25 +62,26 @@ test("moves a phone worktree submission into the timeline immediately and restor
   try {
     attachments.add("new", [new File(["ok"], "notes.txt", { type: "text/plain" })], text => text);
     await act(async () => root.render(<WorktreeDraft start={start} />));
-    const prompt = container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
-    await type(prompt, "Test this");
+    const prompt = () => container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
+    await type(prompt(), "Test this");
     await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(start).toHaveBeenCalledOnce();
-    expect(draftText(prompt)).toBe("");
+    expect(prompt().textContent).toBe("");
+    expect(prompt().getAttribute("aria-readonly")).toBe("true");
     expect(container.querySelector(".composer .attachments")).toBeNull();
     expect(container.querySelector(".sent")?.textContent).toBe("notes.txtTest this");
     expect(container.querySelector(".worktree-row")?.textContent).toBe("Creating worktree…");
     await act(async () => answer.resolve({ ok: false, error: "network" }));
     expect(container.querySelector(".sent")).toBeNull();
-    expect(draftText(prompt)).toBe("Test this");
+    expect(draftText(prompt())).toBe("Test this");
     expect(container.querySelector(".composer .attachments")?.textContent).toContain("notes.txt");
-    expect(prompt.hasAttribute("aria-readonly")).toBe(false);
+    expect(prompt().hasAttribute("aria-readonly")).toBe(false);
     await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
     expect(watch).toHaveBeenCalledWith("new-id", {
       stage: "createCheckout", message: { text: "Test this", attachments: ["notes.txt"] },
     });
-    expect(draftText(prompt)).toBe("");
+    expect(draftText(prompt())).toBe("");
     expect(attachments.list("new")).toHaveLength(0);
   } finally {
     await act(async () => attachments.sent("new"));
