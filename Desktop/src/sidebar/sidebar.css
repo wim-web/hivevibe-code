@@ -281,9 +281,10 @@ button.tn-sidebar-thread-trigger:hover { background: transparent; }
 .tn-sidebar-thread-card .tn-sidebar-row-actions { gap: 0; right: 6px; }
 .tn-sidebar-thread:is(:hover, :has(:focus-visible), [data-actions-visible]) .tn-sidebar-hover-button { opacity: 1; pointer-events: auto; }
 .tn-sidebar-thread:is(:hover, :has(:focus-visible), [data-actions-visible]):has(.tn-sidebar-hover-button) .tn-sidebar-row-status { display: none; }
-.tn-sidebar-thread-card:is(:hover, :has(:focus-visible), [data-actions-visible]):has(.tn-sidebar-settle) .tn-sidebar-card-top { padding-right: 134px; }
+.tn-sidebar-thread-card:has(.tn-sidebar-quote) { --quote-width: 24px; }
+.tn-sidebar-thread-card:is(:hover, :has(:focus-visible), [data-actions-visible]):has(.tn-sidebar-settle) .tn-sidebar-card-top { padding-right: calc(134px + var(--quote-width, 0px)); }
 .tn-sidebar-thread-card:not(.is-selected):has(.tn-sidebar-hover-button[aria-expanded=true]) { background: var(--contrast-sidebar-row-hover); }
-.tn-sidebar-thread-card:is(:hover, :has(:focus-visible), [data-actions-visible]):has(.tn-sidebar-clear-draft) .tn-sidebar-card-top { padding-right: 158px; }
+.tn-sidebar-thread-card:is(:hover, :has(:focus-visible), [data-actions-visible]):has(.tn-sidebar-clear-draft) .tn-sidebar-card-top { padding-right: calc(158px + var(--quote-width, 0px)); }
 .tn-sidebar-thread-card .tn-sidebar-settle { --icon-size: 14px; gap: 4px; }
 .tn-sidebar-thread-card .tn-sidebar-hover-button:hover, .tn-sidebar-thread-card .tn-sidebar-hover-button[aria-expanded="true"] { color: var(--foreground); background: transparent; }
 .tn-sidebar-thread-settled .tn-sidebar-hover-button { height: 24px; min-width: 26px; margin-top: 2px; }

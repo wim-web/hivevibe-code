@@ -3,7 +3,7 @@ import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesCol
   Settings, SquarePen, Timer, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { appendAttachments, prepareAttachment } from "../chat/attachments";
-import { useQuoteDrop } from "../chat/MessageQuote";
+import { useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
 import { maxAttachmentCount, type ChatRequest } from "../chat/contract";
 import type { WorkspaceInvoke, WorkspaceRequest } from "../commands";
 import { isCodexCloud, locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
@@ -15,7 +15,7 @@ import type { KeyCommand } from "../keys/contract";
 import { useKeyRules } from "../keys/useKeybindings";
 import { canSnoozeConversation, threadSnoozePresets } from "../remote/threadRows";
 import type { SettingsInvoke, SettingsPage } from "../settings/contract";
-import type { Row } from "../threads";
+import { canQuoteThread, canReceiveQuote, type Row } from "../threads";
 import { projectKey } from "../workspace/project-order";
 import { IconButton, ProjectIcon, restorePopupFocus, SidebarMenu, type MenuEntry, type MenuItem, type PopupAnchor } from "./controls";
 import { activeProjectGroup, folderDot, groupContains, projectTitle, readSidebarSettledExpanded, runningSubagents,
@@ -102,6 +102,7 @@ export function Sidebar(props: SidebarProps) {
   const [attachmentTarget, setAttachmentTarget] = useState<string>();
   const [folderDrop, setFolderDrop] = useState(false);
   const quoteDrop = useQuoteDrop(blocked);
+  const quoteThread = useThreadQuote();
   const newQuote = quoteDrop(null);
   const quoting = !!newQuote;
   const list = useRef<HTMLDivElement>(null);
@@ -339,7 +340,11 @@ export function Sidebar(props: SidebarProps) {
       && !row.thread.composerSubmission && (!blocked || current) && Boolean(onThreadDrop || chatInvoke);
     const dragTarget = drop?.targetID === id || attachmentTarget === id;
     const quote = quoteDrop(row.thread);
+    const quoteTarget = quoteThread && !blocked && !closeScheduledTasks && selectedThread && canQuoteThread(row.thread)
+      && canReceiveQuote(selectedThread, id)
+      ? { title: selectedThread.title, add: () => quoteThread(id, selectedThread.id) } : undefined;
     return <ThreadRow key={id} row={row} snapshot={snapshot} selected={current} variant={variant} clock={clock}
+      quoteTarget={quoteTarget}
       childrenRunning={children.get(id) ?? 0} hostLabel={hostLabel} renaming={renaming === id}
       disabled={blocked} disableTooltip={Boolean(quote || menu || filterAnchor || customSnooze || archiveConfirm)} canClearDraft={Boolean(chatInvoke)}
       canSnooze={canSnoozeConversation(row.thread, snapshot.threads[id], current, clock)} onSelect={() => selectThread(id)}

@@ -6,6 +6,10 @@ export function canReceiveQuote(thread: Conversation, sourceID: string) {
     && !thread.worktreeLaunch && !thread.composerSubmission;
 }
 
+export function canQuoteThread(thread: Conversation) {
+  return !thread.archived && !thread.isDraft && !thread.worktreeLaunch && !thread.providerSubagent?.nativeID;
+}
+
 export function draftListing(thread?: Conversation) {
   if (!thread?.isDraft || thread.worktreeLaunch || thread.composerSubmission) return;
   const line = thread.composerText?.split(/\r?\n/).map(t => t.trim()).find(Boolean);

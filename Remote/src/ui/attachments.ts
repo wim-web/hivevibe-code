@@ -130,15 +130,22 @@ export class Attachments {
     return true;
   }
 
-  quote(draft: string, threadID: string, title: string, messages: Message[], t: Text): string | null {
+  quote(draft: string, threadID: string, title: string, messages: Message[] | null, t: Text): string | null {
     const current = this.list(draft);
-    if (current.length + messages.length > maxFilesPerMessage) {
+    if (current.length + (messages?.length ?? 1) > maxFilesPerMessage) {
       return t(`Attach up to ${maxFilesPerMessage} files and quotes.`, `添付と引用は合わせて${maxFilesPerMessage}件までです。`);
     }
-    if (messages.some(message => current.some(item => item.quote?.threadID === threadID && item.quote.messageID === message.id))) {
+    if (current.some(({ quote }) => quote?.threadID === threadID &&
+      (!messages || quote.messageID === null || messages.some(message => message.id === quote.messageID)))) {
       return t("A selected message is already in that draft.", "選択したメッセージはすでに引用されています。");
     }
-    const added = messages.map((message): Attachment => {
+    const added = (messages ?? [null]).map((message): Attachment => {
+      if (!message) return {
+        key: `a${++this.next}`, quote: { threadID, messageID: null },
+        name: t(`Quote · ${title} · Entire thread`, `引用 · ${title} · スレッド全体`),
+        excerpt: t("Includes the conversation text at send time.", "送信時点の会話本文を引用します。"),
+        state: "ready", image: false, size: 0,
+      };
       const user = message.role === "user";
       return {
         key: `a${++this.next}`, quote: { threadID, messageID: message.id }, excerpt: message.text,

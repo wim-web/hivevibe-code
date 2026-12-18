@@ -1,6 +1,6 @@
 import { ChevronDown, GripVertical, ListChecks, MessageSquare, Quote, SquarePen, X } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { WorkspaceInvoke, WorkspaceResponse } from "../commands";
+import type { WorkspaceInvoke, WorkspaceRequest, WorkspaceResponse } from "../commands";
 import { newID, type Conversation, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { canReceiveQuote, draftListing } from "../threads";
@@ -16,12 +16,13 @@ type Batch = Omit<QuoteSource, "messageID"> & { messageIDs: string[] };
 type Picker = { anchor: HTMLElement; source: Batch; select?: () => void; done?: () => void };
 const single = ({ messageID, ...scope }: QuoteSource): Batch => ({ ...scope, messageIDs: [messageID] });
 type Receipt = Extract<WorkspaceResponse, { type: "quoted" }>;
+type QuoteRequest = Extract<WorkspaceRequest, { action: "quoteMessages" | "quoteThread" }>;
 
 const Quotes = createContext<{
   choose: (picker: Picker) => void;
   drag?: Drag;
   setDrag: (drag?: Drag) => void;
-  add: (source: Batch, targetID: string | null, options?: { start?: boolean; done?: () => void }) => void;
+  add: (request: QuoteRequest, options?: { start?: boolean; done?: () => void }) => void;
 } | null>(null);
 
 const Selection = createContext<{
@@ -78,7 +79,8 @@ export function QuoteBar({ threadID, sideChatID, detached }: { threadID: string;
         onClick={event => quotes.choose({ anchor: event.currentTarget, source, done: cancel })}>
         {t("Existing thread", "既存に引用")}<ChevronDown size={13}/>
       </button>
-      <button type="button" className="text-(--link)" disabled={!count} onClick={() => quotes.add(source, null, { start: true, done: cancel })}>
+      <button type="button" className="text-(--link)" disabled={!count}
+        onClick={() => quotes.add({ action: "quoteMessages", ...source, targetID: null }, { start: true, done: cancel })}>
         <SquarePen size={15}/>{t("New thread", "新しいスレッド")}
       </button>
     </div>
@@ -106,6 +108,11 @@ export function QuoteButton({ source }: { source: QuoteSource }) {
   </button>;
 }
 
+export function useThreadQuote() {
+  const quotes = useContext(Quotes);
+  return quotes && ((threadID: string, targetID: string) => quotes.add({ action: "quoteThread", threadID, targetID }));
+}
+
 export function useQuoteDrop(blocked?: boolean) {
   const quotes = useContext(Quotes);
   const drag = quotes?.drag;
@@ -122,7 +129,9 @@ export function useQuoteDrop(blocked?: boolean) {
         event.preventDefault();
         event.stopPropagation();
         quotes.setDrag();
-        if (event.dataTransfer.getData(dragType) === drag.token) quotes.add(single(drag.source), target?.id ?? null);
+        if (event.dataTransfer.getData(dragType) === drag.token) {
+          quotes.add({ action: "quoteMessages", ...single(drag.source), targetID: target?.id ?? null });
+        }
       },
     };
   };
@@ -192,19 +201,19 @@ export function MessageQuotes({ workspace, previousID, invoke, openThread, repor
 }) {
   const [picker, choose] = useState<Picker>();
   const [drag, setDrag] = useState<Drag>();
-  const [receipt, setReceipt] = useState<Receipt>();
+  const [receipt, setReceipt] = useState<Receipt & { showOpen: boolean }>();
   const [follow, setFollow] = useState(false);
   const pending = useRef(false);
-  const add = useStableCallback((source: Batch, targetID: string | null, options?: { start?: boolean; done?: () => void }) => {
+  const add = useStableCallback((request: QuoteRequest, options?: { start?: boolean; done?: () => void }) => {
     if (pending.current) return;
     pending.current = true;
     choose(undefined);
     setReceipt(undefined);
-    void invoke({ action: "quoteMessages", ...source, targetID }).then(response => {
+    void invoke(request).then(response => {
       if (response.type !== "quoted") return;
       options?.done?.();
-      if (options?.start || follow) openThread(response.threadID);
-      if (!options?.start) setReceipt(response);
+      if (options?.start || (request.action === "quoteMessages" && follow)) openThread(response.threadID);
+      if (!options?.start) setReceipt({ ...response, showOpen: request.action === "quoteMessages" && !follow });
     }).catch(report).finally(() => { pending.current = false; });
   });
   useEffect(() => {
@@ -216,11 +225,12 @@ export function MessageQuotes({ workspace, previousID, invoke, openThread, repor
   return <Quotes.Provider value={value}>
     {children}
     {picker && <QuotePicker workspace={workspace} previousID={previousID} picker={picker} follow={follow} setFollow={setFollow}
-      close={() => choose(undefined)} add={id => add(picker.source, id, { start: id === null, done: picker.done })} />}
+      close={() => choose(undefined)} add={id => add({ action: "quoteMessages", ...picker.source, targetID: id },
+        { start: id === null, done: picker.done })} />}
     {receipt && <div className="tn-toast" role="status">
       <Quote size={14} className="shrink-0"/>
       <span className="truncate">{t("Quoted in ", "引用を追加 · ")}{receipt.title}</span>
-      {!follow && <button type="button" className="shrink-0 text-(--link)" onClick={() => {
+      {receipt.showOpen && <button type="button" className="shrink-0 text-(--link)" onClick={() => {
         openThread(receipt.threadID);
         setReceipt(undefined);
       }}>{t("Open", "開く")}</button>}

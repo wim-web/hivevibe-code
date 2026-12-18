@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { Outcome, RemoteGithub, RemoteQuestion, RemoteQuestionReply } from "../src/shared/protocol";
 import { NewThreadView } from "../src/ui/NewThread";
+import { RowMenu } from "../src/ui/RowMenu";
 import { ThreadScreenView } from "../src/ui/ThreadScreen";
 
 // Exercise the paired page in the desktop jsdom suite, with no live device or GitHub account.
@@ -32,6 +33,12 @@ export function ThreadActions({ question }: { question?: RemoteQuestion }) {
 const list = { projects: [{ id: "project", title: "Code", monogram: "C", threads: [
   { id: "SOURCE", title: "Search" }, { id: "TARGET", title: "Settings" }, { id: "READ", title: "Locked", readOnly: true },
 ] }], settled: [], snoozed: [] };
+
+export function QuoteMenu({ shelf = false }: { shelf?: boolean }) {
+  const row = list.projects[0]!.threads[0]!;
+  return <RowMenu list={list} row={shelf ? { ...row, projectID: "project" } : row} kind={shelf ? "settled" : "folder"}
+    actions={{ run: vi.fn(), snoozes: vi.fn(), snooze: vi.fn() }} close={vi.fn()} t={plain => plain} />;
+}
 
 export function QuoteScreen({ id }: { id: string }) {
   if (id.startsWith("new-")) return <NewThreadView list={list} online draft={id} start={start} project="project" />;

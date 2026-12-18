@@ -126,7 +126,7 @@ export function App({ bridge: raw, startup, device }: Props) {
     ...raw,
     async workspace(request) {
       if (["home", "new", "select", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert",
-        "quoteMessages", "removeQuotes"].includes(request.action)) {
+        "quoteMessages", "quoteThread", "removeQuotes"].includes(request.action)) {
         await flushComposerEdits();
       }
       if (["archive", "discard", "project"].includes(request.action) || (request.action === "new" && request.fromDraft)) await flushFileEdits();

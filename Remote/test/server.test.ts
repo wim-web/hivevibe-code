@@ -513,7 +513,8 @@ describe("a paired device", () => {
     const browser = server.browser();
     await pair(server, browser);
     const source = "9B2C3D4E-0000-4000-8000-00000000ABCD";
-    const quotes = ["one", "two"].map(messageID => ({ threadID: source, messageID }));
+    const quotes = [...["one", "two"].map(messageID => ({ threadID: source, messageID })),
+      { threadID: "8B2C3D4E-0000-4000-8000-00000000ABCD", messageID: null }];
     for (const type of ["create", "send"] as const) {
       const name = type === "send" ? "sendMessage" : "createThread";
       const dest = type === "send" ? { threadID } : { projectID: null };

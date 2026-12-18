@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { Outcome, RowAction, SnoozeOption, ThreadRow } from "../shared/protocol";
+import type { Outcome, RowAction, SnoozeOption, ThreadList, ThreadRow } from "../shared/protocol";
 import { attempt, problem } from "./Composer";
 import { Icon, type IconName } from "./icons";
+import { ThreadQuoteSheet } from "./MessageQuotes";
 import { Sheet } from "./Sheet";
 import type { Text } from "./text";
 import type { RowKind } from "./ThreadRows";
@@ -38,14 +39,16 @@ export function rowMenuItems(row: ThreadRow, kind: RowKind, t: Text): Item[] {
   ];
 }
 
-export function RowMenu({ row, kind, actions, close, t, snooze = false, presets: fixed }: {
+export function RowMenu({ row, kind, actions, close, t, list, snooze = false, presets: fixed }: {
   row: ThreadRow; kind: RowKind; actions: RowActions; close: () => void; t: Text;
+  list: ThreadList | null;
   /** Opens on the Snooze menu, which the row's Snooze button asks for. */
   snooze?: boolean;
   /** The Snooze menu open on these presets, for a preview or a test. */
   presets?: SnoozeOption[];
 }) {
   const [busy, setBusy] = useState(false);
+  const [quoting, setQuoting] = useState(false);
   const [failure, setFailure] = useState("");
   /** The Snooze step: null while the Mac's presets are on their way. */
   const [snoozing, setSnoozing] = useState(snooze || fixed !== undefined);
@@ -71,11 +74,16 @@ export function RowMenu({ row, kind, actions, close, t, snooze = false, presets:
   useEffect(() => {
     if (snooze && !fixed) void openSnooze();
   }, []);
+  if (quoting && list) return <ThreadQuoteSheet list={list} row={row} close={close} />;
   return (
     <Sheet label={row.title} close={close}>
       <h3 className="sheet-label sheet-heading">{snoozing ? t("Snooze thread", "スレッドをスヌーズ") : row.title}</h3>
       {failure ? <p className="error" role="alert">{failure}</p> : null}
       <div className="sheet-list" role="menu">
+        {!snoozing && list && <button type="button" className="option" role="menuitem" aria-haspopup="dialog"
+          disabled={busy} onClick={() => setQuoting(true)}>
+          <Icon name="quote" /><span className="option-name">{t("Quote this thread", "このスレッドを引用")}</span><Icon name="right" size={14} />
+        </button>}
         {snoozing ? (
           presets === null ? <p className="notice">{t("Loading…", "読み込み中…")}</p> : presets.map((preset) => (
             <button key={preset.id} type="button" className="option" role="menuitem" disabled={busy}

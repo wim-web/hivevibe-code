@@ -129,6 +129,7 @@ export interface ThreadRowProps {
   onContextMenu: (anchor: PopupAnchor) => void; snoozeItems: () => { label: string; detail?: string; choose(): void }[];
   gitInvoke?: GitInvoke;
   onOperation: (operation: RowOperation) => void;
+  quoteTarget?: { title: string; add: () => void };
   onPullRequest: (url: string, external: boolean) => void; onLinked: () => void; onTerminal?: () => void;
   drag?: { target?: boolean; source?: boolean; quote?: boolean; start?: DragEventHandler; end?: DragEventHandler;
     over?: DragEventHandler; leave?: DragEventHandler; drop?: DragEventHandler };
@@ -136,7 +137,7 @@ export interface ThreadRowProps {
 
 export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRunning, hostLabel, renaming,
   disabled, disableTooltip, canSnooze, canClearDraft, onSelect, onRename, onCancelRename, onCommitRename, onContextMenu,
-  snoozeItems, gitInvoke, onOperation, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
+  snoozeItems, gitInvoke, onOperation, quoteTarget, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
   const { project, thread, title } = row;
   const MachineIcon = isCodexCloud(thread) ? Cloud : Laptop;
   const machine = isCodexCloud(thread) ? cloudLabel(thread) : hostLabel ?? t("This Mac", "このMac");
@@ -197,6 +198,14 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     if (thread.archived || renaming) return null;
     if (draft) return canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="tn-sidebar-hover-button"
       disabled={disabled} onClick={() => onOperation("discard")} data-testid={`discard-draft-${thread.id}`}><Trash2 /></IconButton>;
+    return <>
+      {quoteTarget && <IconButton label={t(`Quote this thread in ${quoteTarget.title}`, `「${quoteTarget.title}」にこのスレッドを引用`)}
+        className="tn-sidebar-hover-button tn-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>}
+      {shelfActions()}
+    </>;
+  }
+
+  function shelfActions() {
     if (variant === "snoozed") return <IconButton label={t("Wake thread now", "今すぐスレッドを起こす")}
       className="tn-sidebar-hover-button" onClick={() => onOperation("wake")} data-testid={`wake-snoozed-thread-${thread.id}`}><AlarmClock /></IconButton>;
     if (variant === "settled") return <IconButton label={t("Un-settle thread", "スレッドの対応済みを解除")}

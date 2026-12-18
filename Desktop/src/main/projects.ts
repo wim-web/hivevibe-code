@@ -5,12 +5,12 @@ import { stripVTControlCharacters } from "node:util";
 import { basename, join } from "node:path";
 import { attachmentPayloadSchema } from "../chat/contract";
 import { appendAttachments } from "../chat/attachments";
-import { quoteAttachments } from "./quotes";
+import { quoteAttachments, threadQuoteAttachments } from "./quotes";
 import type { WorkspaceRequest, MessageHit, WorkspaceResponse } from "../commands";
 import { locate, newID, now, selected, type ComposerAttachment, type Conversation, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { applyRowAction, setShelf, snoozeThread } from "../remote/threadRows";
-import { canReceiveQuote, createThread, draftListing, openThread, sidebarRows } from "../threads";
+import { canQuoteThread, canReceiveQuote, createThread, draftListing, openThread, sidebarRows } from "../threads";
 import { WorkspaceDirectory } from "../workspace/io";
 import { folderID, projectFolder } from "../workspace/project-paths";
 import { projectKey, sidebarProjects } from "../workspace/project-order";
@@ -195,19 +195,29 @@ export interface SystemActions {
   worktree(threadID: string, choice: "retry" | "cancel" | "workLocally"): Promise<void>;
 }
 
-async function quoteMessages(state: WorkspaceState, turns: Turns, request: Extract<WorkspaceRequest, { action: "quoteMessages" }>) {
-  const { threadID: sourceThread, sideChatID, messageIDs, targetID } = request;
+async function quoteMessages(state: WorkspaceState, turns: Turns, request: Extract<WorkspaceRequest, { action: "quoteMessages" | "quoteThread" }>) {
+  const { threadID: sourceThread, targetID } = request;
   const { project, thread } = locate(state.workspace(), sourceThread);
-  const sourceID = sideChatID ?? sourceThread;
-  const files = quoteAttachments(thread, state.thread(sourceID).messages, messageIDs, sideChatID);
   if (project.detached) throw new Error(t("This project is unavailable.", "このプロジェクトは利用できません。"));
+  const whole = request.action === "quoteThread";
+  if (whole && (!canQuoteThread(thread) || sourceThread === targetID)) throw new Error(t("Choose another thread.", "別のスレッドを選択してください。"));
+  const sourceID = whole ? sourceThread : request.sideChatID ?? sourceThread;
+  const files = whole ? threadQuoteAttachments(thread, await turns.history(sourceID))
+    : quoteAttachments(thread, state.thread(sourceID).messages, request.messageIDs, request.sideChatID);
   let threadID: string;
   if (targetID) {
     await turns.validateMessage(targetID, "", files);
+    if (whole) {
+      const source = locate(state.workspace(), sourceID);
+      if (source.project.detached || !canQuoteThread(source.thread)) throw new Error(t("This thread is unavailable.", "このスレッドは利用できません。"));
+    }
     const target = state.writable(targetID).thread;
     if (!canReceiveQuote(target, sourceID)) throw new Error(t("Choose another draft.", "別の引用先を選択してください。"));
-    if (target.composerAttachments?.some(({ messageQuote: quote }) =>
-      quote && (quote.sideChatID ?? quote.threadID) === sourceID && messageIDs.includes(quote.messageID))) {
+    if (target.composerAttachments?.some(({ messageQuote: quote }) => {
+      if (!quote) return false;
+      if (quote.messageID === null) return quote.threadID === sourceID;
+      return (quote.sideChatID ?? quote.threadID) === sourceID && (whole || request.messageIDs.includes(quote.messageID));
+    })) {
       throw new Error(t("A selected message is already in that draft.", "選択したメッセージはすでに引用されています。"));
     }
     const next = appendAttachments(target.composerAttachments ?? [], files);
@@ -392,6 +402,7 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
       case "closeSide":
       case "deleteSide": await turns.closeSide(req.threadID, req.sideChatID, req.action === "deleteSide"); break;
       case "attachSide": turns.attachSideChat(req.threadID, req.sideChatID); break;
+      case "quoteThread":
       case "quoteMessages": return quoteMessages(state, turns, req);
       case "removeQuotes": {
         const { thread } = state.writable(req.threadID);

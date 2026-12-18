@@ -13,7 +13,7 @@ export type RemoteQuestionReply = z.infer<typeof remoteQuestion>;
 
 export const remoteQuotes = z.array(z.strictObject({
   threadID: uuid,
-  messageID: z.string().min(1).max(1024).refine(id => !id.includes("\0")),
+  messageID: z.string().min(1).max(1024).refine(id => !id.includes("\0")).nullable(),
 })).max(maxFilesPerMessage).optional();
 
 export const remoteFork = z.strictObject({

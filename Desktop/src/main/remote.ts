@@ -1,7 +1,8 @@
 import { maxFilesPerMessage, type Outcome } from "../../../Remote/src/shared/protocol";
 import { appendAttachments } from "../chat/attachments";
 import { t } from "../i18n";
-import { quoteAttachments } from "./quotes";
+import { quoteAttachments, threadQuoteAttachments } from "./quotes";
+import { canQuoteThread } from "../threads";
 import { chatRequest } from "../chat/contract";
 import { locate, worktreesStartFromRemote } from "../domain";
 import { defaultWorktreeBranch } from "../git/worktree";
@@ -18,7 +19,7 @@ import { previousWorktree } from "./repositories";
 import { type WorkspaceState, errorText } from "./state";
 import type { Turns } from "./turns";
 
-type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop" | "forkRemote">;
+type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "stop" | "forkRemote" | "history">;
 type RemoteGithubInvoke = (request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>;
 type RemoteProvider = Pick<ProviderHost, "cachedList" | "cachedLimits" | "invoke" | "list" | "resolveModel" | "validateDraft">;
 
@@ -29,24 +30,38 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
     limitProviders: () => sidebarLimitProviders(state.snapshot().deviceSettings?.sidebarLimits),
   });
 
-  function withQuotes(request: RemoteAction): RemoteAction {
-    if ((request.type !== "send" && request.type !== "create") || !request.quotes?.length) return request;
+  async function withQuotes(request: Extract<RemoteAction, { type: "send" | "create" }>, available?: () => boolean) {
+    if (!request.quotes?.length) return request;
     if (request.attachments.length + request.quotes.length > maxFilesPerMessage) throw new Error("Too many attachments.");
     const grouped = Map.groupBy(request.quotes, ref => ref.threadID.toUpperCase());
-    const files = [...grouped].flatMap(([sourceID, refs]) => {
+    const resolve = (sourceID: string) => {
       const source = remoteThread(state.workspace(), sourceID);
-      if (!source || source.thread.providerSubagent?.nativeID ||
+      if (!source || !canQuoteThread(source.thread) ||
         (request.type === "send" && sourceID === request.threadID.toUpperCase())) {
         throw new Error(t("This message is no longer available.", "このメッセージは引用できません。"));
       }
-      return quoteAttachments(source.thread, state.thread(source.thread.id).messages, refs.map(ref => ref.messageID));
-    });
-    return { ...request, attachments: appendAttachments(request.attachments, files) };
+      return source.thread;
+    };
+    let attachments = request.attachments;
+    for (const [sourceID, refs] of grouped) {
+      const thread = resolve(sourceID);
+      const ids = refs.map(ref => ref.messageID).filter(id => id !== null);
+      if (ids.length === refs.length) {
+        attachments = appendAttachments(attachments, quoteAttachments(thread, state.thread(thread.id).messages, ids));
+      } else {
+        if (refs.length !== 1) throw new Error(t("This thread is already quoted.", "このスレッドはすでに引用されています。"));
+        const history = await turns.history(thread.id);
+        if (available && !available()) throw new Error("unpaired");
+        attachments = appendAttachments(attachments, threadQuoteAttachments(resolve(sourceID), history));
+      }
+    }
+    return { ...request, attachments };
   }
 
   async function perform(action: RemoteAction, available?: () => boolean): Promise<Outcome> {
     try {
-      const request = withQuotes(action);
+      const request = (action.type === "send" || action.type === "create") && action.quotes?.length
+        ? await withQuotes(action, available) : action;
       if (request.type === "fork" || request.type === "github") {
         const check = () => {
           if (available && !available()) throw new Error("unpaired");
