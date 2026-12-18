@@ -47,6 +47,7 @@ export interface LinkedItem {
 export type ThreadStatus = "preparing" | "working" | "waiting" | "approval" | "input" | "failed" | "woke" | "done";
 
 export interface ThreadRow {
+  readOnly?: boolean;
   id: string;
   title: string;
   status?: ThreadStatus;
@@ -351,6 +352,11 @@ export interface Upload {
   name: string;
 }
 
+export interface QuoteRef {
+  threadID: string;
+  messageID: string;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
@@ -379,6 +385,7 @@ export interface RemoteQuestion {
 
 /** Everything about a thread but its messages and the reply being written. */
 export interface ThreadState {
+  projectID?: string | null;
   forkOrigin?: string;
   /** Present for threads that can open the GitHub sheet, including those with no linked items. */
   github?: LinkedItem[];
@@ -449,11 +456,11 @@ export type AppRequest =
   | ({ type: "push" } & PushUpdate)
   | { type: "fork"; threadID: string; messageID: string; title: string }
   | { type: "github"; threadID: string; request: RemoteGithub }
-  | { type: "send"; threadID: string; text: string; attachments?: Upload[] }
+  | { type: "send"; threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[] }
   | { type: "stop"; threadID: string }
   | { type: "approval"; threadID: string; approvalID: string; approve: boolean }
   | ({ type: "question" } & RemoteQuestionReply)
-  | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; model?: ModelChoice; workspace?: WorkspaceChoice }
+  | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; model?: ModelChoice; workspace?: WorkspaceChoice }
   | { type: "model"; threadID: string; change?: ModelChange }
   | { type: "draftModel"; projectID: string | null; choice?: ModelChoice; change?: ModelChange }
   | { type: "draftWorkspace"; projectID: string }

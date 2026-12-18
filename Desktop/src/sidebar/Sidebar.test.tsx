@@ -452,8 +452,8 @@ it("preserves a canceled drag and moves threads to the start of a different shel
 it("clicking and dragging a quote both add only the selected message to a draft", async () => {
   const snapshot = fixture();
   const source = { threadID: a, messageID: "one" };
-  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "quoteMessage"
-    ? { type: "quoted", threadID: request.targetID ?? id(90), attachmentID: id(91), title: "Update docs" } : done);
+  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "quoteMessages"
+    ? { type: "quoted", threadID: request.targetID ?? id(90), attachmentIDs: [id(91)], title: "Update docs" } : done);
   const open = vi.fn();
   const props = attributes(snapshot, invoke);
   await render(<MessageQuotes workspace={snapshot.workspace} previousID={pin} invoke={invoke} report={vi.fn()} openThread={open}>
@@ -463,13 +463,13 @@ it("clicking and dragging a quote both add only the selected message to a draft"
   await useClick(handle);
   const picker = element<HTMLElement>('[aria-label="Quote in another thread"]');
   expect(picker.textContent).not.toContain("Implement parser");
-  expect(picker.querySelector("button")?.textContent).toContain("Pinned build");
+  expect(picker.querySelector(".max-h-64 button")?.textContent).toContain("Pinned build");
   await change(element<HTMLInputElement>('[aria-label="Search threads"]'), "docs");
   await useClick([...picker.querySelectorAll("button")].find(button => button.textContent?.includes("Update docs"))!);
-  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteMessage", source, targetID: b });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteMessages", threadID: a, messageIDs: ["one"], targetID: b });
   expect(open).not.toHaveBeenCalled();
   await useClick(button("Undo"));
-  expect(invoke).toHaveBeenLastCalledWith({ action: "removeQuote", threadID: b, attachmentID: id(91) });
+  expect(invoke).toHaveBeenLastCalledWith({ action: "removeQuotes", threadID: b, attachmentIDs: [id(91)] });
 
   const payload = new Map<string, string>();
   const dataTransfer = { setData: (k: string, v: string) => payload.set(k, v), getData: (k: string) => payload.get(k),
@@ -492,11 +492,11 @@ it("clicking and dragging a quote both add only the selected message to a draft"
   expect(invoke).toHaveBeenCalledTimes(2);
   await drag(handle, "dragstart");
   await drag(dest, "drop");
-  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessage", source, targetID: pin });
+  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessages", threadID: a, messageIDs: ["one"], targetID: pin });
   expect(open).not.toHaveBeenCalled();
   await drag(handle, "dragstart");
   await drag(testID("new-conversation"), "drop");
-  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessage", source, targetID: null });
+  expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessages", threadID: a, messageIDs: ["one"], targetID: null });
   await useClick(button("Open"));
   expect(open).toHaveBeenCalledExactlyOnceWith(id(90));
 });

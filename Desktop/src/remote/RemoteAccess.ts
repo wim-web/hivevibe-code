@@ -484,7 +484,7 @@ export class RemoteAccess {
           reply({ error: "unpaired" });
           return;
         }
-        if (!message.text.trim() && !files.length) throw new Error("Type a message first.");
+        if (!message.text.trim() && !files.length && !message.quotes?.length) throw new Error("Type a message first.");
         action = { ...message, text: message.text.trim(), attachments: files, remoteDeviceID: device };
       } else if (request.type === "question") {
         action = { ...request, remoteDeviceID: device };

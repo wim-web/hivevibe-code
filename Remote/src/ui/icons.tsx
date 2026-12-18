@@ -4,6 +4,9 @@ import type { ThreadStatus } from "../shared/protocol";
 
 const paths = {
   download: "M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4",
+  quote: "M3 5h7v8a6 6 0 0 1-6 6v-3a3 3 0 0 0 3-3H3zM14 5h7v8a6 6 0 0 1-6 6v-3a3 3 0 0 0 3-3h-4z",
+  listChecks: "m3 6 2 2 4-4m-6 12 2 2 4-4M13 6h8M13 16h8",
+  message: "M3 21V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7z",
   fork: "M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm12 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM6 8v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8m-6 4v4m3 3a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   refresh: "M3 12a9 9 0 0 1 15-6.7L21 8m0-5v5h-5m5 4a9 9 0 0 1-15 6.7L3 16m0 5v-5h5",
   back: "m15 18-6-6 6-6",

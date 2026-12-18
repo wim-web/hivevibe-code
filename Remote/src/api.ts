@@ -3,10 +3,10 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
 import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
-import { remoteFork, remoteGithub, remoteQuestion, type RemoteGithub, type RemoteQuestionReply } from "../../Desktop/src/remote/threadRequests";
+import { remoteFork, remoteGithub, remoteQuestion, remoteQuotes, type RemoteGithub, type RemoteQuestionReply } from "../../Desktop/src/remote/threadRequests";
 import { updateRequest, type UpdateRequest } from "../../Desktop/src/remote/updateRequest";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
-  type PermissionChange, type PermissionMode, type PushUpdate, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
+  type PermissionChange, type PermissionMode, type PushUpdate, type QuoteRef, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
 // What the page asks the server. Each runs behind the gate, which named the Tailscale account and the paired
 // device of the request; anything that reads or changes a thread refuses a request without a paired device.
@@ -132,42 +132,44 @@ const permissionChange = (value: unknown): PermissionChange | undefined => {
  * Sends a message with its files to the app, once for its key (`hub.once`). The files leave the server when the
  * app took them, even if the page had stopped waiting by then.
  */
-function deliver(text: string, attachments: Upload[], key: string | null,
+function deliver(text: string, attachments: Upload[], quotes: QuoteRef[] | undefined, key: string | null,
   ask: (files: Upload[] | undefined) => { type: "send"; threadID: string; text: string; attachments?: Upload[] }
     | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; model?: ModelChoice; workspace?: WorkspaceChoice }): Promise<Outcome> {
   const { hub, device } = requestScope();
   if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
-  if (text.trim() === "" && attachments.length === 0) return Promise.resolve({ ok: false, error: "empty" });
-  const slow = attachments.length > 0 || ask(undefined).type === "create";
+  const count = attachments.length + (quotes?.length ?? 0);
+  if (count > maxFilesPerMessage) return Promise.resolve({ ok: false, error: "attachment" });
+  if (text.trim() === "" && count === 0) return Promise.resolve({ ok: false, error: "empty" });
+  const slow = count > 0 || ask(undefined).type === "create";
   return hub.once(device, key, { slow }, async () => {
     const files = hub.uploads.owned(device, attachments);
     if (!files) return { ok: false, error: "attachment" };
-    const outcome = await hub.request(device, ask(files.length > 0 ? files : undefined), { patient: true });
+    const outcome = await hub.request(device, { ...ask(files.length > 0 ? files : undefined), ...(quotes?.length && { quotes }) }, { patient: true });
     if (outcome.ok) hub.uploads.release(device, files.map((file) => file.id));
     return outcome;
   });
 }
 
 export const sendMessage = createServerFn({ method: "POST" })
-  .validator((data: { threadID: string; text: string; attachments?: Upload[]; key?: string }) => ({
-    threadID: thread(data?.threadID), text: String(data?.text ?? ""), attachments: uploads(data?.attachments),
+  .validator((data: { threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; key?: string }) => ({
+    threadID: thread(data?.threadID), text: String(data?.text ?? ""), attachments: uploads(data?.attachments), quotes: remoteQuotes.parse(data?.quotes),
     key: messageKey(data?.key),
   }))
   .handler(({ data }): Promise<Outcome> =>
-    deliver(data.text, data.attachments, data.key, (attachments) => ({ type: "send", threadID: data.threadID, text: data.text, attachments })));
+    deliver(data.text, data.attachments, data.quotes, data.key, (attachments) => ({ type: "send", threadID: data.threadID, text: data.text, attachments })));
 
 /**
  * Starts a thread with its first message: in a project, or without one (`projectID` null), on the model chosen in
  * its picker, if one was, and where the page chose to start it, if it chose.
  */
 export const createThread = createServerFn({ method: "POST" })
-  .validator((data: { projectID: string | null; text: string; attachments?: Upload[]; key?: string; model?: ModelChoice;
+  .validator((data: { projectID: string | null; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; key?: string; model?: ModelChoice;
     workspace?: WorkspaceChoice }) => ({
-    projectID: project(data?.projectID), text: String(data?.text ?? ""), attachments: uploads(data?.attachments),
+    projectID: project(data?.projectID), text: String(data?.text ?? ""), attachments: uploads(data?.attachments), quotes: remoteQuotes.parse(data?.quotes),
     key: messageKey(data?.key), model: modelChoice(data?.model), workspace: workspaceChoice(data?.workspace),
   }))
   .handler(({ data }): Promise<Outcome> =>
-    deliver(data.text, data.attachments, data.key, (attachments) => ({ type: "create", projectID: data.projectID, text: data.text,
+    deliver(data.text, data.attachments, data.quotes, data.key, (attachments) => ({ type: "create", projectID: data.projectID, text: data.text,
       attachments, ...(data.model ? { model: data.model } : {}), ...(data.workspace ? { workspace: data.workspace } : {}) })));
 
 export const forkThread = createServerFn({ method: "POST" })

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { threadIDPattern } from "../../../Remote/src/shared/protocol";
+import { maxFilesPerMessage, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import { questionDecisionSchema } from "../chat/contract";
 import { gitBranch, githubBody, githubCursor, githubKind, githubMergeMethod, githubNumber, githubRepository,
   githubReviewVerdict, githubSha, githubTitle, parseGithubLocation, type GithubResponse } from "../github/contract";
@@ -10,6 +10,11 @@ export const remoteQuestion = z.strictObject({
   threadID: uuid, requestID: uuid, reply: questionDecisionSchema,
 });
 export type RemoteQuestionReply = z.infer<typeof remoteQuestion>;
+
+export const remoteQuotes = z.array(z.strictObject({
+  threadID: uuid,
+  messageID: z.string().min(1).max(1024).refine(id => !id.includes("\0")),
+})).max(maxFilesPerMessage).optional();
 
 export const remoteFork = z.strictObject({
   messageID: z.string().min(1).max(512).refine(id => !id.includes("\0")),

@@ -16,6 +16,7 @@ import { DraftHero } from "./DraftHero";
 import { findHits } from "./logic";
 import type { MarkdownActions } from "./Markdown";
 import type { PromptElement } from "./PromptEditor";
+import { QuoteBar } from "./MessageQuote";
 import { Timeline } from "./Timeline";
 import { FOLLOWING, initialTimelineFollow, isTimelineScrollTarget, transitionTimelineFollow, type TimelineFollow } from "./timelineFollow";
 import { visibleAnchor, type ScrollAnchor } from "./MessageList";
@@ -354,6 +355,7 @@ export function ChatPane(chat: ChatProps) {
         <div className="tn-chat-width">
           {!threadRunning(state) && background && <div className="tn-chat-composer-banner mb-2">{background}</div>}
           {work.error && <p className="tn-chat-action-error" role="alert">{work.error}</p>}
+          {hideComposer && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
           {footer}
         </div>
       </div>

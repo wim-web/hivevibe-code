@@ -508,6 +508,26 @@ describe("a paired device", () => {
     expect(server.heard("send")).toHaveLength(1);
   });
 
+  test("delivers quote references with a new or existing message and rejects supplied quote text", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    await pair(server, browser);
+    const source = "9B2C3D4E-0000-4000-8000-00000000ABCD";
+    const quotes = ["one", "two"].map(messageID => ({ threadID: source, messageID }));
+    for (const type of ["create", "send"] as const) {
+      const name = type === "send" ? "sendMessage" : "createThread";
+      const dest = type === "send" ? { threadID } : { projectID: null };
+      const sending = browser.call<Outcome>(name, "POST", { ...dest, text: "", quotes });
+      await expect.poll(() => server.heard(type).length).toBe(1);
+      const event = server.heard(type)[0]!;
+      expect(event).toMatchObject({ ...dest, quotes, text: "" });
+      server.hub.handle({ type: "result", id: event.id, threadID });
+      expect(await sending).toMatchObject({ ok: true });
+      await expect(browser.call(name, "POST", { ...dest, text: "", quotes: [{ ...quotes[0], text: "fake" }] })).rejects.toBeTruthy();
+      expect(server.heard(type)).toHaveLength(1);
+    }
+  });
+
   test("sends a message's files ahead and names them in the message", async () => {
     const server = await startHost();
     const browser = server.browser();

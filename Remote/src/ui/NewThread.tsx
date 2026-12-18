@@ -3,8 +3,9 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch";
 import { createThread, draftModel, draftPermission, draftSuggestions, draftWorkspace } from "../api";
-import type { ModelChange, ModelChoice, ModelName, Outcome, PermissionChange, PermissionName, PermissionPicker, SuggestionTrigger,
+import type { ModelChange, ModelChoice, ModelName, Outcome, PermissionChange, PermissionName, PermissionPicker, QuoteRef, SuggestionTrigger,
   ThreadList, Upload, WorkspaceChoice, WorkspacePicker } from "../shared/protocol";
+import { attachments as draftFiles } from "./attachments";
 import { attempt, Composer } from "./Composer";
 import { Icon } from "./icons";
 import { emptyLive, live } from "./live";
@@ -18,9 +19,6 @@ import { WorktreeLaunch } from "./WorktreeLaunch";
 // New thread, as the Mac's empty draft: "What should we build in <project>?" with the project to choose, a way to
 // start without one, and the composer, with the strip under it for where the thread runs and the mode its tools run
 // in. Sending makes the thread on the Mac and opens it here.
-
-/** What the text and files of the thread being written are kept under. */
-const draft = "new";
 
 /**
  * The model picked for the thread being written, with the model button's words for it. Only the page keeps it,
@@ -45,7 +43,7 @@ export function startingPlace(picker: WorkspacePicker | null, picked: WorkspaceC
 /** What a request ends with when the Mac never judged it: no reason to think the model picked is gone. */
 const unanswered = new Set(["timeout", "network", "unpaired", "closed", "server", "pending", "project"]);
 
-export function NewThread({ project }: { project?: string | null }) {
+export function NewThread({ project, draft }: { project?: string | null; draft?: string }) {
   const { list, online } = useSyncExternalStore(live.subscribe, live.snapshot, () => emptyLive);
   const create = useServerFn(createThread);
   const picker = useServerFn(draftModel);
@@ -54,8 +52,8 @@ export function NewThread({ project }: { project?: string | null }) {
   const menu = useServerFn(draftSuggestions);
   useEffect(() => live.connect(null), []);
   return (
-    <NewThreadView list={list} online={online} project={project}
-      start={(projectID, text, attachments, key, model, workspace) => create({ data: { projectID, text, attachments, key, model, workspace } })}
+    <NewThreadView list={list} online={online} project={project} draft={draft && "new-" + draft}
+      start={(projectID, text, attachments, key, model, workspace, quotes) => create({ data: { projectID, text, attachments, key, model, workspace, quotes } })}
       models={(projectID, choice, change) => picker({ data: { projectID, choice, change } })}
       workspaces={(projectID) => places({ data: { projectID } })}
       permissions={(projectID, choice, change) => modes({ data: { projectID, choice, change } })}
@@ -63,17 +61,17 @@ export function NewThread({ project }: { project?: string | null }) {
   );
 }
 
-export function NewThreadView({ list, online, start, models, workspaces, permissions, suggestions, project: initialProject, picking = false, shown }: {
+export function NewThreadView({ list, online, start, models, workspaces, permissions, suggestions, project: initialProject, draft = "new", picking = false, shown }: {
   list: ThreadList | null; online: boolean;
   start: (projectID: string | null, text: string, attachments: Upload[], key: string, model?: ModelChoice,
-    workspace?: WorkspaceChoice) => Promise<Outcome>;
+    workspace?: WorkspaceChoice, quotes?: QuoteRef[]) => Promise<Outcome>;
   /** Asks the Mac for the model picker of a thread in the project, for the choice made so far, after `change`. */
   models?: (projectID: string | null, choice?: ModelChoice, change?: ModelChange) => Promise<Outcome>;
   /** Asks the Mac where a thread in the project can start. */
   workspaces?: (projectID: string) => Promise<Outcome>;
   /** Asks the Mac for the permissions of a thread in the project on the model chosen so far, after `change`. */
   permissions?: (projectID: string | null, choice?: ModelChoice, change?: PermissionChange) => Promise<Outcome>;
-  project?: string | null; picking?: boolean;
+  project?: string | null; draft?: string; picking?: boolean;
   /** Asks the Mac what its composer's menu lists for what is typed, in a thread that would start as chosen here. */
   suggestions?: (projectID: string | null, trigger: SuggestionTrigger, model?: ModelChoice, workspace?: WorkspaceChoice) => Promise<Outcome>;
   /** What the Mac would say, and the sheet that is open, for a preview or a test. */
@@ -148,13 +146,13 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
   const project = picked ? projects.find((candidate) => candidate.id === picked) : undefined;
   const model = chosen?.chip ?? (project ? project.model : list?.scratchModel);
   const { shown: startsIn, sent: placeSent } = startingPlace(workspace, place);
-  const send = async (text: string, attachments: Upload[], key: string) => {
+  const send = async (text: string, attachments: Upload[], key: string, quotes: QuoteRef[]) => {
     const progress: WorktreeProgress | undefined = startsIn === "worktree"
-      ? { stage: "createCheckout", message: { text: text.trim(), attachments: attachments.map(file => file.name) } } : undefined;
+      ? { stage: "createCheckout", message: { text: text.trim(), attachments: draftFiles.list(draft).map(file => file.name) } } : undefined;
     setCreating(progress ?? "local");
     // The project that was chosen is asked for even if it has left the list since: the Mac then says it is gone,
     // where starting without a project instead would put the thread somewhere nobody chose.
-    const outcome = await attempt(() => start(picked ?? null, text, attachments, key, chosen?.choice, placeSent));
+    const outcome = await attempt(() => start(picked ?? null, text, attachments, key, chosen?.choice, placeSent, quotes));
     if (outcome.ok && outcome.threadID) {
       pickedModel = null;
       pickedPlace = null;

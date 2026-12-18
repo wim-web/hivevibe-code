@@ -11,6 +11,7 @@ import { actionError } from "../ui/actionError";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PromptEditor, promptSelection, type PromptElement } from "./PromptEditor";
+import { QuoteBar, useQuoteSelection } from "./MessageQuote";
 import { ComposerStash } from "./ComposerStash";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { inlineAttachment, appendAttachments, attachmentImage, attachmentText, cloudAttachmentError, pastedText, prepareAttachment } from "./attachments";
@@ -68,6 +69,7 @@ function DraftQuote({ attachment, preview, remove }: {
 
 export function Composer({ chat, invoke, field, draftLayout, queueHost, onPreview, onSend, onDraftPresence }: ComposerProps) {
   const { thread, state, workspace, compact, sideChatID } = chat;
+  const selecting = useQuoteSelection();
   const child = thread.sideChats?.find(({ id }) => id === sideChatID);
   const persisted = child
     ? { text: child.draft, attachments: child.attachments ?? [] }
@@ -506,8 +508,9 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       busy={busy} canSend={canSendNow} paused={!!state.queuePaused} canEdit={!busy && !importing && !hasQuestion}
       open={attachment => onPreview(attachment)} edit={beginEdit} cancel={() => void action(endEdit)}
       change={(operation, queuedID) => void action(() => invoke({ action: operation, queuedID }))} />, queueHost)}
+    {answering && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
     {!answering && <ComposerSurface.Shell contextRow={draftLayout}>
-      {!trigger && <ComposerStash entries={stashes} statuses={statuses} limits={chat.limits} anchor={field.current}
+      {selecting ? <QuoteBar threadID={thread.id} sideChatID={sideChatID} /> : !trigger && <ComposerStash entries={stashes} statuses={statuses} limits={chat.limits} anchor={field.current}
         open={showStash} enabled={canStash} setOpen={setShowStash} restore={restoreStash}
         remove={stashID => void action(() => invoke({ action: "deleteStash", stashID }))} />}
       <ComposerSurface.Host>

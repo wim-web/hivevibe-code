@@ -9,6 +9,7 @@ import type { Conversation, ModelSettings, Project, ThreadState, Workspace } fro
 import { ComposerProviderLimits } from "../providers/LimitIndicators";
 import { setLanguage } from "../i18n";
 import { Chat, dispatchChatShortcut, type ChatProps, type ChatRequest } from "./Chat";
+import type { WorkspaceInvoke } from "../commands";
 import { MessageQuotes } from "./MessageQuote";
 
 const model: ModelSettings = { provider: "codex", model: "gpt-5", endpoint: "", contextWindow: 0 };
@@ -343,6 +344,39 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("hello");
     await act(async () => { editor.commands.undo(); });
     expect(draftText(prompt())).toBe("");
+  });
+
+  it("selects multiple messages, cancels, and opens one new draft without sending", async () => {
+    const state: ThreadState = { ...idle, messages: [
+      { id: "one", role: "user", text: "first" }, { id: "skip", role: "assistant", text: "looking", isProgress: true },
+      { id: "two", role: "assistant", text: "second" },
+    ] };
+    const invoke = vi.fn<WorkspaceInvoke>(async () => ({
+      type: "quoted", threadID: "fresh", attachmentIDs: ["f1", "f2"], title: "New thread",
+    }));
+    const openThread = vi.fn();
+    await act(async () => root.render(<MessageQuotes workspace={workspace} invoke={invoke} openThread={openThread} report={vi.fn()}>
+      <Chat workspace={workspace} project={project} thread={{ ...thread, composerText: "Keep me" }} state={state} invoke={request} />
+    </MessageQuotes>));
+    await click(button("Quote"));
+    await click(button("Select multiple", document));
+    expect(container.querySelectorAll(".tn-quote-check")).toHaveLength(2);
+    expect(container.textContent).toContain("1 selected");
+    await click(button("Cancel selection"));
+    expect(draftText(prompt())).toBe("Keep me");
+    await click(button("Quote"));
+    await click(button("Select multiple", document));
+    await click(container.querySelector<HTMLElement>(".tn-chat-markdown p")!);
+    expect(container.textContent).toContain("2 selected");
+    await click(button("New thread"));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteMessages", threadID: thread.id, messageIDs: ["one", "two"], targetID: null });
+    expect(openThread).toHaveBeenCalledExactlyOnceWith("fresh");
+    expect(container.querySelector(".tn-quote-check")).toBeNull();
+    expect(calls("send")).toHaveLength(0);
+    await click(button("Quote"));
+    await click(button("Start a new thread", document));
+    expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessages", threadID: thread.id, messageIDs: ["one"], targetID: null });
+    expect(openThread).toHaveBeenCalledTimes(2);
   });
 
   it("offers quotes for user and assistant messages and keeps quote cards separate from editable text", async () => {
