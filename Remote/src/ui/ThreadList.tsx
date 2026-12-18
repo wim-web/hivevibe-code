@@ -181,7 +181,7 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
       ) : null}
       {panel === "usage" && limits ? <UsageSheet accounts={limits} close={() => setPanel(null)} t={t} now={now ?? undefined} /> : null}
       {menu && actions ? (
-        <RowMenu key={`${menu.row.id} ${menu.snooze ? "snooze" : "menu"}`} row={menu.row} kind={menu.kind} actions={actions}
+        <RowMenu key={`${menu.row.id} ${menu.snooze ? "snooze" : "menu"}`} row={menu.row} kind={menu.kind} actions={actions} list={list}
           snooze={menu.snooze} close={() => setMenu(null)} t={t} presets={shownMenu?.presets} />
       ) : null}
     </div>

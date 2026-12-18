@@ -47,7 +47,7 @@ export interface SentAttachment {
   id?: string;
   name?: string;
   mimeType?: string;
-  messageQuote?: { threadID: string; sideChatID?: string; messageID: string };
+  messageQuote?: { threadID: string; sideChatID?: string; messageID: string | null };
   textData?: string;
   imageData?: string;
 }

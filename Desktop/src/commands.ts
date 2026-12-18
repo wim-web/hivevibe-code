@@ -37,6 +37,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("attachSide"), threadID, sideChatID: uuid }),
   z.strictObject({ action: z.literal("quoteMessages"), threadID, sideChatID,
     messageIDs: z.array(messageID).min(1).max(maxAttachmentCount), targetID: uuid.nullable() }),
+  z.strictObject({ action: z.literal("quoteThread"), threadID, targetID: uuid }),
   z.strictObject({ action: z.literal("removeQuotes"), threadID, attachmentIDs: z.array(uuid).min(1).max(maxAttachmentCount) }),
   z.strictObject({ action: z.literal("stopBackground"), threadID }),
   z.strictObject({ action: z.literal("disconnect"), threadID }),

@@ -272,11 +272,15 @@ describe("a row's menu", () => {
     const html = await render(<ThreadListView session={session} list={laidOut} online now={now} actions={actions}
       menu={{ row: first!, kind: "folder" }} />);
     expect(html).toContain('<div class="sheet" role="dialog" aria-modal="true" aria-label="並び順が保存されない">');
-    expect(html).toMatch(/<div class="sheet-list" role="menu"><button type="button" class="option" role="menuitem"><svg.*?<\/svg><span class="option-name">スレッドをスヌーズ<\/span><\/button><button type="button" class="option" role="menuitem"><svg.*?<\/svg><span class="option-name">スレッドを対応済みにする<\/span>/);
+    const menu = html.split('<div class="sheet-list" role="menu">')[1]!;
+    expect([...menu.matchAll(/<span class="option-name">([^<]+)<\/span>/g)].map(match => match[1])).toEqual([
+      "このスレッドを引用", "スレッドをスヌーズ", "スレッドを対応済みにする", "スレッドをピン留め",
+    ]);
 
     const snoozing = await render(<ThreadListView session={session} list={laidOut} online now={now} actions={actions}
       menu={{ row: first!, kind: "folder", presets: [{ id: "later", label: "あとで", detail: "18:00" }, { id: "tomorrow", label: "明日", detail: "12月12日(土) 9:00" }] }} />);
     expect(snoozing).toContain('<h3 class="sheet-label sheet-heading">スレッドをスヌーズ</h3>');
+    expect(snoozing).not.toContain("このスレッドを引用");
     expect(snoozing).toMatch(/<span class="option-name">あとで<\/span><span class="option-detail">18:00<\/span>/);
     expect(snoozing).toMatch(/<span class="option-name">明日<\/span><span class="option-detail">12月12日\(土\) 9:00<\/span>/);
     // Without a way to reach the Mac the rows have no menu.

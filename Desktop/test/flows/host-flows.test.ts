@@ -134,6 +134,38 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(app.savedTranscript()).toBe(app.oldTranscript);
   }, 30_000);
 
+  test("quotes an unopened thread from disk into the active draft and can undo just that quote", async () => {
+    const { threadID, otherID, draft, attachment, oldHistory } = app;
+    await ready();
+    const request = { action: "quoteThread", threadID: otherID, targetID: threadID } as const;
+    const result = await app.api.workspace(request);
+    if (result.type !== "quoted") throw new Error("Missing quote receipt");
+    await waitFor(() => expect(app.thread().composerAttachments).toHaveLength(2));
+    expect(selection()).toBe(threadID);
+    expect(app.thread().composerText).toBe(draft);
+    expect(app.thread().composerAttachments).toEqual([attachment, expect.objectContaining({
+      name: "Quote · Saved history · Entire thread", messageQuote: { threadID: otherID, messageID: null },
+    })]);
+    expect(app.wire("turn/start")).toHaveLength(0);
+    await expect(app.api.workspace(request)).rejects.toThrow();
+    await expect(app.api.workspace({ ...request, targetID: otherID })).rejects.toThrow();
+    await app.api.workspace({ action: "removeQuotes", threadID, attachmentIDs: result.attachmentIDs });
+    await waitFor(() => expect(app.thread().composerAttachments).toEqual([attachment]));
+    await app.api.workspace(request);
+    await app.stop();
+    app.start();
+    await ready();
+    await app.send(draft, { attachments: app.thread().composerAttachments! });
+    await waitFor(() => expect(texts()).toHaveLength(2));
+    await ready();
+    const wire = JSON.stringify(app.wire("turn/start"));
+    expect(wire).toContain("Quoted message");
+    expect(wire).toContain(oldHistory[0]!.text);
+    expect(wire.indexOf(oldHistory[1]!.text)).toBeGreaterThan(wire.indexOf(oldHistory[0]!.text));
+    expect(app.messages()[0]?.attachments?.[1]?.messageQuote).toEqual({ threadID: otherID, messageID: null });
+    expect(app.savedTranscript()).toBe(app.oldTranscript);
+  }, 30_000);
+
   test("persists a single quote, sends only that reply, and restores it as a quote on rewind", async () => {
     const { threadID, otherID, draft, attachment, oldHistory } = app;
     await ready();

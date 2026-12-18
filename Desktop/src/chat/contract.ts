@@ -9,8 +9,10 @@ export const maxImageAttachmentBytes = (9 * 1024 * 1024 / 2 / 4 - 1) * 3;
 
 const id = z.string().min(1).max(512).refine((value) => !value.includes("\0"));
 const scope = { threadID: id, sideChatID: id.optional() };
-export const quoteSourceSchema = z.strictObject({ ...scope, messageID: z.string().min(1).max(1024) });
-export type QuoteSource = z.infer<typeof quoteSourceSchema>;
+const messageSource = z.strictObject({ ...scope, messageID: z.string().min(1).max(1024) });
+export type QuoteSource = z.infer<typeof messageSource>;
+// A whole-thread snapshot has no single source message. It never includes side chats.
+export const quoteSourceSchema = z.union([messageSource, z.strictObject({ threadID: id, messageID: z.null() })]);
 const text = z.string().max(maxDraftLength);
 const mimeType = z.enum(["image/png", "image/jpeg", "text/plain"]);
 const byteCount = (base64: string) =>

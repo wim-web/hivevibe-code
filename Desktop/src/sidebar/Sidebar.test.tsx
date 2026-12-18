@@ -449,6 +449,31 @@ it("preserves a canceled drag and moves threads to the start of a different shel
   expect(props.invoke).toHaveBeenLastCalledWith({ action: "move", threadID: b, shelf: "pinned", position: "first" });
 });
 
+it("quotes a sidebar thread into the open draft without changing selection and offers undo", async () => {
+  const snapshot = fixture();
+  const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "quoteThread"
+    ? { type: "quoted", threadID: a, attachmentIDs: [id(91)], title: "Implement parser" } : done);
+  const open = vi.fn();
+  const draw = () => render(<MessageQuotes workspace={snapshot.workspace} invoke={invoke} report={vi.fn()} openThread={open}>
+    <Sidebar {...attributes(snapshot, invoke)} />
+  </MessageQuotes>);
+  const quote = (threadID: string) => document.querySelector<HTMLButtonElement>(`[data-thread-row="${threadID}"] .tn-sidebar-quote`);
+  snapshot.workspace.projects[1]!.conversations.push(thread(draft, "Not sent", { isDraft: true, composerText: "Draft" }));
+  await draw();
+  expect(quote(a)).toBeNull();
+  expect(quote(draft)).toBeNull();
+  expect(quote(pin)?.getAttribute("aria-label")).toContain("Implement parser");
+  await useClick(quote(b)!);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteThread", threadID: b, targetID: a });
+  expect(open).not.toHaveBeenCalled();
+  expect(document.querySelector(".tn-toast")?.textContent).not.toContain("Open");
+  await useClick(button("Undo"));
+  expect(invoke).toHaveBeenLastCalledWith({ action: "removeQuotes", threadID: a, attachmentIDs: [id(91)] });
+  snapshot.workspace.projects[0]!.conversations[0]!.composerSubmission = { id: id(92) };
+  await draw();
+  expect(quote(b)).toBeNull();
+});
+
 it("clicking and dragging a quote both add only the selected message to a draft", async () => {
   const snapshot = fixture();
   const source = { threadID: a, messageID: "one" };

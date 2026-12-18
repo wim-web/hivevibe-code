@@ -27,14 +27,15 @@ function fixture() {
   const forkRemote = vi.fn();
   const enqueue = vi.fn();
   const chat = vi.fn();
-  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, stop, forkRemote }, {
+  const history = vi.fn(async (threadID: string) => state.thread(threadID).messages);
+  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, stop, forkRemote, history }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
   }, {}, { stopChild, linkScheme: "hvc", github });
-  return { state, id, remote, chat, enqueue, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
+  return { state, id, remote, chat, enqueue, stop, stopChild, github, forkRemote, history, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
@@ -62,6 +63,36 @@ test("phone quotes resolve original messages on the Mac and refuse inaccessible 
   }), remoteDeviceID);
   expect((await f.remote.perform({ ...request, threadID: f.id })).ok).toBe(false);
   expect((await f.remote.perform({ ...request, quotes: [...quotes, ...quotes] })).ok).toBe(false);
+  f.state.editThread(f.id, thread => { thread.archived = true; });
+  expect((await f.remote.perform(request)).ok).toBe(false);
+  expect(f.enqueue).toHaveBeenCalledTimes(1);
+});
+
+test("phone thread quotes resolve on send, skip progress and split long UTF-8 text without dropping content", async () => {
+  using f = fixture();
+  const target = newID();
+  f.state.edit(data => data.projects[0]!.conversations.push({ id: target, title: "Target", archived: false }));
+  const answer = "検索🔎".repeat(10_000);
+  f.history.mockResolvedValue([
+    { id: "q", role: "user", text: "Question" },
+    { id: "p", role: "assistant", text: "Progress", isProgress: true },
+    { id: "a", role: "assistant", text: answer },
+  ]);
+  const quotes = [{ threadID: f.id.toLowerCase(), messageID: null }];
+  const request = { type: "send" as const, threadID: target, remoteDeviceID: newID(), quotes, text: "Continue", attachments: [] };
+  expect(await f.remote.perform(request)).toEqual({ ok: true });
+  expect(f.history).toHaveBeenCalledWith(f.id);
+  const parts = f.enqueue.mock.calls[0]![2];
+  expect(parts).toHaveLength(2);
+  const text = parts.map((part: { payload: { data: string } }) => Buffer.from(part.payload.data, "base64").toString()).join("");
+  expect(text).toContain("Question");
+  expect(text).not.toContain("Progress");
+  expect(text.endsWith(answer)).toBe(true);
+  expect((await f.remote.perform({ ...request, threadID: f.id })).ok).toBe(false);
+  expect((await f.remote.perform({ ...request, quotes: [...quotes, ...quotes] })).ok).toBe(false);
+  expect((await f.remote.perform(request, () => false)).ok).toBe(false);
+  f.history.mockResolvedValueOnce([]);
+  expect((await f.remote.perform(request)).ok).toBe(false);
   f.state.editThread(f.id, thread => { thread.archived = true; });
   expect((await f.remote.perform(request)).ok).toBe(false);
   expect(f.enqueue).toHaveBeenCalledTimes(1);

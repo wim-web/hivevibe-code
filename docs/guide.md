@@ -64,7 +64,9 @@ During a turn, **Steer** sends instructions to the running agent when supported.
 - In a Pi thread, `/clear` starts a fresh session on the next message. Earlier messages remain visible in the transcript.
 - To ask a separate question in Pi, start a message with `/btw`. **Add to chat** copies the side conversation into the main draft.
 
-### Quote a message in another thread
+### Quote a thread or a message
+
+To quote a conversation, open the destination thread and hover over the source thread in the sidebar. Click the quotation mark icon to add the conversation text to the open draft. **Undo** removes the entire addition. Long conversations are split into numbered parts of up to 64 KB each. Quotes include user and assistant text in order and leave out files, progress updates and side chats.
 
 Hover over your message or an assistant reply and click **Quote** to choose a draft. You can also drag **Quote** onto a sidebar thread or the **New thread** button. Each quote adds a copy of that message’s text (up to 64 KB) to the draft. The surrounding conversation and files stay in the original thread.
 
@@ -163,6 +165,8 @@ Notifications show the project name and what happened, even on the lock screen. 
 The Mac sends the project name, event type and thread ID through the browser’s push service (Apple, Google or Mozilla) in an encrypted message. Alerts can reach the phone even when it is disconnected from Tailscale. To stop alerts, choose **Turn off notifications** on that phone or remove it from **Devices** on the Mac.
 
 ### Work in a thread
+
+To quote a conversation on your phone, press and hold its row in the thread list and tap **Quote this thread**. Choose **Start a new thread** or search for an existing destination. The Mac copies the conversation text when you send, including any replies that arrived while you were writing. Tap **×** on the quote to remove it before sending.
 
 Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests.
 

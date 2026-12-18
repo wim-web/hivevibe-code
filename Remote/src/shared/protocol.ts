@@ -354,7 +354,8 @@ export interface Upload {
 
 export interface QuoteRef {
   threadID: string;
-  messageID: string;
+  /** Explicitly null for the whole conversation. */
+  messageID: string | null;
 }
 
 export interface Message {

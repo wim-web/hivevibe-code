@@ -24,9 +24,34 @@ export function quoteTargets(list: ThreadList, source: string) {
 
 type Selection = { ids: Set<string>; multiple: boolean; menu: boolean };
 
-export function useMessageQuotes(view: ThreadView | null, list: ThreadList | null) {
+function useQuoteDestination() {
   const t = useText();
   const router = useRouter();
+  return (source: string, title: string, project: string | null | undefined, messages: Message[] | null, target?: string) => {
+    const token = target ? undefined : messageKey();
+    const draft = target?.toUpperCase() ?? "new-" + token;
+    const problem = attachments.quote(draft, source.toUpperCase(), title, messages, t);
+    if (problem) return problem;
+    if (target) void router.navigate({ to: "/t/$threadId", params: { threadId: target } });
+    else void router.navigate({ to: "/new", search: { project, draft: token } });
+  };
+}
+
+export function ThreadQuoteSheet({ list, row, close }: { list: ThreadList; row: ThreadRow; close: () => void }) {
+  const [error, setError] = useState("");
+  const quote = useQuoteDestination();
+  const add = (target?: string) => {
+    const project = list.projects.find(folder => row.projectID ? folder.id === row.projectID : folder.threads.some(item => item.id === row.id));
+    const problem = quote(row.id, row.title, project?.scratch ? null : project?.id, null, target);
+    if (problem) setError(problem);
+    else close();
+  };
+  return <QuoteSheet list={list} source={row.id} close={close} add={add} error={error} />;
+}
+
+export function useMessageQuotes(view: ThreadView | null, list: ThreadList | null) {
+  const t = useText();
+  const quote = useQuoteDestination();
   const [selection, setSelection] = useState<Selection>();
   const [error, setError] = useState("");
   const cancel = () => { setSelection(undefined); setError(""); };
@@ -65,13 +90,9 @@ export function useMessageQuotes(view: ThreadView | null, list: ThreadList | nul
       setError(t("Select the messages again.", "メッセージを選び直してください。"));
       return;
     }
-    const token = target ? undefined : messageKey();
-    const draft = target?.toUpperCase() ?? "new-" + token;
-    const problem = attachments.quote(draft, view.id, view.state.title ?? "", messages, t);
+    const problem = quote(view.id, view.state.title ?? "", view.state.projectID, messages, target);
     if (problem) { setError(problem); return; }
     cancel();
-    if (target) void router.navigate({ to: "/t/$threadId", params: { threadId: target } });
-    else void router.navigate({ to: "/new", search: { project: view.state.projectID, draft: token } });
   };
   const tooMany = count > maxFilesPerMessage;
   const warning = tooMany ? t(`Choose up to ${maxFilesPerMessage} messages.`, `選択できるのは${maxFilesPerMessage}件までです。`) : error;
@@ -89,13 +110,13 @@ export function useMessageQuotes(view: ThreadView | null, list: ThreadList | nul
         <Icon name="squarePen" size={15}/>{t("New thread", "新しいスレッド")}
       </button>
     </div>,
-    picker: menu && <QuoteSheet list={list} source={view.id} count={count} close={closeMenu} add={add} error={error}
+    picker: menu && <QuoteSheet list={list} source={view.id} count={multiple ? count : undefined} close={closeMenu} add={add} error={error}
       begin={multiple ? undefined : () => { setError(""); setSelection({ ...selection, multiple: true, menu: false }); }} />,
   };
 }
 
 function QuoteSheet({ list, source, count, begin, add, close, error }: {
-  list: ThreadList | null; source: string; count: number; begin?: () => void;
+  list: ThreadList | null; source: string; count?: number; begin?: () => void;
   add: (target?: string) => void; close: () => void; error: string;
 }) {
   const t = useText();
@@ -104,13 +125,13 @@ function QuoteSheet({ list, source, count, begin, add, close, error }: {
   const rows = list ? quoteTargets(list, source).filter(row =>
     (row.title + " " + (row.project ?? "")).toLocaleLowerCase().includes(term)) : [];
   return <Sheet label={t("Quote in another thread", "別のスレッドに引用")} close={close}>
-    {begin && <div className="quote-options">
+    {count === undefined && <div className="quote-options">
       <button type="button" className="option" onClick={() => add()}>
         <Icon name="squarePen"/>{t("Start a new thread", "新しいスレッドで始める")}
       </button>
-      <button type="button" className="option" onClick={begin}><Icon name="listChecks"/>{t("Select multiple", "複数選択")}</button>
+      {begin && <button type="button" className="option" onClick={begin}><Icon name="listChecks"/>{t("Select multiple", "複数選択")}</button>}
     </div>}
-    <h3 className="sheet-label">{begin ? t("Quote in an existing thread", "既存のスレッドに引用")
+    <h3 className="sheet-label">{count === undefined ? t("Quote in an existing thread", "既存のスレッドに引用")
       : t(`Quote ${count} in an existing thread`, `${count}件を既存のスレッドに引用`)}</h3>
     <label className="sheet-search"><Icon name="search"/>
       <input type="search" value={query} placeholder={t("Search threads…", "スレッドを検索…")}

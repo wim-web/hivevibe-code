@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Outcome } from "../../../Remote/src/shared/protocol";
-import { answerQuestion, fork, github, navigate, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { answerQuestion, fork, github, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
 import { githubRef, type GithubPermissions } from "../github/contract";
@@ -175,6 +175,37 @@ test("canceling quote selection preserves the phone's typed text and attached fi
     upload.mockRestore();
     await act(async () => attachments.sent("EDIT"));
   }
+});
+
+test("the phone row menu quotes a whole thread into a writable draft without opening the source", async () => {
+  await act(async () => root.render(<QuoteMenu />));
+  await click("Quote this thread");
+  expect(container.textContent).not.toContain("Select multiple");
+  expect(Array.from(container.querySelectorAll(".sheet-list .option-name"), el => el.textContent)).toEqual(["Settings"]);
+  await click("SettingsCode");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/t/$threadId", params: { threadId: "TARGET" } });
+  expect(send).not.toHaveBeenCalled();
+  await click("SettingsCode");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("already");
+  await act(async () => root.render(<QuoteScreen id="TARGET" />));
+  expect(container.querySelector(".quote-card")?.textContent).toContain("Quote · Search · Entire thread");
+  send.mockResolvedValue({ ok: true });
+  await click("Send");
+  expect(send.mock.calls[0]?.[0].data).toMatchObject({ text: "", quotes: [{ threadID: "SOURCE", messageID: null }] });
+  expect(container.querySelector(".quote-card")).toBeNull();
+});
+
+test("quoting a shelf thread starts a new phone draft in its project and allows removal", async () => {
+  await act(async () => root.render(<QuoteMenu shelf />));
+  await click("Quote this thread");
+  await click("Start a new thread");
+  const route = navigate.mock.calls[0]![0];
+  expect(route).toMatchObject({ to: "/new", search: { project: "project", draft: expect.any(String) } });
+  await act(async () => root.render(<QuoteScreen id={"new-" + route.search.draft}/>));
+  expect(container.querySelector(".quote-card")).toBeTruthy();
+  await act(async () => container.querySelector<HTMLButtonElement>(".quote-card button")!.click());
+  expect(container.querySelector(".quote-card")).toBeNull();
+  expect(start).not.toHaveBeenCalled();
 });
 
 test("phone selection hides the composer, preserves the source draft and opens a separate new draft", async () => {

@@ -134,6 +134,11 @@ class Browser {
   }
 
   async pair(code: string) {
+    // The HTTP request can reach the child before it reads the pairing command on stdin.
+    await vi.waitFor(async () => {
+      const response = await this.got("/fixture-pairing-open");
+      expect(await response.json()).toBe(true);
+    });
     return await (await this.got("/pair", { method: "POST", body: code })).json();
   }
 
@@ -268,6 +273,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
         startHost(import.meta.url, async (request) => {
           const { hub, device, login } = requestScope();
           const url = new URL(request.url);
+          if (url.pathname === "/fixture-pairing-open") return Response.json(hub.pairingOpen());
           if (url.pathname === "/pair") {
             const pair = hub.pair(login, await request.text(), "iPhone");
             return pair.ok ? Response.json({ok: true}, {headers: {"set-cookie": sessionCookie(pair.token)}}) : Response.json(pair);
