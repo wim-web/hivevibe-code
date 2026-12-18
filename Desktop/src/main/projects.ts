@@ -3,9 +3,9 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { stripVTControlCharacters } from "node:util";
 import { basename, join } from "node:path";
-import { attachmentPayloadSchema, maxTextAttachmentBytes, type QuoteSource } from "../chat/contract";
+import { attachmentPayloadSchema } from "../chat/contract";
 import { appendAttachments } from "../chat/attachments";
-import { displayAssistant } from "../chat/logic";
+import { quoteAttachments } from "./quotes";
 import type { WorkspaceRequest, MessageHit, WorkspaceResponse } from "../commands";
 import { locate, newID, now, selected, type ComposerAttachment, type Conversation, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
@@ -195,46 +195,32 @@ export interface SystemActions {
   worktree(threadID: string, choice: "retry" | "cancel" | "workLocally"): Promise<void>;
 }
 
-async function quoteMessage(state: WorkspaceState, turns: Turns, source: QuoteSource, targetID: string | null) {
-  const { thread, project } = locate(state.workspace(), source.threadID);
-  const side = thread.sideChats?.find(s => s.id === source.sideChatID);
-  const sourceID = source.sideChatID ?? thread.id;
-  const message = state.thread(sourceID).messages.find(m => m.id === source.messageID);
-  if (project.detached || (source.sideChatID && !side) || !message?.text.trim() || message.widget || message.isProgress || message.idleCompaction) {
-    throw new Error(t("This message is no longer available.", "このメッセージは引用できません。"));
-  }
-  const user = message.role === "user";
-  const body = user ? message.text : displayAssistant(message.text, false);
-  if (Buffer.byteLength(body) > maxTextAttachmentBytes || body.includes("\0")) {
-    throw new Error(t("Quote a text message of 64 KB or less.", "引用できるのは64 KB以下のテキストです。"));
-  }
-  const title = (side?.title ?? thread.title).replaceAll("\0", "").slice(0, 512);
-  const file: ComposerAttachment = {
-    id: newID(), messageQuote: source,
-    name: t(`Quote · ${title} · ${user ? "You" : "Assistant"}`, `引用 · ${title} · ${user ? "あなた" : "アシスタント"}`),
-    payload: { mimeType: "text/plain", data: Buffer.from(body).toString("base64") },
-  };
+async function quoteMessages(state: WorkspaceState, turns: Turns, request: Extract<WorkspaceRequest, { action: "quoteMessages" }>) {
+  const { threadID: sourceThread, sideChatID, messageIDs, targetID } = request;
+  const { project, thread } = locate(state.workspace(), sourceThread);
+  const sourceID = sideChatID ?? sourceThread;
+  const files = quoteAttachments(thread, state.thread(sourceID).messages, messageIDs, sideChatID);
+  if (project.detached) throw new Error(t("This project is unavailable.", "このプロジェクトは利用できません。"));
   let threadID: string;
   if (targetID) {
-    await turns.validateMessage(targetID, "", [file]);
+    await turns.validateMessage(targetID, "", files);
     const target = state.writable(targetID).thread;
     if (!canReceiveQuote(target, sourceID)) throw new Error(t("Choose another draft.", "別の引用先を選択してください。"));
     if (target.composerAttachments?.some(({ messageQuote: quote }) =>
-      quote && (quote.sideChatID ?? quote.threadID) === sourceID && quote.messageID === source.messageID)) {
-      throw new Error(t("This message is already in that draft.", "このメッセージはすでに引用されています。"));
+      quote && (quote.sideChatID ?? quote.threadID) === sourceID && messageIDs.includes(quote.messageID))) {
+      throw new Error(t("A selected message is already in that draft.", "選択したメッセージはすでに引用されています。"));
     }
-    state.editThread(targetID, draft => {
-      draft.composerAttachments = appendAttachments(draft.composerAttachments ?? [], [file]);
-    });
+    const next = appendAttachments(target.composerAttachments ?? [], files);
+    state.editThread(targetID, draft => { draft.composerAttachments = next; });
     threadID = targetID;
   } else {
-    await turns.validatePrompt(project.kind ? undefined : project, "", [file]);
+    await turns.validatePrompt(project.kind ? undefined : project, "", files);
     threadID = newThread(state, project.kind ? null : project.id, {
-      select: false, reuse: false, configure: (_, draft) => { draft.composerAttachments = [file]; },
+      select: false, reuse: false, configure: (_, draft) => { draft.composerAttachments = files; },
     });
   }
   const target = locate(state.workspace(), threadID).thread;
-  return { type: "quoted" as const, threadID, attachmentID: file.id,
+  return { type: "quoted" as const, threadID, attachmentIDs: files.map(file => file.id),
     title: targetID ? draftListing(target)?.title ?? target.title : t("New thread", "新しいスレッド") };
 }
 
@@ -406,12 +392,12 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
       case "closeSide":
       case "deleteSide": await turns.closeSide(req.threadID, req.sideChatID, req.action === "deleteSide"); break;
       case "attachSide": turns.attachSideChat(req.threadID, req.sideChatID); break;
-      case "quoteMessage": return quoteMessage(state, turns, req.source, req.targetID);
-      case "removeQuote": {
+      case "quoteMessages": return quoteMessages(state, turns, req);
+      case "removeQuotes": {
         const { thread } = state.writable(req.threadID);
         if (thread.worktreeLaunch || thread.composerSubmission) throw new Error(t("The draft is being sent.", "下書きを送信中です。"));
         state.editThread(req.threadID, draft => {
-          const files = draft.composerAttachments?.filter(file => file.id !== req.attachmentID || !file.messageQuote);
+          const files = draft.composerAttachments?.filter(file => !req.attachmentIDs.includes(file.id) || !file.messageQuote);
           draft.composerAttachments = files?.length ? files : undefined;
         });
         break;

@@ -234,3 +234,12 @@ html[data-theme-id]:not([data-theme-id="t3-code"]) .tn-chat-code-block { border-
 .tn-thread-background-task h3 { display: flex; align-items: center; gap: 8px; font-size: .9em; overflow-wrap: anywhere; }
 .tn-thread-background-task h3 small { white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-start: auto; font-weight: 400; color: var(--muted); }
 .tn-thread-background-task pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+
+.tn-chat-message[data-quoting] { position: relative; cursor: pointer; }
+.tn-chat-message[data-quoting] .tn-chat-message-actions { visibility: hidden; }
+.tn-quote-check { position: absolute; left: -28px; top: 5px; width: 16px; height: 16px; cursor: pointer; }
+.tn-chat-message.is-user .tn-quote-check { top: 15px; }
+@container tn-chat (max-width: 420px) {
+  .tn-chat-message[data-quoting] { padding-inline-start: 24px; }
+  .tn-quote-check { left: 0; }
+}

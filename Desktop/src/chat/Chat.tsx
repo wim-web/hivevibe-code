@@ -3,6 +3,7 @@ import type { ComposerAttachment, Conversation, Project, ThreadState, Workspace 
 import type { ProviderEntry } from "../providers/contract";
 import type { ChatAction, ChatRequest } from "./contract";
 import type { ReadBackgroundOutput } from "./BackgroundWork";
+import { QuoteSelection } from "./MessageQuote";
 import { ChatPane } from "./ChatPane";
 import type { FollowUp, SendShortcut } from "./logic";
 import type { MarkdownActions } from "./Markdown";
@@ -58,5 +59,7 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
 export type ChatInvoke = (action: ChatAction) => Promise<void>;
 
 export function Chat(props: ChatProps) {
-  return <ChatPane key={props.sideChatID ? `${props.thread.id}/${props.sideChatID}` : props.thread.id} {...props} />;
+  return <QuoteSelection key={props.sideChatID ? `${props.thread.id}/${props.sideChatID}` : props.thread.id}>
+    <ChatPane {...props} />
+  </QuoteSelection>;
 }

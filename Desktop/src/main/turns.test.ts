@@ -123,7 +123,7 @@ test("quotes append snapshots of selected messages without opening or sending th
   const targetID = newThread(state, projectID, { select: false, prompt: "do this",
     configure: (_, thread) => { thread.composerAttachments = [existing]; } });
   const quote = (messageID: string, id: string | null = targetID) => command({
-    action: "quoteMessage", source: { threadID, messageID }, targetID: id,
+    action: "quoteMessages", threadID, messageIDs: [messageID], targetID: id,
   });
   const [first] = await Promise.all([quote("reply"), quote("next")]);
   if (first.type !== "quoted") throw new Error("Missing quote receipt");
@@ -146,9 +146,42 @@ test("quotes append snapshots of selected messages without opening or sending th
   expect(selected(state.workspace()).thread?.id).toBe(threadID);
   state.update(threadID, { messages: [] });
   await expect(quote("reply")).rejects.toThrow();
-  await command({ action: "removeQuote", threadID: targetID, attachmentID: first.attachmentID });
+  await command({ action: "removeQuotes", threadID: targetID, attachmentIDs: first.attachmentIDs });
   expect(saved().composerAttachments).toEqual([existing, files[1]]);
   expect(saved().composerText).toBe("do this");
+});
+
+test("a quote batch is atomic, in transcript order, and undone without clearing other draft content", async () => {
+  await using f = setup();
+  const { state, turns, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  state.editThread(threadID, thread => { thread.isDraft = false; });
+  state.update(threadID, { messages: [
+    { id: "one", role: "user", text: "First" }, { id: "two", role: "assistant", text: "Second" },
+    { id: "skip", role: "assistant", text: "Progress", isProgress: true },
+    { id: "three", role: "user", text: "Third" },
+  ] });
+  const targetID = newThread(state, projectID, { select: false, prompt: "Keep this draft" });
+  const quote = (messageIDs: string[], target: string | null = targetID) =>
+    command({ action: "quoteMessages", threadID, messageIDs, targetID: target });
+  const saved = (id = targetID) => locate(state.workspace(), id).thread;
+  await quote(["two"]);
+  for (const ids of [["one", "skip"], ["three", "two"], ["one", "one"], ["three", "deleted"]]) {
+    await expect(quote(ids)).rejects.toThrow();
+    expect(saved().composerAttachments).toHaveLength(1);
+  }
+  const result = await quote(["three", "one"]);
+  if (result.type !== "quoted") throw new Error("Missing receipt");
+  expect(saved().composerAttachments?.map(file => file.messageQuote?.messageID)).toEqual(["two", "one", "three"]);
+  expect(result.attachmentIDs).toHaveLength(2);
+  await command({ action: "removeQuotes", threadID: targetID, attachmentIDs: result.attachmentIDs });
+  expect(saved().composerText).toBe("Keep this draft");
+  expect(saved().composerAttachments?.map(file => file.messageQuote?.messageID)).toEqual(["two"]);
+  const fresh = await quote(["three", "one"], null);
+  if (fresh.type !== "quoted") throw new Error("Missing receipt");
+  expect(saved(fresh.threadID).isDraft).toBe(true);
+  expect(saved(fresh.threadID).composerAttachments?.map(file => file.messageQuote?.messageID)).toEqual(["one", "three"]);
+  expect(turns.connections.connectedIDs()).toEqual([]);
 });
 
 test("quotes reject untrusted text, oversized messages, locked drafts, and read-only targets", async () => {
@@ -156,10 +189,9 @@ test("quotes reject untrusted text, oversized messages, locked drafts, and read-
   const { state, turns, projectID, threadID } = f;
   const command = createCommands(state, turns, {} as SystemActions);
   const targetID = newThread(state, projectID, { select: false, reuse: false });
-  const source = { threadID, messageID: "msg" };
-  const request = { action: "quoteMessage" as const, source, targetID };
+  const request = { action: "quoteMessages" as const, threadID, messageIDs: ["msg"], targetID };
   expect(workspaceRequest.parse(request)).toEqual(request);
-  expect(workspaceRequest.safeParse({ ...request, source: { ...source, text: "forged" } }).success).toBe(false);
+  expect(workspaceRequest.safeParse({ ...request, text: "forged" }).success).toBe(false);
   state.update(threadID, { messages: [{ id: "msg", role: "user", text: "あ".repeat(22000) }] });
   await expect(command(request)).rejects.toThrow(/64 KB/);
   state.update(threadID, { messages: [{ id: "msg", role: "user", text: "hello" }] });

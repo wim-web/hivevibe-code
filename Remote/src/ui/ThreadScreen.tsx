@@ -8,6 +8,7 @@ import { ForkSheet } from "./ForkSheet";
 import { GithubSheet, PullRequestButton, type GithubTarget } from "./GithubSheet";
 import { Icon } from "./icons";
 import { emptyLive, live, type ThreadView } from "./live";
+import { canQuote, useMessageQuotes } from "./MessageQuotes";
 import { Markdown } from "./Markdown";
 import { ModelSheet, useModelSheet } from "./ModelSheet";
 import { QuestionCard } from "./QuestionCard";
@@ -39,6 +40,7 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
   const router = useRouter();
   const view = thread?.id === threadID.toUpperCase() ? thread : null;
   const state = view?.state;
+  const quotes = useMessageQuotes(view, list);
   const [fork, setFork] = useState<Message>();
   const [github, setGithub] = useState<GithubTarget>();
   const linked = state?.github;
@@ -60,6 +62,11 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
     <div className="screen">
       <header className="bar thread-bar">
         <Link to="/" replace className="icon-button" aria-label={t("Threads", "スレッド")} onClick={(event) => {
+          if (quotes.selected) {
+            event.preventDefault();
+            quotes.cancel?.();
+            return;
+          }
           // Back to where the list was left, when the thread was opened from it.
           if (!router.history.canGoBack()) return;
           event.preventDefault();
@@ -75,9 +82,11 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
         <Icon name="fork" size={14} />{t("Open original thread", "分岐元の会話を開く")}<Icon name="right" size={13} />
       </Link>}
       {online ? null : <div className="banner" role="status">{t("Reconnecting…", "再接続中…")}</div>}
-      {view ? <Conversation key={view.id} view={view} t={t} now={now} onFork={canFork ? setFork : undefined}
+      {view ? <Conversation key={view.id} view={view} t={t} now={now} onFork={canFork && !quotes.selected ? setFork : undefined} selected={quotes.selected} onQuote={quotes.select}
         openGithub={setGithub} /> : <main className="transcript" />}
-      {view && state && (view.loaded || state.worktree) && !state.missing ? <Dock threadID={view.id} state={state} t={t} /> : null}
+      {view && state && (view.loaded || state.worktree) && !state.missing ? <Dock threadID={view.id} state={state} t={t} selecting={!!quotes.selected} /> : null}
+      {quotes.bar}
+      {quotes.picker}
       {fork && canFork && <ForkSheet threadID={threadID} title={title ?? ""} message={fork}
         valid={!!view?.messages.some(m => m.id === fork.id && m.canFork && m.text === fork.text)}
         close={() => setFork(undefined)} />}
@@ -86,7 +95,8 @@ export function ThreadScreenView({ threadID, thread, list, online, now }: {
   );
 }
 
-function Conversation({ view, t, now, onFork, openGithub }: {
+function Conversation({ view, t, now, onFork, openGithub, selected, onQuote }: {
+  selected?: Set<string>; onQuote?: (id: string) => void;
   view: ThreadView; t: Text; now?: number; onFork?: (message: Message) => void; openGithub: (target: GithubTarget) => void;
 }) {
   const { messages, partial, state } = view;
@@ -124,6 +134,7 @@ function Conversation({ view, t, now, onFork, openGithub }: {
         {quiet ? <p className="notice">{t("No messages yet.", "メッセージはまだありません。")}</p> : null}
         {messages.map((message, index) => (
           <MessageRow key={`${message.id}:${index}`} threadID={view.id} message={message} onFork={onFork}
+            onQuote={canQuote(message) ? onQuote : undefined} checked={selected?.has(message.id)}
             endsTurn={message.role === "user" || messages[index + 1]?.role === "user" || (index === messages.length - 1 && !running)} />
         ))}
         {partial ? <div className="reply"><Markdown text={partial} /></div> : null}
@@ -141,21 +152,36 @@ function Conversation({ view, t, now, onFork, openGithub }: {
   );
 }
 
-const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFork }: {
+const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFork, checked, onQuote }: {
+  checked?: boolean; onQuote?: (id: string) => void;
   threadID: string; message: Message; endsTurn: boolean; onFork?: (message: Message) => void;
 }) {
   const t = useText();
-  const spacing = endsTurn ? "row-gap-wide" : "row-gap";
+  const choosing = onQuote && checked !== undefined;
+  const spacing = (endsTurn ? "row-gap-wide" : "row-gap") + (choosing ? " choosing-quote" : "");
+  const toggle = () => onQuote?.(message.id);
+  const selectRow = choosing ? (event: React.MouseEvent) => {
+    if (!(event.target as Element).closest("button, a, input, summary") && !window.getSelection()?.toString()) toggle();
+  } : undefined;
+  const quote = onQuote && (choosing
+    ? <button type="button" className="quote-check" aria-pressed={checked}
+        aria-label={t("Quote ", "引用する ") + message.text.slice(0, 80)} onClick={toggle}>
+        <span>{checked && <Icon name="check" size={14} />}</span>
+      </button>
+    : <button type="button" className="fork-reply quote-link" aria-haspopup="dialog" onClick={toggle}>
+        <Icon name="quote" size={15} />{t("Quote", "引用")}
+      </button>);
   const imageMessage = { threadID, messageID: message.id };
   if (message.role === "user") {
     return (
-      <div className={`sent ${spacing}`}>
+      <div className={`sent ${spacing}`} onClick={selectRow}>
         {(message.attachments ?? []).map((name, index) => {
           const image = message.imageAttachments?.find((attachment) => attachment.index === index);
           return image ? <ThreadImage key={index} message={imageMessage} source={{ attachmentID: image.id }} alt={name} />
             : <span key={index} className="attachment">{name}</span>;
         })}
         {message.text ? <UserBubble text={message.text} t={t} /> : null}
+        {quote}
       </div>
     );
   }
@@ -171,7 +197,7 @@ const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFor
     );
   }
   return (
-    <div className={`reply ${spacing}`}>
+    <div className={`reply ${spacing}`} onClick={selectRow}>
       {content}
       {message.incomplete ? (
         <span className="capsule">{message.incomplete === "interrupted" ? t("interrupted", "中断") : t("truncated", "切り詰め")}</span>
@@ -180,6 +206,7 @@ const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFor
         <button type="button" className="fork-reply" onClick={() => onFork(message)}>
           <Icon name="fork" size={15} />{t("Fork from this response", "この回答から分岐")}
         </button>}
+      {quote}
     </div>
   );
 });
@@ -204,11 +231,11 @@ function WorkingRow({ state, t, fixed }: { state: ThreadState; t: Text; fixed?: 
 }
 
 /** What sits under the conversation: a request waiting for the user, what went wrong, and the composer. */
-function Dock({ threadID, state, t }: { threadID: string; state: ThreadState; t: Text }) {
+function Dock({ threadID, state, t, selecting }: { threadID: string; state: ThreadState; t: Text; selecting: boolean }) {
   const [failure, setFailure] = useState("");
   useEffect(() => setFailure(""), [threadID]);
   return (
-    <div className="dock">
+    <div className="dock" data-quoting={selecting || undefined}>
       {state.approval ? <ApprovalCard threadID={threadID} approval={state.approval} t={t} fail={setFailure} /> : null}
       {state.question?.form && !state.readOnly ? (
         <QuestionCard key={state.question.form.requestID} threadID={threadID} request={state.question.form} />
@@ -274,7 +301,7 @@ function ThreadComposer({ threadID, state, t, fail }: { threadID: string; state:
   return (
     <>
       <Composer draft={threadID} running={!state.worktree && runningPhases.has(state.phase)} disabled={!!state.worktree}
-        stopping={state.phase === "stopping"} send={(text, attachments, key) => send({ data: { threadID, text, attachments, key } })}
+        stopping={state.phase === "stopping"} send={(text, attachments, key, quotes) => send({ data: { threadID, text, attachments, key, quotes } })}
         stop={() => stop({ data: { threadID } })} suggest={(trigger) => suggestions({ data: { threadID, trigger } })}
         chooseModel={sheet.show} fail={fail} t={t} />
       <ContextStrip model={state.model} chooseModel={state.worktree ? undefined : sheet.show} permission={state.permission}

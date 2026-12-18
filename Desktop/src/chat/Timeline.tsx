@@ -19,7 +19,7 @@ import { compactTokens, displayAssistant, sharedPromptURL } from "./logic";
 import { CopyButton, MessageMarkdown, UserMessageText, Visualization, type MarkdownActions } from "./Markdown";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { MessageList, virtualizeAfter, type TimelineScroll } from "./MessageList";
-import { QuoteButton } from "./MessageQuote";
+import { QuoteButton, useQuoteSelection } from "./MessageQuote";
 import { worktreeLabel, worktreeProgress, type WorktreeProgress } from "./worktreeLaunch";
 
 interface TimelineProps {
@@ -113,9 +113,12 @@ const TimelineRow = memo(function TimelineRow({
 }: RowProps) {
   const { onLoadAttachment, onSaveAttachment, onLoadWidget, onOpenAutomation, onCopy } = chat;
   const user = message.role === "user";
+  const selection = useQuoteSelection();
   const promptURL = user ? sharedPromptURL(message.text) : undefined;
   const currentCompaction = !!message.idleCompaction
     || user && /^\/compact(?:\s|$)/.test(message.text.trim()) && !!message.compactions?.length;
+  const actionable = !currentCompaction && !message.widget && !message.isProgress && (user || endsTurn || message.canFork);
+  const picking = selection && actionable && !!message.text.trim();
   const attachments = useMemo(() => (message.attachments ?? []).map((attachment) => ({
     attachment,
     preview: {
@@ -127,7 +130,12 @@ const TimelineRow = memo(function TimelineRow({
     },
   })), [message.id, message.attachments, onLoadAttachment, onSaveAttachment]);
   return <article className={`tn-chat-message ${user ? "is-user" : "is-assistant"} ${endsTurn ? "ends-turn" : ""} ${chosen ? "is-found" : ""}`}
+    data-quoting={picking || undefined} onClick={picking ? event => {
+      if (!(event.target as Element).closest("button, input, a, [role=button]") && !window.getSelection()?.toString()) selection.toggle(message.id);
+    } : undefined}
     data-message-id={message.id} aria-label={user ? t("You", "あなた") : t("Assistant", "アシスタント")}>
+    {picking && <input type="checkbox" className="tn-quote-check" checked={selection.ids?.has(message.id)}
+      aria-label={t("Quote: ", "引用する ")+message.text.slice(0, 80)} onChange={() => selection.toggle(message.id)} />}
     {currentCompaction ? null : message.widget
       ? <Visualization title={message.widget.title} reference={message.widget.id} load={onLoadWidget} />
       : user ? <>
@@ -149,7 +157,7 @@ const TimelineRow = memo(function TimelineRow({
     </Divider>)}
     {currentCompaction && !message.compactions?.length && <Divider>{isWorking
       ? t("Compacting context…", "コンテキストを圧縮中…") : t("Context compaction", "コンテキストの圧縮")}</Divider>}
-    {!currentCompaction && !message.widget && !message.isProgress && (user || endsTurn || message.canFork) &&
+    {actionable &&
       <div className="tn-chat-message-actions">
         {message.incompleteReply && <small>{message.incompleteReply === "interrupted" ? t("Interrupted", "中断") : t("Truncated", "途中で終了")}</small>}
         {message.automationTaskID && onOpenAutomation && <button type="button" className="tn-chat-open-automation"

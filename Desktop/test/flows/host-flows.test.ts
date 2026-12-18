@@ -140,7 +140,7 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     await app.api.workspace({ action: "select", threadID: otherID });
     await ready(otherID);
     const source = { threadID: otherID, messageID: oldHistory[1]!.id };
-    await app.api.workspace({ action: "quoteMessage", source, targetID: threadID });
+    await app.api.workspace({ action: "quoteMessages", threadID: otherID, messageIDs: [source.messageID], targetID: threadID });
     await waitFor(() => expect(app.thread().composerAttachments).toHaveLength(2));
     expect(selection()).toBe(otherID);
     expect(app.wire("turn/start")).toHaveLength(0);

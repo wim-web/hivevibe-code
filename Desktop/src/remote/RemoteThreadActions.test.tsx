@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { answerQuestion, fork, github, navigate, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { answerQuestion, fork, github, navigate, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { attachments } from "../../../Remote/src/ui/attachments";
+import { draftText, editPrompt } from "../../test/prompt";
 import { githubRef, type GithubPermissions } from "../github/contract";
 
 const pr = githubRef("pullRequest", "acme/app", 42);
@@ -108,6 +111,74 @@ test("the phone keeps answers on retry, clears them for a new request and can de
   expect(container.querySelector("input:checked")).toBeNull();
   await click("Decline");
   expect(answerQuestion).toHaveBeenLastCalledWith({ data: { threadID: "SOURCE", requestID: "second", reply: { decision: "decline" } } });
+});
+
+test("canceling quote selection preserves the phone's typed text and attached file", async () => {
+  const upload = vi.spyOn(attachments, "upload").mockResolvedValue({ ok: true, id: "file" });
+  try {
+    await act(async () => {
+      attachments.add("EDIT", [new File(["draft"], "plan.txt", { type: "text/plain" })], text => text);
+      root.render(<QuoteScreen id="EDIT" />);
+      await import("../../../Remote/src/ui/Prompt");
+    });
+    const prompt = container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
+    await act(async () => editPrompt(prompt, "Keep this text"));
+    await click("Quote");
+    await click("Select multiple");
+    expect(container.querySelector(".dock[data-quoting] .composer")).toBeTruthy();
+    await click("Cancel selection");
+    expect(draftText(prompt)).toBe("Keep this text");
+    expect(container.querySelector(".attachments")?.textContent).toContain("plan.txt");
+    expect(attachments.ready("EDIT")).toEqual([{ id: "file", name: "plan.txt" }]);
+    await act(async () => editPrompt(prompt, ""));
+  } finally {
+    upload.mockRestore();
+    await act(async () => attachments.sent("EDIT"));
+  }
+});
+
+test("phone selection hides the composer, preserves the source draft and opens a separate new draft", async () => {
+  await act(async () => root.render(<QuoteScreen id="SOURCE" />));
+  const composer = container.querySelector(".composer");
+  expect(container.querySelectorAll(".quote-link")).toHaveLength(2);
+  await click("Quote");
+  await click("Select multiple");
+  expect(container.querySelector(".dock[data-quoting] .composer")).toBe(composer);
+  expect(container.querySelector(".quote-bar")?.textContent).toContain("1 selected");
+  await click("Cancel selection");
+  expect(container.querySelector(".dock[data-quoting]")).toBeNull();
+  expect(container.querySelector(".composer")).toBe(composer);
+  await act(async () => container.querySelectorAll<HTMLButtonElement>(".quote-link")[1]!.click());
+  await click("Select multiple");
+  await click("Quote Find it");
+  expect(container.querySelector(".quote-bar")?.textContent).toContain("2 selected");
+  await click("New thread");
+  const route = navigate.mock.calls[0]![0];
+  expect(route).toMatchObject({ to: "/new", search: { project: "project", draft: expect.any(String) } });
+  expect(start).not.toHaveBeenCalled();
+  await act(async () => root.render(<QuoteScreen id={"new-" + route.search.draft}/>));
+  expect(Array.from(container.querySelectorAll(".quote-card summary span:last-child"), el => el.textContent)).toEqual(["Find it", "Done"]);
+  await act(async () => container.querySelector<HTMLButtonElement>(".quote-card button")!.click());
+  start.mockResolvedValue({ ok: true, threadID: "newTarget" });
+  await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(start.mock.calls[0]?.at(-1)).toEqual([{ threadID: "SOURCE", messageID: "a" }]);
+  expect(container.querySelector(".quote-card")).toBeNull();
+});
+
+test("phone quote picker filters targets and retries a quote-only send with the same key", async () => {
+  await act(async () => root.render(<QuoteScreen id="SOURCE" />));
+  await click("Quote");
+  expect(Array.from(container.querySelectorAll(".sheet-list .option-name"), el => el.textContent)).toEqual(["Settings"]);
+  await click("SettingsCode");
+  expect(navigate).toHaveBeenCalledWith({ to: "/t/$threadId", params: { threadId: "TARGET" } });
+  await act(async () => root.render(<QuoteScreen id="TARGET" />));
+  send.mockResolvedValueOnce({ ok: false, error: "network" }).mockResolvedValue({ ok: true });
+  await click("Send");
+  expect(container.querySelector(".quote-card")).toBeTruthy();
+  await click("Send");
+  expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+  expect(send.mock.calls[0]?.[0].data).toMatchObject({ text: "", attachments: [], quotes: [{ threadID: "SOURCE", messageID: "u" }] });
+  expect(container.querySelector(".quote-card")).toBeNull();
 });
 
 test("a fork retries with the original key, then opens the returned thread", async () => {

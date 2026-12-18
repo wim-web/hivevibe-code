@@ -111,7 +111,8 @@ function row(
   const unsent = currentThread !== thread.id && !thread.composerSubmission
     && (Boolean(thread.composerText?.trim()) || Boolean(thread.composerAttachments?.length));
   return {
-    id: thread.id, title: threadTitle(thread), status, updatedAt: remoteTime(thread.lastActiveAt),
+    id: thread.id, title: threadTitle(thread), status,
+    readOnly: thread.providerSubagent || thread.importedPiSessionID ? true : undefined, updatedAt: remoteTime(thread.lastActiveAt),
     receded: status !== "input" && status !== "failed" && status !== "woke" && status !== "done"
       && (status !== "approval" || (!woke && thread.unseenTurnEnd !== "done")) ? true : undefined,
     workingSince: remoteTime(state?.workingSince), wakesAt: remoteTime(wakesAt),
@@ -212,7 +213,7 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
   if (providerSubagent?.effort) chip.effort = providerSubagent.effort;
   const phase = state?.phase === "starting" ? "connecting" : state?.phase === "running" || state?.phase === "stopping" ? state.phase : "ready";
   return {
-    title: threadTitle(thread), project: projectTitle(project), monogram: monogram(project),
+    title: threadTitle(thread), project: projectTitle(project), projectID: project.kind ? null : project.id, monogram: monogram(project),
     forkOrigin: thread.forkOrigin && remoteThread(snapshot.workspace, thread.forkOrigin.threadID)?.thread.id,
     github: remoteGithubAvailable(project, thread) ? linkedItems(thread, options.readLinks) : undefined,
     phase, worktree: worktreeProgress(thread, state?.messages ?? []),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import type { AppEvent } from "../../../Remote/src/shared/protocol";
-import { remoteFork, remoteGithub, remoteQuestion } from "./threadRequests";
+import { remoteFork, remoteGithub, remoteQuestion, remoteQuotes } from "./threadRequests";
 import { pushUpdate } from "./pushSubscription";
 import { updateRequest } from "./updateRequest";
 
@@ -62,13 +62,13 @@ const eventSchema = z.union([
     z.strictObject({ type: z.literal("push"), ...request, ...pushUpdate.shape }),
     z.strictObject({ type: z.literal("watch"), ...thread }),
     z.strictObject({ type: z.literal("unwatch"), ...thread }),
-    z.strictObject({ type: z.literal("send"), ...request, ...thread, text, attachments }),
+    z.strictObject({ type: z.literal("send"), ...request, ...thread, text, attachments, quotes: remoteQuotes }),
     z.strictObject({ type: z.literal("fork"), ...request, ...thread, ...remoteFork.shape }),
     z.strictObject({ type: z.literal("github"), ...request, ...thread, request: remoteGithub }),
     z.strictObject({ type: z.literal("stop"), ...request, ...thread }),
     z.strictObject({ type: z.literal("approval"), ...request, ...thread, approvalID: z.string().min(1).max(2048), approve: z.boolean() }),
     z.strictObject({ type: z.literal("question"), ...request, ...remoteQuestion.shape }),
-    z.strictObject({ type: z.literal("create"), ...request, ...project, text, attachments,
+    z.strictObject({ type: z.literal("create"), ...request, ...project, text, attachments, quotes: remoteQuotes,
       model: modelChoice.optional(), workspace: z.enum(["local", "worktree", "previous"]).optional() }),
     z.strictObject({ type: z.literal("model"), ...request, ...thread, change: modelChange.optional() }),
     z.strictObject({ type: z.literal("draftModel"), ...request, ...project, choice: modelChoice.optional(), change: modelChange.optional() }),

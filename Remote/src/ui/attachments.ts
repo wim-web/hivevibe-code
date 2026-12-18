@@ -1,4 +1,4 @@
-import { maxFilesPerMessage, maxUploadBytes, type Upload } from "../shared/protocol";
+import { maxFilesPerMessage, maxUploadBytes, type Message, type QuoteRef, type Upload } from "../shared/protocol";
 import type { Text } from "./text";
 
 // The files chosen for a message that is still being written. Each goes to the Mac's server as soon as it is chosen
@@ -12,6 +12,8 @@ export interface Attachment {
   image: boolean;
   /** The picture itself, for its tile. */
   preview?: string;
+  quote?: QuoteRef;
+  excerpt?: string;
   state: "sending" | "ready" | "failed";
   /** The name the server keeps it under, once it arrived. */
   id?: string;
@@ -128,6 +130,26 @@ export class Attachments {
     return true;
   }
 
+  quote(draft: string, threadID: string, title: string, messages: Message[], t: Text): string | null {
+    const current = this.list(draft);
+    if (current.length + messages.length > maxFilesPerMessage) {
+      return t(`Attach up to ${maxFilesPerMessage} files and quotes.`, `添付と引用は合わせて${maxFilesPerMessage}件までです。`);
+    }
+    if (messages.some(message => current.some(item => item.quote?.threadID === threadID && item.quote.messageID === message.id))) {
+      return t("A selected message is already in that draft.", "選択したメッセージはすでに引用されています。");
+    }
+    const added = messages.map((message): Attachment => {
+      const user = message.role === "user";
+      return {
+        key: `a${++this.next}`, quote: { threadID, messageID: message.id }, excerpt: message.text,
+        name: t(`Quote · ${title} · ${user ? "You" : "Assistant"}`, `引用 · ${title} · ${user ? "あなた" : "アシスタント"}`),
+        state: "ready", image: false, size: 0,
+      };
+    });
+    this.set(draft, [...current, ...added]);
+    return null;
+  }
+
   /** Adds the chosen files to a draft and sends each to the server. Returns why some were left out, if any were. */
   add(draft: string, files: File[], t: Text): string | null {
     const room = maxFilesPerMessage - this.list(draft).length;
@@ -175,7 +197,7 @@ export class Attachments {
 
   /** The files that go with the message, or null while one is still on its way or cannot go. */
   ready(draft: string): Upload[] | null {
-    const items = this.list(draft);
+    const items = this.list(draft).filter(item => !item.quote);
     if (items.some((item) => item.state !== "ready" || !item.id)) return null;
     return items.map((item) => ({ id: item.id ?? "", name: item.name }));
   }

@@ -1,4 +1,7 @@
-import type { Outcome } from "../../../Remote/src/shared/protocol";
+import { maxFilesPerMessage, type Outcome } from "../../../Remote/src/shared/protocol";
+import { appendAttachments } from "../chat/attachments";
+import { t } from "../i18n";
+import { quoteAttachments } from "./quotes";
 import { chatRequest } from "../chat/contract";
 import { locate, worktreesStartFromRemote } from "../domain";
 import { defaultWorktreeBranch } from "../git/worktree";
@@ -26,8 +29,24 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
     limitProviders: () => sidebarLimitProviders(state.snapshot().deviceSettings?.sidebarLimits),
   });
 
-  async function perform(request: RemoteAction, available?: () => boolean): Promise<Outcome> {
+  function withQuotes(request: RemoteAction): RemoteAction {
+    if ((request.type !== "send" && request.type !== "create") || !request.quotes?.length) return request;
+    if (request.attachments.length + request.quotes.length > maxFilesPerMessage) throw new Error("Too many attachments.");
+    const grouped = Map.groupBy(request.quotes, ref => ref.threadID.toUpperCase());
+    const files = [...grouped].flatMap(([sourceID, refs]) => {
+      const source = remoteThread(state.workspace(), sourceID);
+      if (!source || source.thread.providerSubagent?.nativeID ||
+        (request.type === "send" && sourceID === request.threadID.toUpperCase())) {
+        throw new Error(t("This message is no longer available.", "このメッセージは引用できません。"));
+      }
+      return quoteAttachments(source.thread, state.thread(source.thread.id).messages, refs.map(ref => ref.messageID));
+    });
+    return { ...request, attachments: appendAttachments(request.attachments, files) };
+  }
+
+  async function perform(action: RemoteAction, available?: () => boolean): Promise<Outcome> {
     try {
+      const request = withQuotes(action);
       if (request.type === "fork" || request.type === "github") {
         const check = () => {
           if (available && !available()) throw new Error("unpaired");

@@ -2,7 +2,7 @@ import { ClientOnly } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { discardUpload } from "../api";
-import type { Outcome, SuggestionTrigger, Upload } from "../shared/protocol";
+import type { Outcome, QuoteRef, SuggestionTrigger, Upload } from "../shared/protocol";
 import { attachments, sizeLabel, type Attachment } from "./attachments";
 import { Icon } from "./icons";
 import type { Text } from "./text";
@@ -60,7 +60,7 @@ export interface ComposerProps {
    * Sends the message with its files. A failed request restores the draft. The same message keeps its key
    * when retried so the Mac does not take it twice.
    */
-  send: (text: string, files: Upload[], key: string) => Promise<Outcome>;
+  send: (text: string, files: Upload[], key: string, quotes: QuoteRef[]) => Promise<Outcome>;
   stop?: () => Promise<Outcome>;
   /** Asks the Mac what its composer's menu lists for what is typed after @, #, / or $. */
   suggest?: (trigger: SuggestionTrigger) => Promise<Outcome>;
@@ -97,9 +97,10 @@ export function Composer({ draft, target = "", running = false, stopping = false
     setPending("send");
     fail("");
     // The same text and files for the same place are the same message, however often Send is tapped for it.
-    asked.current = keyFor(asked.current, JSON.stringify([draft, target, text, ready.map((file) => file.id)]));
+    const quotes = files.flatMap(file => file.quote ?? []);
+    asked.current = keyFor(asked.current, JSON.stringify([draft, target, text, ready.map((file) => file.id), quotes]));
     const key = asked.current.key;
-    const outcome = await attempt(() => send(text, ready, key));
+    const outcome = await attempt(() => send(text, ready, key, quotes));
     setPending(undefined);
     if (outcome.ok) {
       asked.current = null;
@@ -167,7 +168,7 @@ export function Composer({ draft, target = "", running = false, stopping = false
 /** The Mac composer's attachments: pictures as tiles that wrap, then the other files a row each. */
 export function AttachmentList({ files, remove, t }: { files: Attachment[]; remove: (key: string) => void; t: Text }) {
   const pictures = files.filter((file) => file.image);
-  const others = files.filter((file) => !file.image);
+  const others = files.filter((file) => !file.image && !file.quote);
   const removeLabel = (file: Attachment) => t(`Remove ${file.name}`, `${file.name} を削除`);
   return (
     <div className="attachments">
@@ -183,6 +184,16 @@ export function AttachmentList({ files, remove, t }: { files: Attachment[]; remo
           ))}
         </div>
       ) : null}
+      {files.filter(file => file.quote).map(file => (
+        <div key={file.key} className="file-row quote-card">
+          <details>
+            <summary><span>{file.name}</span><span>{file.excerpt}</span></summary>
+          </details>
+          <button type="button" className="ghost" aria-label={removeLabel(file)} onClick={() => remove(file.key)}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      ))}
       {others.map((file) => (
         <div key={file.key} className={`file-row ${file.state}`}>
           <Icon name="fileText" size={16} />

@@ -25,19 +25,47 @@ function fixture() {
   const stopChild = vi.fn<(id: string) => Promise<boolean>>();
   const github = vi.fn<(request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>>();
   const forkRemote = vi.fn();
+  const enqueue = vi.fn();
   const chat = vi.fn();
-  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue: vi.fn(), stop, forkRemote }, {
+  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, stop, forkRemote }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
   }, {}, { stopChild, linkScheme: "hvc", github });
-  return { state, id, remote, chat, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
+  return { state, id, remote, chat, enqueue, stop, stopChild, github, forkRemote, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
 }
+
+test("phone quotes resolve original messages on the Mac and refuse inaccessible or missing sources", async () => {
+  using f = fixture();
+  const target = newID();
+  f.state.edit(data => data.projects[0]!.conversations.push({ id: target, title: "Target", archived: false }));
+  f.state.update(f.id, { messages: [
+    { id: "a", role: "user", text: "One" }, { id: "b", role: "assistant", text: "Two" },
+  ] });
+  const quotes = ["b", "a"].map(messageID => ({ threadID: f.id, messageID }));
+  const remoteDeviceID = newID();
+  const request = { type: "send" as const, remoteDeviceID, threadID: target, attachments: [], text: "", quotes };
+  expect(await f.remote.perform(request)).toEqual({ ok: true });
+  expect(f.enqueue).toHaveBeenCalledWith(target, "", [
+    expect.objectContaining({ messageQuote: quotes[1], payload: { mimeType: "text/plain", data: btoa("One") } }),
+    expect.objectContaining({ messageQuote: quotes[0], payload: { mimeType: "text/plain", data: btoa("Two") } }),
+  ], { remoteDeviceID });
+  const created = await f.remote.perform({ type: "create", remoteDeviceID, projectID: f.state.workspace().projects[0]!.id, quotes, text: "Continue", attachments: [] });
+  expect(created).toMatchObject({ ok: true, threadID: expect.any(String) });
+  expect(f.chat).toHaveBeenCalledWith(expect.objectContaining({
+    action: "send", text: "Continue", attachments: [expect.objectContaining({ messageQuote: quotes[1] }), expect.objectContaining({ messageQuote: quotes[0] })],
+  }), remoteDeviceID);
+  expect((await f.remote.perform({ ...request, threadID: f.id })).ok).toBe(false);
+  expect((await f.remote.perform({ ...request, quotes: [...quotes, ...quotes] })).ok).toBe(false);
+  f.state.editThread(f.id, thread => { thread.archived = true; });
+  expect((await f.remote.perform(request)).ok).toBe(false);
+  expect(f.enqueue).toHaveBeenCalledTimes(1);
+});
 
 test("publishes only the limits chosen in the workspace's device settings to paired devices", () => {
   using f = fixture();
