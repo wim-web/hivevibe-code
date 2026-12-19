@@ -564,7 +564,7 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
       attachments: [{ id: uploadID, name: "folder/notes.txt" }] })).toEqual({ ok: true });
     expect(perform).toHaveBeenCalledWith({ type: "send", threadID, remoteDeviceID: id, text: "next message", attachments: [
       expect.objectContaining({ name: "notes.txt", payload: { mimeType: "text/plain", data: Buffer.from("Attachment text").toString("base64") } }),
-    ] });
+    ] }, expect.any(Function));
     const zip = "PK\x03\x04\0data";
     const archive = await browser.got("/api/upload", { method: "POST", body: zip,
       headers: { "content-type": "application/octet-stream", "sec-fetch-site": "same-origin" } });
@@ -616,6 +616,13 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(access.status().phase).toEqual({ kind: "off" });
     await vi.waitFor(() => expect(fake.mounts.size).toBe(0));
   }, 10_000);
+});
+
+test("the phone targets one queued message without changing its contents", () => {
+  const event = { id: projectID, threadID, device: otherThread, type: "queue", queuedID: attachmentID, action: "send" };
+  expect(serverEvent(JSON.stringify(event))).toEqual(event);
+  expect(serverEvent(JSON.stringify({ ...event, action: "resume" }))).toBeUndefined();
+  expect(serverEvent(JSON.stringify({ ...event, text: "replace" }))).toBeUndefined();
 });
 
 test("the phone can answer questions but cannot save secrets or supply the turn", () => {

@@ -6,6 +6,11 @@ import { gitBranch, githubBody, githubCursor, githubKind, githubMergeMethod, git
 
 // Both the paired server and the app check these. The app resolves the turn or checkout from the thread.
 const uuid = z.string().regex(threadIDPattern);
+export const remoteQueue = z.strictObject({
+  threadID: uuid, queuedID: uuid, action: z.enum(["send", "remove"]),
+});
+export type RemoteQueueAction = z.infer<typeof remoteQueue>;
+
 export const remoteQuestion = z.strictObject({
   threadID: uuid, requestID: uuid, reply: questionDecisionSchema,
 });

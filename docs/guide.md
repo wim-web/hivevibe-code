@@ -168,7 +168,9 @@ The Mac sends the project name, event type and thread ID through the browser’s
 
 To quote a conversation on your phone, press and hold its row in the thread list and tap **Quote this thread**. Choose **Start a new thread** or search for an existing destination. The Mac copies the conversation text when you send, including any replies that arrived while you were writing. Tap **×** on the quote to remove it before sending.
 
-Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. Messages sent during a turn wait in the queue. **Approve** and **Decline** respond to tool requests.
+Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send, or stop an active turn with the same button. **Approve** and **Decline** respond to tool requests.
+
+Messages sent during a turn wait in the queue. Stopping the turn pauses those messages. You can send a new message while the others stay paused. Under a message marked **Not sent**, tap **Send this message** to send just that one or **Remove** to discard it.
 
 When an agent asks a question, tap **Answer**. For each question, select from the choices or type your own answer, then tap **Send answers**. **Decline** dismisses the entire request without answering. Enter secrets only on the Mac.
 

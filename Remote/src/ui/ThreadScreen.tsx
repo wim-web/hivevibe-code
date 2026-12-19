@@ -1,8 +1,8 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { answerApproval, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
-import type { Message, ThreadList, ThreadState } from "../shared/protocol";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { answerApproval, changeQueuedMessage, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
+import type { Message, RemoteQueueAction, ThreadList, ThreadState } from "../shared/protocol";
 import { attempt, Composer, problem } from "./Composer";
 import { ForkSheet } from "./ForkSheet";
 import { GithubSheet, PullRequestButton, type GithubTarget } from "./GithubSheet";
@@ -122,7 +122,7 @@ function Conversation({ view, t, now, onFork, openGithub, selected, onQuote }: {
 
   const running = runningPhases.has(state.phase);
   const pull = state.github?.find(item => item.ref.kind === "pullRequest");
-  const quiet = view.loaded && !state.missing && !state.worktree && messages.length === 0 && partial === "" && !running;
+  const quiet = view.loaded && !state.missing && !state.worktree && !state.queued?.length && messages.length === 0 && partial === "" && !running;
   return (
     <main className="transcript" ref={scroller} onScroll={(event) => {
       const element = event.currentTarget;
@@ -141,15 +141,44 @@ function Conversation({ view, t, now, onFork, openGithub, selected, onQuote }: {
         {pull && !running && <PullRequestButton card pull={pull} open={openGithub} />}
         {state.worktree ? <WorktreeLaunch progress={state.worktree} t={t} />
           : running ? <WorkingRow state={state} t={t} fixed={now} /> : null}
-        {(state.queued ?? []).map((item) => (
-          <div key={item.id} className="queued">
-            {(item.attachments ?? []).map((name, index) => <span key={index} className="attachment">{name}</span>)}
-            {item.text}
-          </div>
-        ))}
+        {!!state.queued?.length && <QueuedMessages threadID={view.id} items={state.queued} t={t}
+          paused={!!state.queuePaused && state.phase === "ready" && !state.worktree && !state.readOnly && !state.missing && !selected} />}
       </div>
     </main>
   );
+}
+
+function QueuedMessages({ threadID, items, paused, t }: {
+  threadID: string; items: NonNullable<ThreadState["queued"]>; paused: boolean; t: Text;
+}) {
+  const change = useServerFn(changeQueuedMessage);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (queuedID: string, action: RemoteQueueAction["action"]) => {
+    setError("");
+    setBusy(true);
+    const outcome = await attempt(() => change({ data: { threadID, queuedID, action } }));
+    setBusy(false);
+    if (!outcome.ok) setError(problem(outcome.error, t));
+  };
+  return <>
+    {items.map(item => (
+      <Fragment key={item.id}>
+        <div className="queued">
+          {item.attachments?.map((name, index) => <span key={index} className="attachment">{name}</span>)}
+          {item.text}
+        </div>
+        {paused && <div className="queued-actions">
+          <span>{t("Not sent", "未送信")}</span>
+          <button type="button" disabled={busy} onClick={() => void run(item.id, "remove")}>{t("Remove", "削除")}</button>
+          <button type="button" disabled={busy} onClick={() => void run(item.id, "send")}>
+            <Icon name="up" size={14} />{t("Send this message", "この1件を送信")}
+          </button>
+        </div>}
+      </Fragment>
+    ))}
+    {error && <p className="error" role="alert">{error}</p>}
+  </>;
 }
 
 const MessageRow = memo(function MessageRow({ threadID, message, endsTurn, onFork, checked, onQuote }: {

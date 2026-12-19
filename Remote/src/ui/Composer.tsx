@@ -71,7 +71,7 @@ export interface ComposerProps {
   draft: string;
   /** Where the message goes beyond that, when the draft does not say: a new thread's project. */
   target?: string;
-  /** A turn runs: Send queues, and Stop shows while nothing is typed. */
+  /** A running turn queues new messages until it finishes. A stopping turn waits and then sends. */
   running?: boolean;
   stopping?: boolean;
   disabled?: boolean;
@@ -105,6 +105,7 @@ export function Composer({ draft, target = "", running = false, stopping = false
   }, [discard]);
 
   const typed = text.trim() !== "" || files.length > 0;
+  const queue = running && !stopping;
   const ready = attachments.ready(draft);
   const change = (value: string) => {
     const current = drafts.get(draft);
@@ -176,8 +177,8 @@ export function Composer({ draft, target = "", running = false, stopping = false
         </button>
       ) : (
         <button type="submit" className="primary-round" disabled={!typed || busy || !ready}
-          aria-label={running ? t("Queue", "キュー") : t("Send", "送信")}>
-          <Icon name={running ? "queue" : "up"} size={14} />
+          aria-label={queue ? t("Queue", "キュー") : t("Send", "送信")}>
+          <Icon name={queue ? "queue" : "up"} size={14} />
         </button>
       )}
     </form>

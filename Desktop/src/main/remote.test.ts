@@ -22,20 +22,23 @@ function fixture() {
     model,
   });
   const stop = vi.fn();
+  const whenStopped = vi.fn<(id: string) => Promise<void>>();
   const stopChild = vi.fn<(id: string) => Promise<boolean>>();
   const github = vi.fn<(request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>>();
   const forkRemote = vi.fn();
   const enqueue = vi.fn();
   const chat = vi.fn();
   const history = vi.fn(async (threadID: string) => state.thread(threadID).messages);
-  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, stop, forkRemote, history }, {
+  const remote = remoteCommands(state, {
+    chat, validateMessage: vi.fn(), enqueue, changePausedMessage: vi.fn(), stop, whenStopped, forkRemote, history,
+  }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },
     ],
     cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
   }, {}, { stopChild, linkScheme: "hvc", github });
-  return { state, id, remote, chat, enqueue, stop, stopChild, github, forkRemote, history, [Symbol.dispose]() {
+  return { state, id, remote, chat, enqueue, stop, whenStopped, stopChild, github, forkRemote, history, [Symbol.dispose]() {
     store.close();
     rmSync(root, { recursive: true, force: true });
   } };
@@ -106,6 +109,17 @@ test("publishes only the limits chosen in the workspace's device settings to pai
   expect(visible()).toEqual(["claude"]);
   f.state.publish({ deviceSettings: { ...defaultDeviceSettings, sidebarLimits: "-" } });
   expect(visible()).toEqual([]);
+});
+
+test("a phone unpaired while the turn is stopping cannot start a new turn", async () => {
+  using f = fixture();
+  f.state.update(f.id, { phase: "stopping" });
+  let paired = true;
+  f.whenStopped.mockImplementation(async () => { paired = false; });
+  const request = { type: "send" as const, threadID: f.id, remoteDeviceID: newID(), text: "next", attachments: [] };
+  expect(await f.remote.perform(request, () => paired)).toEqual({ ok: false, error: "unpaired" });
+  expect(f.whenStopped).toHaveBeenCalledExactlyOnceWith(f.id);
+  expect(f.enqueue).not.toHaveBeenCalled();
 });
 
 test("uses task cancellation before stopping a regular turn", async () => {
