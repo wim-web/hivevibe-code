@@ -545,6 +545,8 @@ a.icon-button { text-decoration: none; }
 }
 .attachment { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; }
 .queued .attachment { display: inline-block; margin: 0 6px 4px 0; }
+.queued .delivery { display: block; margin-top: 4px; font-size: 12px; text-align: right; }
+.queued .interrupt { display: block; margin: 4px 0 -4px auto; }
 .queued {
   align-self: flex-end;
   max-width: 80%;
@@ -747,6 +749,19 @@ button.ghost.attach { width: 38px; height: 38px; color: var(--muted); }
   .strip > * { gap: 3px; padding-inline: 4px; }
   .strip :is(button.strip-model, button.strip-permission) > .icon:last-child { display: none; }
 }
+.send-actions { display: flex; align-items: center; gap: 6px; }
+button.interrupt {
+  padding: 0 10px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+button.interrupt:active { background: color-mix(in srgb, var(--link) 22%, transparent); }
 .primary-round {
   margin: 0 1px 2px 0;
   display: flex;

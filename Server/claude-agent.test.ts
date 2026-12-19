@@ -1269,6 +1269,30 @@ test("a steer joins the running turn, which lasts until Claude has answered it",
   await session.close();
 });
 
+test("an explicit interruption preempts Claude's tool and waits for the new answer", { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers<void>();
+  const sdk = fakeClaudeSdk({
+    onPrompt(record, message) {
+      if (!message.priority) {
+        record.emit(...reply(message.uuid, "Waiting."), toolUse(message.uuid, ["Bash", { command: "wait" }]));
+        return;
+      }
+      record.emit(result(record.prompts[0].uuid, { terminal_reason: "aborted_tools", is_error: true }));
+      echoWords(record, message);
+    },
+  });
+  const { session } = await openClaude(t, sdk);
+  const pending = turnOf(session, "go", { onActivity: () => started.resolve() });
+  await started.promise;
+  const before: string[] = [];
+  assert.equal(await session.steer({ text: "status", interrupt: true, onAccepted(text) { before.push(text); return true; } }), true);
+  assert.deepEqual(before, ["Waiting."]);
+  assert.deepEqual(await pending, { text: "status" });
+  assert.equal(sdk.queries[0].prompts[1].priority, "now");
+  assert.equal(sdk.queries[0].interrupts, 0);
+  await session.close();
+});
+
 test("Claude keeps the turn open through two consecutive steers", { timeout: 5000 }, async (t) => {
   const started = Promise.withResolvers<void>();
   const sdk = fakeClaudeSdk({

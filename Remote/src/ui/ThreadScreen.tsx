@@ -1,7 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { answerApproval, changeQueuedMessage, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
+import { answerApproval, changeQueuedMessage, interruptQueued, sendMessage, stopTurn, threadModel, threadPermission, threadSuggestions } from "../api";
 import type { Message, RemoteQueueAction, ThreadList, ThreadState } from "../shared/protocol";
 import { attempt, Composer, problem } from "./Composer";
 import { ForkSheet } from "./ForkSheet";
@@ -142,14 +142,15 @@ function Conversation({ view, t, now, onFork, openGithub, selected, onQuote }: {
         {state.worktree ? <WorktreeLaunch progress={state.worktree} t={t} />
           : running ? <WorkingRow state={state} t={t} fixed={now} /> : null}
         {!!state.queued?.length && <QueuedMessages threadID={view.id} items={state.queued} t={t}
+          interruptTurnID={selected ? undefined : state.interruptTurnID}
           paused={!!state.queuePaused && state.phase === "ready" && !state.worktree && !state.readOnly && !state.missing && !selected} />}
       </div>
     </main>
   );
 }
 
-function QueuedMessages({ threadID, items, paused, t }: {
-  threadID: string; items: NonNullable<ThreadState["queued"]>; paused: boolean; t: Text;
+function QueuedMessages({ threadID, items, paused, interruptTurnID, t }: {
+  threadID: string; items: NonNullable<ThreadState["queued"]>; paused: boolean; interruptTurnID?: string; t: Text;
 }) {
   const change = useServerFn(changeQueuedMessage);
   const [busy, setBusy] = useState(false);
@@ -167,8 +168,14 @@ function QueuedMessages({ threadID, items, paused, t }: {
         <div className="queued">
           {item.attachments?.map((name, index) => <span key={index} className="attachment">{name}</span>)}
           {item.text}
+          {item.delivery ? (
+            <span className="delivery" role="status">{item.delivery === "accepted" ? t("Waiting for the agent", "受付済み・処理待ち")
+              : item.delivery === "skipping" ? t("Skipping compaction…", "圧縮をスキップ中…") : t("Sending…", "送信中…")}</span>
+          ) : item.canInterrupt && interruptTurnID ? (
+            <InterruptQueued key={interruptTurnID} threadID={threadID} queuedID={item.id} interruptTurnID={interruptTurnID} />
+          ) : null}
         </div>
-        {paused && <div className="queued-actions">
+        {paused && !item.delivery && <div className="queued-actions">
           <span>{t("Not sent", "未送信")}</span>
           <button type="button" disabled={busy} onClick={() => void run(item.id, "remove")}>{t("Remove", "削除")}</button>
           <button type="button" disabled={busy} onClick={() => void run(item.id, "send")}>
@@ -177,6 +184,24 @@ function QueuedMessages({ threadID, items, paused, t }: {
         </div>}
       </Fragment>
     ))}
+    {error && <p className="error" role="alert">{error}</p>}
+  </>;
+}
+
+function InterruptQueued({ threadID, queuedID, interruptTurnID }: { threadID: string; queuedID: string; interruptTurnID: string }) {
+  const t = useText();
+  const interrupt = useServerFn(interruptQueued);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function send() {
+    setBusy(true);
+    setError("");
+    const result = await attempt(() => interrupt({ data: { threadID, queuedID, interruptTurnID } }));
+    if (!result.ok) setError(problem(result.error, t));
+    setBusy(false);
+  }
+  return <>
+    <button type="button" className="interrupt" disabled={busy} onClick={() => void send()}>{t("Interrupt", "割り込む")}</button>
     {error && <p className="error" role="alert">{error}</p>}
   </>;
 }
@@ -330,7 +355,8 @@ function ThreadComposer({ threadID, state, t, fail }: { threadID: string; state:
   return (
     <>
       <Composer draft={threadID} running={!state.worktree && runningPhases.has(state.phase)} disabled={!!state.worktree}
-        stopping={state.phase === "stopping"} send={(text, attachments, key, quotes) => send({ data: { threadID, text, attachments, key, quotes } })}
+        stopping={state.phase === "stopping"} interruptTurnID={state.interruptTurnID}
+        send={(text, attachments, key, quotes, interruptTurnID) => send({ data: { threadID, text, attachments, key, quotes, interruptTurnID } })}
         stop={() => stop({ data: { threadID } })} suggest={(trigger) => suggestions({ data: { threadID, trigger } })}
         chooseModel={sheet.show} fail={fail} t={t} />
       <ContextStrip model={state.model} chooseModel={state.worktree ? undefined : sheet.show} permission={state.permission}

@@ -527,6 +527,28 @@ describe("a paired device", () => {
     expect(server.heard("send")).toHaveLength(1);
   });
 
+  test("interruptions carry the displayed turn and reuse the original message on retry", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const interruptTurnID = crypto.randomUUID();
+    const queued = { threadID, interruptTurnID, queuedID: crypto.randomUUID() };
+    expect(await browser.call("interruptQueued", "POST", queued)).toEqual({ ok: false, error: "unpaired" });
+    const device = await pair(server, browser);
+    const message = { threadID, interruptTurnID, text: "Check now", key: crypto.randomUUID() };
+    const send = browser.call("sendMessage", "POST", message);
+    await expect.poll(() => server.heard("send")[0]).toMatchObject({ threadID, interruptTurnID, device: device.id, text: "Check now" });
+    server.hub.handle({ type: "result", id: server.heard("send")[0]!.id });
+    expect(await send).toEqual({ ok: true });
+    expect(await browser.call("sendMessage", "POST", message)).toEqual({ ok: true });
+    expect(server.heard("send")).toHaveLength(1);
+    const existing = browser.call("interruptQueued", "POST", queued);
+    await expect.poll(() => server.heard("interruptQueued")[0]).toMatchObject({ ...queued, device: device.id });
+    server.hub.handle({ type: "result", id: server.heard("interruptQueued")[0]!.id });
+    expect(await existing).toEqual({ ok: true });
+    await expect(browser.call("sendMessage", "POST", { ...message, interruptTurnID: "invalid" })).rejects.toBeTruthy();
+    await expect(browser.call("interruptQueued", "POST", { ...queued, queuedID: "invalid" })).rejects.toBeTruthy();
+  });
+
   test("delivers quote references with a new or existing message and rejects supplied quote text", async () => {
     const server = await startHost();
     const browser = server.browser();

@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type { AccountLimits, AppCommand, LinkedItem, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
 import { worktreeProgress } from "../chat/worktreeLaunch";
-import { effectiveModel, isCodexCloud, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
+import { effectiveModel, interruptibleTurn, isCodexCloud, workingDirectory, type ChatMessage, type Conversation, type ModelSettings, type Project, type Snapshot, type ThreadState } from "../domain";
 import { parseGithubLocation, type GithubLinks } from "../github/contract";
 import { t } from "../i18n";
 import { cloudLabel } from "../providers/model";
@@ -200,10 +200,13 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
   const state = threadState(snapshot, thread);
   const approval = state?.toolApprovals?.[0];
   const question = state?.agentQuestions?.find(item => !item.secret) ?? state?.agentQuestions?.[0];
+  const interruptTurnID = interruptibleTurn(thread, state);
   const recorded = new Set(state?.messages.flatMap((message) => message.queuedID?.toUpperCase() ?? []) ?? []);
   const queued = thread.queuedMessages?.filter((item) => !recorded.has(item.id.toUpperCase()))
     .map((item) => ({
       id: item.id, text: item.text, attachments: item.attachments?.length ? item.attachments.map(({ name }) => name) : undefined,
+      delivery: state?.queueDelivery?.[item.id],
+      canInterrupt: interruptTurnID && item.remoteDeviceID && !state?.queueDelivery?.[item.id] ? true : undefined,
     }));
   const settings = effectiveModel(snapshot.workspace, project, thread);
   const providerSubagent = thread.providerSubagent;
@@ -216,7 +219,7 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
     title: threadTitle(thread), project: projectTitle(project), projectID: project.kind ? null : project.id, monogram: monogram(project),
     forkOrigin: thread.forkOrigin && remoteThread(snapshot.workspace, thread.forkOrigin.threadID)?.thread.id,
     github: remoteGithubAvailable(project, thread) ? linkedItems(thread, options.readLinks) : undefined,
-    phase, worktree: worktreeProgress(thread, state?.messages ?? []),
+    phase, interruptTurnID, worktree: worktreeProgress(thread, state?.messages ?? []),
     activity: state?.activity || undefined, workingSince: remoteTime(state?.workingSince),
     approval: approval ? { id: approval.requestID, title: approval.title?.trim() || t(`Allow ${approval.tool}?`, `${approval.tool} を許可しますか？`),
       directory: workingDirectory(project, thread), details: approval.details } : undefined,

@@ -292,6 +292,66 @@ function phoneCommands({ state, turns }: ReturnType<typeof setup>) {
   }, {});
 }
 
+test("a phone can interrupt the displayed turn with new or queued input without touching the Mac draft", async () => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  const remote = phoneCommands(f);
+  const request = { type: "send" as const, threadID, remoteDeviceID: newID(), attachments: [] };
+  await turns.chat({ threadID, action: "send", mode: "send", text: "wait", attachments: [] });
+  await vi.waitFor(() => expect(state.thread(threadID).inputMode).toBe("steer"));
+  await turns.chat({ threadID, action: "draft", text: "still writing", attachments: [] });
+  const turnID = state.thread(threadID).turnID!;
+  const publish = vi.fn();
+  const feed = new RemoteThreadFeed({ snapshot: state.snapshot }, publish);
+  feed.watch(threadID);
+  expect(publish.mock.lastCall?.[0].interruptTurnID).toBe(turnID);
+  const saved = () => locate(state.store.load(), threadID).thread;
+  const steer = vi.spyOn(turns.connections.get(threadID)!, "steer");
+  expect(await remote.perform({ ...request, text: "later" })).toEqual({ ok: true });
+  const queuedID = saved().queuedMessages![0]!.id;
+  expect(steer).not.toHaveBeenCalled();
+  expect(await remote.perform({ ...request, text: "wrong turn", interruptTurnID: newID() })).toMatchObject({ ok: false });
+  expect(await remote.perform({ ...request, text: "too late", interruptTurnID: turnID }, () => false)).toEqual({ ok: false, error: "unpaired" });
+  expect(await remote.perform({ ...request, text: "check now", interruptTurnID: turnID })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(state.thread(threadID).messages.map(m => m.text)).toEqual(["wait", "check now"]));
+  feed.flush();
+  expect(publish.mock.lastCall?.[0].queued).toMatchObject([{ id: queuedID, text: "later", canInterrupt: true }]);
+  const interrupt = { type: "interruptQueued" as const, threadID, queuedID, interruptTurnID: turnID };
+  expect(await remote.perform(interrupt)).toEqual({ ok: true });
+  expect(await remote.perform(interrupt)).toMatchObject({ ok: false });
+  await vi.waitFor(() => expect(state.thread(threadID).messages.map(m => m.text)).toEqual(["wait", "check now", "later"]));
+  expect(steer.mock.calls.map(([input]) => input)).toMatchObject([
+    { turnID, text: "check now", interrupt: true }, { turnID, queuedID, text: "later", interrupt: true },
+  ]);
+  expect(state.thread(threadID)).toMatchObject({ phase: "running", turnID });
+  expect(saved().queuedMessages ?? []).toHaveLength(0);
+  expect(saved().composerText).toBe("still writing");
+  turns.stop(threadID);
+  await turns.whenStopped(threadID);
+  expect(await remote.perform({ ...request, text: "stale", interruptTurnID: turnID })).toMatchObject({ ok: false });
+  expect(state.busy(threadID)).toBe(false);
+  feed.stop();
+});
+
+test.each(["compact-wait", "questions", "approvals"])("phone interruptions cannot bypass %s", async text => {
+  await using f = setup();
+  const { state, turns, threadID } = f;
+  await turns.chat({ threadID, action: "send", mode: "send", text, attachments: [] });
+  await vi.waitFor(() => {
+    const current = state.thread(threadID);
+    expect(current.inputMode === "compacting" || !!current.agentQuestions?.length || !!current.toolApprovals?.length).toBe(true);
+  });
+  const turnID = state.thread(threadID).turnID!;
+  const publish = vi.fn();
+  const feed = new RemoteThreadFeed({ snapshot: state.snapshot }, publish);
+  feed.watch(threadID);
+  expect(publish.mock.lastCall?.[0].interruptTurnID).toBeUndefined();
+  expect(() => turns.interrupt(threadID, turnID, { remoteDeviceID: newID(), text: "too late", attachments: [] })).toThrow();
+  expect(state.thread(threadID)).toMatchObject({ phase: "running", turnID });
+  expect(locate(state.workspace(), threadID).thread.queuedMessages).toBeUndefined();
+  feed.stop();
+});
+
 test("notifications follow each request through the queue, even when devices share a thread", async () => {
   await using f = setup();
   const { state, projectID, turns } = f;

@@ -71,15 +71,16 @@ export interface ComposerProps {
   draft: string;
   /** Where the message goes beyond that, when the draft does not say: a new thread's project. */
   target?: string;
-  /** A running turn queues new messages until it finishes. A stopping turn waits and then sends. */
+  /** During a turn, Queue and supported interruptions are available. During Stop, Send waits for the turn to end. */
   running?: boolean;
+  interruptTurnID?: string;
   stopping?: boolean;
   disabled?: boolean;
   /**
    * Sends the message with its files. A failed request restores the draft. The same message keeps its key
    * when retried so the Mac does not take it twice.
    */
-  send: (text: string, files: Upload[], key: string, quotes: QuoteRef[]) => Promise<Outcome>;
+  send: (text: string, files: Upload[], key: string, quotes: QuoteRef[], interruptTurnID?: string) => Promise<Outcome>;
   stop?: () => Promise<Outcome>;
   /** Asks the Mac what its composer's menu lists for what is typed after @, #, / or $. */
   suggest?: (trigger: SuggestionTrigger) => Promise<Outcome>;
@@ -89,7 +90,7 @@ export interface ComposerProps {
   t: Text;
 }
 
-export function Composer({ draft, target = "", running = false, stopping = false, disabled, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
+export function Composer({ draft, target = "", running = false, interruptTurnID, stopping = false, disabled, send, stop, suggest, chooseModel, fail, t }: ComposerProps) {
   const discard = useServerFn(discardUpload);
   const saved = useSyncExternalStore(subscribe, () => drafts.get(draft), () => undefined);
   const { text = "", sending = false, error } = saved ?? {};
@@ -112,14 +113,14 @@ export function Composer({ draft, target = "", running = false, stopping = false
     if (current?.sending) return;
     saveDraft(draft, value || files.length ? { text: value, retry: current?.retry } : undefined);
   };
-  const submit = async () => {
+  const submit = async (interrupt?: string) => {
     if (!typed || busy || !ready) return;
     fail("");
     // The same text and files for the same place are the same message, however often Send is tapped for it.
     const quotes = files.flatMap(file => file.quote ?? []);
     const asked = keyFor(saved?.retry ?? null, JSON.stringify([draft, target, text, ready.map((file) => file.id), quotes]));
     saveDraft(draft, { text: "", sending: true });
-    const outcome = await attempt(() => send(text, ready, asked.key, quotes));
+    const outcome = await attempt(() => send(text, ready, asked.key, quotes, interrupt));
     if (outcome.ok) {
       attachments.sent(draft);
       saveDraft(draft);
@@ -176,10 +177,16 @@ export function Composer({ draft, target = "", running = false, stopping = false
           <span />
         </button>
       ) : (
-        <button type="submit" className="primary-round" disabled={!typed || busy || !ready}
-          aria-label={queue ? t("Queue", "キュー") : t("Send", "送信")}>
-          <Icon name={queue ? "queue" : "up"} size={14} />
-        </button>
+        <div className="send-actions">
+          {typed && queue && interruptTurnID && (
+            <button type="button" className="interrupt" disabled={busy || !ready}
+              onClick={() => void submit(interruptTurnID)}>{t("Interrupt", "割り込む")}</button>
+          )}
+          <button type="submit" className="primary-round" disabled={!typed || busy || !ready}
+            aria-label={queue ? t("Queue", "キュー") : t("Send", "送信")}>
+            <Icon name={queue ? "queue" : "up"} size={14} />
+          </button>
+        </div>
       )}
     </form>
   );

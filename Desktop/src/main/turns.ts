@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { cloudAttachmentError } from "../chat/attachments";
 import { attachmentPayloadSchema, chatRequest, maxDraftLength, type ChatRequest, type QuestionAnswer } from "../chat/contract";
 import {
-  effectiveModel, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
+  effectiveModel, interruptibleTurn, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
   type Conversation, type Project, type QueuedMessage, type ThreadState,
 } from "../domain";
 import {
@@ -404,13 +404,36 @@ export class Turns {
     }
   }
 
-  private deliverNow(id: string, item: QueuedMessage) {
+  // A delayed tap must never interrupt a later turn, skip compaction or resume a stopped queue.
+  interrupt(id: string, turnID: string, input: { queuedID: string } | { text: string; attachments: ComposerAttachment[]; remoteDeviceID: string }) {
+    const { thread } = this.state.writable(id);
+    const state = this.state.thread(id);
+    const session = this.connections.get(id);
+    if (this.closed || interruptibleTurn(thread, state) !== turnID || session?.turnID !== turnID ||
+        session.inputMode !== "steer" || session.stopping) {
+      throw new Error(t("This turn can no longer be interrupted.", "この作業にはもう割り込めません。"));
+    }
+    let item: QueuedMessage;
+    if ("queuedID" in input) {
+      const queued = thread.queuedMessages?.find(m => m.id === input.queuedID);
+      if (!queued?.remoteDeviceID || state.queueDelivery?.[queued.id] || this.editing.get(id) === queued.id) {
+        throw new Error(t("This message is no longer available.", "このメッセージはもう送信できません。"));
+      }
+      item = queued;
+    } else {
+      item = { id: newID(), ...input };
+      this.state.editThread(id, current => { (current.queuedMessages ??= []).push(item); });
+    }
+    this.deliverNow(id, item, true);
+  }
+
+  private deliverNow(id: string, item: QueuedMessage, interrupt = false) {
     const session = this.connections.get(id);
     const delivery = this.state.thread(id).queueDelivery;
     if (!session?.turnID || delivery?.[item.id]) return;
     const skipping = session.inputMode === "compacting";
     if (skipping && delivery && Object.values(delivery).includes("skipping")) return;
-    const input = { turnID: session.turnID, queuedID: item.id, text: item.text, attachments: item.attachments };
+    const input = { turnID: session.turnID, queuedID: item.id, text: item.text, attachments: item.attachments, ...(interrupt && { interrupt }) };
     const sent = skipping ? session.skipCompaction(input) : session.steer(input);
     if (sent) this.state.update(id, { queueDelivery: { ...delivery, [item.id]: skipping ? "skipping" : "sending" } });
   }

@@ -6,7 +6,7 @@ import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
 import { remoteFork, remoteGithub, remoteQuestion, remoteQueue, remoteQuotes,
   type RemoteGithub, type RemoteQuestionReply, type RemoteQueueAction } from "../../Desktop/src/remote/threadRequests";
 import { updateRequest, type UpdateRequest } from "../../Desktop/src/remote/updateRequest";
-import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
+import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type AppRequest, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
   type PermissionChange, type PermissionMode, type PushUpdate, type QuoteRef, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
 
 // What the page asks the server. Each runs behind the gate, which named the Tailscale account and the paired
@@ -134,8 +134,7 @@ const permissionChange = (value: unknown): PermissionChange | undefined => {
  * app took them, even if the page had stopped waiting by then.
  */
 function deliver(text: string, attachments: Upload[], quotes: QuoteRef[] | undefined, key: string | null,
-  ask: (files: Upload[] | undefined) => { type: "send"; threadID: string; text: string; attachments?: Upload[] }
-    | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; model?: ModelChoice; workspace?: WorkspaceChoice }): Promise<Outcome> {
+  ask: (files: Upload[] | undefined) => Extract<AppRequest, { type: "send" | "create" }>): Promise<Outcome> {
   const { hub, device } = requestScope();
   if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
   const count = attachments.length + (quotes?.length ?? 0);
@@ -152,12 +151,14 @@ function deliver(text: string, attachments: Upload[], quotes: QuoteRef[] | undef
 }
 
 export const sendMessage = createServerFn({ method: "POST" })
-  .validator((data: { threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; key?: string }) => ({
+  .validator((data: { threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; key?: string; interruptTurnID?: string }) => ({
     threadID: thread(data?.threadID), text: String(data?.text ?? ""), attachments: uploads(data?.attachments), quotes: remoteQuotes.parse(data?.quotes),
-    key: messageKey(data?.key),
+    key: messageKey(data?.key), interruptTurnID: data?.interruptTurnID === undefined ? undefined : thread(data.interruptTurnID),
   }))
   .handler(({ data }): Promise<Outcome> =>
-    deliver(data.text, data.attachments, data.quotes, data.key, (attachments) => ({ type: "send", threadID: data.threadID, text: data.text, attachments })));
+    deliver(data.text, data.attachments, data.quotes, data.key, (attachments) => ({
+      type: "send", threadID: data.threadID, text: data.text, attachments, interruptTurnID: data.interruptTurnID,
+    })));
 
 /**
  * Starts a thread with its first message: in a project, or without one (`projectID` null), on the model chosen in
@@ -338,6 +339,16 @@ export const updateApp = createServerFn({ method: "POST" })
     const { hub, device } = requestScope();
     if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
     return hub.request(device, { type: "appUpdate", request: data });
+  });
+
+export const interruptQueued = createServerFn({ method: "POST" })
+  .validator((data: { threadID: string; queuedID: string; interruptTurnID: string }) => ({
+    threadID: thread(data.threadID), queuedID: thread(data.queuedID), interruptTurnID: thread(data.interruptTurnID),
+  }))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "interruptQueued", ...data });
   });
 
 export const stopTurn = createServerFn({ method: "POST" })

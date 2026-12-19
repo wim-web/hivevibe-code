@@ -61,6 +61,7 @@ export interface PromptInput {
 export interface QueuedInput {
   turnID: string;
   queuedID: string;
+  interrupt?: boolean;
   text?: string;
   attachments?: ComposerAttachment[];
 }

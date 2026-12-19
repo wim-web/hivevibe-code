@@ -285,7 +285,7 @@ interface QueryHandle {
 interface Turn {
   uuid: string;
   prompts: Set<string>;
-  steers: Map<string, string>;
+  steers: Map<string, { text: string; interrupt: boolean }>;
   segments: string[];
   blocks: Map<number | undefined, number>;
   streamed: Set<string | undefined>;
@@ -1174,6 +1174,12 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       if (turn.waitingForTasks && !hasBackgroundTasks(turn) && !turn.steers.size) turn.finish({});
       return;
     }
+    // A priority "now" prompt can end the previous SDK turn before Claude starts reading it.
+    if ((message.terminal_reason === "aborted_tools" || message.terminal_reason === "aborted_streaming") &&
+        [...turn.steers.values()].some(steer => steer.interrupt)) {
+      turn.held = message;
+      return;
+    }
     const failure = resultError(message, turn.failureHint);
     const usageLimit = Array.from(turn.usageLimits?.values() ?? []).at(-1);
     const error = turn.live?.missing && turn.live.resumed ? conversationNotFound
@@ -1207,7 +1213,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       turn.waitingForTasks = false;
     }
     if (lifecycle && (["cancelled", "discarded", "refused"] as OptionalName[]).includes(lifecycle.state) && turn.steers.has(lifecycle.uuid)) {
-      const text = turn.steers.get(lifecycle.uuid);
+      const text = turn.steers.get(lifecycle.uuid)!.text;
       turn.steers.delete(lifecycle.uuid);
       host.notice("warning", `Claude did not read your steer. Resend it if needed: "${text}"`);
       if (!turn.steers.size && (turn.held || turn.waitingForTasks) && !hasBackgroundTasks(turn)) turn.finish({});
@@ -1262,7 +1268,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       await within(Promise.resolve().then(() => handle.query.interrupt()), interruptTimeout).catch(() => {});
       await closeQuery(handle);
     }
-    for (const text of unread) {
+    for (const { text } of unread) {
       host.notice("warning", "Claude did not confirm reading your steer before Stop. It may not have been delivered. " +
         `Resend it if needed: "${text}"`);
     }
@@ -1275,7 +1281,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     // What the worker read before it put this turn's prompt together.
     const lossKnown = lost;
     const run = {
-      uuid: randomUUID(), prompts: new Set<string>(), steers: new Map<string, string>(), segments: [] as string[],
+      uuid: randomUUID(), prompts: new Set<string>(), steers: new Map(), segments: [] as string[],
       blocks: new Map<number | undefined, number>(), streamed: new Set<string | undefined>(), taskCalls: new Set<string | undefined>(),
       tasks: new Map<string, TaskEntry>(), unattributedTasks: new Map<string, TaskEntry>(), waitingForTasks: false,
       onActivity, done: false, stopping: false, retried: false,
@@ -1351,15 +1357,22 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     // Claude Code takes `/compact` as its command: the worker shows the turn as compacting, which also stops a steer.
     compacts: isCompactionCommand,
     turn,
-    async steer({ text, images = [], mentions }: SteerInput) {
+    async steer({ text, images = [], mentions, interrupt = false, onAccepted }: SteerInput) {
       const run = current;
       const handle = run?.live;
       if (!run || run.done || run.stopping || !handle || handle.ended || live !== handle) return false;
       const uuid = randomUUID();
       run.prompts.add(uuid);
-      run.steers.set(uuid, text);
-      // "now" would cancel the tool calls in flight; "next" waits for them, as T3 Code steers.
-      handle.input.push(userMessage(text, images, { uuid, priority: "next", skills: skillsByName(), mentions }));
+      run.steers.set(uuid, { text, interrupt });
+      // Ordinary steers wait for running tools. Only an explicit interruption may cancel them.
+      handle.input.push(userMessage(text, images, { uuid, priority: interrupt ? "now" : "next", skills: skillsByName(), mentions }));
+      // Keep the interrupted answer before the user's message, even when the SDK replays the old stream's end.
+      if (interrupt && onAccepted?.(run.reply())) {
+        run.segments.length = 0;
+        run.blocks.clear();
+        run.result = undefined;
+        run.emitText();
+      }
       return true;
     },
     // T3 Code's stopSubagent: Claude Code stops the one task and reports it as stopped.

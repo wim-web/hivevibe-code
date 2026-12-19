@@ -565,6 +565,13 @@ describe.skipIf(!loopbackAvailable)("existing Remote host and Electron main brid
     expect(perform).toHaveBeenCalledWith({ type: "send", threadID, remoteDeviceID: id, text: "next message", attachments: [
       expect.objectContaining({ name: "notes.txt", payload: { mimeType: "text/plain", data: Buffer.from("Attachment text").toString("base64") } }),
     ] }, expect.any(Function));
+    const interruptTurnID = crypto.randomUUID();
+    const interrupt = { type: "send", threadID, interruptTurnID, text: "Check now" } as const;
+    expect(await browser.perform(interrupt)).toEqual({ ok: true });
+    expect(perform).toHaveBeenCalledWith({ ...interrupt, remoteDeviceID: id, attachments: [] }, expect.any(Function));
+    const queued = { type: "interruptQueued", threadID, interruptTurnID, queuedID: crypto.randomUUID() } as const;
+    expect(await browser.perform(queued)).toEqual({ ok: true });
+    expect(perform).toHaveBeenCalledWith(queued);
     const zip = "PK\x03\x04\0data";
     const archive = await browser.got("/api/upload", { method: "POST", body: zip,
       headers: { "content-type": "application/octet-stream", "sec-fetch-site": "same-origin" } });
