@@ -28,7 +28,7 @@ function fixture() {
   const enqueue = vi.fn();
   const chat = vi.fn();
   const history = vi.fn(async (threadID: string) => state.thread(threadID).messages);
-  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, stop, forkRemote, history }, {
+  const remote = remoteCommands(state, { chat, validateMessage: vi.fn(), enqueue, interrupt: vi.fn(), stop, forkRemote, history }, {
     cachedLimits: () => [
       { provider: "codex", name: "Codex", windows: [], checkedAt: 0 },
       { provider: "claude", name: "Claude", windows: [], checkedAt: 0 },

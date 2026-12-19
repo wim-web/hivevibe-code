@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Outcome } from "../../../Remote/src/shared/protocol";
-import { answerQuestion, fork, github, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { answerQuestion, fork, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
 import { githubRef, type GithubPermissions } from "../github/contract";
@@ -68,6 +68,46 @@ async function fill(selector: string, value: string) {
 
 const requests = () => github.mock.calls.map(([{ data }]) => data.request);
 const prompt = () => container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
+
+test("the phone offers Interrupt alongside Queue during a steerable turn and keeps the draft on rejection", async () => {
+  send.mockResolvedValueOnce({ ok: false, error: "Too late" }).mockResolvedValue({ ok: true });
+  await act(async () => { await import("../../../Remote/src/ui/Prompt"); });
+  const working = { phase: "running", interruptTurnID: "turn" } as const;
+  await act(async () => root.render(<ThreadActions state={working} />));
+  expect(container.querySelector('button[aria-label="Stop"]')).toBeTruthy();
+  await act(async () => editPrompt(prompt(), "Check now"));
+  await click("Interrupt");
+  expect(send.mock.calls[0]![0].data).toMatchObject({ text: "Check now", threadID: "SOURCE", interruptTurnID: "turn" });
+  expect(draftText(prompt())).toBe("Check now");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Too late");
+  await click("Interrupt");
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(draftText(prompt())).toBe("");
+  await act(async () => editPrompt(prompt(), "Later"));
+  await click("Queue");
+  expect(send.mock.calls[2]![0].data.interruptTurnID).toBeUndefined();
+  await act(async () => editPrompt(prompt(), "Still here"));
+  await act(async () => root.render(<ThreadActions state={{ phase: "running" }} />));
+  expect(container.querySelector(".interrupt")).toBeNull();
+  await click("Queue");
+  expect(send.mock.calls[3]![0].data.text).toBe("Still here");
+});
+
+test("a queued interruption uses the saved row once and shows the pending delivery", async () => {
+  const working = { phase: "running", interruptTurnID: "turn" } as const;
+  const item = { id: "q", text: "Waiting" };
+  const result = Promise.withResolvers<Outcome>();
+  interruptQueued.mockReturnValue(result.promise);
+  await act(async () => root.render(<ThreadActions state={{ ...working, queued: [{ ...item, canInterrupt: true }] }} />));
+  await click("Interrupt");
+  expect(interruptQueued).toHaveBeenCalledExactlyOnceWith({ data: { threadID: "SOURCE", interruptTurnID: "turn", queuedID: "q" } });
+  expect(container.querySelector<HTMLButtonElement>(".queued button")?.disabled).toBe(true);
+  await act(async () => result.resolve({ ok: true }));
+  await act(async () => root.render(<ThreadActions state={{ ...working, queued: [{ ...item, delivery: "accepted" }] }} />));
+  expect(container.querySelector(".queued button")).toBeNull();
+  expect(container.querySelector(".queued")?.textContent).toContain("Waiting for the agent");
+  expect(send).not.toHaveBeenCalled();
+});
 
 test("sending before the phone keyboard finishes composition clears the message and starts a fresh draft", async () => {
   send.mockResolvedValue({ ok: true });

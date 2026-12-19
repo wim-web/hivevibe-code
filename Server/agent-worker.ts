@@ -102,10 +102,9 @@ import type { WorkerEvent } from "./worker-output.ts";
 //                       says that turn is still the session's last, and `next` is the cursor of the turn after it
 //                       when HiveVibe Code's history has it. False, or a rejection, when the agent cannot cut the session
 //                       there; the thread then starts a new session, which the worker gives the thread's history
-//   steer?({ text, images, mentions, onAccepted }) → Promise<boolean>   adds input to the running turn; false when
-//                       the agent refused it. Codex calls onAccepted(precedingText) at its acknowledgement, before
-//                       streaming the rest of the turn. A true callback result means the worker recorded the steer.
-//                       Other agents only return whether they accepted the input.
+//   steer?({ text, images, mentions, interrupt, onAccepted }) → Promise<boolean>   adds input to the running turn; false when
+//                       the agent refused it. Codex and Claude (on interruption) call onAccepted(precedingText)
+//                       before streaming the rest of the turn. A true callback result means the worker recorded the steer.
 //   compacts?(text) → boolean   whether the message is the agent's own compaction command, whose turn only compacts:
 //                       the turn reads as compacting, takes no steer, and Skip compaction stops it
 //   stopSubagent?(nativeId) → Promise<boolean>   stops one of the agent's own subagents, where the agent can
@@ -226,6 +225,7 @@ interface SteerCommand {
   type: "steer";
   turnID: string;
   queuedID: string;
+  interrupt?: boolean;
   text: string;
   attachments?: InputAttachment[];
 }
@@ -1039,7 +1039,7 @@ function skipCompaction({ turnID, queuedID }: SkipCompactionCommand) {
   stopActive();
 }
 
-function steer({ turnID, queuedID, text, attachments }: SteerCommand) {
+function steer({ turnID, queuedID, text, attachments, interrupt }: SteerCommand) {
   if (!validID(turnID) || !validID(queuedID)) return;
   const reject = (error?: string) => emit({ type: "queueRejected", turnID, queuedID, error });
   const run = active;
@@ -1061,7 +1061,7 @@ function steer({ turnID, queuedID, text, attachments }: SteerCommand) {
     recorded = true;
     return true;
   };
-  void agent!.steer({ text: prepared.prompt, images: prepared.images, mentions, onAccepted: record }).then((accepted) => {
+  void agent!.steer({ text: prepared.prompt, images: prepared.images, mentions, interrupt: interrupt === true, onAccepted: record }).then((accepted) => {
     if (recorded) return;
     if (!accepted || !record()) reject();
   }, (error) => reject((error as Error | undefined)?.message));
