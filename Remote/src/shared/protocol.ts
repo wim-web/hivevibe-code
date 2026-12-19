@@ -399,14 +399,16 @@ export interface ThreadState {
   /** What the agent is doing now: a tool's name or a command. */
   activity?: string;
   workingSince?: number;
+  /** Only this running turn can take an interruption from the page. */
+  interruptTurnID?: string;
   approval?: { id: string; title: string; directory?: string; details: string };
   /** Pages left open across a Mac update still read the plain questions. Secrets never have a form. */
   question?: { questions: string[]; form?: RemoteQuestion };
   error?: string;
   /** The thread was deleted or archived while a device showed it. */
   missing?: boolean;
-  /** Messages waiting for the running turn to end. */
-  queued?: { id: string; text: string; attachments?: string[] }[];
+  /** Messages still waiting for the agent, including pending steers. */
+  queued?: { id: string; text: string; attachments?: string[]; canInterrupt?: boolean; delivery?: "sending" | "accepted" | "skipping" }[];
   model?: ModelName;
   /** The composer's permissions button, where the Mac shows one. */
   permission?: PermissionName;
@@ -457,7 +459,8 @@ export type AppRequest =
   | ({ type: "push" } & PushUpdate)
   | { type: "fork"; threadID: string; messageID: string; title: string }
   | { type: "github"; threadID: string; request: RemoteGithub }
-  | { type: "send"; threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[] }
+  | { type: "send"; threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; interruptTurnID?: string }
+  | { type: "interruptQueued"; threadID: string; queuedID: string; interruptTurnID: string }
   | { type: "stop"; threadID: string }
   | { type: "approval"; threadID: string; approvalID: string; approve: boolean }
   | ({ type: "question" } & RemoteQuestionReply)

@@ -224,6 +224,12 @@ export type Snapshot = {
   error?: string;
 };
 
+export function interruptibleTurn(thread: Conversation, state?: ThreadState) {
+  if (thread.providerSubagent || thread.importedPiSessionID || thread.worktreeLaunch ||
+      state?.phase !== "running" || state.inputMode !== "steer" || state.agentQuestions?.length || state.toolApprovals?.length) return;
+  return state.turnID;
+}
+
 export function selected(workspace: Workspace) {
   const project = workspace.projects.find(p => p.id === workspace.selectedProject && !p.detached);
   const thread = project?.conversations.find(t => t.id === project.selectedConversation && !t.archived);

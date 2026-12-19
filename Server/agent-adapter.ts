@@ -142,6 +142,8 @@ export interface TurnResult {
 
 export interface SteerInput {
   text: string;
+  /** The user explicitly asked to interrupt in-flight tool calls where supported. */
+  interrupt?: boolean;
   images?: TurnImage[];
   mentions?: Mentions;
   onAccepted?(precedingText: string): boolean | void;
