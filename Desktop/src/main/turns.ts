@@ -438,14 +438,37 @@ export class Turns {
     if (sent) this.state.update(id, { queueDelivery: { ...delivery, [item.id]: skipping ? "skipping" : "sending" } });
   }
 
-  private resume(id: string) {
-    if (this.closed || this.running.has(id) || this.editing.has(id) || this.state.thread(id).queuePaused !== false) return false;
-    const { thread } = this.state.writable(id);
-    const first = thread.queuedMessages?.[0];
-    if (!first) return false;
-    this.launch({ threadID: id }, { text: first.text, attachments: first.attachments, queuedID: first.id, remoteDeviceID: first.remoteDeviceID,
-      skipCompaction: first.skipCompaction, freshContext: first.freshContext });
+  private resume(id: string, requested?: QueuedMessage) {
+    if (this.closed || this.running.has(id) || this.editing.has(id)) return false;
+    // A phone send can start its own turn without releasing earlier messages paused by Stop.
+    const next = this.state.thread(id).queuePaused === false ? this.state.writable(id).thread.queuedMessages?.[0] : requested;
+    if (!next) return false;
+    this.launchQueued(id, next);
     return true;
+  }
+
+  private launchQueued(id: string, item: QueuedMessage) {
+    this.launch({ threadID: id }, { text: item.text, attachments: item.attachments, queuedID: item.id, remoteDeviceID: item.remoteDeviceID,
+      skipCompaction: item.skipCompaction, freshContext: item.freshContext });
+  }
+
+  changePausedMessage(id: string, queuedID: string, action: "send" | "remove") {
+    const { thread } = this.state.writable(id);
+    if (this.closed || thread.worktreeLaunch || this.state.busy(id) || this.running.has(id) || this.editing.has(id) || this.writes.has(id)) {
+      throw new Error(t("The thread is busy. Try again shortly.", "スレッドは使用中です。少し待ってから再試行してください。"));
+    }
+    const current = this.state.thread(id);
+    const queue = thread.queuedMessages ?? [];
+    const item = queue.find(m => m.id === queuedID);
+    if (!item || current.queuePaused === false || current.queueDelivery?.[queuedID] || current.messages.some(m => m.queuedID === queuedID)) {
+      throw new Error(t("This message is no longer paused.", "このメッセージはもう送信待ちではありません。"));
+    }
+    if (action === "remove") {
+      this.state.editThread(id, t => { t.queuedMessages = queue.filter(m => m.id !== queuedID); });
+    } else {
+      this.state.update(id, { queuePaused: queue.length > 1 });
+      this.launchQueued(id, item);
+    }
   }
 
   releaseInactive(focusedID?: string) {
@@ -484,11 +507,12 @@ export class Turns {
     source: Pick<QueuedMessage, "isTerminalReport" | "remoteDeviceID"> = {}) {
     const { thread } = this.state.writable(id);
     const paused = !!thread.queuedMessages?.length && this.state.thread(id).queuePaused !== false;
+    const item = { id: newID(), text, attachments, ...source };
     this.state.editThread(id, t => {
-      (t.queuedMessages ??= []).push({ id: newID(), text, attachments, ...source });
+      (t.queuedMessages ??= []).push(item);
     });
     this.state.update(id, { queuePaused: paused });
-    this.resume(id);
+    this.resume(id, source.remoteDeviceID ? item : undefined);
   }
 
   private launch(scope: Scope, prompt: MessageInput) {

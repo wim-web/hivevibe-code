@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern } from "../../../Remote/src/shared/protocol";
 import type { AppEvent } from "../../../Remote/src/shared/protocol";
-import { remoteFork, remoteGithub, remoteQuestion, remoteQuotes } from "./threadRequests";
+import { remoteFork, remoteGithub, remoteQuestion, remoteQueue, remoteQuotes } from "./threadRequests";
 import { pushUpdate } from "./pushSubscription";
 import { updateRequest } from "./updateRequest";
 
@@ -67,6 +67,7 @@ const eventSchema = z.union([
     z.strictObject({ type: z.literal("fork"), ...request, ...thread, ...remoteFork.shape }),
     z.strictObject({ type: z.literal("github"), ...request, ...thread, request: remoteGithub }),
     z.strictObject({ type: z.literal("stop"), ...request, ...thread }),
+    z.strictObject({ type: z.literal("queue"), ...request, ...remoteQueue.shape }),
     z.strictObject({ type: z.literal("approval"), ...request, ...thread, approvalID: z.string().min(1).max(2048), approve: z.boolean() }),
     z.strictObject({ type: z.literal("question"), ...request, ...remoteQuestion.shape }),
     z.strictObject({ type: z.literal("create"), ...request, ...project, text, attachments, quotes: remoteQuotes,

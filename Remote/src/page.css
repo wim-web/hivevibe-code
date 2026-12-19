@@ -558,6 +558,18 @@ a.icon-button { text-decoration: none; }
   white-space: pre-wrap;
 }
 
+.queued-actions {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.queued-actions button { display: flex; align-items: center; gap: 4px; padding: 0 8px; border: 0; background: none; }
+.queued-actions button:last-child { color: var(--link); font-weight: 500; }
+
 .reply { padding: 2px 4px; }
 .capsule {
   display: inline-block;

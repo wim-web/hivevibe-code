@@ -11,6 +11,25 @@ import { maxFilesPerMessage, maxUploadBytes, type AccountLimits, type Device, ty
 import { Browser, host, origin, pair, startHost, threadID } from "./harness";
 
 describe("the gate", () => {
+  test("only a paired device can send or remove a queued message by ID", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const request = { threadID, queuedID: crypto.randomUUID(), action: "send" };
+    const change = (data: unknown) => browser.call("changeQueuedMessage", "POST", data);
+    expect(await change(request)).toEqual({ ok: false, error: "unpaired" });
+    const device = await pair(server, browser);
+    for (const invalid of [{ action: "resume" }, { queuedID: "" }, { text: "replacement" }]) {
+      await expect(change({ ...request, ...invalid })).rejects.toBeTruthy();
+    }
+    expect(server.heard("queue")).toHaveLength(0);
+    for (const [index, action] of ["send", "remove"].entries()) {
+      const pending = change({ ...request, action });
+      await expect.poll(() => server.heard("queue")[index]).toMatchObject({ device: device.id, ...request, action });
+      server.hub.handle({ type: "result", id: server.heard("queue")[index]!.id });
+      expect(await pending).toEqual({ ok: true });
+    }
+  });
+
   test("only paired devices can answer or decline questions, without a secret or turn override", async () => {
     const server = await startHost();
     const browser = server.browser();

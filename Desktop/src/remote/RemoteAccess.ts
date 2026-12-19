@@ -490,9 +490,8 @@ export class RemoteAccess {
         action = { ...request, remoteDeviceID: device };
       } else action = request;
       const scoped = this.resolveScope(action);
-      const outcome = scoped.type === "github" || scoped.type === "fork" ||
-        (scoped.type === "send" && scoped.interruptTurnID) ||
-        ((scoped.type === "send" || scoped.type === "create") && scoped.quotes?.some(ref => ref.messageID === null))
+      const outcome = scoped.type === "github" || scoped.type === "fork" || scoped.type === "send" ||
+        (scoped.type === "create" && scoped.quotes?.some(ref => ref.messageID === null))
         ? await this.options.perform(scoped, available) : await this.options.perform(scoped);
       if (outcome.ok) {
         const { ok: _, ...result } = outcome;

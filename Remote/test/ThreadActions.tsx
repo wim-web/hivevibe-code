@@ -5,24 +5,24 @@ import { RowMenu } from "../src/ui/RowMenu";
 import { ThreadScreenView } from "../src/ui/ThreadScreen";
 
 // Exercise the paired page in the desktop jsdom suite, with no live device or GitHub account.
-const { navigate, github, fork, answerQuestion, send, interruptQueued, start } = vi.hoisted(() => ({
+const { navigate, github, fork, answerQuestion, send, interruptQueued, start, changeQueuedMessage } = vi.hoisted(() => ({
   navigate: vi.fn(),
-  send: vi.fn(), interruptQueued: vi.fn(), start: vi.fn(),
+  send: vi.fn(), interruptQueued: vi.fn(), start: vi.fn(), changeQueuedMessage: vi.fn(),
   github: vi.fn<(input: { data: { threadID: string; request: RemoteGithub; key: string } }) => Promise<Outcome>>(),
   fork: vi.fn<() => Promise<Outcome>>(),
   answerQuestion: vi.fn<(input: { data: RemoteQuestionReply }) => Promise<Outcome>>(),
 }));
-export { navigate, github, fork, answerQuestion, send, interruptQueued, start };
+export { navigate, github, fork, answerQuestion, send, interruptQueued, start, changeQueuedMessage };
 vi.mock("@tanstack/react-router", () => ({
   Link: () => null, useRouter: () => ({ navigate }), ClientOnly: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (call: unknown) => call }));
 vi.mock("../src/api", () => ({
-  threadGithub: github, forkThread: fork, discardUpload: vi.fn(), sendMessage: send, interruptQueued, stopTurn: vi.fn(),
+  threadGithub: github, forkThread: fork, discardUpload: vi.fn(), sendMessage: send, interruptQueued, stopTurn: vi.fn(), changeQueuedMessage,
   threadModel: vi.fn(), threadPermission: vi.fn(), threadSuggestions: vi.fn(), answerApproval: vi.fn(), answerQuestion,
 }));
 
-export function ThreadActions({ question, state }: { question?: RemoteQuestion; state?: ThreadState }) {
+export function ThreadActions({ question, state }: { question?: RemoteQuestion; state?: Partial<ThreadState> }) {
   return <ThreadScreenView threadID="SOURCE" list={null} online thread={{
     id: "SOURCE", loaded: true, messages: [{ role: "assistant", id: "cut", text: "Done", canFork: true }], partial: "",
     state: { title: "Search", phase: "ready", github: [], ...state,

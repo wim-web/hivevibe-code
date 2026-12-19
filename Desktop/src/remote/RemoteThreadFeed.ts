@@ -229,6 +229,7 @@ function availableThreadState(snapshot: Snapshot, project: Project, thread: Conv
         form: { requestID: question.scope.requestID, questions: question.questions },
       } : undefined,
     error: state?.error !== thread.worktreeLaunch?.failure ? state?.error : undefined, queued: queued?.length ? queued : undefined,
+    queuePaused: queued?.length && state?.queuePaused !== false ? true : undefined,
     model: cloud ? { ...chip, name: cloudLabel(thread) + " · " + chip.name } : chip,
     permission: permissionChip(snapshot.workspace, project, thread, settings),
     readOnly: providerSubagent ? t("Runs on its own", "独立して実行されます")

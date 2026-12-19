@@ -19,7 +19,7 @@ import { previousWorktree } from "./repositories";
 import { type WorkspaceState, errorText } from "./state";
 import type { Turns } from "./turns";
 
-type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "interrupt" | "stop" | "forkRemote" | "history">;
+type RemoteTurns = Pick<Turns, "chat" | "validateMessage" | "enqueue" | "interrupt" | "changePausedMessage" | "stop" | "whenStopped" | "forkRemote" | "history">;
 type RemoteGithubInvoke = (request: GithubRequest, execution?: GithubExecution) => Promise<GithubResponse>;
 type RemoteProvider = Pick<ProviderHost, "cachedList" | "cachedLimits" | "invoke" | "list" | "resolveModel" | "validateDraft">;
 
@@ -115,7 +115,7 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
           request.remoteDeviceID);
         return { ok: true, threadID: id };
       }
-      if (request.type === "send" || request.type === "interruptQueued" || request.type === "approval" ||
+      if (request.type === "send" || request.type === "queue" || request.type === "interruptQueued" || request.type === "approval" ||
           request.type === "question" || request.type === "stop") {
         const entry = remoteThread(state.workspace(), request.threadID);
         if (!entry || entry.thread.providerSubagent || entry.thread.importedPiSessionID) throw new Error("That thread is no longer available.");
@@ -130,6 +130,8 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
           if (!item || item.secret || item.scope.threadID !== threadID) throw new Error("This question is no longer waiting.");
           await turns.chat({ action: "question", threadID, turnID: item.scope.turnID, requestID: item.scope.requestID, reply: request.reply },
             request.remoteDeviceID);
+        } else if (request.type === "queue") {
+          turns.changePausedMessage(threadID, request.queuedID, request.action);
         } else if (request.type === "interruptQueued") {
           turns.interrupt(threadID, request.interruptTurnID, { queuedID: request.queuedID });
         } else if (request.type === "send") {
@@ -137,6 +139,8 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
           const message = chatRequest.parse({ action: "send", mode, threadID, text: request.text, attachments: request.attachments });
           if (message.action !== "send") throw new Error("Invalid message.");
           await turns.validateMessage(threadID, message.text, message.attachments);
+          // Stop pauses the queue again when the cancelled turn settles. Interruptions only target the original turn.
+          if (!request.interruptTurnID && state.thread(threadID).phase === "stopping") await turns.whenStopped(threadID);
           if (available && !available()) throw new Error("unpaired");
           if (request.interruptTurnID) {
             turns.interrupt(threadID, request.interruptTurnID, {

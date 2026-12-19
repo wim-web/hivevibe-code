@@ -71,7 +71,7 @@ export interface ComposerProps {
   draft: string;
   /** Where the message goes beyond that, when the draft does not say: a new thread's project. */
   target?: string;
-  /** During a turn, Queue remains available alongside an explicit interruption where supported. */
+  /** During a turn, Queue and supported interruptions are available. During Stop, Send waits for the turn to end. */
   running?: boolean;
   interruptTurnID?: string;
   stopping?: boolean;
@@ -106,6 +106,7 @@ export function Composer({ draft, target = "", running = false, interruptTurnID,
   }, [discard]);
 
   const typed = text.trim() !== "" || files.length > 0;
+  const queue = running && !stopping;
   const ready = attachments.ready(draft);
   const change = (value: string) => {
     const current = drafts.get(draft);
@@ -177,13 +178,13 @@ export function Composer({ draft, target = "", running = false, interruptTurnID,
         </button>
       ) : (
         <div className="send-actions">
-          {typed && interruptTurnID && (
+          {typed && queue && interruptTurnID && (
             <button type="button" className="interrupt" disabled={busy || !ready}
               onClick={() => void submit(interruptTurnID)}>{t("Interrupt", "割り込む")}</button>
           )}
           <button type="submit" className="primary-round" disabled={!typed || busy || !ready}
-            aria-label={running ? t("Queue", "キュー") : t("Send", "送信")}>
-            <Icon name={running ? "queue" : "up"} size={14} />
+            aria-label={queue ? t("Queue", "キュー") : t("Send", "送信")}>
+            <Icon name={queue ? "queue" : "up"} size={14} />
           </button>
         </div>
       )}

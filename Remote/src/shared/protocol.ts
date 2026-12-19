@@ -5,10 +5,10 @@ import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch"
 import type { AgentQuestion } from "../../../Desktop/src/domain";
 import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
 import type { BrowserSubscription } from "../../../Desktop/src/remote/pushSubscription";
-import type { RemoteGithub, RemoteGithubResult, RemoteQuestionReply } from "../../../Desktop/src/remote/threadRequests";
+import type { RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction } from "../../../Desktop/src/remote/threadRequests";
 import type { UpdateRequest } from "../../../Desktop/src/remote/updateRequest";
 
-export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, UpdateRequest };
+export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction, UpdateRequest };
 
 export const notificationKinds = ["done", "failed", "approval", "question"] as const;
 export type NotificationKind = typeof notificationKinds[number];
@@ -409,6 +409,7 @@ export interface ThreadState {
   missing?: boolean;
   /** Messages still waiting for the agent, including pending steers. */
   queued?: { id: string; text: string; attachments?: string[]; canInterrupt?: boolean; delivery?: "sending" | "accepted" | "skipping" }[];
+  queuePaused?: boolean;
   model?: ModelName;
   /** The composer's permissions button, where the Mac shows one. */
   permission?: PermissionName;
@@ -462,6 +463,7 @@ export type AppRequest =
   | { type: "send"; threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; interruptTurnID?: string }
   | { type: "interruptQueued"; threadID: string; queuedID: string; interruptTurnID: string }
   | { type: "stop"; threadID: string }
+  | ({ type: "queue" } & RemoteQueueAction)
   | { type: "approval"; threadID: string; approvalID: string; approve: boolean }
   | ({ type: "question" } & RemoteQuestionReply)
   | { type: "create"; projectID: string | null; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; model?: ModelChoice; workspace?: WorkspaceChoice }

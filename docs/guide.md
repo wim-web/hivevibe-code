@@ -172,6 +172,8 @@ Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files 
 
 To change direction during a turn, type a message and tap **Interrupt**. You can also tap **Interrupt** on a message queued from a phone. Claude can cancel running tools to read the message. Other agents handle it when they next accept input. To wait for the next turn, tap the **Queue** icon. Only **Queue** is available while the agent needs an answer or approval, or when it cannot take instructions mid-turn.
 
+Stopping a turn pauses the queued messages. You can send a new message while the others stay paused. Under a message marked **Not sent**, tap **Send this message** to send just that one or **Remove** to discard it.
+
 When an agent asks a question, tap **Answer**. For each question, select from the choices or type your own answer, then tap **Send answers**. **Decline** dismisses the entire request without answering. Enter secrets only on the Mac.
 
 Tap **Fork from this response** under a finished reply, name the new thread and tap **Fork and open**. The fork includes the conversation through that reply and shares the working files. The Mac keeps its current selection and draft. Tap **Open original thread** to go back.

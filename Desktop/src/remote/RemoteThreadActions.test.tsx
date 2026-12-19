@@ -3,8 +3,8 @@ import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Outcome } from "../../../Remote/src/shared/protocol";
-import { answerQuestion, fork, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
+import type { Outcome, ThreadState } from "../../../Remote/src/shared/protocol";
+import { answerQuestion, changeQueuedMessage, fork, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
 import { githubRef, type GithubPermissions } from "../github/contract";
@@ -145,6 +145,39 @@ test.each(["success", "failure"])("reopening a phone thread during send keeps th
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
   }
   expect(draftText(prompt())).toBe("");
+});
+
+test("paused phone messages can be sent or removed independently without resubmitting the draft", async () => {
+  const queued = [{ id: "1", text: "check" }, { id: "2", text: "check" }];
+  const show = (state: Partial<ThreadState>) => act(async () => root.render(
+    <ThreadActions state={{ queued, queuePaused: true, ...state }} />));
+  await show({ readOnly: "Read only" });
+  expect(container.textContent).not.toContain("Send this message");
+  await show({ phase: "running" });
+  await act(async () => { await import("../../../Remote/src/ui/Prompt"); });
+  await act(async () => editPrompt(prompt(), "Draft"));
+  const submitLabel = () => container.querySelector('button[type="submit"]')?.getAttribute("aria-label");
+  expect(submitLabel()).toBe("Queue");
+  await show({ phase: "stopping" });
+  expect(container.textContent).not.toContain("Send this message");
+  expect(submitLabel()).toBe("Send");
+  await show({ phase: "ready" });
+  const answer = Promise.withResolvers<Outcome>();
+  changeQueuedMessage.mockReturnValueOnce(answer.promise).mockResolvedValue({ ok: true });
+  const actions = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".queued-actions button"));
+  expect(actions().map(b => b.textContent)).toEqual(["Remove", "Send this message", "Remove", "Send this message"]);
+  await act(async () => actions()[3]!.click());
+  expect(actions().every(button => button.disabled)).toBe(true);
+  await act(async () => answer.resolve({ ok: false, error: "network" }));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Mac");
+  await click("Remove");
+  expect(changeQueuedMessage.mock.calls).toEqual([
+    [{ data: { threadID: "SOURCE", queuedID: "2", action: "send" } }],
+    [{ data: { threadID: "SOURCE", queuedID: "1", action: "remove" } }],
+  ]);
+  expect(send).not.toHaveBeenCalled();
+  expect(draftText(prompt())).toBe("Draft");
+  await act(async () => editPrompt(prompt(), ""));
 });
 
 test("the phone keeps answers on retry, clears them for a new request and can decline", async () => {

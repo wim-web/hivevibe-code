@@ -286,12 +286,16 @@ test("a question notifies once without its contents, and automatic compaction st
   expect(notify.mock.calls).toEqual([[threadID, "done", undefined], [threadID, "question", undefined]]);
 });
 
+function phoneCommands({ state, turns }: ReturnType<typeof setup>) {
+  return remoteCommands(state, turns, {
+    cachedLimits: vi.fn(), cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
+  }, {});
+}
+
 test("a phone can interrupt the displayed turn with new or queued input without touching the Mac draft", async () => {
   await using f = setup();
   const { state, turns, threadID } = f;
-  const remote = remoteCommands(state, turns, {
-    cachedLimits: vi.fn(), cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
-  }, {});
+  const remote = phoneCommands(f);
   const request = { type: "send" as const, threadID, remoteDeviceID: newID(), attachments: [] };
   await turns.chat({ threadID, action: "send", mode: "send", text: "wait", attachments: [] });
   await vi.waitFor(() => expect(state.thread(threadID).inputMode).toBe("steer"));
@@ -351,9 +355,7 @@ test.each(["compact-wait", "questions", "approvals"])("phone interruptions canno
 test("notifications follow each request through the queue, even when devices share a thread", async () => {
   await using f = setup();
   const { state, projectID, turns } = f;
-  const remote = remoteCommands(state, turns, {
-    cachedLimits: vi.fn(), cachedList: vi.fn(), invoke: vi.fn(), list: vi.fn(), resolveModel: vi.fn(), validateDraft: vi.fn(),
-  }, {});
+  const remote = phoneCommands(f);
   const notify = turns.events.notify = vi.fn();
   const phone = crypto.randomUUID(), tablet = crypto.randomUUID();
   const created = await remote.perform({ type: "create", projectID, remoteDeviceID: phone, text: "approvals", attachments: [] });
@@ -448,6 +450,63 @@ test("an attachment-only prompt leaves no stray file in the composer", async () 
   await turns.whenStopped(threadID);
   expect(state.thread(threadID).messages).toHaveLength(2);
   expect(selected(state.store.load()).thread?.composerAttachments).toBeUndefined();
+});
+
+test.each(["stopping", "idle"])("a phone send while %s after Stop runs once without restarting older messages", async phase => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  const remote = phoneCommands(f);
+  const phone = newID();
+  const send = (text: string) => remote.perform({ type: "send", threadID, remoteDeviceID: phone, text, attachments: [] });
+  await turns.chat({ threadID, action: "send", mode: "send", text: "questions", attachments: [] });
+  await vi.waitFor(() => expect(state.thread(threadID).agentQuestions).toHaveLength(1));
+  if (phase === "idle") expect(await send("waiting")).toEqual({ ok: true });
+  state.editThread(threadID, thread => { thread.composerText = "Mac draft"; });
+  expect(await remote.perform({ type: "stop", threadID })).toEqual({ ok: true });
+  if (phase === "idle") await turns.whenStopped(threadID);
+  expect(state.thread(threadID).phase).toBe(phase);
+  expect(await send("check")).toEqual({ ok: true });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).messages.filter(m => m.role === "user").map(m => m.text)).toEqual(["questions", "check"]);
+  const saved = selected(state.store.load()).thread!;
+  expect(saved.composerText).toBe("Mac draft");
+  expect(saved.queuedMessages?.map(item => item.text) ?? []).toEqual(phase === "idle" ? ["waiting"] : []);
+});
+
+test("a phone can send just one paused message and remove its duplicate by ID", async () => {
+  await using f = setup();
+  const { threadID, state, turns } = f;
+  const remote = phoneCommands(f);
+  const notify = turns.events.notify = vi.fn();
+  const phone = newID();
+  const first = { id: newID(), text: "check", remoteDeviceID: phone };
+  const second = { ...first, id: newID() };
+  state.editThread(threadID, thread => {
+    thread.isDraft = false;
+    thread.queuedMessages = [first, second];
+  });
+  const publish = vi.fn();
+  const feed = new RemoteThreadFeed({ snapshot: state.snapshot }, publish);
+  feed.watch(threadID);
+  expect(publish.mock.lastCall?.[0]).toMatchObject({ queuePaused: true, queued: [
+    { id: first.id, text: first.text }, { id: second.id, text: second.text },
+  ] });
+  const change = (queuedID: string, action: "send" | "remove") => remote.perform({ type: "queue", threadID, queuedID, action });
+  await turns.chat({ threadID, action: "beginQueueEdit", queuedID: first.id });
+  expect(await change(first.id, "remove")).toMatchObject({ ok: false });
+  await turns.chat({ threadID, action: "endQueueEdit", queuedID: first.id });
+  expect(await change(second.id, "send")).toEqual({ ok: true });
+  expect(await change(second.id, "send")).toMatchObject({ ok: false });
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).messages.filter(m => m.role === "user")).toMatchObject([{ queuedID: second.id, text: second.text }]);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(threadID, "done", phone);
+  expect(await change(second.id, "send")).toMatchObject({ ok: false });
+  expect(selected(state.store.load()).thread?.queuedMessages).toEqual([first]);
+  expect(await change(first.id, "remove")).toEqual({ ok: true });
+  feed.flush();
+  expect(publish.mock.lastCall?.[0]).toMatchObject({ queuePaused: undefined, queued: undefined });
+  expect(selected(state.store.load()).thread?.queuedMessages ?? []).toEqual([]);
+  feed.stop();
 });
 
 test("terminal output and phone follow-ups cannot release a paused queue", async () => {
