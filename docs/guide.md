@@ -92,6 +92,34 @@ By default new threads use the last model you picked. To prefer a project's mode
 
 Switch agents in an existing local thread by picking another model. On the next message, **Context handoff** shows which agents exchanged conversation history. Switching back resumes the earlier session with the intervening messages.
 
+### Add Pi models from models.json
+
+HiveVibe Code reads [Pi model definitions](https://docs.pi.dev/latest/models) from `~/.pi/agent/models.json` or the Pi directory set by `PI_CODING_AGENT_DIR`. Use `models` to add a model and `modelOverrides` to adjust a built-in model. Entering an ID in **Add custom model** only saves it in the picker. Pi needs the definition to run it.
+
+For example, [connect Pi with the Nexus CLI](https://docs.fireworks.ai/nexus/harnesses/pi) to add Nexus Auto under Fireworks. To configure it manually, merge this definition into `models.json`, keeping any existing providers and models.
+
+```json
+{
+  "providers": {
+    "fireworks": {
+      "models": [{
+        "id": "auto",
+        "name": "Nexus Auto",
+        "reasoning": true,
+        "input": ["text", "image"],
+        "contextWindow": 1048575,
+        "maxTokens": 131072,
+        "compat": { "sendSessionAffinityHeaders": true }
+      }]
+    }
+  }
+}
+```
+
+In **Settings → Providers**, refresh the list, add **Fireworks (API key)** if needed, and save your Nexus key. Select **Nexus Auto** in a new thread. This uses the same Keychain entry as other Fireworks models.
+
+HiveVibe Code ignores keys, headers and shell commands in the file. Built-in providers keep their original endpoints. For a separate API key or endpoint, define a new provider ID with a single HTTPS `baseUrl` (HTTP is allowed on loopback). Supported APIs are `openai-completions`, `openai-responses`, `anthropic-messages` and `google-generative-ai`. Refresh providers and choose **Add provider**. If you change the endpoint, add the provider again and save its key.
+
 ### Run a thread in Codex Cloud
 
 Use Codex CLI 0.175.0 or later with a ChatGPT account that has [Codex Cloud access](https://learn.chatgpt.com/docs/environments/cloud-environments). In a new desktop thread, choose a Codex model, then select **This Mac → Codex Cloud** below the composer. The **Cloud environment** menu opens beside the destination.

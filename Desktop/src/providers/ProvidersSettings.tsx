@@ -198,6 +198,9 @@ export function ProvidersSettings({workspace, invoke, providerID, projectID, onO
         </Button>
       </header>
       {error && !adding && !addingAccount && <div className="provider-error" role="alert">{error}</div>}
+      {list?.modelsConfigWarning && <div className="provider-error" role="alert">{t(
+        "Some Pi models could not be loaded. Check models.json and refresh providers.",
+        "Pi の一部のモデルを読み込めませんでした。models.json を確認し、プロバイダーを更新してください。")}</div>}
       <SettingsGroup divided={false} className="overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem]">
         <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
           <ScrollArea scrollFade chainVerticalScroll className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1">

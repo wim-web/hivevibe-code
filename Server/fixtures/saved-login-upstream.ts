@@ -7,6 +7,7 @@ export const codexModel = "gpt-5.6-luna";
 export const replyText = "Saved Pi login reply.";
 export const commitSubject = "fix: use saved pi login";
 export const ambientKey = "fixture-ambient-api-key";
+export const nexusKey = "fixture-nexus-key";
 export const otherLoginRoutes = [
   { provider: "openai", model: "gpt-6.2-sol", endpoint: "https://api.openai.com/v1/responses", access: "fixture-chatgpt-login" },
   { provider: "anthropic", model: "claude-opus-5-5", endpoint: "https://api.anthropic.com/v1/messages", access: "sk-ant-oat-fixture" },
@@ -67,6 +68,26 @@ function install() {
     // The worker's own HiveVibe Code MCP server.
     if (url.hostname === "127.0.0.1") return loopback(input, init);
     const headers = new Headers(init?.headers);
+    if (url.href === "https://gateway.invalid/v1/responses") {
+      assert.equal(headers.get("authorization"), "Bearer fixture-gateway-key");
+      assert.equal(JSON.parse(init!.body as string).model, "team-model");
+      record("team");
+      return responses(replyText);
+    }
+    if (url.href === "https://api.fireworks.ai/inference/v1/chat/completions") {
+      assert.equal(headers.get("authorization"), "Bearer " + nexusKey);
+      assert(!headers.has("x-secret"));
+      const body = JSON.parse(init!.body as string);
+      assert.equal(body.model, "auto");
+      assert.equal(body.reasoning_effort, "high");
+      assert(body.tools.length > 0);
+      record("fireworks-nexus");
+      const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "glm-5p3",
+        choices: [{ index: 0, delta: { role: "assistant", content: replyText }, finish_reason: "stop" }] };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
     const route = otherLoginRoutes.find(entry => entry.endpoint === url.origin + url.pathname);
     if (route) {
       assert.equal(headers.get("authorization"), "Bearer " + route.access);

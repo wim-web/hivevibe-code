@@ -132,6 +132,7 @@ export interface ProviderList {
   addable: Array<{id: string; name: string; kind: AuthKind}>;
   checkedAt?: number;
   catalogUnavailable?: boolean;
+  modelsConfigWarning?: boolean;
   agentUnavailable?: boolean;
 }
 

@@ -43,6 +43,7 @@ import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-
 import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
 import { createPiActivity, piActivityLabel } from "./pi-activity.ts";
+import { piProviderConfig } from "./pi-provider-config.ts";
 import { offeredThinkingLevels } from "./pi-models.ts";
 import type { PiAttachment, PiEntry, PiMessage } from "./thread-history.ts";
 import type { AgentHistoryMessage, AgentRecord } from "./agent-transcript.ts";
@@ -218,7 +219,7 @@ const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 
 // Pi's own code and extensions (its MCP support, for one) look the Pi folder up themselves. Point them at the
-// user's, as the pi command does; models and credentials still come from the app.
+// user's, as the pi command does; the app controls which model settings and credentials reach the runtime.
 if (process.env.HVC_PI_HOME) process.env.PI_CODING_AGENT_DIR = process.env.HVC_PI_HOME;
 
 const {
@@ -840,6 +841,14 @@ async function modelRuntime(config: PiConfig) {
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  if (config.provider !== "local") {
+    const configured = await piProviderConfig(id => runtime.getProvider(id));
+    const provider = configured.providers.get(piProviderFor(config.provider));
+    if (provider) runtime.registerNativeProvider(provider);
+    else if (config.provider.startsWith("pi-key:custom-") && !runtime.getProvider(piProviderFor(config.provider))) {
+      throw new Error("The Pi provider was removed or its endpoint changed. Check models.json and add the provider again in Settings.");
+    }
+  }
   if (loginProvider) {
     const provider = runtime.getProvider(loginProvider);
     if (!provider?.auth?.oauth) throw new Error("This Pi provider has no sign-in.");
@@ -854,7 +863,7 @@ async function modelRuntime(config: PiConfig) {
 
 function configuredModel(runtime: ModelRuntimeInstance, config: PiConfig) {
   const model = runtime.getModel(piProviderFor(config.provider), config.model);
-  if (!model) throw new Error("This model is unavailable for the selected provider in the bundled Pi catalog.");
+  if (!model) throw new Error("This model is unavailable. Check Pi’s models.json and refresh Providers in Settings.");
   return model;
 }
 
@@ -1152,7 +1161,7 @@ function reportTurnContextUsage() {
 }
 
 // The user's Pi folder, where Pi keeps its extensions, skills, prompt templates, settings and folder trust.
-// Models and credentials come from modelRuntime, as before.
+// Models and credentials come from modelRuntime.
 function piHome() {
   return process.env.HVC_PI_HOME || undefined;
 }
