@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 const serverDir = resolve(import.meta.dirname, "../Server");
 const sdk = "node_modules/@earendil-works/pi-coding-agent";
 const installed = JSON.parse(readFileSync(join(serverDir, sdk, "package.json"), "utf8")).version;
-assert.equal(installed, "1.6.1");
+assert.equal(installed, "1.10.0");
 const root = mkdtempSync(join(tmpdir(), "pi-queue-"));
 const cwd = join(root, "work");
 const sessionDir = join(root, "history");

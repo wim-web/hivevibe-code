@@ -218,7 +218,7 @@ test("An API-key worker publishes only its own route's models", { timeout: 10_00
   assert(!existsSync(pi.authPath));
 
   // Any Pi provider with an API key opens on its "pi-key:" route.
-  const zen = pi.start("open", { provider: "pi-key:opencode", model: "kimi-k2.7-code" });
+  const zen = pi.start("open", { provider: "pi-key:opencode", model: "kimi-k3" });
   assert.deepEqual(Object.keys((await zen.receive("modelCatalog")).models), ["pi-key:opencode"]);
   await zen.receive("ready");
   await zen.close();
