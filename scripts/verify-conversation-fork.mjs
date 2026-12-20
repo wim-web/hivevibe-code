@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 
 const serverDir = resolve(process.argv[2] ?? join(import.meta.dirname, "../Server"));
 const sdk = join(serverDir, "node_modules/@earendil-works/pi-coding-agent");
-assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.6.1");
+assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.10.0");
 const { SessionManager } = await import(join(sdk, "dist/index.js"));
 const root = mkdtempSync(join(tmpdir(), "pi-conversation-fork-"));
 const cwd = join(root, "checkout");
