@@ -2,6 +2,7 @@
 // the app. A single-use helper: it takes one `catalog` request on stdin, writes one `catalog` line, then exits.
 import { createInterface } from "node:readline";
 import type { ApiKeyAuth } from "@earendil-works/pi-ai";
+import { piProviderConfig } from "./pi-provider-config.ts";
 import { offeredThinkingLevels } from "./pi-models.ts";
 
 // Pi's API-key entries mostly ask for one secret. Those keep the app's key field; the others (Amazon Bedrock,
@@ -38,7 +39,10 @@ async function piCatalog() {
   const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
   const { defaultModelPerProvider }: { defaultModelPerProvider: Record<string, string | undefined> } =
     await import(new URL("./core/model-resolver.js", sdk) as URL & string);
-  return Promise.all(builtinProviders().map(async (provider) => {
+  const all = new Map(builtinProviders().map(provider => [provider.id, provider]));
+  const configured = await piProviderConfig(id => all.get(id));
+  for (const [id, provider] of configured.providers) all.set(id, provider);
+  const providers = await Promise.all([...all.values()].map(async (provider) => {
     const { oauth, apiKey } = provider.auth ?? {};
     const models = (provider.getModels?.() ?? []).map((model) => {
       const levels = offeredThinkingLevels(model);
@@ -59,6 +63,7 @@ async function piCatalog() {
       models,
     };
   }));
+  return { providers, modelsConfigWarning: configured.invalid };
 }
 
 async function main() {
@@ -74,7 +79,7 @@ async function main() {
     emit({ type: "catalog", error: "invalid_request" });
   } else {
     try {
-      emit({ type: "catalog", providers: await piCatalog() });
+      emit({ type: "catalog", ...await piCatalog() });
     } catch {
       emit({ type: "catalog", error: "unavailable" });
     }

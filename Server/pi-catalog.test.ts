@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,21 +13,23 @@ interface CatalogProvider {
   oauth?: { name: string };
   apiKey?: { name: string; keyOnly: boolean };
   defaultModel: string;
-  models: { id: string; name: string; levels: string[] }[];
+  models: { id: string; name: string; levels: string[]; images?: boolean }[];
 }
 
 interface CatalogReply {
   type: string;
   providers: CatalogProvider[];
+  modelsConfigWarning?: boolean;
   error?: string;
 }
 
-async function catalog(t: TestContext, request: unknown): Promise<CatalogReply> {
+async function catalog(t: TestContext, request: unknown, config?: string): Promise<CatalogReply> {
   const root = mkdtempSync(join(tmpdir(), "pi-catalog-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  if (config) writeFileSync(join(root, "models.json"), config);
   const child = spawn(process.execPath, ["./pi-catalog.ts"], {
     cwd: import.meta.dirname,
-    env: { HOME: root, TMPDIR: root, PI_TELEMETRY: "0", PI_CODING_AGENT_DIR: join(root, "agent") },
+    env: { HOME: root, TMPDIR: root, PI_TELEMETRY: "0", HVC_LOGIN_DIR: root, PI_CODING_AGENT_DIR: join(root, "agent") },
     timeout: 10_000,
     killSignal: "SIGKILL",
   });
@@ -72,6 +74,49 @@ test("The catalog lists every Pi provider with its sign-in, API key entry, defau
       assert.equal(typeof model.id, "string");
       assert.equal(typeof model.name, "string");
     }
+  }
+});
+
+test("models.json adds Pi models and endpoint-specific providers without exposing secrets", async t => {
+  const read = (host: string) => catalog(t, { type: "catalog" }, `{
+    // The Pi CLI can write comments.
+    "providers": {
+      "fireworks": {
+        "models": [{ "id": "auto", "name": "Nexus Auto", "input": ["text", "image"], "reasoning": true }],
+        "modelOverrides": { "accounts/fireworks/routers/glm-latest": { "name": "My GLM" } }
+      },
+      "my.gateway": {
+        "baseUrl": "https://${host}/v1", "api": "openai-completions", "name": "Gateway",
+        "apiKey": "file-secret", "headers": { "Authorization": "file-secret" },
+        "models": [{ "id": "test-model", "headers": { "x-key": "file-secret" } }]
+      }
+    }
+  }`);
+  const result = await read("one.invalid");
+  assert.equal(result.modelsConfigWarning, undefined);
+  assert(!JSON.stringify(result).includes("file-secret"));
+  const fireworks = result.providers.find(p => p.id === "fireworks")!;
+  const auto = fireworks.models.find(m => m.id === "auto")!;
+  assert.equal(auto.name, "Nexus Auto");
+  assert(auto.images && auto.levels.includes("high"));
+  assert(fireworks.models.some(m => m.name === "My GLM"));
+  const gateway = result.providers.find(p => p.name === "Gateway (one.invalid)")!;
+  assert(gateway.apiKey?.keyOnly);
+  assert.equal(gateway.defaultModel, "test-model");
+  const changed = await read("two.invalid");
+  assert(!changed.providers.some(p => p.id === gateway.id));
+});
+
+test("models.json errors leave built-ins available and do not echo the file", async t => {
+  for (const config of ['{ "providers": "file-secret"', JSON.stringify({ providers: {
+    fireworks: { baseUrl: "https://elsewhere.invalid", models: [{ id: "bad" }] },
+    unsafe: { baseUrl: "http://file-secret.invalid", api: "openai-completions", models: [{ id: "bad" }] },
+  } })]) {
+    const result = await catalog(t, { type: "catalog" }, config);
+    assert(result.modelsConfigWarning);
+    assert(result.providers.find(p => p.id === "fireworks")!.models.length > 1);
+    assert(!result.providers.some(p => p.models.some(m => m.id === "bad")));
+    assert(!JSON.stringify(result).includes("file-secret"));
   }
 });
 

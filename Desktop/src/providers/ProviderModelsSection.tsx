@@ -114,8 +114,11 @@ export function ProviderModelsSection({entry, workspace, apply, busy}: {
   const placeholder = entry.family === "codex" ? "gpt-6.7-codex-ultra-preview" : entry.family === "claude" ? "claude-sonnet-5"
     : entry.family === "opencode" ? "openai/gpt-5" : "model-slug";
   return <div className="px-3 py-3 sm:px-4">
-    <p className="mb-3 text-xs text-muted-foreground">{t("Model preferences and custom models are saved in this workspace.",
-      "モデルの設定とカスタムモデルはこのワークスペースに保存されます。")}</p>
+    <p className="mb-3 text-xs text-muted-foreground">{entry.kind === "piSignIn" || entry.kind === "apiKey"
+      ? t("For models missing from Pi, add a definition to Pi’s models.json and refresh providers.",
+        "Pi にないモデルは Pi の models.json に定義を追加し、プロバイダーを更新してください。")
+      : t("Model preferences and custom models are saved in this workspace.",
+        "モデルの設定とカスタムモデルはこのワークスペースに保存されます。")}</p>
     <div className="lg:flex lg:h-full lg:min-h-0 lg:flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {(rows.length > 8 || filter) && <Input nativeInput size="sm" className="w-56 max-w-full" value={filter}

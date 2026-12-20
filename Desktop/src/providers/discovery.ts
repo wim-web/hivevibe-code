@@ -67,7 +67,7 @@ const catalogProviders = z.array(z.unknown()).transform((entries) => entries.fla
   const parsed = catalogProvider.safeParse(entry).data;
   return parsed ? [parsed] : [];
 }));
-const catalogEvent = z.object({type: z.literal("catalog"), providers: catalogProviders.optional()});
+const catalogEvent = z.object({type: z.literal("catalog"), providers: catalogProviders.optional(), modelsConfigWarning: z.boolean().optional()});
 const catalogFile = z.object({providers: catalogProviders});
 const done = z.object({type: z.literal("done")});
 const isDone = (event: unknown) => done.safeParse(event).success;
@@ -114,6 +114,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
   let checkedAt: number | undefined;
   let agentCheckedAt: number | undefined;
   let catalogUnavailable = false;
+  let modelsConfigWarning: boolean | undefined;
   let agentUnavailable = false;
   let lastList: ProviderList | undefined;
   let listRevision = 0;
@@ -136,9 +137,10 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
     try {
       const [event] = await transport.request("pi-catalog.ts", piEnv, {type: "catalog"},
         (event) => catalogEvent.safeParse(event).success);
-      const entries = catalogEvent.parse(event).providers;
+      const {providers: entries, modelsConfigWarning: warning} = catalogEvent.parse(event);
       if (!entries?.length) throw new Error("Pi model catalog is unavailable.");
       useCatalog(entries);
+      modelsConfigWarning = warning;
       catalogUnavailable = false;
       const temp = `${catalogPath}.${randomUUID()}.tmp`;
       await mkdir(root, {recursive: true, mode: 0o700});
@@ -252,7 +254,8 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
         models: status?.models ?? route?.models ?? (endpoint && local?.endpoint === endpoint ? local.models : []),
       };
     }));
-    const result = {entries, addable: addable.sort((a, b) => a.name.localeCompare(b.name)), checkedAt, catalogUnavailable, agentUnavailable};
+    const result = {entries, addable: addable.sort((a, b) => a.name.localeCompare(b.name)), checkedAt,
+      catalogUnavailable, modelsConfigWarning, agentUnavailable};
     if (revision === listRevision) lastList = result;
     return result;
   }

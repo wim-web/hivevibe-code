@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ambientKey, codexCredential, codexModel, commitSubject, otherLoginRoutes, replyText } from "./fixtures/saved-login-upstream.ts";
+import { ambientKey, codexCredential, codexModel, commitSubject, nexusKey, otherLoginRoutes, replyText } from "./fixtures/saved-login-upstream.ts";
 
 const sdk = "node_modules/@earendil-works/pi-coding-agent";
 const installed = JSON.parse(readFileSync(new URL(`./${sdk}/package.json`, import.meta.url)) as Buffer & string);
@@ -44,7 +44,8 @@ function fixture(t: TestContext) {
   function assertPrivate(text: string, location: string) {
     for (const secret of secrets) assert(!text.includes(secret), `Fixture credential in ${location}`);
   }
-  function start(type: string, overrides: Record<string, unknown> = {}) {
+  function start(type: string, overrides: Record<string, unknown> = {}, apiKey?: string) {
+    if (apiKey) secrets.add(apiKey);
     const threadID = randomUUID();
     const sessionDir = join(root, threadID);
     const child = spawn(process.execPath, [
@@ -63,6 +64,7 @@ function fixture(t: TestContext) {
         PI_OFFLINE: "1",
         PI_TELEMETRY: "0",
         OPENAI_API_KEY: ambientKey,
+        FIREWORKS_API_KEY: ambientKey,
         ANTHROPIC_API_KEY: ambientKey,
         COPILOT_GITHUB_TOKEN: ambientKey,
       },
@@ -78,6 +80,11 @@ function fixture(t: TestContext) {
     const decode = (line: string) => {
       assertPrivate(line, "worker stdout");
       const event = JSON.parse(line);
+      if (event.type === "credential" && apiKey) {
+        send({ type: "credentialResult", requestID: event.requestID, exists: true,
+          key: event.operation === "read" ? apiKey : undefined });
+        return event;
+      }
       assert.notEqual(event.type, "credential", "Saved Pi login requested Keychain IPC");
       return event;
     };
@@ -125,6 +132,16 @@ function fixture(t: TestContext) {
   }
   return {
     auth, authPath, root, start, profile,
+    models(providers: object) {
+      writeFileSync(join(loginDir, "models.json"), JSON.stringify({ providers }));
+    },
+    catalog() {
+      const reply = execFileSync(process.execPath, [join(import.meta.dirname, "pi-catalog.ts")], {
+        input: '{"type":"catalog"}\n', encoding: "utf8", timeout: 10_000,
+        env: { HOME: root, HVC_LOGIN_DIR: loginDir, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+      });
+      return JSON.parse(reply).providers as { id: string; name: string }[];
+    },
     requestLog: () => existsSync(requests) ? readFileSync(requests, "utf8").trim().split("\n") : [],
     effortLog: () => existsSync(efforts) ? readFileSync(efforts, "utf8").trim().split("\n") : [],
   };
@@ -205,6 +222,60 @@ test("An API-key worker publishes only its own route's models", { timeout: 10_00
   assert.deepEqual(Object.keys((await zen.receive("modelCatalog")).models), ["pi-key:opencode"]);
   await zen.receive("ready");
   await zen.close();
+});
+
+test("Pi adds Nexus Auto from models.json to Fireworks and uses only the Keychain key", { timeout: 10_000 }, async (t) => {
+  const pi = fixture(t);
+  const marker = join(pi.root, "command-ran");
+  const headers = { "x-secret": `!touch '${marker}'` };
+  pi.models({ fireworks: {
+    apiKey: "fixture-file-key", headers,
+    models: [{ id: "auto", name: "Nexus Auto", reasoning: true, input: ["text", "image"], headers,
+      contextWindow: 1_048_575, maxTokens: 131_072, compat: { sendSessionAffinityHeaders: true } }],
+    modelOverrides: { auto: { headers } },
+  } });
+  const provider = "pi-key:fireworks";
+  const worker = pi.start("open", { provider, model: "auto", thinkingLevel: "high" }, nexusKey);
+  const { models } = await worker.receive("modelCatalog");
+  assert.equal(models[provider].auto, "Nexus Auto");
+  assert(Object.keys(models[provider]).length > 1);
+  assert.equal((await worker.receive("ready")).supportsImages, true);
+  const result = await worker.prompt();
+  assert.equal(result.error, undefined);
+  assert.equal(result.messages.at(-1)?.text, replyText);
+  assert.deepEqual(pi.requestLog(), ["fireworks-nexus"]);
+  await worker.close();
+  assert(!existsSync(marker));
+});
+
+test("models.json cannot redirect a built-in provider's credentials", async (t) => {
+  const pi = fixture(t);
+  pi.models({ fireworks: { models: [{ id: "auto", baseUrl: "https://elsewhere.invalid" }] } });
+  const worker = pi.start("open", { provider: "pi-key:fireworks", model: "auto" });
+  assert.match((await worker.receive("fatal")).error, /models.json/);
+  await worker.close(1);
+  assert.deepEqual(pi.requestLog(), []);
+});
+
+test("a models.json provider accepts its catalog ID only while the endpoint matches", async t => {
+  const pi = fixture(t);
+  const gateway = { name: "Team", baseUrl: "https://gateway.invalid/v1", api: "openai-responses",
+    apiKey: "!false", models: [{ id: "team-model" }] };
+  pi.models({ team: gateway });
+  const team = pi.catalog().find(p => p.name === "Team (gateway.invalid)")!;
+  const config = { provider: "pi-key:" + team.id, model: "team-model" };
+  const worker = pi.start("open", config, "fixture-gateway-key");
+  await worker.receive("ready");
+  const result = await worker.prompt();
+  assert.equal(result.error, undefined);
+  assert.equal(result.messages.at(-1)?.text, replyText);
+  await worker.close();
+
+  pi.models({ team: { ...gateway, baseUrl: "https://changed.invalid/v1" } });
+  const stale = pi.start("open", config);
+  await stale.receive("fatal");
+  await stale.close(1);
+  assert.deepEqual(pi.requestLog(), ["team"]);
 });
 
 test("Saved-login routes fail closed with a missing profile, wrong account or stored API key", { timeout: 15_000 }, async (t) => {
