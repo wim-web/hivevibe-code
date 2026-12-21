@@ -1,73 +1,90 @@
-import { globSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { globSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, join, resolve } from "node:path";
+
+const { parseSync, Visitor } = createRequire(new URL("../Desktop/package.json", import.meta.url))("vite");
 
 const usage = `Usage: node scripts/check-repo.mjs [--root PATH]
 Runs fast static repository checks that enforce project invariants.
 Wired into scripts/verify-headless.mjs and CI.`;
 
-function stripJSComments(source) {
-  let out = "";
-  let i = 0;
-  const n = source.length;
-  while (i < n) {
-    const ch = source[i];
-    if (ch === "/" && source[i + 1] === "/") {
-      while (i < n && source[i] !== "\n") {
-        out += " ";
-        i += 1;
-      }
-    } else if (ch === "/" && source[i + 1] === "*") {
-      out += "  ";
-      i += 2;
-      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) {
-        out += source[i] === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      if (i < n) {
-        out += "  ";
-        i += 2;
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      out += ch;
-      i += 1;
-      while (i < n && source[i] !== quote) {
-        if (source[i] === "\\" && i + 1 < n) {
-          out += source.slice(i, i + 2);
-          i += 2;
-        } else {
-          out += source[i];
-          i += 1;
+function guarded(body, guard) {
+  const first = body.find(node => node.type !== "ImportDeclaration" && !node.directive);
+  const call = first?.expression;
+  return first?.type === "ExpressionStatement" && call.type === "CallExpression" &&
+    call.callee.type === "Identifier" && !call.optional && !call.arguments.length &&
+    guard.specifiers.some(spec => spec.type === "ImportSpecifier" && spec.importKind !== "type" &&
+      spec.imported.name === "requireDedicatedDesktop" && spec.local.name === call.callee.name);
+}
+
+function desktopCommand(node) {
+  while (node?.type === "BinaryExpression" && node.operator === "+") node = node.left;
+  const text = node?.value ?? node?.quasis?.[0].value.cooked;
+  return typeof text === "string" &&
+    /^(?:.*\/)?(?:open|osascript|screencapture|cliclick|(?:npx )?electron)(?:\s|$)|(?:^|\/)Electron$/.test(text);
+}
+
+function drivesDesktop(program) {
+  const desktopPath = /Contents\/MacOS\/HiveVibe Code|HiveVibe Code(?: Preview)?\.app|\/usr\/bin\/(?:open|osascript|screencapture)\b|AXUIElement/;
+  const launcher = /^(?:exec(?:File)?|spawn|run|execa)(?:Sync)?$/;
+  const aliases = new Set();
+  const commands = new Set(["ax", "driver", "electron"]);
+  let found = false;
+  new Visitor({
+    ImportDeclaration(node) {
+      if (node.importKind === "type") return;
+      if (node.source.value === "electron" &&
+          (!node.specifiers.length || node.specifiers.some(spec => spec.importKind !== "type"))) found = true;
+      if (/^(node:)?child_process$/.test(node.source.value)) {
+        for (const spec of node.specifiers) {
+          if (launcher.test(spec.imported?.name)) aliases.add(spec.local.name);
         }
       }
-      if (i < n) {
-        out += source[i];
-        i += 1;
-      }
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return out;
+    },
+    ImportExpression(node) {
+      if (node.source.value === "electron") found = true;
+    },
+    VariableDeclarator({ id, init }) {
+      if (id.type === "Identifier" && desktopCommand(init)) commands.add(id.name);
+    },
+    Identifier(node) {
+      if (/^AXUIElement/.test(node.name)) found = true;
+    },
+    Literal(node) {
+      if (typeof node.value === "string" && desktopPath.test(node.value)) found = true;
+    },
+    TemplateElement(node) {
+      if (desktopPath.test(node.value.cooked)) found = true;
+    },
+    CallExpression({ callee, arguments: [command] }) {
+      const name = callee.name ?? callee.property?.name;
+      if (name === "require" && command?.value === "electron") found = true;
+      if (name === "launch" && /^(?:_?electron|electronLauncher)$/.test(callee.object?.name)) found = true;
+      if ((launcher.test(name) || aliases.has(name)) &&
+          (commands.has(command?.name) || desktopCommand(command))) found = true;
+    },
+  }).visit(program);
+  return found;
 }
 
 function checkDesktopScripts(root, errors) {
-  const dir = join(root, "scripts");
-  const appOrDesktopRe = /Contents\/MacOS\/HiveVibe Code|HiveVibe Code(?: Preview)?\.app|\/usr\/bin\/open\b|AXUIElement|\bexecFileSync\(\s*(?:ax|driver)\b|\brun\(\s*ax\b|\bexec\(\s*driver\b/;
-
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".mjs") || entry.name === "check-repo.mjs") continue;
-    const fullPath = join(dir, entry.name);
-    const cleaned = stripJSComments(readFileSync(fullPath, "utf8"));
-    if (!appOrDesktopRe.test(cleaned)) continue;
-
-    const importsGuard = /import\s*\{[^}]*\brequireDedicatedDesktop\b[^}]*\}\s*from\s*["']\.\/fixtures\/desktop-session\.mjs["']/.test(cleaned);
-    const unconditionalCall = /^requireDedicatedDesktop\(\s*\)\s*;?\s*$/m.test(cleaned);
-    if (!importsGuard || !unconditionalCall) {
-      errors.push(
-        `${relative(root, fullPath)}: macOS UI scripts must import requireDedicatedDesktop from scripts/fixtures/desktop-session.mjs and call it at the top level.`
-      );
+  const ext = ".{js,mjs,cjs,jsx,ts,mts,cts,tsx}";
+  const files = globSync(["**/{scripts,test,tests,__tests__}/**/*" + ext, "**/*.{test,spec}" + ext, "**/verify-*" + ext], {
+    cwd: root, exclude: ["**/node_modules/**", "**/dist/**"],
+  });
+  for (const file of files) {
+    const path = join(root, file);
+    const { program, errors: syntaxErrors } = parseSync(file, readFileSync(path, "utf8"));
+    if (syntaxErrors.length) {
+      errors.push(file + ": " + syntaxErrors[0].message);
+      continue;
+    }
+    const guard = program.body.find(node => node.type === "ImportDeclaration" && node.importKind !== "type" &&
+      node.source.value.startsWith(".") &&
+      resolve(dirname(path), node.source.value) === resolve(root, "scripts/fixtures/desktop-session.mjs"));
+    if (guard ? !guarded(program.body, guard) : drivesDesktop(program)) {
+      errors.push(file + ": import requireDedicatedDesktop from scripts/fixtures/desktop-session.mjs " +
+        "and call requireDedicatedDesktop() as the first statement after imports.");
     }
   }
 }
