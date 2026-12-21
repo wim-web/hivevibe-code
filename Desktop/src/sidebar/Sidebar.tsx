@@ -3,7 +3,7 @@ import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesCol
   Settings, SquarePen, Timer, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { appendAttachments, prepareAttachment } from "../chat/attachments";
-import { useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
+import { useQuoteDrag, useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
 import { maxAttachmentCount, type ChatRequest } from "../chat/contract";
 import type { WorkspaceInvoke, WorkspaceRequest } from "../commands";
 import { isCodexCloud, locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
@@ -103,6 +103,7 @@ export function Sidebar(props: SidebarProps) {
   const [folderDrop, setFolderDrop] = useState(false);
   const quoteDrop = useQuoteDrop(blocked);
   const quoteThread = useThreadQuote();
+  const quoteDrag = useQuoteDrag();
   const newQuote = quoteDrop(null);
   const quoting = !!newQuote;
   const list = useRef<HTMLDivElement>(null);
@@ -293,7 +294,7 @@ export function Sidebar(props: SidebarProps) {
     });
   }
   function boundary(shelf: DragShelf, first: boolean, label?: string) {
-    if (!dragged) return null;
+    if (!dragged || grouped) return null;
     const target = { shelf, first };
     const current = drop?.shelf === shelf && drop?.first === first;
     return <div className={`tn-sidebar-drop-boundary${label ? " has-label" : ""}${current ? " is-target" : ""}`}
@@ -334,8 +335,8 @@ export function Sidebar(props: SidebarProps) {
   function threadRow(row: Row, variant: RowVariant) {
     const id = row.thread.id;
     const current = selectedThread?.id === id;
-    const dragSource = !grouped && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
-    const shelf = dragSource && variant === "card" ? row.thread.shelf === "pinned" ? "pinned" : "active" : undefined;
+    const movable = !grouped && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
+    const shelf = movable && variant === "card" ? row.thread.shelf === "pinned" ? "pinned" : "active" : undefined;
     const canDropFile = !row.thread.archived && !row.thread.importedPiSessionID && !row.thread.worktreeLaunch
       && !row.thread.composerSubmission && (!blocked || current) && Boolean(onThreadDrop || chatInvoke);
     const dragTarget = drop?.targetID === id || attachmentTarget === id;
@@ -361,13 +362,19 @@ export function Sidebar(props: SidebarProps) {
         else selectAndOpen(id, () => openPullRequest ? openPullRequest(id, url) : openLinkedItems(id));
       }} onLinked={() => selectAndOpen(id, () => openLinkedItems(id))}
       drag={{ target: dragTarget, source: dragged === id, quote: !!quote,
-        start: dragSource ? event => {
-          event.dataTransfer.setData(dragType, id);
-          event.dataTransfer.effectAllowed = "move";
-          dragOrigin.current = id;
+        start: movable || quoteTarget ? event => {
+          event.dataTransfer.effectAllowed = !quoteTarget ? "move" : movable ? "copyMove" : "copy";
+          if (movable) {
+            event.dataTransfer.setData(dragType, id);
+            dragOrigin.current = id;
+          }
+          if (quoteTarget) quoteDrag?.start(event, { threadID: id });
           setDragged(id);
         } : undefined,
-        end: clearDrag,
+        end: () => {
+          clearDrag();
+          quoteDrag?.end();
+        },
         over: event => {
           if (quote) {
             quote.onDragOver(event);

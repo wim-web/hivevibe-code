@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInvoke } from "../commands";
+import { Chat } from "../chat/Chat";
 import { MessageQuotes, QuoteButton } from "../chat/MessageQuote";
 import { now, type Conversation, type Project, type Snapshot } from "../domain";
 import { githubRef, type GithubDetail } from "../github/contract";
@@ -524,6 +525,87 @@ it("clicking and dragging a quote both add only the selected message to a draft"
   expect(invoke).toHaveBeenLastCalledWith({ action: "quoteMessages", threadID: a, messageIDs: ["one"], targetID: null });
   await useClick(button("Open"));
   expect(open).toHaveBeenCalledExactlyOnceWith(id(90));
+});
+
+describe("dragging a thread onto the composer", () => {
+  function transfer() {
+    const payload = new Map<string, string>();
+    return { setData: (k: string, v: string) => payload.set(k, v), getData: (k: string) => payload.get(k) ?? "", files: [],
+      get types() { return [...payload.keys()]; }, effectAllowed: "", dropEffect: "" };
+  }
+  async function drag(el: Element, type: string, dataTransfer: ReturnType<typeof transfer>) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    await act(async () => { el.dispatchEvent(event); });
+    return event.defaultPrevented;
+  }
+  async function draw(snapshot: Snapshot) {
+    const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "quoteThread"
+      ? { type: "quoted", threadID: request.targetID, attachmentIDs: [id(91)], title: "Implement parser" } : done);
+    const [project] = snapshot.workspace.projects;
+    await render(<MessageQuotes workspace={snapshot.workspace} invoke={invoke} report={vi.fn()} openThread={vi.fn()}>
+      <Sidebar {...attributes(snapshot, invoke)} />
+      <Chat workspace={snapshot.workspace} project={project!} thread={project!.conversations[0]!}
+        state={{ messages: [], phase: "idle" }} invoke={vi.fn(async () => {})} />
+    </MessageQuotes>);
+    return invoke;
+  }
+  const row = (threadID: string) => element(`[data-thread-row="${threadID}"]`);
+  const hint = () => document.querySelector(".tn-chat-quote-drop")?.textContent;
+
+  it.each([{ grouped: false, effect: "copyMove" }, { grouped: true, effect: "copy" }])(
+    "quotes the whole thread when grouped by project is $grouped", async ({ grouped, effect }) => {
+      const snapshot = fixture();
+      snapshot.deviceSettings!.groupThreadsByProject = grouped;
+      const invoke = await draw(snapshot);
+      const composer = element("[data-composer-surface]");
+      const data = transfer();
+      expect(row(b).draggable).toBe(true);
+      await drag(row(b), "dragstart", data);
+      expect(data.effectAllowed).toBe(effect);
+      expect(document.querySelectorAll(".tn-sidebar-drop-boundary").length > 0).toBe(!grouped);
+      expect(hint()).toBeUndefined();
+      expect(await drag(composer, "dragover", data)).toBe(true);
+      expect(data.dropEffect).toBe("copy");
+      expect(hint()).toBe("Drop here to quote");
+      await drag(composer, "dragleave", data);
+      expect(hint()).toBeUndefined();
+      await drag(composer, "dragover", data);
+      await drag(composer, "drop", data);
+      await drag(row(b), "dragend", data);
+      expect(hint()).toBeUndefined();
+      expect(row(b).classList.contains("is-dragged")).toBe(false);
+      expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteThread", threadID: b, targetID: a });
+    });
+
+  it("still reorders a thread dropped on another row", async () => {
+    const invoke = await draw(fixture());
+    const data = transfer();
+    await drag(row(b), "dragstart", data);
+    await drag(row(pin), "dragover", data);
+    expect(data.dropEffect).toBe("move");
+    await drag(row(pin), "drop", data);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "move", threadID: b, shelf: "pinned", targetID: pin });
+  });
+
+  it("refuses the open thread itself and a draft that is being sent", async () => {
+    const snapshot = fixture();
+    let invoke = await draw(snapshot);
+    const data = transfer();
+    await drag(row(a), "dragstart", data);
+    await drag(element("[data-composer-surface]"), "dragover", data);
+    await drag(element("[data-composer-surface]"), "drop", data);
+    await drag(row(a), "dragend", data);
+    expect(hint()).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalled();
+
+    snapshot.deviceSettings!.groupThreadsByProject = true;
+    snapshot.workspace.projects[0]!.conversations[0]!.composerSubmission = { id: id(92) };
+    invoke = await draw(snapshot);
+    expect(row(a).draggable).toBe(false);
+    expect(row(b).draggable).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });
 
 it("routes dropped folders to project import and text files to a thread", async () => {

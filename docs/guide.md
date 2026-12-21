@@ -66,7 +66,7 @@ During a turn, **Steer** sends instructions to the running agent when supported.
 
 ### Quote a thread or a message
 
-To quote a conversation, open the destination thread and hover over the source thread in the sidebar. Click the quotation mark icon to add the conversation text to the open draft. **Undo** removes the entire addition. Long conversations are split into numbered parts of up to 64 KB each. Quotes include user and assistant text in order and leave out files, progress updates and side chats.
+To quote a conversation, open the destination thread and hover over the source thread in the sidebar. Click the quotation mark icon, or drag the thread onto the message box, to add the conversation text to the open draft. **Undo** removes the entire addition. Long conversations are split into numbered parts of up to 64 KB each. Quotes include user and assistant text in order and leave out files, progress updates and side chats.
 
 Hover over your message or an assistant reply and click **Quote** to choose a draft. You can also drag **Quote** onto a sidebar thread or the **New thread** button. Each quote adds a copy of that message’s text (up to 64 KB) to the draft. The surrounding conversation and files stay in the original thread.
 
