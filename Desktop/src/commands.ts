@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatAttachmentSchema, maxAttachmentCount } from "./chat/contract";
 import { uuid } from "./domain";
+import { panesSchema } from "./panes";
 const name = z.string().trim().min(1).max(512).refine(s => !s.includes("\0"));
 const threadID = uuid;
 const projectID = uuid;
@@ -12,6 +13,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("new"), projectID: projectID.nullable(), prompt: z.string().max(8000).optional(),
     fromDraft: z.strictObject({ projectID, threadID }).optional() }),
   z.strictObject({ action: z.literal("select"), threadID }),
+  z.strictObject({ action: z.literal("arrangePanes"), panes: panesSchema.optional(), threadID }),
   z.strictObject({ action: z.literal("home") }),
   z.strictObject({ action: z.literal("rename"), threadID, title: name }),
   z.strictObject({ action: z.literal("archive"), threadID, archived: z.boolean() }),

@@ -118,7 +118,7 @@ async function fixture(resolveShortcut?: BrowserServiceOptions["resolveShortcut"
     ] : []),
     stop: vi.fn(async (_threadID: string, _key: string) => {}),
   };
-  const main = { window: window as unknown as BrowserWindow, threadID: "thread" };
+  const main = { window: window as unknown as BrowserWindow, threadIDs: ["thread"] };
   let windows = [main];
   const received: { event: BrowserEvent; window?: BrowserWindow }[] = [];
   const service = new BrowserService({
@@ -129,7 +129,7 @@ async function fixture(resolveShortcut?: BrowserServiceOptions["resolveShortcut"
   function arrange(...next: typeof windows) { windows = next; service.refresh(); }
   return {
     service, window, main, events, received, scanner, arrange, tabID: opened.selectedTabID!, view: electron.views[0]!,
-    showThread(threadID: string) { arrange({ ...main, threadID }); },
+    showThread(threadID: string) { arrange({ ...main, threadIDs: [threadID] }); },
   };
 }
 
@@ -299,7 +299,7 @@ describe("BrowserService", () => {
   it("shows a tab in the last focused window that has room for it", async () => {
     const { service, view, window, main, received, arrange, tabID } = await fixture();
     const second = new Window();
-    const other = { window: second as unknown as BrowserWindow, threadID: "thread" };
+    const other = { window: second as unknown as BrowserWindow, threadIDs: ["thread"] };
     const controls = { threadID: "thread", tabID };
     const bounds = { x: 10, y: 10, width: 320, height: 200 };
     const place = (entry: typeof main, value: typeof bounds | null, covered?: boolean) =>
@@ -323,16 +323,37 @@ describe("BrowserService", () => {
     expect(received.at(-2)).toEqual({ event: { type: "focusFind", ...controls }, window: other.window });
     expect(received.at(-1)).toMatchObject({ event: { type: "state" }, window: undefined });
 
-    arrange({ ...main, threadID: "other" }, other);
+    arrange({ ...main, threadIDs: ["other"] }, other);
     expect(second.contentView.addChildView).toHaveBeenCalledTimes(3);
     await expect(service.handle({ type: "state", threadID: "thread" }, main.window)).rejects.toThrow("not open");
+    service.dispose();
+  });
+
+  it("serves every thread of a split window and shows only the tab whose panel is open", async () => {
+    const { service, view, window, main, arrange, tabID } = await fixture();
+    const bounds = { x: 10, y: 10, width: 320, height: 200 };
+    const place = (threadID: string, id: string, value: typeof bounds | null) =>
+      service.handle({ type: "bounds", threadID, tabID: id, surface: "panel", bounds: value }, main.window);
+    await service.handle({ type: "navigate", threadID: "thread", tabID, address: "localhost:5000" });
+    await place("thread", tabID, bounds);
+    arrange({ ...main, threadIDs: ["thread", "beside"] });
+    expect(window.contentView.removeChildView).not.toHaveBeenCalled();
+    const other = state(await service.handle({ type: "ensureTab", threadID: "beside" })).selectedTabID!;
+    await service.handle({ type: "navigate", threadID: "beside", tabID: other, address: "localhost:5000" });
+
+    // The right panel follows the active pane.
+    await place("thread", tabID, null);
+    await place("beside", other, bounds);
+    expect(window.contentView.removeChildView).toHaveBeenCalledExactlyOnceWith(view);
+    expect(window.contentView.addChildView).toHaveBeenLastCalledWith(electron.views[1]);
+    expect(state(await service.handle({ type: "state", threadID: "thread" })).tabs).toHaveLength(1);
     service.dispose();
   });
 
   it("returns a floating tab to the panel when the window it left closes", async () => {
     const { service, main, received, arrange, tabID } = await fixture();
     const second = new Window();
-    const other = { window: second as unknown as BrowserWindow, threadID: "thread" };
+    const other = { window: second as unknown as BrowserWindow, threadIDs: ["thread"] };
     arrange(other, main);
     await service.handle({ type: "action", threadID: "thread", tabID, action: "floating" }, other.window);
     const floating = electron.windows.at(-1)!;

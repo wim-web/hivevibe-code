@@ -74,6 +74,7 @@ export function usePanels(threadID: string | undefined) {
     visible: current.open ? current.active : undefined,
     toggleMaximized: () => change(group => ({ ...group, maximized: !group.maximized })),
     toggle: () => change(group => ({ ...group, open: !group.open })),
+    openFor: (id: string) => change(group => ({ ...group, open: true }), id),
     terminal: () => ({ kind: "terminal", surface: newID() } as const),
   };
 }

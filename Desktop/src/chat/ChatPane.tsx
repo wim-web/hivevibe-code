@@ -206,7 +206,7 @@ export function ChatPane(chat: ChatProps) {
     function openFind(event: Event) {
       const active = document.activeElement;
       const compactChat = active?.closest(".tn-chat[data-compact='true']");
-      if (event.defaultPrevented || active?.closest("[role='dialog']")
+      if (event.defaultPrevented || chat.background || active?.closest("[role='dialog']")
         || (compact ? !main.current?.contains(active) : compactChat)) return;
       event.preventDefault();
       findOpen.current = true;
@@ -226,7 +226,7 @@ export function ChatPane(chat: ChatProps) {
       window.removeEventListener("keydown", keydown);
       window.removeEventListener(chatShortcutEvent, shortcut);
     };
-  }, [chat.managedShortcuts, compact]);
+  }, [chat.managedShortcuts, chat.background, compact]);
 
   const showSearch = !!search;
   useEffect(() => {

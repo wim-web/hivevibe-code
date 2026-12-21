@@ -221,6 +221,8 @@ export type Snapshot = {
   deviceSettings?: import("./settings/contract").DeviceSettings;
   threadLinkScope?: string;
   draftListing?: { id: string; title: string; listed: boolean; isFirstDraftOfAddedProject?: boolean };
+  /** How the window is split. The selected thread is the active pane. */
+  panes?: import("./panes").PaneSplit;
   error?: string;
 };
 
@@ -234,6 +236,15 @@ export function selected(workspace: Workspace) {
   const project = workspace.projects.find(p => p.id === workspace.selectedProject && !p.detached);
   const thread = project?.conversations.find(t => t.id === project.selectedConversation && !t.archived);
   return { project, thread };
+}
+
+/** A thread that can be on screen, so neither archived nor in a detached project. */
+export function findOpen(workspace: Workspace, threadID: string) {
+  for (const project of workspace.projects) {
+    if (project.detached) continue;
+    const thread = project.conversations.find(t => t.id === threadID && !t.archived);
+    if (thread) return { project, thread };
+  }
 }
 
 export function locate(workspace: Workspace, threadID: string) {

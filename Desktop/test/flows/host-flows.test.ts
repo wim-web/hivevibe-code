@@ -399,6 +399,34 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(host.turns.connections.connectedIDs()).toContain(threadID);
   }, 20_000);
 
+  test("a split keeps every pane live and goes on with another one when its thread is archived", async () => {
+    const { threadID, otherID, host } = app;
+    await ready();
+    const panes = { direction: "row" as const, ratio: .5, first: threadID, second: otherID };
+    await app.api.workspace({ action: "arrangePanes", panes, threadID: otherID });
+    await ready(otherID);
+    expect(app.snapshot().panes).toEqual(panes);
+    expect(selection()).toBe(otherID);
+    await app.send("beside the active pane");
+    await waitFor(() => expect(texts()).toEqual(["beside the active pane", "echo beside the active pane"]));
+    await ready();
+    expect(app.thread().unseenTurnEnd).toBeUndefined();
+    expect([threadID, otherID].every(id => host.turns.connections.connectedIDs().includes(id))).toBe(true);
+
+    await expect(app.api.workspace({ action: "arrangePanes", panes, threadID: randomUUID() })).rejects.toThrow("unavailable");
+    await expect(app.api.workspace({ action: "arrangePanes", threadID, panes: { ...panes, second: randomUUID() } })).rejects.toThrow("unavailable");
+    expect(app.snapshot().panes).toEqual(panes);
+
+    await app.api.workspace({ action: "new", projectID: app.snapshot().workspace.selectedProject! });
+    await waitFor(() => expect(selection()).not.toBe(otherID));
+    const draftID = selection()!;
+    expect(app.snapshot().panes).toEqual({ ...panes, second: draftID });
+    await ready(draftID);
+    await app.api.workspace({ action: "discard", threadID: draftID });
+    await waitFor(() => expect(selection()).toBe(threadID));
+    expect(app.snapshot().panes).toBeUndefined();
+  }, 20_000);
+
   test("a queued edit is released only by the window that started it", async () => {
     const { threadID, host } = app;
     await ready();

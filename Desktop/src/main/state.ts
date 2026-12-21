@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { awaitsFirstSend, effectiveModel, locate, selected, type Conversation, type Snapshot, type ThreadState, type Workspace } from "../domain";
+import { awaitsFirstSend, effectiveModel, findOpen, locate, selected, type Conversation, type Snapshot, type ThreadState, type Workspace } from "../domain";
+import { paneThreads, removePane, replacePane, shownThreads, type PaneSplit, type PaneTree } from "../panes";
 import type { WorkspaceStore } from "../workspace/store";
 import { draftListing } from "../threads";
 
@@ -30,12 +31,14 @@ function pinStartingModels(previous: Workspace, next: Workspace) {
 }
 
 type Selection = { project?: string; thread?: string };
-type Shown = Pick<Snapshot, "draftListing" | "githubPullRequest">;
+type Shown = Pick<Snapshot, "draftListing" | "githubPullRequest" | "panes">;
 
 /** One window's place in the workspace: the thread it has open and the state only it displays. */
 export interface WindowView {
   selection: Selection;
   shown: Shown;
+  /** The pane that was active last, which stays known while the window shows no thread. */
+  pane?: string;
   workspace?: { base: Workspace; selection: Selection; value: Workspace };
   snapshot?: { base: Snapshot; value: Snapshot };
 }
@@ -54,14 +57,26 @@ function withSelection(workspace: Workspace, { project, thread }: Selection): Wo
 }
 
 /** Another window can archive, delete or move the thread this one shows. */
-function follow(previous: Workspace, next: Workspace, selection: Selection): Selection {
-  const owner = (workspace: Workspace) => workspace.projects.find(p =>
-    !p.detached && p.conversations.some(t => t.id === selection.thread && !t.archived));
+function follow(previous: Workspace, next: Workspace, selection: Selection, panes?: PaneSplit): Selection {
+  const owner = (workspace: Workspace, id = selection.thread) => id ? findOpen(workspace, id)?.project : undefined;
   const project = owner(next);
   if (project) return project.id === selection.project ? selection : { ...selection, project: project.id };
   if (!owner(previous)) return selection;
+  for (const id of paneThreads(panes)) {
+    const other = owner(next, id);
+    if (other) return { project: other.id, thread: id };
+  }
   const rest = next.projects.find(p => p.id === selection.project && !p.detached);
   return rest ? { project: rest.id, thread: rest.conversations.find(t => !t.archived)?.id } : {};
+}
+
+/** Shows the selected thread in the last active pane unless it already has one, and closes the panes of threads that are gone. */
+function keepPanes(panes: PaneSplit, active: string | undefined, shown: string, workspace: Workspace): PaneSplit | undefined {
+  const threads = paneThreads(panes);
+  let tree: PaneTree | undefined = threads.includes(shown) ? panes
+    : replacePane(panes, active && threads.includes(active) ? active : threads[0]!, shown);
+  for (const id of paneThreads(tree)) if (tree && !findOpen(workspace, id)) tree = removePane(tree, id);
+  return typeof tree === "string" ? undefined : tree;
 }
 
 /** Every window edits the same workspace and keeps its own selection in a view. */
@@ -74,7 +89,8 @@ export class WorkspaceState {
 
   constructor(readonly store: WorkspaceStore, workspace: Workspace) {
     this.current = { workspace, threads: {}, revision: 0, threadLinkScope: this.scope(workspace) };
-    this.focused = { selection: selectionOf(workspace), shown: { draftListing: draftListing(selected(workspace).thread) } };
+    const { thread } = selected(workspace);
+    this.focused = { selection: selectionOf(workspace), shown: { draftListing: draftListing(thread) }, pane: thread?.id };
     this.views.add(this.focused);
   }
 
@@ -92,10 +108,10 @@ export class WorkspaceState {
   /** Runs a window's request so that it reads and changes that window's selection. */
   in<T>(view: WindowView, run: () => T): T { return this.caller.run(view, run); }
 
-  /** Starts another window on the thread the current one shows. */
+  /** Starts another window on the thread the current one has active, without its split. */
   openView(): WindowView {
-    const { selection, shown: { draftListing } } = this.view();
-    const view: WindowView = { selection, shown: { draftListing } };
+    const { selection, shown: { draftListing }, pane } = this.view();
+    const view: WindowView = { selection, shown: { draftListing }, pane };
     this.views.add(view);
     return view;
   }
@@ -116,7 +132,7 @@ export class WorkspaceState {
 
   isOpen = (view: WindowView) => this.views.has(view);
   /** The threads on screen in any window. */
-  viewed = () => new Set([...this.views].flatMap(view => selected(this.workspaceIn(view)).thread?.id ?? []));
+  viewed = () => new Set([...this.views].flatMap(view => shownThreads({ workspace: this.workspaceIn(view), panes: view.shown.panes })));
 
   private workspaceIn(view: WindowView) {
     const { selection, workspace: cached } = view;
@@ -146,7 +162,7 @@ export class WorkspaceState {
   publish(changes: Partial<Omit<Snapshot, "revision">>) {
     const view = this.view();
     const shared = { ...changes };
-    for (const key of ["draftListing", "githubPullRequest"] as const) {
+    for (const key of ["draftListing", "githubPullRequest", "panes"] as const) {
       if (!(key in shared)) continue;
       view.shown = { ...view.shown, [key]: shared[key] };
       delete shared[key];
@@ -170,13 +186,15 @@ export class WorkspaceState {
     pinStartingModels(previous, next);
     if (next.projects.length && !next.threadLinkID) next.threadLinkID = crypto.randomUUID().toUpperCase();
     const selections = new Map([...this.views].map(view =>
-      [view, view === caller ? selectionOf(next) : follow(previous, next, view.selection)]));
+      [view, view === caller ? selectionOf(next) : follow(previous, next, view.selection, view.shown.panes)]));
     this.store.save(withSelection(next, selections.get(this.focused)!));
     for (const [view, selection] of selections) {
       const { thread } = selected(withSelection(next, selection));
-      const listing = view.shown.draftListing;
+      const { draftListing: listing, panes } = view.shown;
       view.selection = selection;
-      view.shown = { ...view.shown, draftListing: thread?.isDraft && thread.id === listing?.id ? listing : draftListing(thread) };
+      view.shown = { ...view.shown, draftListing: thread?.isDraft && thread.id === listing?.id ? listing : draftListing(thread),
+        panes: thread && panes ? keepPanes(panes, view.pane, thread.id, next) : panes };
+      if (thread) view.pane = thread.id;
     }
     this.publish({ workspace: next, threadLinkScope: this.scope(next) });
   };

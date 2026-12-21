@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { BrowserWindow, Menu, WebContentsView, session, shell, type Session, type WebContents, type WebPreferences } from "electron";
 import { t } from "../i18n";
 import { resolveCommand, type KeybindingContext } from "../keys/config";
@@ -35,8 +36,8 @@ interface LiveThread {
 
 export interface BrowserHostWindow {
   window: BrowserWindow;
-  /** The thread the window has open. */
-  threadID?: string;
+  /** The threads the window has on screen. */
+  threadIDs: string[];
 }
 
 export interface BrowserServiceOptions {
@@ -104,12 +105,12 @@ export class BrowserService {
     this.refresh();
   }
 
-  /** Call when a window opens, closes, takes focus or selects another thread. */
+  /** Call when a window opens, closes, takes focus or shows other threads. */
   refresh(): void {
     const previous = this.shown;
     this.shown = this.disposed ? [] : this.options.windows();
     if (previous.length === this.shown.length && previous.every((entry, index) =>
-      entry.window === this.shown[index]!.window && entry.threadID === this.shown[index]!.threadID)) return;
+      entry.window === this.shown[index]!.window && isDeepStrictEqual(entry.threadIDs, this.shown[index]!.threadIDs))) return;
     for (const thread of this.threads.values()) {
       for (const tab of thread.tabs.values()) {
         for (const window of tab.places.keys()) if (!this.showsIn(window, thread.id)) tab.places.delete(window);
@@ -132,17 +133,17 @@ export class BrowserService {
   }
 
   private showsIn(window: BrowserWindow | undefined, threadID: string): boolean {
-    return this.shown.some(entry => entry.window === window && entry.threadID === threadID);
+    return this.shown.some(entry => entry.window === window && entry.threadIDs.includes(threadID));
   }
 
   private isShown(threadID: string): boolean {
-    return this.shown.some(entry => entry.threadID === threadID);
+    return this.shown.some(entry => entry.threadIDs.includes(threadID));
   }
 
   /** A native view can be in one window. Prefer the last focused one that has room for it. */
   private place(thread: LiveThread, tab: LiveTab): { window: BrowserWindow; bounds: BrowserBounds | null } | undefined {
-    for (const { window, threadID } of this.shown) {
-      const bounds = threadID === thread.id ? tab.places.get(window) : undefined;
+    for (const { window, threadIDs } of this.shown) {
+      const bounds = threadIDs.includes(thread.id) ? tab.places.get(window) : undefined;
       if (bounds !== undefined) return { window, bounds };
     }
   }
@@ -616,10 +617,10 @@ export class BrowserService {
     });
   }
 
-  /** The window a floating tab returns to: the one it left, unless that now shows another thread. */
+  /** The window a floating tab returns to: the one it left, unless that no longer shows its thread. */
   private floatingHome(thread: LiveThread, tab: LiveTab): BrowserWindow | undefined {
     const parent = tab.floating?.getParentWindow() ?? undefined;
-    return this.showsIn(parent, thread.id) ? parent : this.shown.find(entry => entry.threadID === thread.id)?.window;
+    return this.showsIn(parent, thread.id) ? parent : this.shown.find(entry => entry.threadIDs.includes(thread.id))?.window;
   }
 
   private floatingMenu(thread: LiveThread, tab: LiveTab, window: BrowserWindow): void {

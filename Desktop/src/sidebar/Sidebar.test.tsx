@@ -7,6 +7,7 @@ import { Chat } from "../chat/Chat";
 import { MessageQuotes, QuoteButton } from "../chat/MessageQuote";
 import { now, type Conversation, type Project, type Snapshot } from "../domain";
 import { githubRef, type GithubDetail } from "../github/contract";
+import { paneDragType } from "../panes";
 import { pullRequestSnapshot } from "../github/checks";
 import { setLanguage } from "../i18n";
 import { defaultDeviceSettings } from "../settings/contract";
@@ -586,6 +587,25 @@ describe("dragging a thread onto the composer", () => {
     expect(data.dropEffect).toBe("move");
     await drag(row(pin), "drop", data);
     expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "move", threadID: b, shelf: "pinned", targetID: pin });
+  });
+
+  it("reports any dragged thread to a window that can split, without offering to reorder a draft", async () => {
+    const snapshot = fixture();
+    snapshot.workspace.projects[1]!.conversations.push(thread(draft, "New thread", { isDraft: true, composerText: "Unsent" }));
+    const onThreadDrag = vi.fn();
+    await render(<Sidebar {...attributes(snapshot)} onThreadDrag={onThreadDrag} />);
+    for (const [threadID, reorders, effect] of [[draft, false, "move"], [a, true, "copyMove"], [pin, true, "copyMove"]] as const) {
+      const data = transfer();
+      await drag(row(threadID), "dragstart", data);
+      expect(data.effectAllowed).toBe(effect);
+      expect(data.types).toContain(paneDragType);
+      expect(onThreadDrag).toHaveBeenLastCalledWith(threadID);
+      expect(document.querySelectorAll(".tn-sidebar-drop-boundary").length > 0).toBe(reorders);
+      await drag(row(threadID), "dragend", data);
+      expect(onThreadDrag).toHaveBeenLastCalledWith();
+    }
+    await render(<Sidebar {...attributes(snapshot)} onThreadDrag={onThreadDrag} blocked />);
+    expect(row(a).draggable).toBe(false);
   });
 
   it("refuses the open thread itself and a draft that is being sent", async () => {

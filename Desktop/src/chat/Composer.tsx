@@ -91,6 +91,9 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const [error, setError] = useState("");
   const [dropping, setDropping] = useState<"file" | "quote">();
   const quoteDrop = useQuoteDrop(!!sideChatID || !!editing || busy || lockedDraft, true)(thread);
+  const takesQuote = !!quoteDrop;
+  // A drag that moves from here to the edge of the window's split ends without leaving the composer.
+  useEffect(() => { if (!takesQuote) setDropping(undefined); }, [takesQuote]);
   const [cursor, setCursor] = useState(draft.text.length);
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -515,7 +518,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
         open={showStash} enabled={canStash} setOpen={setShowStash} restore={restoreStash}
         remove={stashID => void action(() => invoke({ action: "deleteStash", stashID }))} />}
       <ComposerSurface.Host>
-    <div className={composerMainSurfaceClassName(`tn-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface
+    <div className={composerMainSurfaceClassName(`tn-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface data-takes-quote={takesQuote || undefined}
       onDragOver={(event) => {
         if (quoteDrop && isQuoteDrag(event)) {
           quoteDrop.onDragOver(event);

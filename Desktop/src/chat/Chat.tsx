@@ -38,6 +38,8 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   canFork?: boolean;
   canRewind?: boolean;
   focusComposer?: boolean;
+  /** Another conversation in the window is the active one, so shortcuts go there. */
+  background?: boolean;
   findMessageID?: string;
   onModelPicker?: () => void;
   onThreadLink?: (threadID: string) => void;

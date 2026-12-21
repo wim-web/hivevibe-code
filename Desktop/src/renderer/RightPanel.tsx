@@ -10,7 +10,7 @@ import { Kbd } from "../ui/kbd";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
 import { useStableCallback } from "../ui/useStableCallback";
 import { BrowserPanel } from "../browser/BrowserPanel";
-import { isCodexCloud, workingDirectory, type Conversation as Thread, type Workspace } from "../domain";
+import { findOpen, isCodexCloud, workingDirectory, type Conversation as Thread } from "../domain";
 import { t } from "../i18n";
 import { appendFileMention } from "../files/links";
 import { openGitBranchPicker } from "../git/GitWorkspacePicker";
@@ -33,6 +33,8 @@ type Props = ComponentProps<typeof Conversation> & {
   terminalOpen?: boolean;
   toggleTerminal?(): void;
   miniContainer: RefObject<HTMLElement | null>;
+  /** The user just went to this thread's pane, so the panel that opens with it leaves the focus there. */
+  quiet?: boolean;
 };
 
 const icons = {
@@ -44,14 +46,6 @@ function panelIcon(panel: Panel) {
   if (panel.kind !== "github") return icons[panel.kind];
   if (!panel.location) return Link2;
   return panel.location.ref.kind === "issue" ? CircleDot : GitPullRequestArrow;
-}
-
-function panelThread(workspace: Workspace, id: string) {
-  for (const project of workspace.projects) {
-    if (project.detached) continue;
-    const thread = project.conversations.find(thread => thread.id === id && !thread.archived);
-    if (thread) return { project, thread };
-  }
 }
 
 const linkedItems = { kind: "github" } as const;
@@ -81,8 +75,8 @@ export function RightPanel(props: Props) {
   const threadID = thread.id;
   const active = panels.visible;
   const source = active && "sourceThreadID" in active && active.sourceThreadID
-    ? panelThread(snapshot.workspace, active.sourceThreadID) : { project, thread };
-  const child = active?.kind === "thread" ? panelThread(snapshot.workspace, active.id) : undefined;
+    ? findOpen(snapshot.workspace, active.sourceThreadID) : { project, thread };
+  const child = active?.kind === "thread" ? findOpen(snapshot.workspace, active.id) : undefined;
   const side = active?.kind === "side" ? thread.sideChats?.find(s => s.id === active.id) : undefined;
   const chatAvailable = !!(child || side);
   const cloud = isCodexCloud(thread);
@@ -91,6 +85,12 @@ export function RightPanel(props: Props) {
   const [waiting, setWaiting] = useState(false);
   const [deletingSide, setDeletingSide] = useState<string>();
   const launcher = useRef<HTMLElement>(null);
+  const [inert, setInert] = useState(!!props.quiet);
+  useEffect(() => {
+    // Its views take the focus as they load. Hold them off until they have.
+    const timer = setTimeout(() => setInert(false), 300);
+    return () => clearTimeout(timer);
+  }, []);
   const [openFiles, setOpenFiles] = useState<Record<string, string | undefined>>({});
   const activeFileTab = active?.kind === "files" ? panels.key(active) : undefined;
   const fileSelected = useCallback((file?: string) => {
@@ -234,14 +234,14 @@ export function RightPanel(props: Props) {
   const canEditSource = source && !source.thread.providerSubagent && !source.thread.importedPiSessionID;
   // The tab strip and empty surface launcher follow T3 Code v0.1.16,
   // apps/web/src/components/RightPanelTabs.tsx (MIT), adapted to HiveVibe Code's surfaces.
-  return <aside className="tn-right" hidden={!active && !openMenu && !panels.open} aria-label={t("Right panel", "右パネル")}>
+  return <aside className="tn-right" inert={inert} hidden={!active && !openMenu && !panels.open} aria-label={t("Right panel", "右パネル")}>
     <header className="tn-tabstrip">
       <div className="tn-tabs" role="tablist">
         {panels.items.map(panel => {
           if (panel.kind === "browser") return <div key="browser" className="contents" ref={setBrowserTabs} />;
           const Icon = panelIcon(panel);
           const tabSource = "sourceThreadID" in panel && panel.sourceThreadID
-            ? panelThread(snapshot.workspace, panel.sourceThreadID)?.thread.title : undefined;
+            ? findOpen(snapshot.workspace, panel.sourceThreadID)?.thread.title : undefined;
           const file = panel.kind === "files" ? openFiles[panels.key(panel)] : panel.kind === "attachment" ? panel.name : undefined;
           const sideTitle = panel.kind === "side" ? thread.sideChats?.find(entry => entry.id === panel.id)?.title : undefined;
           const title = [sideTitle || file?.split("/").at(-1) || panelTitle(panel), tabSource].filter(Boolean).join(" · ");
@@ -308,7 +308,7 @@ export function RightPanel(props: Props) {
         ignoreWhitespaceDefault={device.ignoreWhitespace} wordWrapDefault={device.wordWrap} />}
       {active?.kind === "github" && panels.items.map(panel => {
         if (panel.kind !== "github" || (!panel.location && panel !== active)) return null;
-        const owner = panel.sourceThreadID ? panelThread(snapshot.workspace, panel.sourceThreadID) : { project, thread };
+        const owner = panel.sourceThreadID ? findOpen(snapshot.workspace, panel.sourceThreadID) : { project, thread };
         if (!owner) return panel === active ? unavailable() : null;
         const canAsk = !owner.thread.providerSubagent && !owner.thread.importedPiSessionID;
         return <GithubPanel key={panels.key(panel)} scope={{threadId: owner.thread.id}} invoke={bridge.github}

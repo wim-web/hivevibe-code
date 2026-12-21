@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { newID, selected, type Conversation, type Workspace } from "../domain";
+import type { PaneSplit, PaneTree } from "../panes";
 import { openThread } from "../threads";
 import type { WorkspaceStore } from "../workspace/store";
 import { WorkspaceState, type WindowView } from "./state";
@@ -94,4 +95,51 @@ test("a failed save leaves every window as it was", () => {
   f.save.mockImplementationOnce(() => { throw new Error("Disk full"); });
   expect(() => f.open(f.right, f.two.id)).toThrow("Disk full");
   expect([f.shown(f.left), f.shown(f.right)]).toEqual([f.one.id, f.one.id]);
+});
+
+const row = (first: PaneTree, second: PaneTree): PaneSplit => ({ direction: "row", ratio: .5, first, second });
+
+test("every pane of a split counts as viewed, and only in its own window", () => {
+  const f = fixture();
+  const panes = row(f.one.id, f.other.id);
+  f.state.in(f.left, () => f.state.publish({ panes }));
+  expect(f.state.in(f.left, f.state.snapshot).panes).toBe(panes);
+  expect(f.state.in(f.right, f.state.snapshot).panes).toBeUndefined();
+  f.open(f.right, f.two.id);
+  expect(f.state.viewed()).toEqual(new Set([f.one.id, f.other.id, f.two.id]));
+  const copy = f.state.in(f.left, () => f.state.openView());
+  expect(f.state.in(copy, f.state.snapshot).panes).toBeUndefined();
+  expect(f.shown(copy)).toBe(f.one.id);
+});
+
+test("opening a thread uses the active pane, or goes to the pane that already shows it", () => {
+  const f = fixture();
+  const panes = () => f.state.in(f.left, f.state.snapshot).panes;
+  f.state.in(f.left, () => f.state.publish({ panes: row(f.one.id, f.other.id) }));
+  const before = panes();
+  f.open(f.left, f.other.id);
+  expect(panes()).toBe(before);
+  f.open(f.left, f.two.id);
+  expect(panes()).toEqual(row(f.one.id, f.two.id));
+
+  // The home screen covers the split. The next thread opens in the pane that was active.
+  f.state.in(f.left, () => f.state.edit(data => { data.selectedProject = undefined; }));
+  expect(f.state.viewed()).toEqual(new Set([f.one.id]));
+  f.open(f.left, f.draft.id);
+  expect(panes()).toEqual(row(f.one.id, f.draft.id));
+});
+
+test("a pane closes when its thread goes away in any window", () => {
+  const f = fixture();
+  const panes = () => f.state.in(f.right, f.state.snapshot).panes;
+  const archive = (id: string) => f.state.in(f.left, () => f.state.editThread(id, thread => { thread.archived = true; }));
+  f.open(f.right, f.two.id);
+  f.state.in(f.right, () => f.state.publish({ panes: row(f.two.id, row(f.draft.id, f.other.id)) }));
+  archive(f.draft.id);
+  expect(panes()).toEqual(row(f.two.id, f.other.id));
+  // The active pane's thread goes away, so the window goes on with the other pane instead of the project's next thread.
+  archive(f.two.id);
+  expect(panes()).toBeUndefined();
+  expect(f.shown(f.right)).toBe(f.other.id);
+  expect(f.shown(f.left)).toBe(f.one.id);
 });

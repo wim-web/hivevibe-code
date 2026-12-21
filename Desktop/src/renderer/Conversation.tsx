@@ -35,6 +35,9 @@ interface Props {
   findMessageID?: string;
   compact?: boolean;
   sideChatID?: string;
+  /** The thread is in a pane other than the active one. */
+  background?: boolean;
+  focusComposer?: boolean;
 }
 
 async function fileLocation(bridge: Desktop, threadID: string, path: string) {
@@ -43,7 +46,7 @@ async function fileLocation(bridge: Desktop, threadID: string, path: string) {
   return result.location;
 }
 
-export function Conversation({ bridge, snapshot, project, thread, device, compact, sideChatID,
+export function Conversation({ bridge, snapshot, project, thread, device, compact, sideChatID, background, focusComposer = true,
   show, settings, openThread, report, findMessageID, addProject, draftProjectLocked }: Props) {
   const { workspace } = snapshot;
   const threadID = thread.id;
@@ -73,7 +76,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         return;
       }
       if (pr) {
-        const browserThreadID = selected(workspace).thread?.id ?? threadID;
+        const browserThreadID = compact && selected(workspace).thread?.id || threadID;
         void bridge.browser({ type: "newTab", threadID: browserThreadID, profile: "standard" }).then(async result => {
           if (result.type !== "state" || !result.state.selectedTabID) return;
           await bridge.browser({ type: "navigate", threadID: browserThreadID, tabID: result.state.selectedTabID, address: url });
@@ -137,7 +140,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   return <>
     <Chat {...{ workspace, project, thread, state, sideChatID, compact, findMessageID, providerEntries }}
       invoke={bridge.chat} sendShortcut={device.sendShortcut} followUp={device.followUpBehavior}
-      threadLinkScope={snapshot.threadLinkScope} managedShortcuts focusComposer={!compact || !!sideChatID}
+      threadLinkScope={snapshot.threadLinkScope} managedShortcuts background={background} focusComposer={compact ? !!sideChatID : focusComposer}
       onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={cloud ? undefined : onFileLink} onThreadLink={openThread}
       onLoadMarkdownImage={cloud ? undefined : onLoadMarkdownImage} onLoadVisualization={cloud ? undefined : onLoadVisualization} onLoadWidget={onLoadWidget}
       onFindFiles={cloud ? undefined : onFindFiles} onFindPullRequests={onFindPullRequests}
@@ -177,9 +180,11 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
           !(thread.location && "worktree" in thread.location) ? {
           add: addProject,
           change: projectID => {
+            // The moved draft stays in the active pane, but its composer may be a new one.
+            const pane = ".tn-pane[data-active] ";
             void bridge.workspace({ action: "new", projectID, fromDraft: { projectID: project.id, threadID } })
               .then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(
-                projectID ? ".tn-main .tn-chat-prompt" : "[data-draft-project-trigger]")?.focus()))
+                projectID ? pane + ".tn-chat-prompt" : pane + "[data-draft-project-trigger]")?.focus()))
               .catch(report);
           },
           pin: target => {

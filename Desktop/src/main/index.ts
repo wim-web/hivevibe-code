@@ -11,7 +11,8 @@ import { BrowserService } from "../browser/service";
 import { browserRequest } from "../browser/contract";
 import type { DesktopCommands, MenuCommand, Notifications, Startup } from "../bridge";
 import { changes } from "../changes";
-import { locate, selected, workingDirectory, type Snapshot } from "../domain";
+import { locate, workingDirectory, type Snapshot } from "../domain";
+import { shownThreads } from "../panes";
 import { installedEditors, openEditorFolder } from "../details/editorsHost";
 import { t } from "../i18n";
 import { threadReferenceFormat } from "../links/contract";
@@ -204,7 +205,7 @@ async function openWorkspace(restoring: boolean): Promise<Failure | undefined> {
       browser = new BrowserService({
         windows: () => windows.flatMap(target => {
           const snapshot = snapshotOf(target);
-          return snapshot ? [{ window: target.window, threadID: selected(snapshot.workspace).thread?.id }] : [];
+          return snapshot ? [{ window: target.window, threadIDs: shownThreads(snapshot) }] : [];
         }),
         runningShells: () => current.terminal.runningShells(),
         resolveShortcut: current.keys.resolveShortcut,

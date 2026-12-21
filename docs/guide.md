@@ -31,6 +31,24 @@ Choose **File → New Window** or press ⌃⌘N to open another window, for exam
 - A page in the in-app browser appears in one window at a time: the one you used last with that browser panel open.
 - Closing a window leaves the others open. Closing the last window quits the app, and the next launch opens a single window.
 
+### Split a window
+
+Drag a thread from the sidebar onto the edge of the open conversation to show both. The left and right edges place them side by side, and the top and bottom edges stack them. A window holds up to four panes.
+
+| Drop the thread on | Result |
+| --- | --- |
+| An edge of a pane | Divides that pane |
+| The outer edge of a split window | Places the thread along that whole side, for example one tall pane on the left with two stacked on the right |
+| The center of a pane | Opens the thread there |
+| A message box | [Quotes the thread](#quote-a-thread-or-a-message) |
+
+- To rearrange a split, drag a pane by its header to any of these places. Dropping it on the center of another pane swaps the two.
+- Drag the line between two panes to resize them. Double-click it to make them equal.
+- Click a pane to make it active. The line above its header marks it. Sidebar clicks, shortcuts and the right panel apply to the active pane.
+- A thread appears in one pane at a time. Opening a thread that already has a pane goes to that pane.
+- To close a pane, click **×** in its header, or press ⌘W after closing the panels in it. The thread itself stays in the sidebar.
+- Each window has its own split. It is not restored after you quit the app.
+
 ### Find commands, messages and files
 
 | Shortcut | Action |

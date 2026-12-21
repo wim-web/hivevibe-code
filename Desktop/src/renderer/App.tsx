@@ -11,9 +11,7 @@ import { ChatDialog } from "../chat/ChatDialog";
 import { MessageQuotes } from "../chat/MessageQuote";
 import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
-import { ThreadDetails } from "../details/ThreadDetails";
-import { ThreadHeader } from "../details/ThreadHeader";
-import { date, isCodexCloud, selected, workingDirectory } from "../domain";
+import { date, findOpen, selected, type Conversation, type Project } from "../domain";
 import { flushFileEdits } from "../files/drafts";
 import { openGitBranchPicker, openGitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
@@ -23,6 +21,7 @@ import type { KeybindingState, KeyCommand } from "../keys/contract";
 import type { PaletteAction, PaletteMode } from "../keys/palette";
 import { KeybindingProvider, useKeybindings } from "../keys/useKeybindings";
 import { PromptLinkReview } from "../links/PromptLinkReview";
+import { layOutPanes, paneThreads, removePane, type PaneBox, type PaneTree } from "../panes";
 import type { LinkEvent, LinkState } from "../links/contract";
 import { SidebarProviderLimits } from "../providers/LimitIndicators";
 import type { DeviceSettings, SettingsPage } from "../settings/contract";
@@ -31,14 +30,15 @@ import { WordWrapDefault } from "../settings/wordWrap";
 import { stageAppearance } from "../settings/stage";
 import { adjacentSidebarRow, Sidebar, sidebarProjects, startSidebarThread } from "../sidebar/Sidebar";
 import ScheduledTasks from "../tasks/Tasks";
-import { TerminalCloseDialog, TerminalDrawer } from "../terminal/TerminalDrawer";
+import { TerminalCloseDialog } from "../terminal/TerminalDrawer";
 import type { TerminalEvent, TerminalRequest } from "../terminal/contract";
 import { AddProject } from "../workspace/AddProject";
-import { Conversation } from "./Conversation";
+import { Panes } from "./Panes";
 import { usePanels, type Panel } from "./panels";
 import type { Destination } from "./Preferences";
 import { RightPanel } from "./RightPanel";
 import { Home, usePaneWidth, Welcome } from "./start";
+import { canUseTerminal, ThreadPane } from "./ThreadPane";
 
 const Preferences = lazy(() => import("./Preferences").then(({ Preferences }) => ({ default: Preferences })));
 
@@ -59,8 +59,7 @@ export function App({ bridge: raw, startup, device }: Props) {
   const { snapshot, machine } = startup;
   const { project, thread } = selected(snapshot.workspace);
   const threadID = thread?.id;
-  const canUseTerminal = !!thread && !isCodexCloud(thread) && !thread.providerSubagent && !thread.importedPiSessionID &&
-    !thread.worktreeLaunch && !(thread.location && "newWorktree" in thread.location);
+  const panes: PaneTree | undefined = snapshot.panes ?? threadID;
   const { visits, set: setVisits } = useVisits(threadID);
   const [settings, setSettings] = useState<Destination>();
   const [tasksPage, setTasksPage] = useState<{ taskID?: string }>();
@@ -71,15 +70,34 @@ export function App({ bridge: raw, startup, device }: Props) {
   const [adding, setAdding] = useState<"folder" | "pi">();
   const [link, setLink] = useState<LinkState>({});
   const [keys, setKeys] = useState<KeybindingState>();
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState<string>();
+  const [dragged, setDragged] = useState<string>();
+  // The pane the user last went to by clicking or typing in it, rather than from the sidebar or a shortcut.
+  const [entered, setEntered] = useState<{ id: string; composer: boolean }>();
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
     const resize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
+  useEffect(() => {
+    if (!dragged) return;
+    // A row or header that disappears during its drag never reports the end of it.
+    const end = () => setDragged(undefined);
+    window.addEventListener("pointerdown", end);
+    return () => window.removeEventListener("pointerdown", end);
+  }, [dragged]);
   const [message, setMessage] = useState<{ id: string; thread: string }>();
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminals, setTerminals] = useState<ReadonlySet<string>>(new Set());
+  const showTerminal = useCallback((id: string, open: boolean) => setTerminals(current => {
+    if (current.has(id) === open) return current;
+    const next = new Set(current);
+    if (open) next.add(id);
+    else next.delete(id);
+    return next;
+  }), []);
+  const hasOpenTerminal = (thread?: Conversation) => !!thread && canUseTerminal(thread) && terminals.has(thread.id);
+  const terminalOpen = hasOpenTerminal(thread);
   const [error, setError] = useState<string>();
   const [quitError, setQuitError] = useState<string>();
   const [closingTerminal, setClosingTerminal] = useState<{ threadID: string; panel: Extract<Panel, { kind: "terminal" }> }>();
@@ -95,7 +113,6 @@ export function App({ bridge: raw, startup, device }: Props) {
   const overlay = viewport.width <= 980;
   const maximized = !!(panels.maximized && showRight && !overlay);
   const chatWidth = workspaceWidth - (showRight && !overlay ? right.width : 0);
-  const inlineDetails = details && chatWidth >= 1012 && viewport.height >= 236;
   const [installing, setInstalling] = useState(false);
   const blocked = !!(installing || closingTerminal || quitError || adding || link.review || link.error || settings || palette || welcome);
   const report = useCallback((reason: unknown) => {
@@ -125,7 +142,7 @@ export function App({ bridge: raw, startup, device }: Props) {
   const bridge = useMemo<Desktop>(() => ({
     ...raw,
     async workspace(request) {
-      if (["home", "new", "select", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert",
+      if (["home", "new", "select", "arrangePanes", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert",
         "quoteMessages", "quoteThread", "removeQuotes"].includes(request.action)) {
         await flushComposerEdits();
       }
@@ -156,7 +173,7 @@ export function App({ bridge: raw, startup, device }: Props) {
   const actions = {
     showTasks(taskID?: string) {
       setMenu(false);
-      setDetails(false);
+      setDetails(undefined);
       setTasksPage({ taskID });
     },
     closeTasks() { setTasksPage(undefined); },
@@ -186,6 +203,27 @@ export function App({ bridge: raw, startup, device }: Props) {
       setWelcome(false);
       void bridge.workspace({ action: "select", threadID: id }).catch(report);
     },
+    /** Goes to a pane the user is working in. */
+    enter(id: string, target?: Element) {
+      const composer = !!target?.closest("[data-composer-surface]");
+      if (id !== threadID) {
+        setEntered({ id, composer });
+        void bridge.workspace({ action: "select", threadID: id }).catch(report);
+      } else if (composer && entered?.id === id && !entered.composer) setEntered({ id, composer });
+    },
+    arrange(tree: PaneTree, id: string) {
+      void bridge.workspace({ action: "arrangePanes", panes: typeof tree === "string" ? undefined : tree, threadID: id }).catch(report);
+    },
+    closePane(id: string) {
+      const rest = panes && removePane(panes, id);
+      if (rest && threadID) actions.arrange(rest, id === threadID ? paneThreads(rest)[0]! : threadID);
+    },
+    showIn(id: string, panel: Panel) {
+      actions.closeTasks();
+      setMenu(false);
+      actions.enter(id);
+      panels.showFor(id, panel);
+    },
     navigate(offset: number) {
       for (let at = visits.at + offset; at >= 0 && at < visits.entries.length; at += offset) {
         const id = visits.entries[at];
@@ -211,11 +249,7 @@ export function App({ bridge: raw, startup, device }: Props) {
       if (id !== threadID) actions.openThread(id);
       panels.showFor(id, { kind: "github", location });
     },
-    show(panel: Panel) {
-      actions.closeTasks();
-      setMenu(false);
-      panels.show(panel);
-    },
+    show(panel: Panel) { if (threadID) actions.showIn(threadID, panel); },
     newPanel(panel: Panel) {
       if (!threadID) return;
       setMenu(false);
@@ -243,7 +277,7 @@ export function App({ bridge: raw, startup, device }: Props) {
     },
     terminal(request: TerminalRequest) {
       void bridge.terminal(request).then(result => {
-        if (result.kind === "state" && request.threadID === threadID && !("surface" in request && request.surface)) setTerminalOpen(result.state.open);
+        if (result.kind === "state" && !("surface" in request && request.surface)) showTerminal(request.threadID, result.state.open);
       }).catch(report);
     },
     findBrowser() {
@@ -305,6 +339,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         if (panels.visible) return actions.closeTab(panels.visible);
         if (panels.open) return panels.hide();
         if (terminalOpen && threadID) return actions.terminal({ kind: "hide", threadID });
+        if (snapshot.panes && threadID) return actions.closePane(threadID);
         break;
       case "shutdown": break;
     }
@@ -320,12 +355,12 @@ export function App({ bridge: raw, startup, device }: Props) {
     return () => { links(); keyChanges(); menus(); };
   }, [bridge, report]);
   useEffect(() => {
-    setDetails(false);
+    setDetails(current => current === threadID ? current : undefined);
+    setEntered(current => current?.id === threadID ? current : undefined);
     setMenu(false);
     setTasksPage(undefined);
     if (threadID && snapshot.workspace.projects.length) setWelcome(false);
   }, [threadID, project?.id]);
-  useEffect(() => { if (!canUseTerminal) setTerminalOpen(false); }, [canUseTerminal]);
   useEffect(() => {
     if (!error) return;
     const handle = setTimeout(() => setError(undefined), 6500);
@@ -394,7 +429,7 @@ export function App({ bridge: raw, startup, device }: Props) {
       return true;
     }
     if (tasksPage || !threadID || !thread) return false;
-    if (command.startsWith("terminal.") && !canUseTerminal) return false;
+    if (command.startsWith("terminal.") && !canUseTerminal(thread)) return false;
     switch (command) {
       case "terminal.toggle": actions.terminal({ kind: "toggle", threadID }); return true;
       case "terminal.new": actions.terminal({ kind: "new", threadID }); return true;
@@ -403,12 +438,14 @@ export function App({ bridge: raw, startup, device }: Props) {
         return true;
       case "terminal.previous": case "terminal.next":
         actions.terminal({ kind: "cycle", threadID, offset: command === "terminal.previous" ? -1 : 1 }); return true;
-      case "threadPanel.toggle": setDetails(value => !value); return true;
+      case "threadPanel.toggle": setDetails(current => current === threadID ? undefined : threadID); return true;
       case "rightPanel.toggle": panels.toggle(); return true;
       case "rightPanel.new": setMenu(open => !open); return true;
       case "rightPanel.close":
         if (panels.visible) { actions.closeTab(panels.visible); return true; }
         if (panels.open) { panels.hide(); return true; }
+        // Its shortcut would otherwise go on to close the whole window.
+        if (snapshot.panes) { actions.closePane(threadID); return true; }
         return false;
       case "diff.toggle":
         if (panels.visible?.kind === "changes") panels.hide();
@@ -435,21 +472,53 @@ export function App({ bridge: raw, startup, device }: Props) {
     return result.type === "matches" ? result.hits : [];
   }, [bridge]);
   const projects = sidebarProjects(snapshot.workspace);
-  const target = project && thread ? { bridge, snapshot, project, thread, device, report,
-    settings: actions.settings, openThread: actions.openThread, show: actions.show } : undefined;
-  const headerProps = target && {
-    ...target, machine, editors: startup.editors,
-    onOpenSettings: actions.settings, onOpenFile: (path: string) => actions.show({ kind: "files", location: { path } }),
-    onOpenLinkedItem: (link: { reference: string }) => actions.openPullRequest(target.thread.id, link.reference),
-    onOpenSideChat: (id: string) => actions.show({ kind: "side", id }),
-    onOpenChildThread: (id: string, flipped: boolean) => {
-      if ((device.sideThreadOpenTarget === "main") !== flipped) actions.openThread(id);
-      else actions.show({ kind: "thread", id });
-    },
-    onSurface: (kind: "files" | "changes" | "browser" | "linkedItems") =>
-      actions.show(kind === "linkedItems" ? { kind: "github" } : { kind }),
-    onReportError: report,
+  const conversationProps = (project: Project, thread: Conversation) => ({ bridge, snapshot, project, thread, device, report,
+    settings: actions.settings, openThread: actions.openThread, show: (panel: Panel) => actions.showIn(thread.id, panel) });
+  const target = project && thread ? conversationProps(project, thread) : undefined;
+  const boxes = target && panes ? layOutPanes(panes).panes : [];
+  const inlineDetails = (id: string) => {
+    const box = boxes.find(pane => pane.id === id)?.box;
+    return details === id && !!box && chatWidth * box.width >= 1012 && viewport.height * box.height >= 236;
   };
+  function threadPane(id: string, { left, top, height }: PaneBox) {
+    const owner = findOpen(snapshot.workspace, id);
+    if (!owner) return;
+    const active = id === threadID;
+    const target = conversationProps(owner.project, owner.thread);
+    const show = target.show;
+    // The window controls and the button that shows the sidebar belong in the top left corner.
+    const corner = !left && !top;
+    return <ThreadPane container={active ? conversation : undefined} subscribeTerminal={subscribeTerminal}
+      showTerminal={showTerminal} outerHeight={viewport.height * (1 - height)}
+      split={snapshot.panes && { close: () => actions.closePane(id), onDrag: setDragged }}
+      conversation={{ ...target, background: !active, focusComposer: active && (!snapshot.panes || entered?.id !== id || entered.composer),
+        addProject: actions.add, draftProjectLocked: hasOpenTerminal(owner.thread) || !!panels.terminalFor(id),
+        findMessageID: message?.thread === id ? message.id : undefined }}
+      header={{ ...target, machine, editors: startup.editors, onReportError: report, onOpenSettings: actions.settings,
+        onOpenFile: path => show({ kind: "files", location: { path } }),
+        onOpenLinkedItem: link => actions.openPullRequest(id, link.reference),
+        onOpenSideChat: sideChatID => show({ kind: "side", id: sideChatID }),
+        onOpenChildThread: (child, flipped) => {
+          if ((device.sideThreadOpenTarget === "main") !== flipped || boxes.some(pane => pane.id === child)) actions.openThread(child);
+          else show({ kind: "thread", id: child });
+        },
+        onSurface: kind => show(kind === "linkedItems" ? { kind: "github" } : { kind }),
+        inlineDetails: inlineDetails(id), detailsOpen: details === id, onDetailsOpenChange: open => {
+          setDetails(open ? id : undefined);
+          if (open) actions.enter(id);
+        },
+        sidebarCollapsed: !sidebar && corner, onToggleSidebar: actions.toggleSidebar, onFind: () => dispatchChatShortcut("find"),
+        terminalOpen: hasOpenTerminal(owner.thread), rightPanelOpen: active && showRight, panelControlsMoved: active && showRight,
+        onToggleTerminal: () => {
+          actions.enter(id);
+          actions.terminal({ kind: "toggle", threadID: id });
+        },
+        onToggleRightPanel: () => {
+          if (active) return panels.toggle();
+          actions.enter(id);
+          panels.openFor(id);
+        } }} />;
+  }
   return <KeybindingProvider state={keys} context={keyContext}>
     <title>{[thread?.title, project?.kind ? undefined : project?.title, startup.name].filter(Boolean).join(" – ")}</title>
     <WordWrapDefault value={device.wordWrap}>
@@ -471,7 +540,7 @@ export function App({ bridge: raw, startup, device }: Props) {
             openTerminal={id => { void actions.revealTerminal(id).catch(report); }}
             browserBack={() => actions.navigate(-1)} browserForward={() => actions.navigate(1)}
             canGoBack={visits.at > 0} canGoForward={visits.at < visits.entries.length - 1}
-            blocked={blocked} toggleScheduledTasks={actions.toggleTasks} closeScheduledTasks={tasksPage && actions.closeTasks}
+            onThreadDrag={setDragged} blocked={blocked} toggleScheduledTasks={actions.toggleTasks} closeScheduledTasks={tasksPage && actions.closeTasks}
             onProjectDrop={async files => {
               for (const path of bridge.droppedPaths(files)) await bridge.project({ op: "addFolder", path });
             }} />
@@ -488,30 +557,18 @@ export function App({ bridge: raw, startup, device }: Props) {
           setStarting(true);
           void bridge.workspace({ action: "welcome" }).then(() => setWelcome(false)).catch(report).finally(() => setStarting(false));
         }} />
-        : target && headerProps ? <>
-          <main key={target.thread.id} className="tn-main" ref={conversation} hidden={!!tasksPage || maximized}>
-            <ThreadHeader {...headerProps} inlineDetails={inlineDetails} sidebarCollapsed={!sidebar}
-              onToggleSidebar={actions.toggleSidebar} terminalOpen={terminalOpen} rightPanelOpen={showRight} panelControlsMoved={showRight}
-              onToggleTerminal={() => actions.terminal({ kind: "toggle", threadID: target.thread.id })}
-              onToggleRightPanel={panels.toggle} onFind={() => dispatchChatShortcut("find")}
-              detailsOpen={details} onDetailsOpenChange={setDetails} />
-            <div className="tn-conversation-lane">
-              <Conversation {...target} addProject={actions.add}
-                draftProjectLocked={terminalOpen || !!panels.terminalFor(target.thread.id)} findMessageID={message?.thread === threadID ? message?.id : undefined} />
-              {inlineDetails && <aside className="tn-inline-details"><ThreadDetails {...headerProps} /></aside>}
-            </div>
-            {canUseTerminal &&
-              <TerminalDrawer threadID={target.thread.id} invoke={bridge.terminal} subscribe={subscribeTerminal}
-                onOpenChange={setTerminalOpen} checkoutKey={workingDirectory(target.project, target.thread)}
-                confirmClose={device.confirmTerminalClose} />}
-          </main>
+        : target && panes ? <>
+          <Panes panes={panes} active={target.thread.id} dragged={dragged} hidden={!!tasksPage || maximized}
+            content={Object.fromEntries(boxes.map(({ id, box }) => [id, threadPane(id, box)]))}
+            arrange={actions.arrange} onEnter={actions.enter} />
           {showRight && !overlay && !maximized && right.divider(-1)}
           {showRight && overlay && <div className="tn-panel-scrim" onClick={() => { setMenu(false); panels.hide(); }} />}
           <div className="tn-panel-slot" hidden={!showRight} data-maximized={maximized} style={{ width: right.width - 1 }}>
             <RightPanel {...target} key={target.thread.id} miniContainer={conversation} panels={panels}
-              suspended={!!tasksPage || blocked || (details && !inlineDetails)} closeTab={actions.closeTab} newPanel={actions.newPanel}
+              suspended={!!tasksPage || blocked || !!dragged || (details === threadID && !inlineDetails(target.thread.id))}
+              quiet={entered?.id === threadID} closeTab={actions.closeTab} newPanel={actions.newPanel}
               openMenu={menu} setOpenMenu={setMenu} canMaximize={!overlay} terminalOpen={terminalOpen}
-              toggleTerminal={canUseTerminal ? () => {
+              toggleTerminal={canUseTerminal(thread) ? () => {
                 if (maximized) panels.toggleMaximized();
                 actions.terminal({ kind: "toggle", threadID: target.thread.id });
               } : undefined} />
