@@ -1,5 +1,5 @@
 // Adapted from T3 Code v0.1.16 BranchPicker, BranchToolbarBranchSelector and BranchToolbarEnvModeSelector (MIT).
-import { ChevronDown, Copy, Folder, FolderGit, FolderGit2, GitBranch, History, Plus, RefreshCw, Settings2 } from "lucide-react";
+import { ChevronDown, Copy, Folder, FolderGit, FolderGit2, FolderPlus, GitBranch, History, Plus, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ComposerContextLabel } from "../chat/ComposerContextLabel";
 import { ComposerControl, ComposerSelectControl } from "../chat/ComposerControl";
@@ -23,6 +23,7 @@ import "./git.css";
 
 interface GitWorkspacePickerProps extends GitControlProps {
   workspaceMode?: WorkspaceMode;
+  cow?: boolean;
   startFromRemote?: boolean;
   busy?: boolean;
   shortcuts?: boolean;
@@ -44,7 +45,8 @@ export function openGitWorkspacePicker(threadID: string) {
   window.dispatchEvent(new CustomEvent(openWorkspaceEvent, { detail: threadID }));
 }
 
-function workspaceLabel(mode: WorkspaceMode) {
+function workspaceLabel(mode: WorkspaceMode, cow = false) {
+  if (mode === "newWorktree" && cow) return t("New worktree (CoW)", "新しいワークツリー（CoW）");
   if (mode === "newWorktree") return t("New worktree", "新しいワークツリー");
   if (mode === "worktree") return t("Current worktree", "現在のワークツリー");
   return t("Current checkout", "現在のチェックアウト");
@@ -62,7 +64,7 @@ export function GitWorkspacePicker(props: GitWorkspacePickerProps) {
   return <PickerContent key={props.threadID} {...props} />;
 }
 
-function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRemote, busy = false, shortcuts = true, commandsOnly = false, panel = false, receiveCommands = true, onChange }: GitWorkspacePickerProps) {
+function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initialCow, startFromRemote, busy = false, shortcuts = true, commandsOnly = false, panel = false, receiveCommands = true, onChange }: GitWorkspacePickerProps) {
   const { value: choices, error: readError, refresh } = useGitBranches({ threadID, invoke, revision });
   const [picker, setPicker] = useState<Picker>();
   const [query, setQuery] = useState("");
@@ -76,6 +78,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
   const mode = choices?.workspaceMode ?? workspaceMode ?? "local";
   const newWorktree = mode === "newWorktree";
+  const cow = newWorktree && Boolean(choices ? choices.cow : initialCow);
   const useRemote = choices?.startFromRemote ?? startFromRemote ?? true;
   const blocked = busy || pending || Boolean(choices?.blockedReason);
   const base = choices?.selectedBase || choices?.defaultBase;
@@ -146,7 +149,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
     matches.push("create");
   }
   const selectedID = newWorktree ? base : refs.find(ref => ref.current)?.id;
-  const location = newWorktree ? "newWorktree" : "local";
+  const location = cow ? "cow" : newWorktree ? "newWorktree" : "local";
 
   async function apply(request: GitRequest, keepOpen = false) {
     if (blocked) return;
@@ -200,11 +203,12 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
   const displayMode = panel ? "panel" : "toolbar";
   const localMode = mode === "worktree" ? "worktree" : "local";
   const LocalIcon = mode === "worktree" ? FolderGit : Folder;
-  const WorkspaceIcon = newWorktree ? FolderGit2 : LocalIcon;
+  const WorkspaceIcon = cow ? FolderPlus : newWorktree ? FolderGit2 : LocalIcon;
   const worktreeDraft = newWorktree && !panel && !commandsOnly;
   const workspaceItems = [
     { value: "local", label: workspaceLabel(localMode) },
     { value: "newWorktree", label: workspaceLabel("newWorktree") },
+    { value: "cow", label: workspaceLabel("newWorktree", true) },
     ...(choices.previousWorktree ? [{ value: "previous", label: t("Previous worktree", "前のワークツリー") }] : []),
     { value: "advanced", label: t("Thread workspace", "スレッドのワークスペース") },
   ];
@@ -225,7 +229,12 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
       onValueChange={value => {
         if (value === "advanced") advanced();
         else if (value === "previous" && choices.previousWorktree) void apply({ action: "setWorkspace", threadID, choice: { kind: "previousWorktree" } });
-        else if (value === "local" || value === "newWorktree") void apply({ action: "setWorkspace", threadID, choice: { kind: value } });
+        else if (value === "local") void apply({ action: "setWorkspace", threadID, choice: { kind: value } });
+        else if (value === "newWorktree" || value === "cow") void apply({ action: "setWorkspace", threadID, choice: {
+          kind: "newWorktree", cow: value === "cow" || undefined,
+          // Switching between the two kinds keeps the chosen branch and base.
+          ...(newWorktree && { branch: choices.worktreeBranch || undefined, base: choices.selectedBase || undefined }),
+        } });
       }}>
       <ComposerSelectControl size="xs" ref={workspaceTrigger} data-slot="select-trigger" data-git-control="workspace"
         className={panel ? THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS : "min-w-0 shrink"}
@@ -235,7 +244,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
         onContextMenu={event => { if (canChangeWorkspace) { event.preventDefault(); advanced(); } }}>
         <WorkspaceIcon className={panel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3"} />
         <ComposerContextLabel displayMode={displayMode}>
-          {worktreeDraft ? t("Worktree", "ワークツリー") : <SelectValue />}
+          {worktreeDraft ? cow ? t("Worktree (CoW)", "ワークツリー（CoW）") : t("Worktree", "ワークツリー") : <SelectValue />}
         </ComposerContextLabel>
       </ComposerSelectControl>
       <SelectPopup alignItemWithTrigger={false} anchor={anchor} side={commandsOnly ? "top" : "bottom"}
@@ -247,6 +256,10 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
           </SelectItem>
           <SelectItem value="newWorktree" disabled={blocked}>
             <span className="inline-flex items-center gap-1.5"><FolderGit2 className="size-3" />{workspaceLabel("newWorktree")}</span>
+          </SelectItem>
+          <SelectItem value="cow" disabled={blocked} title={t("Shares ignored files such as node_modules and .env with the project folder.",
+            "node_modules や .env など、Git の管理外のファイルもプロジェクトのフォルダと共有します。")}>
+            <span className="inline-flex items-center gap-1.5"><FolderPlus className="size-3" />{workspaceLabel("newWorktree", true)}</span>
           </SelectItem>
           {choices.previousWorktree && <SelectItem value="previous" disabled={blocked} title={choices.previousWorktree.path}>
             <span className="flex min-w-0 items-center gap-1.5"><History className="size-3" />
@@ -343,7 +356,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, startFromRem
       <form className="git-worktree-form" onSubmit={(event) => {
         event.preventDefault();
         if (draftBranch.trim()) void apply({
-          action: "setWorkspace", threadID, choice: { kind: "newWorktree", branch: draftBranch.trim(), base: draftBase || undefined },
+          action: "setWorkspace", threadID, choice: { kind: "newWorktree", branch: draftBranch.trim(), base: draftBase || undefined, cow: cow || undefined },
         });
       }}>
         <label className="git-field">{t("New worktree branch", "新しいワークツリーのブランチ")}

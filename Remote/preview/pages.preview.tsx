@@ -127,7 +127,7 @@ const sheet = { failure: "", busy: false, change: () => {}, close: () => {}, t: 
 
 /** The Mac's Workspace menu for a project with a repository whose last thread ran in a worktree. */
 const workspace: WorkspacePicker = {
-  choices: [{ id: "local", label: "現在のチェックアウト" }, { id: "worktree", label: "新しいワークツリー" },
+  choices: [{ id: "local", label: "現在のチェックアウト" }, { id: "worktree", label: "新しいワークツリー" }, { id: "cow", label: "新しいワークツリー（CoW）" },
     { id: "previous", label: "前のワークツリー", detail: "fix/sidebar-order" }],
   selected: "worktree",
 };

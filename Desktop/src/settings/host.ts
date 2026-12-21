@@ -1,7 +1,7 @@
 import { projectIconPNG } from "../files/media";
 import { searchTemplateIssue } from "../browser/address";
 import type { BrowserSearchSettings } from "../browser/contract";
-import type { ModelSettings, Workspace } from "../domain";
+import type { ModelSettings, ThreadEnvironment, Workspace } from "../domain";
 import { normalizeLocalEndpoint, offeredPermissions } from "../providers/model";
 import { WorkspaceDirectory } from "../workspace/io";
 import {
@@ -40,6 +40,9 @@ function initialDeviceSettings(root: string) {
 
 const nullable = <T>(value: T | null) => value === null ? undefined : value;
 
+const storedEnvironment = (choice: ThreadEnvironment | null) => choice === "cow"
+  ? { mode: "worktree" as const, cow: true } : { mode: nullable(choice), cow: undefined };
+
 type StoredModel = NonNullable<Extract<SettingsRequest, { action: "workspace" }>["patch"]["model"]>;
 function saveModel(model: StoredModel): ModelSettings {
   const normalized = { ...model, model: model.model.trim() };
@@ -59,7 +62,11 @@ function patchWorkspace(workspace: Workspace, patch: WorkspacePatch) {
   }
   if (patch.newThreadModelPriority !== undefined) workspace.newThreadModelPriority =
     patch.newThreadModelPriority === "project" ? "project" : undefined;
-  if (patch.defaultThreadEnvMode !== undefined) workspace.defaultThreadEnvMode = nullable(patch.defaultThreadEnvMode);
+  if (patch.defaultThreadEnvMode !== undefined) {
+    const { mode, cow } = storedEnvironment(patch.defaultThreadEnvMode);
+    workspace.defaultThreadEnvMode = mode;
+    workspace.defaultThreadEnvCow = cow;
+  }
   if (patch.responseStreamingMode !== undefined) workspace.responseStreamingMode = nullable(patch.responseStreamingMode);
   if (patch.addProjectBaseDirectory !== undefined) workspace.addProjectBaseDirectory = patch.addProjectBaseDirectory.trim() || undefined;
   if (patch.worktreesDirectory !== undefined) workspace.worktreesDirectory = patch.worktreesDirectory.trim() || undefined;
@@ -155,7 +162,11 @@ export function createSettingsHost(options: SettingsHostOptions) {
           if (modelOverride !== undefined) project.modelOverride = modelOverride ? saveModel(modelOverride) : undefined;
           if (icon !== undefined) project.icon = nullable(icon);
           if (newWorktreesStartFromRemote !== undefined) project.newWorktreesStartFromRemote = nullable(newWorktreesStartFromRemote);
-          if (threadEnvMode !== undefined) project.threadEnvMode = nullable(threadEnvMode);
+          if (threadEnvMode !== undefined) {
+            const { mode, cow } = storedEnvironment(threadEnvMode);
+            project.threadEnvMode = mode;
+            project.threadEnvCow = cow;
+          }
           if (responseStreamingMode !== undefined) project.responseStreamingMode = nullable(responseStreamingMode);
         });
         break;

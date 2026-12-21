@@ -129,6 +129,7 @@ function verifyRuntime(contents, appName) {
   accessSync(join(app, "node_modules/node-pty/prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"), constants.X_OK);
   accessSync(join(contents, "MacOS", appName), constants.X_OK);
   accessSync(node, constants.X_OK);
+  accessSync(join(contents, "Helpers/clone"), constants.X_OK);
   if (!command("/usr/bin/otool", ["-L", node]).includes("@rpath/Electron Framework.framework/Electron Framework")) {
     throw new Error("The Server and Remote launcher must use the app's Electron Framework.");
   }
@@ -201,14 +202,16 @@ export async function packageMac(repository = repositoryRoot, {release, identity
     const version = stageRuntime({ repository, contents, release });
     setBundleIdentity(contents, version, bundle, release);
     installIcon(desktop, staging, contents);
-    const node = buildRuntime(desktop, contents);
+    const helpers = buildRuntime(desktop, contents);
     await flipFuses(app, {
       version: FuseVersion.V1,
       [FuseV1Options.RunAsNode]: false,
       [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
       [FuseV1Options.EnableNodeCliInspectArguments]: false,
     });
-    command("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", `${bundleID}.node`, node]);
+    for (const [name, path] of Object.entries(helpers)) {
+      command("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", `${bundleID}.${name}`, path]);
+    }
     command("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
     signMacApp({ app, staging, rcodesign: signingTool(staging), bundleID, identity: identity ?? signingIdentity() });
     verifyRuntime(contents, appName);

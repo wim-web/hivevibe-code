@@ -13,6 +13,7 @@ import { locate, type ComposerAttachment, type ModelSettings, type Snapshot, typ
 import type { DesktopHost, HostOptions, createHost as createDesktopHost } from "../../src/main/host";
 import { storedFilePath } from "../../../Server/attachment-files";
 import { WorkspaceStore } from "../../src/workspace/store";
+import { compileClone } from "../clone";
 
 const desktop = join(import.meta.dirname, "../..");
 const server = join(desktop, "../Server");
@@ -32,6 +33,7 @@ export async function bundleHost() {
       "--packages=external", "--platform=node", "--format=cjs", "--target=node22",
       "--outdir=" + directory, "--out-extension:.js=.cjs", "--log-level=error",
     ], { cwd: desktop });
+    compileClone(directory);
     const { createHost } = require(join(directory, "host.cjs")) as { createHost: typeof createDesktopHost };
     return { directory, createHost, close };
   } catch (error) {
@@ -111,7 +113,7 @@ export function fixture(bundle: HostBundle) {
     const store = new WorkspaceStore(target);
     try {
       const options: HostOptions = {
-        nodePath: process.execPath, server, env, language: "en", remoteEntry: join(bundle.directory, "unused-remote.cjs"),
+        nodePath: process.execPath, clonePath: join(bundle.directory, "clone"), server, env, language: "en", remoteEntry: join(bundle.directory, "unused-remote.cjs"),
         vault: {
           exists: async account => keys.has(account),
           get: readKey,

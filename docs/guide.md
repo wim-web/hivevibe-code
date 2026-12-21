@@ -225,9 +225,11 @@ Turning remote access off or quitting HiveVibe Code removes the Tailscale Serve 
 ## Work in a Git checkout
 
 1. In a draft, click **Current checkout** below the composer or press ⌘⇧X to open the **Workspace** menu. Choose **New worktree** to prepare a separate checkout. If another thread in this project used a worktree, choose **Previous worktree** to reuse it. To name the new branch or select another existing worktree, right-click the workspace control and choose **Thread workspace**.
+
+   Choose **New worktree (CoW)** to also share the project folder's ignored files, such as `node_modules`, `.env` and build output, so the thread can start without reinstalling. They take almost no extra space until one side changes them, and changes never reach the other side. The app leaves out Python virtual environments, CMake build folders, Swift module caches, nested worktrees, sockets and PID files, which would still point to the project folder. If a lockfile differs from the project folder's, a notice in the thread suggests reinstalling. The worktree location must be on the same APFS volume as the project.
 2. Send the first message to create a new worktree. If preparation fails, correct the problem and select **Retry** in that thread. The app keeps the prompt and failed stage across relaunch. Before the agent starts the turn, **Cancel** returns the text to the draft. **Work locally** sends it from the project folder.
 
-With **Start from remote** enabled (the default), HiveVibe Code fetches the selected branch's upstream or the same branch on `origin`. Turn it off to use the local or cached ref. Choose the default checkout under **Settings → Threads → New threads → Workspace** and the storage folder under **Settings → Worktrees**.
+With **Start from remote** enabled (the default), HiveVibe Code fetches the selected branch's upstream or the same branch on `origin`. Turn it off to use the local or cached ref. Files shared by a CoW worktree always come from the project folder. Choose the default checkout under **Settings → Threads → New threads → Workspace** and the storage folder under **Settings → Worktrees**.
 
 ### Edit files and test changes
 

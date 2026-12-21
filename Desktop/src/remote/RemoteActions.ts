@@ -4,7 +4,7 @@ import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, Per
   PickerOption, PickerProvider, PickerSpeed, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
 import { foundItems, pullRequestItems, slashItems, threadItems } from "../chat/suggestionItems";
 import { account, effectiveModel, isCodexCloud, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
-  type ThreadState, type Workspace } from "../domain";
+  newThreadEnvironment, type ThreadState, type Workspace } from "../domain";
 import { WorkspaceDisk } from "../files/disk";
 import { searchPaths } from "../files/search";
 import type { GithubInvoke, GithubScope } from "../github/contract";
@@ -266,7 +266,8 @@ export class RemoteActions {
     const repo = new GitRepository({ cwd: path, projectPath: path, projectID, worktreesRoot: path, env: this.options.env });
     const root = await repo.root();
     if (!root) return { choices: [local], selected: "local" };
-    const choices: WorkspacePicker["choices"] = [local, { id: "worktree", label: t("New worktree", "新しいワークツリー") }];
+    const choices: WorkspacePicker["choices"] = [local, { id: "worktree", label: t("New worktree", "新しいワークツリー") },
+      { id: "cow", label: t("New worktree (CoW)", "新しいワークツリー（CoW）") }];
     const previous = previousWorktreeThread(project);
     if (previous?.location && "worktree" in previous.location) {
       const previousPath = await realpath(previous.location.worktree.path).catch(() => undefined);
@@ -278,7 +279,7 @@ export class RemoteActions {
     const latest = this.options.snapshot().workspace;
     const active = draftProject(latest, projectID);
     if (active?.path !== path) throw new Error("This project is no longer available.");
-    return { choices, selected: active.threadEnvMode ?? latest.defaultThreadEnvMode ?? "local" };
+    return { choices, selected: newThreadEnvironment(latest, active) };
   }
 
   async perform(request: RemoteWorkspaceAction): Promise<Outcome> {

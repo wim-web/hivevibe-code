@@ -79,6 +79,7 @@ async function branchChoices(repo: GitRepository, configurable: boolean): Promis
     defaultBase: defaultWorktreeBase(refs),
     selectedBase: context.baseRef,
     worktreeBranch: context.worktreeBranch,
+    cow: context.cow,
     startFromRemote: context.startFromRemote ?? context.defaultStartFromRemote ?? true,
     previousWorktree: previous !== currentPath ? selectable.find((checkout) => checkout.path === previous) : undefined,
     refs,
@@ -216,7 +217,7 @@ export function createGitService(dependencies: GitServiceDependencies): (value: 
         if (base && !refs.some((ref) => ref.id === base)) throw new GitCommandError("The selected base branch is no longer available.");
         if (refs.some((ref) => ref.id === localPrefix + name)) throw new GitCommandError(`Branch ${name} already exists.`);
         await save(threadID, {
-          location: { newWorktree: { branch: name, base } },
+          location: { newWorktree: { branch: name, base, cow: request.choice.cow } },
           startFromRemote: context.startFromRemote ?? context.defaultStartFromRemote ?? true,
         });
       } else {
@@ -256,7 +257,7 @@ export function createGitService(dependencies: GitServiceDependencies): (value: 
           throw new GitCommandError("The selected base branch is no longer available.");
         }
         await save(threadID, {
-          location: { newWorktree: { branch: context.worktreeBranch || defaultWorktreeBranch(threadID), base: request.ref } },
+          location: { newWorktree: { branch: context.worktreeBranch || defaultWorktreeBranch(threadID), base: request.ref, cow: context.cow } },
           startFromRemote: context.startFromRemote ?? context.defaultStartFromRemote ?? true,
         });
       } else {

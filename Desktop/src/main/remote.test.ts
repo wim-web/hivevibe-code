@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +100,22 @@ test("phone thread quotes resolve on send, skip progress and split long UTF-8 te
   f.state.editThread(f.id, thread => { thread.archived = true; });
   expect((await f.remote.perform(request)).ok).toBe(false);
   expect(f.enqueue).toHaveBeenCalledTimes(1);
+});
+
+test("a phone starts a thread in a CoW worktree, by choice or as the project's default", async () => {
+  using f = fixture();
+  const { id: projectID, path } = f.state.workspace().projects[0]!;
+  const created = async (workspace?: "worktree" | "cow") => {
+    const outcome = await f.remote.perform({ type: "create", remoteDeviceID: newID(), projectID, text: "Start", attachments: [], workspace });
+    return outcome.ok ? f.state.workspace().projects[0]!.conversations.find(thread => thread.id === outcome.threadID)?.location : outcome;
+  };
+  expect(await created("cow")).toEqual({ ok: false, error: "Choose an available checkout." });
+  execFileSync("/usr/bin/git", ["init", "-q"], { cwd: path });
+  expect(await created("cow")).toEqual({ newWorktree: { branch: expect.any(String), base: "", cow: true } });
+  f.state.edit(data => { data.defaultThreadEnvMode = "worktree"; data.defaultThreadEnvCow = true; });
+  expect(await f.remote.perform({ type: "draftWorkspace", projectID })).toMatchObject({ ok: true, workspace: { selected: "cow" } });
+  expect(await created()).toMatchObject({ newWorktree: { cow: true } });
+  expect(await created("worktree")).toEqual({ newWorktree: { branch: expect.any(String), base: "" } });
 });
 
 test("publishes only the limits chosen in the workspace's device settings to paired devices", () => {

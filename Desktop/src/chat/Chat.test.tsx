@@ -210,6 +210,9 @@ describe("chat composer", () => {
     expect(container.querySelector(".tn-chat-worktree")?.textContent).toContain("feature/search");
     expect(container.querySelector(".tn-chat-timeline [role=status]")?.textContent).toBe("Creating worktree…");
     expect(container.textContent).not.toContain("Connecting…");
+    const checkout = { path: "/worktree", branch: "feature/search", head: "", owner: "", shared: ["node_modules"] };
+    await render({ thread: { ...draft, worktreeLaunch: { ...launch, checkout } }, state, onWorktreeAction });
+    expect(container.querySelector(".tn-chat-timeline [role=status]")?.textContent).toBe("Sharing dependencies and other ignored files…");
     expect(draftText(prompt())).toBe("");
     expect(prompt().getAttribute("aria-readonly")).toBe("true");
     expect(calls("draft")).toEqual([]);

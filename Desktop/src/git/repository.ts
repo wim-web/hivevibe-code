@@ -11,6 +11,8 @@ export interface GitContext {
   env?: NodeJS.ProcessEnv;
   workspaceMode?: WorkspaceMode;
   worktreeBranch?: string;
+  /** Whether the new worktree shares the project folder's ignored files. */
+  cow?: boolean;
   baseRef?: string;
   startFromRemote?: boolean;
   defaultStartFromRemote?: boolean;

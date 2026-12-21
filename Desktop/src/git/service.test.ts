@@ -305,6 +305,12 @@ describe("worktree preparation and branch switching", { timeout: 20_000 }, () =>
       location: { newWorktree: { branch: "feature/draft", base: "refs/heads/main" } },
       startFromRemote: true,
     });
+    await invoke({ action: "setWorkspace", threadID, choice: { kind: "newWorktree", cow: true } });
+    expect(saved?.location).toEqual({ newWorktree: { branch: "thread-12345678", base: "refs/heads/main", cow: true } });
+    await git(["branch", "release"]);
+    context = { ...context, workspaceMode: "newWorktree", cow: true };
+    await invoke({ action: "switchBranch", threadID, revision: (await status()).revision, ref: "refs/heads/release" });
+    expect(saved?.location).toEqual({ newWorktree: { branch: "thread-12345678", base: "refs/heads/release", cow: true } });
     context = { ...context, canChangeWorkspace: false };
     await expect(invoke({ action: "setWorkspace", threadID, choice: { kind: "local" } })).rejects.toThrow("before the first message");
   });

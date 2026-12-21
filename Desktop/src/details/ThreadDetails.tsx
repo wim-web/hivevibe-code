@@ -111,11 +111,12 @@ function Details(props: ThreadDetailsProps) {
   const model = effectiveModel(snapshot.workspace, project, thread);
   const mode = thread.location && "newWorktree" in thread.location ? "newWorktree"
     : thread.location && "worktree" in thread.location ? "worktree" : "local";
+  const cow = thread.location && "newWorktree" in thread.location && thread.location.newWorktree.cow;
   const cloud = isCodexCloud(thread);
   const branch = !cloud && !project.kind && show("branch");
   const environment = show("environment");
   const git: GitControlProps = { threadID, invoke: bridge.git,
-    revision: `${path}:${mode}:${state?.lastFinishedTurnID ?? ""}` };
+    revision: `${path}:${mode}:${cow ?? ""}:${state?.lastFinishedTurnID ?? ""}` };
   const boundTasks = snapshot.workspace.automationTasks?.some(task => boundThread(task) === threadID);
   const hasGit = !cloud && !project.kind && mode !== "newWorktree" && (show("gitActions") || show("changes"));
   const hasControl = environment || (!cloud && show("openIn")) || branch || hasGit;
@@ -191,13 +192,13 @@ function Details(props: ThreadDetailsProps) {
       {environment && cloud && <DetailRow icon={<Cloud size={18} />} label={t("Run context: Codex Cloud", "実行環境")}
         title={cloudLabel(thread)}>{cloudLabel(thread)}</DetailRow>}
       {environment && !cloud && <DetailRow icon={<MachineIcon size={18} />} label={t(`Run context: ${props.machine ?? t("This device", "このデバイス")}`, "実行環境")}
-        title={mode === "newWorktree" ? t("New worktree", "新しいワークツリー") : path}
+        title={mode === "newWorktree" ? cow ? t("New worktree (CoW)", "新しいワークツリー（CoW）") : t("New worktree", "新しいワークツリー") : path}
         detail={mode === "local" ? <Folder size={16} /> : <FolderGit2 size={16} />}>
         {props.machine ?? t("This device", "このデバイス")}
       </DetailRow>}
       {!cloud && show("openIn") && mode !== "newWorktree" && <EditorRow {...props} invoke={invoke} perform={perform} />}
       {!cloud && !project.kind && (branch || environment) && <div className="tn-thread-workspace-pickers" data-workspace={environment} data-branch={branch}>
-        <GitWorkspacePicker panel {...git} workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote}
+        <GitWorkspacePicker panel {...git} workspaceMode={mode} cow={cow} startFromRemote={thread.worktreeStartsFromRemote}
           busy={working} shortcuts={false} receiveCommands={false} />
       </div>}
       {hasGit && <GitDetails {...props} git={git}

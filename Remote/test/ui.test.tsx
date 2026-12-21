@@ -58,7 +58,7 @@ const list: ThreadList = {
 /** The Mac's Workspace menu for a project with a repository whose last thread ran in a worktree. */
 const workspace: WorkspacePicker = {
   choices: [{ id: "local", label: "現在のチェックアウト" }, { id: "worktree", label: "新しいワークツリー" },
-    { id: "previous", label: "前のワークツリー", detail: "fix/sidebar-order" }],
+    { id: "cow", label: "新しいワークツリー（CoW）" }, { id: "previous", label: "前のワークツリー", detail: "fix/sidebar-order" }],
   selected: "worktree",
 };
 
@@ -397,6 +397,8 @@ describe("a new thread", () => {
     expect(html).toContain("<span>ワークツリー</span>");
     expect(html).toMatch(/<span[^>]*aria-label="権限: 自動レビュー · プロジェクトの設定"[^>]*><svg.*?<\/svg><span>自動レビュー<\/span>/);
     expect(html).toContain('aria-label="スレッド設定"');
+    const cow = await render(<NewThreadView list={wide} online start={start} project="p1" shown={{ workspace: { ...workspace, selected: "cow" }, permission }} />);
+    expect(cow).toMatch(/<button[^>]*aria-label="スレッドのワークスペース、新しいワークツリー（CoW）"[^>]*><svg.*?<\/svg><span>CoW<\/span>/);
     // A project without a repository has one place, which is named and not offered.
     const folder = await render(<NewThreadView list={wide} online start={start} project="p1"
       shown={{ workspace: { choices: [{ id: "local", label: "ローカル" }], selected: "local" } }} />);
@@ -412,6 +414,7 @@ describe("a new thread", () => {
     expect(html).toContain('<div class="sheet" role="dialog" aria-modal="true" aria-label="ワークスペース">');
     expect(html).toMatch(/role="radio" aria-checked="false"><svg.*?<\/svg><span class="option-name">現在のチェックアウト<\/span><\/button>/);
     expect(html).toMatch(/role="radio" aria-checked="true"><svg.*?<\/svg><span class="option-name">新しいワークツリー<\/span><span class="option-check">/);
+    expect(html).toContain('<span class="option-name">新しいワークツリー（CoW）</span>');
     expect(html).toMatch(/<span class="option-name">前のワークツリー<small>fix\/sidebar-order<\/small><\/span>/);
   });
 
@@ -440,7 +443,7 @@ describe("a new thread", () => {
     expect(startingPlace(workspace, null)).toEqual({ shown: "worktree" });
     expect(startingPlace(workspace, "local")).toEqual({ shown: "local", sent: "local" });
     expect(startingPlace(workspace, "previous")).toEqual({ shown: "previous", sent: "previous" });
-    const withoutPrevious = { ...workspace, choices: workspace.choices.slice(0, 2) };
+    const withoutPrevious = { ...workspace, choices: workspace.choices.filter((choice) => choice.id !== "previous") };
     expect(startingPlace(withoutPrevious, "previous")).toEqual({ shown: "worktree" });
   });
 
