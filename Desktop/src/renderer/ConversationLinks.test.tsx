@@ -156,6 +156,42 @@ test("file links and inline code set the modifier on one scoped gesture request"
   expect(report).toHaveBeenCalledTimes(1);
 });
 
+test("inline filenames and short paths in tables are clickable without overriding explicit links", async () => {
+  const { files, show } = await render([
+    "| 処理 | 実装 |", "|---|---|", "| `selection-input.ts` | 選定 |",
+    "| `summarization/write.ts` | 執筆 |", "| `ArticleReader.tsx` | 表示 |", "",
+    "`selection-records.ts` と `editions/store.ts` と `store.ts`",
+    "[`other.ts`](src/actual.ts#L4) `console.log` `process.env` `v1.2.3` `example.com`",
+  ].join("\n"));
+  expect(files).not.toHaveBeenCalled();
+  const names = ["selection-input.ts", "summarization/write.ts", "ArticleReader.tsx",
+    "selection-records.ts", "editions/store.ts", "store.ts"];
+  expect(Array.from(container.querySelectorAll("a"), a => a.textContent)).toEqual([...names, "other.ts"]);
+  files.mockResolvedValue({ kind: "ok" });
+  for (const name of names) await click(name);
+  await click("other.ts");
+  expect(files.mock.calls.map(([request]) => request)).toEqual([...names, "src/actual.ts#L4"].map(path =>
+    ({ action: "followLink", threadID: thread.id, path, external: undefined })));
+  expect(show).not.toHaveBeenCalled();
+});
+
+test("choosing between matching files preserves the line and Command-click behavior", async () => {
+  const locations = [{ path: "src/editions/store.ts", line: 12 }, { path: "src/selection/store.ts", line: 12 }];
+  const { files, show } = await render("`store.ts:12`");
+  files.mockResolvedValue({ kind: "linkChoices", locations });
+  await click("store.ts:12");
+  expect(show).not.toHaveBeenCalled();
+  const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-slot="dialog-action"]'));
+  expect(choices().map(button => button.textContent)).toEqual(locations.map(location => location.path));
+  await act(async () => choices()[1]!.click());
+  expect(show).toHaveBeenCalledExactlyOnceWith({ kind: "files", location: locations[1] });
+  await click("store.ts:12", { metaKey: true });
+  files.mockResolvedValue({ kind: "ok" });
+  await act(async () => choices()[0]!.click());
+  expect(files).toHaveBeenLastCalledWith({ action: "open", threadID: thread.id, path: locations[0]!.path });
+  expect(show).toHaveBeenCalledTimes(1);
+});
+
 test("Markdown images render only returned bitmaps and linked images retain their destinations", async () => {
   const remote = "https://example.test/chart";
   const href = "https://example.test/full-size";

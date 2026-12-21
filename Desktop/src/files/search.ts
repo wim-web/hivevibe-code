@@ -20,11 +20,12 @@ async function gitPaths(
   disk: WorkspaceDisk,
   args: string[],
   signal?: AbortSignal,
+  pathspec = ["."],
 ): Promise<{ paths: string[]; limited: boolean } | undefined> {
   let bytes: Buffer;
   let limited = false;
   try {
-    const output = await git("git", ["-c", "core.fsmonitor=false", "ls-files", ...args, "-z", "--", "."], {
+    const output = await git("git", ["-c", "core.fsmonitor=false", "ls-files", ...args, "-z", "--", ...pathspec], {
       cwd: disk.path, encoding: "buffer", maxBuffer: 2 * 1024 * 1024, timeout: 5000, signal,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
     });
@@ -43,15 +44,15 @@ async function gitPaths(
   return { paths: paths.slice(0, fileEntryLimit), limited };
 }
 
-async function listing(disk: WorkspaceDisk, signal?: AbortSignal): Promise<{ entries: FileEntry[]; limited: boolean }> {
-  const found = await gitPaths(disk, ["--cached", "--others", "--exclude-standard"], signal);
+async function listing(disk: WorkspaceDisk, signal?: AbortSignal, pathspec?: string[]): Promise<{ entries: FileEntry[]; limited: boolean }> {
+  const found = await gitPaths(disk, ["--cached", "--others", "--exclude-standard"], signal, pathspec);
   signal?.throwIfAborted();
   if (!found) {
     const tree = await disk.tree();
     return { entries: tree.entries.filter((entry) => entry.kind !== "link"), limited: tree.truncated };
   }
   const ignored = found.paths.some((path) => path === ".ignore" || path.endsWith("/.ignore"))
-    ? await gitPaths(disk, ["--cached", "--others", "--ignored", "--exclude-per-directory=.ignore"], signal)
+    ? await gitPaths(disk, ["--cached", "--others", "--ignored", "--exclude-per-directory=.ignore"], signal, pathspec)
     : undefined;
   const excluded = new Set(ignored?.paths);
   const files = [...new Set(found.paths)].filter((path) => !excluded.has(path));
@@ -71,6 +72,25 @@ async function listing(disk: WorkspaceDisk, signal?: AbortSignal): Promise<{ ent
       ...[...directories].map((path): FileEntry => ({ path, name: basename(path), kind: "directory" })),
     ],
   };
+}
+
+export async function filesEndingWith(disk: WorkspaceDisk, path: string): Promise<string[]> {
+  // Filter before Git's output reaches the listing limit, keeping the project's ignore rules.
+  const literal = path.replace(/[\\*?\[]/g, "\\$&");
+  const { entries, limited } = await listing(disk, undefined, [":(glob)**/" + literal, ":(glob)**/.ignore"]);
+  // A partial listing can't establish that a match is unique.
+  if (limited) return [];
+  const matches: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "file" || !entry.path.endsWith("/" + path)) continue;
+    try {
+      if (disk.item(entry.path).kind === "file") matches.push(entry.path);
+    } catch (error) {
+      // Git also lists deleted files and symlinks.
+      if (error instanceof FileError && error.code === "changed") throw error;
+    }
+  }
+  return matches.sort(compare);
 }
 
 function pathRank(entry: FileEntry, term: string, fuzzy: string): number {

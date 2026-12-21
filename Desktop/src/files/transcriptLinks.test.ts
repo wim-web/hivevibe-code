@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +46,48 @@ test("file link clicks prefer the checkout panel and command-click uses the defa
   expect(open).not.toHaveBeenCalled();
   expect(await follow("notes.txt:3", true)).toEqual({ kind: "ok" });
   expect(open).toHaveBeenCalledExactlyOnceWith(join(checkout, "notes.txt"));
+});
+
+test("abbreviated chat links match complete trailing path segments in the current checkout", async () => {
+  const open = vi.fn();
+  const invoke = host({ open });
+  const follow = (path: string, external?: boolean) => invoke({ action: "followLink", threadID, path, external });
+  const path = "src/summarization/write.ts";
+  await mkdir(join(checkout, "src/summarization"), { recursive: true });
+  await writeFile(join(checkout, path), "write");
+  await writeFile(join(checkout, "src/rewrite.ts"), "rewrite");
+  expect(await follow("write.ts#L9C2")).toMatchObject({ kind: "location", location: { path, line: 9, column: 2 } });
+  expect(await follow("summarization/write.ts:4-7")).toMatchObject({ kind: "location", location: { path, line: 4, endLine: 7 } });
+  expect(await follow("write.ts", true)).toEqual({ kind: "ok" });
+  expect(open).toHaveBeenCalledExactlyOnceWith(join(checkout, path));
+  for (const link of ["./write.ts", "other/write.ts", "ization/write.ts", join(checkout, "write.ts")]) {
+    expect(await follow(link), link).toMatchObject({ kind: "error" });
+  }
+  expect(await invoke({ action: "resolve", threadID, path: "write.ts" })).toMatchObject({ kind: "error" });
+  await writeFile(join(checkout, "write.ts"), "root");
+  expect(await follow("write.ts")).toMatchObject({ kind: "location", location: { path: "write.ts" } });
+});
+
+test("ambiguous filenames offer only accessible project files, even on Command-click", async () => {
+  execFileSync("git", ["init", "-q"], { cwd: checkout });
+  const open = vi.fn();
+  const invoke = host({ open });
+  await writeFile(join(checkout, ".gitignore"), "dist/\n");
+  await writeFile(join(checkout, ".ignore"), "ignored/\n");
+  for (const folder of ["src/editions", "src/selection", "dist", "ignored"]) {
+    await mkdir(join(checkout, folder), { recursive: true });
+    await writeFile(join(checkout, folder, "store.ts"), folder);
+  }
+  await symlink(join(checkout, "src/editions/store.ts"), join(checkout, "src/store.ts"));
+  expect(await invoke({ action: "followLink", threadID, path: "store.ts:12", external: true })).toEqual({
+    kind: "linkChoices", locations: [{ path: "src/editions/store.ts", line: 12 }, { path: "src/selection/store.ts", line: 12 }],
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(await invoke({ action: "followLink", threadID, path: "editions/store.ts" }))
+    .toMatchObject({ kind: "location", location: { path: "src/editions/store.ts" } });
+  await writeFile(join(checkout, "src/[id].tsx"), "route");
+  expect(await invoke({ action: "followLink", threadID, path: "[id].tsx" }))
+    .toMatchObject({ kind: "location", location: { path: "src/[id].tsx" } });
 });
 
 test("outside links deliver only regular documents and retain the checkout's read/write boundary", async () => {

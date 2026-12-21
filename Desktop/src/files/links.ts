@@ -8,6 +8,14 @@ const explicitPath = /^(?:~\/|\.{1,2}\/|\/)/;
 const elidedSegment = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
 const relativePath = /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]-]+)*\/)+(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
 const relativeName = /^[\p{L}\p{M}\p{N}._$+()[\]-]+(?: +[\p{L}\p{M}\p{N}._$+()[\]-]+)*\.[\p{L}\p{M}\p{N}_-]+$/u;
+// Without a directory or line number, dotted expressions also look like filenames.
+const inlineExtensions = new Set([
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro", "html", "css", "scss", "less",
+  "swift", "m", "mm", "c", "h", "cpp", "hpp", "cs", "go", "rs", "py", "rb", "php", "java", "kt", "kts", "scala",
+  "sh", "bash", "zsh", "fish", "ps1", "lua", "sql", "graphql", "proto", "dart", "ex", "exs", "zig", "toml", "xml",
+  "json", "jsonc", "jsonl", "yaml", "yml", "ini", "md", "mdx", "txt", "rst", "csv", "tsv", "diff", "patch",
+  "svg", "png", "jpg", "jpeg", "gif", "webp", "pdf",
+]);
 const extensionlessNames = new Set([
   "Makefile", "makefile", "GNUmakefile", "Dockerfile", "Containerfile", "Justfile", "justfile",
   "Rakefile", "Gemfile", "Procfile", "Brewfile", "Caddyfile", "Vagrantfile", "Jenkinsfile",
@@ -76,8 +84,12 @@ export function inlineFileLocation(code: string): FileLocation | undefined {
   const target = hash
     ? { path: text.slice(0, -hash[0].length), ...position(hash[0].match(positionHash)) }
     : splitFilePathPosition(text);
-  if (!target.path || (!target.line && !target.path.includes("/")) || elidedSegment.test(target.path) ||
+  if (!target.path || elidedSegment.test(target.path) ||
       (hash && target.path.includes("#"))) return;
+  if (!target.line && !target.path.includes("/")) {
+    const extension = target.path.slice(target.path.lastIndexOf(".") + 1).toLowerCase();
+    if (!relativeName.test(target.path) || !inlineExtensions.has(extension)) return;
+  }
   if (explicitPath.test(target.path)) return target;
   if (target.path.endsWith("/")) return;
   const name = target.path.split("/").at(-1) ?? "";
