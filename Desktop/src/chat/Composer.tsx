@@ -11,7 +11,7 @@ import { actionError } from "../ui/actionError";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PromptEditor, promptSelection, type PromptElement } from "./PromptEditor";
-import { QuoteBar, useQuoteSelection } from "./MessageQuote";
+import { isQuoteDrag, QuoteBar, useQuoteDrop, useQuoteSelection } from "./MessageQuote";
 import { ComposerStash } from "./ComposerStash";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { inlineAttachment, appendAttachments, attachmentImage, attachmentText, cloudAttachmentError, pastedText, prepareAttachment } from "./attachments";
@@ -89,7 +89,8 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const [importing, setImporting] = useState(false);
   const importCount = useRef(0);
   const [error, setError] = useState("");
-  const [dropping, setDropping] = useState(false);
+  const [dropping, setDropping] = useState<"file" | "quote">();
+  const quoteDrop = useQuoteDrop(!!sideChatID || !!editing || busy || lockedDraft, true)(thread);
   const [cursor, setCursor] = useState(draft.text.length);
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -516,16 +517,22 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       <ComposerSurface.Host>
     <div className={composerMainSurfaceClassName(`tn-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface
       onDragOver={(event) => {
+        if (quoteDrop && isQuoteDrag(event)) {
+          quoteDrop.onDragOver(event);
+          setDropping("quote");
+          return;
+        }
         if (busy || lockedDraft || (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.types.includes(fileMentionDragType))) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = event.dataTransfer.types.includes(fileMentionDragType) ? "link" : "copy";
-        setDropping(true);
+        setDropping("file");
       }}
       onDragLeave={(event) => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropping(false);
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropping(undefined);
       }}
       onDrop={(event) => {
-        setDropping(false);
+        setDropping(undefined);
+        if (quoteDrop && isQuoteDrag(event)) { quoteDrop.onDrop(event); return; }
         if (busy || lockedDraft) return;
         const path = parseFileMentionDrag(event.dataTransfer.getData(fileMentionDragType), thread.id);
         const files = Array.from(event.dataTransfer.files);
@@ -537,6 +544,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
           insertText((current && !/\s$/.test(current) ? " " : "") + serializeFileMention(path) + " ", { start: end, end });
         } else void importFiles(files);
       }}>
+      {dropping === "quote" && quoteDrop && <div className="tn-chat-quote-drop"><Quote size={15} aria-hidden="true" />{t("Drop here to quote", "ここに落として引用")}</div>}
       {trigger && <Suggestions anchor={field.current} id={listbox} menu={menu} items={items} index={activeIndex}
         select={useSuggestion} setIndex={setSelectedIndex} loading={loading} error={searchError} />}
       {freshSession && <div className="tn-chat-composer-banner">

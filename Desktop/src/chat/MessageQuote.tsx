@@ -11,7 +11,9 @@ import { maxAttachmentCount, type QuoteSource } from "./contract";
 import { ComposerBanner as Banner } from "./ComposerBanner";
 
 const dragType = "application/x-hvc-message-quote";
-type Drag = { source: QuoteSource; token: string };
+/** One message, or the whole thread when there is no message ID. */
+type DragSource = QuoteSource | { threadID: string; sideChatID?: undefined; messageID?: undefined };
+type Drag = { source: DragSource; token: string };
 type Batch = Omit<QuoteSource, "messageID"> & { messageIDs: string[] };
 type Picker = { anchor: HTMLElement; source: Batch; select?: () => void; done?: () => void };
 const single = ({ messageID, ...scope }: QuoteSource): Batch => ({ ...scope, messageIDs: [messageID] });
@@ -91,19 +93,17 @@ export function QuoteBar({ threadID, sideChatID, detached }: { threadID: string;
 export function QuoteButton({ source }: { source: QuoteSource }) {
   const quotes = useContext(Quotes);
   const selection = useContext(Selection);
+  const drag = useQuoteDrag();
   if (!quotes) return null;
   return <button type="button" draggable className="tn-chat-quote" aria-haspopup="dialog"
     title={t("Choose a draft or drag to a thread in the sidebar", "引用先を選択、またはサイドバーのスレッドへドラッグ")}
     onClick={event => quotes.choose({ anchor: event.currentTarget, source: single(source),
       select: selection ? () => selection.begin(source.messageID) : undefined })}
     onDragStart={event => {
-      // The message and its source stay inside this window. Only the drag token leaves it.
-      const token = newID();
-      event.dataTransfer.setData(dragType, token);
       event.dataTransfer.effectAllowed = "copy";
-      quotes.setDrag({ source, token });
+      drag?.start(event, source);
     }}
-    onDragEnd={() => quotes.setDrag()}>
+    onDragEnd={drag?.end}>
     <GripVertical size={12} /><Quote size={13} />{t("Quote", "引用")}
   </button>;
 }
@@ -113,14 +113,33 @@ export function useThreadQuote() {
   return quotes && ((threadID: string, targetID: string) => quotes.add({ action: "quoteThread", threadID, targetID }));
 }
 
-export function useQuoteDrop(blocked?: boolean) {
+export const isQuoteDrag = (event: DragEvent) => event.dataTransfer.types.includes(dragType);
+
+export function useQuoteDrag() {
+  const setDrag = useContext(Quotes)?.setDrag;
+  return setDrag && {
+    start(event: DragEvent, source: DragSource) {
+      // The message and its source stay inside this window. Only the drag token leaves it.
+      const token = newID();
+      event.dataTransfer.setData(dragType, token);
+      setDrag({ source, token });
+    },
+    end: () => setDrag(),
+  };
+}
+
+/** Sidebar rows take only messages, because dropping a thread on them reorders it. The composer also takes threads. */
+export function useQuoteDrop(blocked?: boolean, acceptThreads = false) {
   const quotes = useContext(Quotes);
   const drag = quotes?.drag;
   return (target: Conversation | null) => {
     if (!quotes || !drag || blocked || (target && !canReceiveQuote(target, drag.source.sideChatID ?? drag.source.threadID))) return;
+    const { source } = drag;
+    const whole = source.messageID === undefined;
+    if (whole && (!acceptThreads || !target)) return;
     return {
       onDragOver(event: DragEvent) {
-        if (!event.dataTransfer.types.includes(dragType)) return;
+        if (!isQuoteDrag(event)) return;
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = "copy";
@@ -129,9 +148,9 @@ export function useQuoteDrop(blocked?: boolean) {
         event.preventDefault();
         event.stopPropagation();
         quotes.setDrag();
-        if (event.dataTransfer.getData(dragType) === drag.token) {
-          quotes.add({ action: "quoteMessages", ...single(drag.source), targetID: target?.id ?? null });
-        }
+        if (event.dataTransfer.getData(dragType) !== drag.token) return;
+        if (source.messageID !== undefined) quotes.add({ action: "quoteMessages", ...single(source), targetID: target?.id ?? null });
+        else if (target) quotes.add({ action: "quoteThread", threadID: source.threadID, targetID: target.id });
       },
     };
   };
