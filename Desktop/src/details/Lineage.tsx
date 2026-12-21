@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CornerLeftUp, GitFork, GitMerge, MessagesSquare, Square, Terminal } from "lucide-react";
+import { Bot, ChevronDown, CornerLeftUp, GitFork, GitMerge, MessagesSquare, Quote, Square, Terminal } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { useBackgroundWork, type ReadBackgroundOutput } from "../chat/BackgroundWork";
 import type { WorkspaceRequest } from "../commands";
@@ -28,7 +28,7 @@ export function DetailRow({ icon, children, detail, label, title, open, alternat
 export function ThreadLineage({ snapshot, thread, bridge, onOpenChildThread, invoke, disconnect }: ThreadDetailsProps & {
   invoke: Invoke; disconnect?: ReactNode;
 }) {
-  const { parent, forks, agentParent, nativeChildren } = threadRelations(snapshot, thread);
+  const { parent, forks, agentParent, nativeChildren, quoted, quoting } = threadRelations(snapshot, thread);
   const delegated = snapshot.workspace.delegatedTasks?.filter(task => task.parentThreadID === thread.id) ?? [];
   const localDelegatorID = snapshot.workspace.delegatedTasks?.find(task => task.childThreadID === thread.id)?.parentThreadID;
   const localDelegator = localDelegatorID && snapshot.workspace.projects.flatMap(project => project.detached ? [] : project.conversations)
@@ -43,7 +43,7 @@ export function ThreadLineage({ snapshot, thread, bridge, onOpenChildThread, inv
   const running = active.length + delegated.filter(task => !terminal(task.status)).length;
   const agent = agentParent || localDelegator;
 
-  if (!parent && !agent && !thread.delegatedFrom && !forks.length && !delegated.length && !nativeChildren.length && !disconnect) return null;
+  if (!quoted && !quoting.length && !parent && !agent && !thread.delegatedFrom && !forks.length && !delegated.length && !nativeChildren.length && !disconnect) return null;
   return <section className="tn-thread-detail-section" aria-label={t("Lineage", "派生元")}>
     <div className="tn-thread-section-heading"><h3>{running ? t(`Lineage · ${running} running`, `派生元 · ${running} 件実行中`) : t("Lineage", "派生元")}</h3>{disconnect}</div>
     {thread.delegatedFrom && <RemoteOrigin thread={thread} invoke={invoke} tasks={bridge.tasks} />}
@@ -58,8 +58,12 @@ export function ThreadLineage({ snapshot, thread, bridge, onOpenChildThread, inv
     </div>}
     {agent && <DetailRow icon={<CornerLeftUp size={14} />} label={t(`Open parent agent: ${agent.title}`, `親エージェントを開く：${agent.title}`)}
       open={() => openThread(agent.id)} disabled={agent.archived}>{agent.title}</DetailRow>}
+    {quoted && <DetailRow icon={<CornerLeftUp size={14} />} label={t(`Open quoted thread: ${quoted.title}`, `引用元のスレッドを開く：${quoted.title}`)}
+      open={() => openThread(quoted.id)} disabled={quoted.archived}>{quoted.title}</DetailRow>}
     {forks.map(fork => <DetailRow key={fork.id} icon={<GitFork size={14} />} label={t(`Open fork: ${fork.title}`, `フォークを開く：${fork.title}`)}
       open={() => openThread(fork.id)} disabled={fork.archived}>{fork.title}</DetailRow>)}
+    {quoting.map(item => <DetailRow key={item.id} icon={<Quote size={14} />} open={() => openThread(item.id)} disabled={item.archived}
+      label={t(`Open thread started from a quote: ${item.title}`, `引用から作成したスレッドを開く：${item.title}`)}>{item.title}</DetailRow>)}
     {active.map(child => <NativeChild key={child.id} child={child} open={flipped => openChild(child.id, flipped)} invoke={invoke} />)}
     <DelegatedChildren snapshot={snapshot} threadID={thread.id} invoke={bridge.tasks} openThread={id => openChild(id, false)}
       openExternal={url => { void invoke({ action: "external", url }); }} />

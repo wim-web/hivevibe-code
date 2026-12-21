@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, PermissionChange, PermissionPicker,
-  PickerOption, PickerProvider, PickerSpeed, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
+  PickerOption, PickerProvider, PickerSpeed, RemoteArrangement, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
 import { foundItems, pullRequestItems, slashItems, threadItems } from "../chat/suggestionItems";
 import { account, effectiveModel, isCodexCloud, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
   type ThreadState, type Workspace } from "../domain";
@@ -19,6 +19,7 @@ import { accountName, basePermission, offeredPermissions, orderedModels, permiss
 import type { RemoteAction } from "./contract";
 import type { FeedOptions } from "./RemoteThreadFeed";
 import { effortTitle, modelChip, permissionChip, providerLogo } from "./presentation";
+import { createThreadGroup, findThreadGroup, moveToGroup, separateThread, ungroupThreads } from "../workspace/thread-tree";
 import { applyRowAction, canSnooze, remoteThread, snoozeThread, threadSnoozePresets } from "./threadRows";
 
 type ChatAction = Extract<RemoteAction, { type: "send" | "interruptQueued" | "create" | "stop" | "queue" | "approval" | "question" | "fork" | "github" }>;
@@ -237,6 +238,20 @@ export function accountLimits(limits: ProviderLimit[], selected?: string[]): Acc
   });
 }
 
+function arrange(workspace: Workspace, request: RemoteArrangement) {
+  if (request.op === "renameGroup") {
+    findThreadGroup(workspace, request.groupID).name = request.name;
+    return;
+  }
+  if (request.op === "ungroup") return ungroupThreads(workspace, request.groupID);
+  const scope = remoteThread(workspace, request.threadID);
+  if (!scope) throw gone();
+  const { project, thread } = scope;
+  if (request.op === "createGroup") createThreadGroup(workspace, project, thread, request.name);
+  else if (request.op === "moveToGroup") moveToGroup(workspace, project, thread, request.groupID ?? undefined);
+  else separateThread(workspace, project, thread, request.op === "separate");
+}
+
 export class RemoteActions {
   readonly feedOptions: Pick<FeedOptions, "model" | "limits">;
 
@@ -299,6 +314,9 @@ export class RemoteActions {
           await this.options.updateWorkspace((workspace) => applyRowAction(workspace, request.threadID, request.action, this.clock()));
           return { ok: true };
         }
+        case "arrange":
+          await this.options.updateWorkspace((workspace) => arrange(workspace, request.request));
+          return { ok: true };
         case "snoozeOptions": {
           const snapshot = this.options.snapshot();
           const clock = this.clock();

@@ -995,6 +995,33 @@ describe("a paired device", () => {
     expect(server.heard("snooze")).toHaveLength(1);
   });
 
+  test("groups and separates threads through the Mac", async () => {
+    const server = await startHost();
+    const browser = server.browser();
+    const device = await pair(server, browser);
+    const groupID = "9B1DEB4D-3B7D-4BAD-9BDD-2B0D7B3DCB6D";
+    const requests = [
+      [{ op: "createGroup", threadID, name: "  通知  " }, { op: "createGroup", threadID, name: "通知" }],
+      [{ op: "moveToGroup", threadID, groupID: groupID.toLowerCase() }, { op: "moveToGroup", threadID, groupID }],
+      [{ op: "moveToGroup", threadID, groupID: null }], [{ op: "renameGroup", groupID, name: "予定" }], [{ op: "ungroup", groupID }],
+      [{ op: "separate", threadID }], [{ op: "attach", threadID }],
+    ] as const;
+    for (const [index, [sent, wanted = sent]] of requests.entries()) {
+      const asking = browser.call<Outcome>("arrangeThreads", "POST", sent);
+      await expect.poll(() => server.heard("arrange").length).toBe(index + 1);
+      const heard = server.heard("arrange")[index] as unknown as { id: string };
+      expect(heard).toMatchObject({ request: wanted, device: device.id });
+      server.hub.handle({ type: "result", id: heard.id });
+      expect(await asking).toEqual({ ok: true });
+    }
+    for (const request of [{ op: "createGroup", threadID, name: " " }, { op: "createGroup", threadID, name: "a\nb" },
+      { op: "renameGroup", groupID: "none", name: "予定" }, { op: "separate" }, { op: "archive", threadID }]) {
+      await expect(browser.call("arrangeThreads", "POST", request)).rejects.toBeTruthy();
+    }
+    expect(await server.browser().call<Outcome>("arrangeThreads", "POST", { op: "ungroup", groupID })).toEqual({ ok: false, error: "unpaired" });
+    expect(server.heard("arrange")).toHaveLength(requests.length);
+  });
+
   test("asks the Mac what the composer's menu lists in a thread and in one about to start", async () => {
     const server = await startHost();
     const browser = server.browser();

@@ -780,7 +780,7 @@ export class Turns {
         const fork: Conversation = {
           id: threadID, title: remote?.title.trim() || thread.title + " fork", archived: false, location: thread.location, lastActiveAt: now(),
           historyModel: model, modelSelection: model, forkOrigin: { threadID: id, messageID, sourceContext: this.events.context.forkSource(id, messageID) },
-          delegatedPermission: thread.delegatedPermission,
+          delegatedPermission: thread.delegatedPermission, threadGroupID: locate(w, id).thread.threadGroupID,
         };
         targetProject.conversations.unshift(fork);
         if (!remote) openThread(w, targetProject, fork);

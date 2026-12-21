@@ -227,7 +227,8 @@ describe("the list's layout", () => {
 });
 
 describe("a row's menu", () => {
-  const actions = { run: async () => ({ ok: true as const }), snoozes: async () => ({ ok: true as const }), snooze: async () => ({ ok: true as const }) };
+  const actions = { run: async () => ({ ok: true as const }), snoozes: async () => ({ ok: true as const }), snooze: async () => ({ ok: true as const }),
+  arrange: async () => ({ ok: true as const }) };
   const [pinned] = laidOut.pinned ?? [];
   const [first, second] = laidOut.projects[0]?.threads ?? [];
 

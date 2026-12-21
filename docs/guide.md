@@ -20,6 +20,8 @@ Choose **Start without a project** on the empty home screen to work in a private
 
 - To start in a specific project, use **New Thread** on its folder row. Shift-click the sidebar’s **New Thread** button to use the current conversation’s project.
 - Filter the sidebar by project. Shift-click to select several projects, then choose **Save N selected as a group…** to reuse the selection.
+- With **Settings → Appearance → Group sidebar by project** on, threads you fork, that an agent delegates, or that quote another thread in their first message appear under the thread they came from. A thread you start while another is open stays on its own. Right-click a thread and choose **Separate from parent thread** to move it out.
+- To group threads inside a project, right-click one and choose **Add to group**, or drag it onto a group. The threads under it move along. Right-click the group’s heading to rename it or ungroup its threads.
 - Right-click a thread to pin, snooze, settle, rename or archive it. Recover archived threads under **Settings → Archive**.
 - If a project folder moves, use **Relink folder…** under **Project settings → Checkouts** to point the project at the new path and retain its conversations.
 - To import a local Pi session as a read-only conversation, open **Help → Show Welcome → Find Pi Projects**.
@@ -193,6 +195,8 @@ Notifications show the project name and what happened, even on the lock screen. 
 The Mac sends the project name, event type and thread ID through the browser’s push service (Apple, Google or Mozilla) in an encrypted message. Alerts can reach the phone even when it is disconnected from Tailscale. To stop alerts, choose **Turn off notifications** on that phone or remove it from **Devices** on the Mac.
 
 ### Work in a thread
+
+With **Group sidebar by project** on, the phone lists the same groups and parent threads as the Mac. Tap the arrow beside a thread or group to close it on that phone only. Press and hold a thread to choose **Add to group**, **Remove from group** or **Separate from parent thread**. Press and hold a group’s heading to rename it or ungroup its threads.
 
 To quote a conversation on your phone, press and hold its row in the thread list and tap **Quote this thread**. Choose **Start a new thread** or search for an existing destination. The Mac copies the conversation text when you send, including any replies that arrived while you were writing. Tap **×** on the quote to remove it before sending.
 

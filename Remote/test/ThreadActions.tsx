@@ -37,7 +37,7 @@ const list = { projects: [{ id: "project", title: "Code", monogram: "C", threads
 export function QuoteMenu({ shelf = false }: { shelf?: boolean }) {
   const row = list.projects[0]!.threads[0]!;
   return <RowMenu list={list} row={shelf ? { ...row, projectID: "project" } : row} kind={shelf ? "settled" : "folder"}
-    actions={{ run: vi.fn(), snoozes: vi.fn(), snooze: vi.fn() }} close={vi.fn()} t={plain => plain} />;
+    actions={{ run: vi.fn(), snoozes: vi.fn(), snooze: vi.fn(), arrange: vi.fn() }} close={vi.fn()} t={plain => plain} />;
 }
 
 export function QuoteScreen({ id }: { id: string }) {
