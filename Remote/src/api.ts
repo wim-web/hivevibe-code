@@ -3,8 +3,8 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { clearedCookie, sessionCookie } from "./host/gate";
 import { requestScope } from "./host/scope";
 import { pushUpdate } from "../../Desktop/src/remote/pushSubscription";
-import { remoteFork, remoteGithub, remoteQuestion, remoteQueue, remoteQuotes,
-  type RemoteGithub, type RemoteQuestionReply, type RemoteQueueAction } from "../../Desktop/src/remote/threadRequests";
+import { remoteArrangement, remoteFork, remoteGithub, remoteQuestion, remoteQueue, remoteQuotes,
+  type RemoteArrangement, type RemoteGithub, type RemoteQuestionReply, type RemoteQueueAction } from "../../Desktop/src/remote/threadRequests";
 import { updateRequest, type UpdateRequest } from "../../Desktop/src/remote/updateRequest";
 import { maxFilesPerMessage, maxSuggestionQuery, threadIDPattern, type AppRequest, type ModelChange, type ModelChoice, type OptionValue, type Outcome,
   type PermissionChange, type PermissionMode, type PushUpdate, type QuoteRef, type RowAction, type SuggestionTrigger, type Upload, type WorkspaceChoice } from "./shared/protocol";
@@ -265,6 +265,15 @@ export const rowAction = createServerFn({ method: "POST" })
     const { hub, device } = requestScope();
     if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
     return hub.request(device, { type: "row", threadID: data.threadID, action: data.action });
+  });
+
+/** Groups a folder's threads, or moves one out from under the thread it was started from, as the Mac sidebar's menus do. */
+export const arrangeThreads = createServerFn({ method: "POST" })
+  .validator((data: RemoteArrangement) => remoteArrangement.parse(data))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "arrange", request: data });
   });
 
 /** A thread's Snooze menu: the Mac's presets, each with the time the thread would wake. */

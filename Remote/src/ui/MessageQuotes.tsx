@@ -5,6 +5,7 @@ import { attachments } from "./attachments";
 import { messageKey } from "./Composer";
 import { Icon } from "./icons";
 import type { ThreadView } from "./live";
+import { folderOf } from "./projects";
 import { Sheet } from "./Sheet";
 import { useText } from "./text";
 
@@ -41,7 +42,7 @@ export function ThreadQuoteSheet({ list, row, close }: { list: ThreadList; row: 
   const [error, setError] = useState("");
   const quote = useQuoteDestination();
   const add = (target?: string) => {
-    const project = list.projects.find(folder => row.projectID ? folder.id === row.projectID : folder.threads.some(item => item.id === row.id));
+    const project = folderOf(list, row);
     const problem = quote(row.id, row.title, project?.scratch ? null : project?.id, null, target);
     if (problem) setError(problem);
     else close();

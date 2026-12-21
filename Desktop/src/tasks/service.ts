@@ -862,6 +862,7 @@ export class TaskService {
           id: task.childThreadID, title: task.title, archived: false, lastActiveAt: this.time, isDraft: false,
           location: isolation === "worktree" ? { newWorktree: { branch: delegationBranch(task.id), base: "HEAD" } } : current.thread.location,
           modelSelection: task.model, historyModel: task.model, delegatedPermission: task.permission, delegatedInteractionMode: mode,
+          threadGroupID: targetProject.conversations.find(({ id }) => id === current.thread.id)?.threadGroupID,
         });
         workspace.threadLinkID ??= newID();
       }

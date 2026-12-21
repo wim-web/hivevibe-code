@@ -25,6 +25,19 @@ export const remoteFork = z.strictObject({
   messageID: z.string().min(1).max(512).refine(id => !id.includes("\0")),
   title: z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/),
 });
+
+const groupID = uuid.toUpperCase();
+const groupName = z.string().trim().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/);
+/** A change to how a folder lists its threads: its groups, and which threads sit under the one they were started from. */
+export const remoteArrangement = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("createGroup"), threadID: uuid, name: groupName }),
+  z.strictObject({ op: z.literal("moveToGroup"), threadID: uuid, groupID: groupID.nullable() }),
+  z.strictObject({ op: z.literal("renameGroup"), groupID, name: groupName }),
+  z.strictObject({ op: z.literal("ungroup"), groupID }),
+  z.strictObject({ op: z.enum(["separate", "attach"]), threadID: uuid }),
+]);
+export type RemoteArrangement = z.infer<typeof remoteArrangement>;
+
 const target = z.string().max(4096).refine(url => parseGithubLocation(url)?.ref.url === url);
 const revision = { target, expectedHeadSha: githubSha, expectedBase: gitBranch, expectedBaseSha: githubSha };
 export const remoteGithub = z.discriminatedUnion("op", [

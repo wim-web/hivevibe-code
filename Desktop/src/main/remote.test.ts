@@ -7,6 +7,7 @@ import type { GithubRequest, GithubResponse } from "../github/contract";
 import type { GithubExecution } from "../github/service";
 import { modelSettings } from "../providers/model";
 import { RemoteThreadFeed } from "../remote/RemoteThreadFeed";
+import type { RemoteArrangement } from "../remote/threadRequests";
 import { defaultDeviceSettings } from "../settings/contract";
 import { WorkspaceStore } from "../workspace/store";
 import { remoteCommands } from "./remote";
@@ -43,6 +44,38 @@ function fixture() {
     rmSync(root, { recursive: true, force: true });
   } };
 }
+
+test("the phone groups threads and moves them out from under their parent through the Mac's own rules", async () => {
+  using f = fixture();
+  const child = newID();
+  f.state.edit(data => data.projects[0]!.conversations.push(
+    { id: child, title: "Child", archived: false, quotedFrom: f.id }, { id: newID(), title: "Archived", archived: true }));
+  const threads = () => f.state.workspace().projects[0]!.conversations;
+  const arrange = (request: RemoteArrangement) => f.remote.perform({ type: "arrange", request });
+
+  expect(await arrange({ op: "createGroup", threadID: f.id, name: "Phone" })).toEqual({ ok: true });
+  const group = f.state.workspace().threadGroups![0]!;
+  expect(group).toMatchObject({ name: "Phone", folder: f.state.workspace().projects[0]!.id });
+  expect(threads().map(thread => thread.threadGroupID)).toEqual([group.id, group.id, undefined]);
+  await arrange({ op: "renameGroup", groupID: group.id, name: "Alerts" });
+  expect(f.state.workspace().threadGroups).toMatchObject([{ id: group.id, name: "Alerts" }]);
+
+  await arrange({ op: "separate", threadID: child });
+  await arrange({ op: "moveToGroup", threadID: child, groupID: null });
+  expect(threads()[1]).toMatchObject({ separateFromParent: true, threadGroupID: undefined });
+  await arrange({ op: "attach", threadID: child });
+  expect(threads()[1]).toMatchObject({ separateFromParent: undefined, threadGroupID: group.id });
+
+  await arrange({ op: "ungroup", groupID: group.id });
+  expect(f.state.workspace().threadGroups).toEqual([]);
+  expect(threads().every(thread => !thread.threadGroupID)).toBe(true);
+  // What is gone by the time the phone asks says so and changes nothing.
+  for (const request of [
+    { op: "moveToGroup", threadID: f.id, groupID: group.id }, { op: "renameGroup", groupID: group.id, name: "Late" },
+    { op: "createGroup", threadID: threads()[2]!.id, name: "Late" },
+  ] satisfies RemoteArrangement[]) expect(await arrange(request)).toMatchObject({ ok: false });
+  expect(f.state.workspace().threadGroups).toEqual([]);
+});
 
 test("phone quotes resolve original messages on the Mac and refuse inaccessible or missing sources", async () => {
   using f = fixture();

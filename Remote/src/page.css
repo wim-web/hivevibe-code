@@ -225,6 +225,58 @@ a.icon-button { text-decoration: none; }
 .dot.success { background: var(--success); }
 .dot.info { background: var(--info); }
 
+/* A folder's groups of threads. The arrow takes the space left of the titles, as a thread's own does. */
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px 0 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.group-head:not(.plain):active { background: var(--row-active); }
+.group-head.plain { padding-left: 36px; }
+.group-head .chevron, .row-toggle .chevron { width: 36px; justify-content: center; }
+.group-head .chevron { margin-right: -6px; }
+.group-line { flex: 1; min-width: 10px; height: 1px; background: var(--border); }
+/* Opens and closes the threads under a row, beside the row's link. */
+.row-toggle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 36px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+}
+.family-count {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--quiet-fill);
+  color: var(--secondary);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.origin-mark { flex: none; display: flex; align-items: center; gap: 2px; color: var(--secondary); }
+
 .row {
   display: flex;
   align-items: center;
@@ -244,12 +296,16 @@ a.icon-button { text-decoration: none; }
 .wakes { display: flex; align-items: center; gap: 4px; color: var(--info); }
 
 /* A row is pressed for its menu: the browser's own for a link, and its selection, stay out of the way. */
-.row, .card-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.row, .card-row, .group-head, .row-toggle { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .row { flex-wrap: wrap; }
 .row-line { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* A folder's row on two lines: the title's line, 24 tall, then the details, as the Mac's. */
 .row.two-line { align-content: center; row-gap: 2px; min-height: 54px; padding-top: 6px; padding-bottom: 6px; }
 .row.two-line .row-line { min-height: 24px; }
+/* A thread under the one it was started from. The line runs on from row to row. */
+.row.nested { position: relative; padding-left: 56px; }
+.row.nested::before { content: ""; position: absolute; top: 0; bottom: 0; left: 44px; width: 1px; background: var(--border); }
+.nested-row .swipe { margin-top: 0; }
 .row-details { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; height: 16px; color: var(--secondary); font-size: 12px; font-weight: 400; }
 .machine { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .machine .icon { color: var(--sidebar-icon); }
@@ -319,6 +375,16 @@ a.icon-button { text-decoration: none; }
 .monogram.dimmed { filter: grayscale(1); opacity: 0.4; }
 .shelf-row.settled .row-title { color: var(--secondary); }
 .option-detail { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.name-form { display: flex; flex-direction: column; gap: 12px; }
+.name-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 16px;
+}
 .sheet-heading { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .status-label { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; }

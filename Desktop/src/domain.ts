@@ -101,6 +101,7 @@ const conversation = z.looseObject({
   queuedMessages: z.array(queued).optional(), forkOrigin: z.looseObject({
     threadID: uuid, messageID: z.string(), sourceContext: threadContextRecordSchema.optional(),
   }).optional(),
+  quotedFrom: id, separateFromParent: flag, childrenCollapsed: flag, threadGroupID: id,
   dismissedPullRequests: z.array(z.string()).optional(),
   pullRequestWakes: z.array(z.looseObject({
     id: uuid, reference: z.string(), changes: z.array(z.string()),
@@ -144,6 +145,8 @@ const project = z.looseObject({
   icon: projectIcon.optional(), threadEnvMode: environment, newWorktreesStartFromRemote: flag, responseStreamingMode: streaming,
 });
 export type Project = z.infer<typeof project>;
+const folderKey = z.union([uuid, z.literal("scratch")]);
+const threadGroup = z.looseObject({ id: uuid, name: z.string(), folder: folderKey, collapsed: flag });
 const projectGroup = z.looseObject({
   id: uuid, name: z.string(), projectIDs: z.array(uuid), includesScratch: flag, sidebarCollapsed: flag,
 });
@@ -169,7 +172,7 @@ export const workspaceSchema = z.looseObject({
   favoriteModels: z.array(z.object({ account: z.string(), model: z.string() })).optional(),
   providers: z.record(z.string(), preferences).optional(), piProviders: strings, idleCompaction: idleMode,
   dismissedResumeCompaction: strings, defaultToolPermission: savedPermission.optional(), toolsWithoutApproval: strings,
-  projectOrder: z.array(z.union([uuid, z.literal("scratch")])).optional(),
+  projectOrder: z.array(folderKey).optional(), threadGroups: z.array(threadGroup).optional(),
   projectGroups: z.array(projectGroup).optional(), ungroupedProjectsCollapsed: flag,
   automationTasks: z.array(automationTaskSchema).optional(), delegatedTasks: z.array(delegatedTaskSchema).optional(),
 }).refine(({ projects }) => {
