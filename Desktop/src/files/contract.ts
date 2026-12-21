@@ -114,6 +114,7 @@ export type FileResponse =
   | { kind: "tree"; entries: FileEntry[]; truncated: boolean; displayName: string }
   | { kind: "search"; entries: FileSearchEntry[]; limited: boolean; invalidRegex: boolean }
   | { kind: "location"; location: FileLocation; entryKind: "file" | "directory" }
+  | { kind: "linkChoices"; locations: FileLocation[] }
   | { kind: "markdownImage"; bytes: Uint8Array; mimeType: string }
   | { kind: "textPage"; firstLine: number; lines: string[]; clipped: boolean; hasNext: boolean }
   | { kind: "sqlitePage"; columns: string[]; rows: string[][] }

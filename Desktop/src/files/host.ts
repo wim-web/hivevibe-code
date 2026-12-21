@@ -11,10 +11,10 @@ import {
 } from "./contract";
 import { WorkspaceDisk, canonicalWorkspacePath, type OpenWorkspaceFile } from "./disk";
 import { FileError, fileErrorCode } from "./errors";
-import { parseFileLinkDestination, splitFilePathPosition } from "./links";
+import { isWorkspaceRelativePath, parseFileLink, parseFileLinkDestination, splitFilePathPosition } from "./links";
 import { markdownImage, type RequestImage } from "./markdownImage";
 import { inspectFileMedia, mediaMimeType, previewByteLimit } from "./media";
-import { searchWorkspace } from "./search";
+import { filesEndingWith, searchWorkspace } from "./search";
 import { decodeText, readTextPage, utf8BOM } from "./text";
 
 export interface FileHostOptions {
@@ -151,11 +151,19 @@ async function followLink(disk: WorkspaceDisk, request: Extract<FileRequest, { a
   try {
     local = resolveLocation(disk, { action: "resolve", threadID: request.threadID, path: request.path });
   } catch (error) {
-    if (!openPath || fileErrorCode(error) !== "unsupportedPath") throw error;
-    const file = await outsideLink(disk, request.path);
-    disk.assertCurrent();
-    await openPath(file);
-    return { kind: "ok" };
+    if (openPath && fileErrorCode(error) === "unsupportedPath") {
+      const file = await outsideLink(disk, request.path);
+      disk.assertCurrent();
+      await openPath(file);
+      return { kind: "ok" };
+    }
+    if (fileErrorCode(error) !== "missing") throw error;
+    const target = parseFileLink(request.path);
+    if (!target || !isWorkspaceRelativePath(target.path) || target.path.startsWith("~/") || /\.app$/i.test(target.path)) throw error;
+    const matches = await filesEndingWith(disk, target.path);
+    if (!matches.length) throw error;
+    if (matches.length > 1) return { kind: "linkChoices", locations: matches.map(path => ({ ...target, path })) };
+    local = { kind: "location", location: { ...target, path: matches[0]! }, entryKind: "file" };
   }
   if (!request.external && local.entryKind === "file" && !/\.app$/i.test(local.location.path)) return local;
   if (!openPath) throw new FileError("unsupportedPath");

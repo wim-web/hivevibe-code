@@ -148,8 +148,8 @@ function remarkProseFiles() {
   };
 }
 
-// A linked image follows its link, so only an image outside a working link opens the enlarged preview.
-const LinkedImage = createContext(false);
+// Images and inline code inside a link follow the enclosing destination.
+const InsideLink = createContext(false);
 
 function ChatLink({ href, children, actions, inlineFile, prosePath }: {
   href: string; children: ReactNode; actions: MarkdownActions; inlineFile?: FileLocation; prosePath?: boolean;
@@ -168,10 +168,10 @@ function ChatLink({ href, children, actions, inlineFile, prosePath }: {
       }
     }}
     onAuxClick={(event) => event.preventDefault()}>
-    {file && !prosePath ? <>
+    <InsideLink value>{file && !prosePath ? <>
       <PierreEntryIcon pathValue={file.path} kind="file" />
       <ContextChipLabel>{children}</ContextChipLabel>
-    </> : <LinkedImage value>{children}</LinkedImage>}
+    </> : children}</InsideLink>
   </a>;
   return file && !prosePath ? <ContextChip kind="mention" className="tn-chat-file-link" render={anchor} dir="ltr" /> : anchor;
 }
@@ -231,7 +231,7 @@ function Bitmap({ src, alt, load }: { src: string; alt: string; load?: MarkdownA
   const [result, setResult] = useState<{ src: string; image?: string }>();
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const linked = use(LinkedImage);
+  const linked = use(InsideLink);
   const label = imageLabel(src, alt);
   useEffect(() => {
     let cancelled = false;
@@ -426,7 +426,7 @@ function MarkdownPart({ text, actions, query }: { text: string; actions: Markdow
     },
     code: ({ node, children, className }) => {
       const code = nodeText(children);
-      const file = node?.position && parseFileLinkDestination(code) && inlineFileLocation(code);
+      const file = !use(InsideLink) && node?.position && parseFileLinkDestination(code) && inlineFileLocation(code);
       return <code className={className}>{file && actions.onFileLink
         ? <ChatLink href={code} inlineFile={file} actions={actions}>{highlighted(code, query)}</ChatLink>
         : highlighted(code, query)}</code>;

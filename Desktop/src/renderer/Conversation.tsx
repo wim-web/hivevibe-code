@@ -17,6 +17,7 @@ import type { ProviderEntry } from "../providers/contract";
 import { ComposerProviderLimits } from "../providers/LimitIndicators";
 import type { DeviceSettings, SettingsPage } from "../settings/contract";
 import { AutomationFixApproval, DelegatedChildren } from "../tasks/Tasks";
+import { Dialog, DialogAction, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { Panel } from "./panels";
 
 interface Props {
@@ -83,10 +84,20 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
     }
     void bridge.workspace({ action: "external", url }).catch(report);
   };
+  const [fileChoices, setFileChoices] = useState<{ sessionID: string; locations: FileLocation[]; external?: boolean }>();
+  const openFailure = () => new Error(t("Could not open this file.", "このファイルを開けませんでした。"));
   const onFileLink = (_location: FileLocation, href: string, external?: boolean) => {
     void bridge.files({ action: "followLink", threadID, path: href.trim(), external }).then(result => {
       if (result.kind === "location") show({ kind: "files", location: result.location });
-      else if (result.kind !== "ok") throw new Error(t("Could not open this file.", "このファイルを開けませんでした。"));
+      else if (result.kind === "linkChoices") setFileChoices({ sessionID, locations: result.locations, external });
+      else if (result.kind !== "ok") throw openFailure();
+    }).catch(report);
+  };
+  const chooseFile = (location: FileLocation) => {
+    setFileChoices(undefined);
+    if (!fileChoices?.external) return show({ kind: "files", location });
+    void bridge.files({ action: "open", threadID, path: location.path }).then(result => {
+      if (result.kind !== "ok") throw openFailure();
     }).catch(report);
   };
   const onLoadMarkdownImage = useCallback(async (href: string) => {
@@ -198,5 +209,15 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         onOpenUsage={() => settings("usage", undefined, "limits")} />}
     />
     {!side && thread.automationRun && <AutomationFixApproval {...tasks} />}
+    {fileChoices?.sessionID === sessionID && <Dialog open onOpenChange={open => { if (!open) setFileChoices(undefined); }}>
+      <DialogPopup>
+        <DialogHeader><DialogTitle>{t("Choose a file to open", "開くファイルを選択")}</DialogTitle></DialogHeader>
+        <DialogPanel className="space-y-1">
+          {fileChoices.locations.map(location => <DialogAction key={location.path} variant="ghost" size="sm-multiline"
+            className="w-full justify-start py-2 text-left font-mono text-xs wrap-anywhere"
+            onClick={() => chooseFile(location)}>{location.path}</DialogAction>)}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>}
   </>;
 }
