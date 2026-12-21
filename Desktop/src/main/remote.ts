@@ -101,8 +101,8 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
             thread.modelSelection = model;
             thread.composerText = request.text;
             thread.composerAttachments = request.attachments;
-            if (choice === "worktree") {
-              thread.location = { newWorktree: { branch: defaultWorktreeBranch(thread.id), base: "" } };
+            if (choice === "worktree" || choice === "cow") {
+              thread.location = { newWorktree: { branch: defaultWorktreeBranch(thread.id), base: "", cow: choice === "cow" || undefined } };
               thread.worktreeStartsFromRemote = worktreesStartFromRemote(data, project);
             } else if (choice === "previous") {
               const worktree = previousWorktree(project, thread.id);

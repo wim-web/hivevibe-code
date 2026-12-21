@@ -1,4 +1,5 @@
 import { sidebarProjects } from "../workspace/project-order";
+import { openThreadGroups, threadOrigins, threadParents, threadSections } from "../workspace/thread-tree";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import type { AccountLimits, AppCommand, LinkedItem, Machine, Message, ModelName, ShelfRow, ThreadList, ThreadRow, ThreadState as RemoteState } from "../../../Remote/src/shared/protocol";
@@ -142,11 +143,17 @@ export function buildThreadList(snapshot: Snapshot, clock: number, layout: Retur
   const pinned: { thread: Conversation; value: ShelfRow }[] = [];
   const snoozed: ShelfRow[] = [];
   const settled: ShelfRow[] = [];
-  const folderRows = new Map<string, ThreadRow[]>();
+  const folderRows = new Map<string, { thread: Conversation; fields: ThreadRow }[]>();
+  const origin = threadOrigins(workspace);
+  const parentOf = threadParents(workspace);
+  const groupIDs = new Set(workspace.threadGroups?.map((group) => group.id));
   threads.filter(({ thread }) => !thread.archived && !thread.isDraft && !thread.providerSubagent?.nativeID)
     .sort((a, b) => (b.thread.lastActiveAt ?? -Infinity) - (a.thread.lastActiveAt ?? -Infinity))
     .forEach(({ project, thread }) => {
-      const fields = row(snapshot, project, thread, clock, subagents.get(thread.id) ?? 0);
+      const parent = parentOf(thread);
+      const fields: ThreadRow = { ...row(snapshot, project, thread, clock, subagents.get(thread.id) ?? 0),
+        groupID: thread.threadGroupID && groupIDs.has(thread.threadGroupID) ? thread.threadGroupID : undefined,
+        origin: parent && { kind: parent.kind, title: threadTitle(parent.thread), state: parent.state, separated: parent.separated || undefined } };
       const projectID = project.kind === "scratch" ? scratch?.id ?? project.id : project.id;
       const value: ShelfRow = { ...fields, project: projectTitle(project), projectID, monogram: monogram(project) };
       if (fields.wakesAt !== undefined) snoozed.push(value);
@@ -154,7 +161,7 @@ export function buildThreadList(snapshot: Snapshot, clock: number, layout: Retur
       else if (thread.shelf === "pinned") pinned.push({ thread, value });
       else if (grouped) {
         const rows = folderRows.get(projectID) ?? [];
-        rows.push(fields);
+        rows.push({ thread, fields });
         folderRows.set(projectID, rows);
       } else active.push({ thread, value });
     });
@@ -169,7 +176,10 @@ export function buildThreadList(snapshot: Snapshot, clock: number, layout: Retur
     pinned: pinned.sort((a, b) => compareSidebarOrder(a.thread, b.thread, "pinned")).map(({ value }) => value),
     active: active.sort((a, b) => compareSidebarOrder(a.thread, b.thread, "active")).map(({ value }) => value),
     projects: folders.map((folder) => ({
-      id: folder.id, title: projectTitle(folder), monogram: monogram(folder), threads: folderRows.get(folder.id) ?? [],
+      id: folder.id, title: projectTitle(folder), monogram: monogram(folder),
+      threads: threadSections(workspace, folder, folderRows.get(folder.id) ?? [], origin).flatMap(({ nodes }) => nodes.flatMap(({ row, children }) =>
+        [row.fields, ...children.map(({ fields }) => ({ ...fields, under: row.thread.id }))])),
+      threadGroups: grouped ? openThreadGroups(workspace, folder).map(({ id, name }) => ({ id, name })) : undefined,
       scratch: folder === scratch ? true : undefined,
       model: folder === scratch ? undefined : chip(effectiveModel(workspace, folder)),
     })),

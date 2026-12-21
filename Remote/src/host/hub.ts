@@ -327,7 +327,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     } else if (wanted.type === "draftWorkspace") {
       if (!threadIDPattern.test(wanted.projectID)) return Promise.resolve({ ok: false, error: "project" });
       asked = { ...wanted, projectID: wanted.projectID.toUpperCase() };
-    } else if (wanted.type === "refreshLimits" || wanted.type === "appUpdate" || wanted.type === "push") {
+    } else if (wanted.type === "refreshLimits" || wanted.type === "appUpdate" || wanted.type === "push" || wanted.type === "arrange") {
       asked = wanted;
     } else {
       if (!threadIDPattern.test(wanted.threadID)) return Promise.resolve({ ok: false, error: "thread" });

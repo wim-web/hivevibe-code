@@ -23,7 +23,7 @@ function setup() {
   const threadID = createThread(workspace, project).id;
   const state = new WorkspaceState(store, workspace);
   const runtime: Runtime = {
-    nodePath: process.execPath, serverPath: join(import.meta.dirname, "../sessions/fixtures"),
+    nodePath: process.execPath, serverPath: join(import.meta.dirname, "../sessions/fixtures"), clonePath: "/usr/bin/false",
     env: { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin" },
     providers: {
       runtime: async () => ({ loginDirectory: root, launchArgs: undefined }),
@@ -99,10 +99,15 @@ test("a phone forks a saved reply without opening the new thread on the Mac or m
   ] });
   const validate = vi.fn();
   await expect(turns.forkRemote(threadID, "later", "Bad", validate)).rejects.toThrow("finished reply");
+  const threadGroupID = newID();
+  state.edit(w => {
+    w.threadGroups = [{ id: threadGroupID, name: "Phone", folder: w.projects[0]!.id }];
+    locate(w, threadID).thread.threadGroupID = threadGroupID;
+  });
   const child = await turns.forkRemote(threadID, "a", "Alternate", validate);
   const workspace = state.store.load();
   expect(selected(workspace).thread).toMatchObject({ id: threadID, composerText: "still writing" });
-  expect(locate(workspace, child).thread).toMatchObject({ title: "Alternate", forkOrigin: { threadID, messageID: "a" } });
+  expect(locate(workspace, child).thread).toMatchObject({ title: "Alternate", threadGroupID, forkOrigin: { threadID, messageID: "a" } });
   expect(turns.connections.get(child)).toBeUndefined();
   await turns.open({ threadID: child });
   expect(state.thread(child).messages.map(m => m.text)).toEqual(["First", "Answer"]);
@@ -182,6 +187,90 @@ test("a quote batch is atomic, in transcript order, and undone without clearing 
   expect(saved(fresh.threadID).isDraft).toBe(true);
   expect(saved(fresh.threadID).composerAttachments?.map(file => file.messageQuote?.messageID)).toEqual(["one", "three"]);
   expect(turns.connections.connectedIDs()).toEqual([]);
+});
+
+test("a new thread belongs to the thread it quotes when first sent, not to the one that was open", async () => {
+  await using f = setup();
+  const { state, turns, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  state.editThread(threadID, thread => { thread.isDraft = false; thread.title = "Source"; });
+  state.update(threadID, { messages: [{ id: "one", role: "user", text: "First" }] });
+  const created = await command({ action: "createThreadGroup", threadID, name: "Phone" });
+  const groupID = created.type === "done" ? created.groupID : undefined;
+  const saved = (id: string) => locate(state.store.load(), id).thread;
+  expect(saved(threadID).threadGroupID).toBe(groupID);
+  const send = async (id: string) => {
+    const { composerText = "", composerAttachments = [] } = saved(id);
+    await turns.chat({ threadID: id, action: "send", text: composerText, attachments: composerAttachments, mode: "send" });
+    await vi.waitFor(() => expect(state.thread(id).phase).toBe("idle"));
+    await vi.waitFor(() => expect(saved(id).isDraft).toBe(false));
+  };
+  const quoteInto = async (id: string) => {
+    const result = await command({ action: "quoteMessages", threadID, messageIDs: ["one"], targetID: id });
+    if (result.type !== "quoted") throw new Error("Missing receipt");
+    return result.attachmentIDs;
+  };
+
+  const plain = newThread(state, projectID, { prompt: "Unrelated", reuse: false });
+  await send(plain);
+  expect(saved(plain).quotedFrom).toBeUndefined();
+  expect(saved(plain).threadGroupID).toBeUndefined();
+
+  const removed = newThread(state, projectID, { prompt: "Changed my mind", reuse: false });
+  await command({ action: "removeQuotes", threadID: removed, attachmentIDs: await quoteInto(removed) });
+  await send(removed);
+  expect(saved(removed).quotedFrom).toBeUndefined();
+
+  const child = newThread(state, projectID, { prompt: "Follow up", reuse: false });
+  await quoteInto(child);
+  expect(saved(child).quotedFrom).toBeUndefined();
+  await send(child);
+  expect(saved(child)).toMatchObject({ quotedFrom: threadID, threadGroupID: groupID });
+
+  // Quoting into a conversation that already runs does not move it.
+  await quoteInto(plain);
+  await turns.chat({ threadID: plain, action: "send", text: "More", attachments: saved(plain).composerAttachments ?? [], mode: "send" });
+  await vi.waitFor(() => expect(state.thread(plain).messages).toHaveLength(4));
+  expect(saved(plain).quotedFrom).toBeUndefined();
+});
+
+test("thread groups move a parent with its children, drop empty groups, and survive separation", async () => {
+  await using f = setup();
+  const { state, turns, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const child = newID(), deep = newID(), other = newID();
+  state.edit(w => {
+    const add = (id: string, fields: object) => w.projects[0]!.conversations.push({ id, title: id, archived: false, ...fields });
+    add(child, { forkOrigin: { threadID, messageID: "m" } });
+    add(deep, { quotedFrom: child, shelf: "settled" });
+    add(other, {});
+  });
+  const groups = () => state.store.load().threadGroups?.map(({ name, folder }) => [name, folder]);
+  const groupOf = (id: string) => locate(state.store.load(), id).thread.threadGroupID;
+  const create = async (id: string, name: string) => {
+    const result = await command({ action: "createThreadGroup", threadID: id, name });
+    return result.type === "done" ? result.groupID! : "";
+  };
+  const first = await create(threadID, "First");
+  expect([threadID, child, deep, other].map(groupOf)).toEqual([first, first, first, undefined]);
+  const second = await create(child, "Second");
+  expect([threadID, child, deep].map(groupOf)).toEqual([first, second, second]);
+  await command({ action: "moveToThreadGroup", threadID, groupID: second });
+  expect(groups()).toEqual([["Second", projectID]]);
+  await command({ action: "threadTree", threadID: child, operation: "detach" });
+  await command({ action: "moveToThreadGroup", threadID, groupID: null });
+  expect([threadID, child, deep].map(groupOf)).toEqual([undefined, second, second]);
+  await command({ action: "renameThreadGroup", id: second, name: "Renamed" });
+  await command({ action: "threadGroup", id: second, operation: "collapse" });
+  expect(state.store.load().threadGroups).toMatchObject([{ name: "Renamed", collapsed: true }]);
+  await command({ action: "threadTree", threadID: child, operation: "attach" });
+  expect([child, deep].map(groupOf)).toEqual([undefined, undefined]);
+  expect(groups()).toEqual([]);
+  const last = await create(other, "Last");
+  await expect(command({ action: "moveToThreadGroup", threadID, groupID: second })).rejects.toThrow(/no longer/);
+  await command({ action: "threadGroup", id: last, operation: "delete" });
+  expect(groupOf(other)).toBeUndefined();
+  expect(locate(state.workspace(), other).thread.archived).toBe(false);
 });
 
 test("quotes reject untrusted text, oversized messages, locked drafts, and read-only targets", async () => {

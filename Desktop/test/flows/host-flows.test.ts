@@ -1,6 +1,6 @@
 import { storeAttachment } from "../../src/main/attachments";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -761,11 +761,41 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(app.wire("turn/start")).toHaveLength(1);
   }, 30_000);
 
+  test("starts in a CoW worktree with the project's ignored files and says when a lockfile differs", async () => {
+    const { threadID, projectPath } = app;
+    await ready();
+    writeFileSync(join(projectPath, ".gitignore"), "node_modules/\n.env\n");
+    writeFileSync(join(projectPath, "package-lock.json"), "committed");
+    app.git(projectPath, "add", ".gitignore", "package-lock.json");
+    app.git(projectPath, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Lockfile");
+    writeFileSync(join(projectPath, "package-lock.json"), "newer");
+    mkdirSync(join(projectPath, "node_modules/dep"), { recursive: true });
+    writeFileSync(join(projectPath, "node_modules/dep/index.js"), "installed");
+    writeFileSync(join(projectPath, ".env"), "SETTING=1");
+    await app.api.git({ action: "setWorkspace", threadID,
+      choice: { kind: "newWorktree", branch: "cow-worktree", base: "refs/heads/main", cow: true } });
+    expect(await app.api.git({ action: "branches", threadID })).toMatchObject({ choices: { workspaceMode: "newWorktree", cow: true } });
+    await app.send("begin in CoW");
+    await waitFor(() => expect(texts()).toEqual(["begin in CoW", "echo begin in CoW"]));
+    await ready();
+    const { location } = app.thread();
+    if (!location || !("worktree" in location)) throw new Error("Expected a prepared worktree");
+    const checkout = location.worktree.path;
+    expect(app.wire("turn/start")).toEqual([expect.objectContaining({ cwd: checkout })]);
+    expect(readFileSync(join(checkout, "node_modules/dep/index.js"), "utf8")).toBe("installed");
+    expect(readFileSync(join(checkout, ".env"), "utf8")).toBe("SETTING=1");
+    expect(app.git(checkout, "status", "--porcelain")).toBe("");
+    expect(threadState()?.notices).toEqual([
+      expect.objectContaining({ level: "warning", text: expect.stringContaining("package-lock.json") }),
+    ]);
+    expect(app.thread().worktreeLaunch).toBeUndefined();
+  }, 30_000);
+
   test("keeps the choice when cancelling a failed worktree and can recover locally", async () => {
     const { threadID, projectPath, draft, attachment } = app;
     await ready();
     await app.api.git({ action: "setWorkspace", threadID,
-      choice: { kind: "newWorktree", branch: "claimed-branch", base: "refs/heads/main" } });
+      choice: { kind: "newWorktree", branch: "claimed-branch", base: "refs/heads/main", cow: true } });
     app.git(projectPath, "branch", "claimed-branch");
     const branchTip = app.git(projectPath, "rev-parse", "claimed-branch");
     await app.send(draft, { attachments: [attachment] });
@@ -782,7 +812,7 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     await waitFor(() => {
       expect(app.thread().worktreeLaunch).toBeUndefined();
       expect(app.thread()).toMatchObject({ composerText: draft, composerAttachments: [attachment],
-        location: { newWorktree: { branch: "claimed-branch", base: "refs/heads/main" } } });
+        location: { newWorktree: { branch: "claimed-branch", base: "refs/heads/main", cow: true } } });
     });
     expect(app.wire("turn/start")).toEqual([]);
     await app.send(draft, { attachments: [attachment] });

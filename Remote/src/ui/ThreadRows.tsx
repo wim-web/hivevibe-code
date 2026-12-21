@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Machine, PullRequestBadge, RowAction, ShelfRow, ThreadRow, ThreadStatus } from "../shared/protocol";
+import type { Machine, PullRequestBadge, RowAction, ShelfRow, ThreadOrigin, ThreadRow, ThreadStatus } from "../shared/protocol";
 import { Icon, StatusIcon, type IconName } from "./icons";
 import { ProviderLogo } from "./logos";
 import { useText, type Text } from "./text";
@@ -66,9 +66,21 @@ export function swipeStaysOpen(offset: number, width: number) {
   return width > 0 && offset < -width / 2;
 }
 
+/** The threads listed under a row, which its arrow opens and closes. */
+export interface Family {
+  count: number;
+  closed: boolean;
+  /** The color of the most urgent of them. */
+  urgent: string | null;
+  toggle: () => void;
+}
+
 export interface RowProps {
   row: ThreadRow;
   kind: RowKind;
+  family?: Family;
+  /** Listed right under the thread it was started from, which it then need not name. */
+  nested?: boolean;
   /** A folder's rows take two lines. */
   multiline?: boolean;
   machine?: Machine;
@@ -83,26 +95,50 @@ export interface RowProps {
 const longPressMs = 450;
 
 /**
+ * Tells a press held for a moment from a tap and from a finger that scrolls. `handled` is set once the press did its
+ * part, so that the tap it ends in does nothing more.
+ */
+export function useLongPress() {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const from = useRef({ x: 0, y: 0 });
+  const handled = useRef(false);
+  const cancel = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  useEffect(() => cancel, []);
+  return {
+    handled, cancel,
+    begin: (finger: { clientX: number; clientY: number }, press: () => void) => {
+      cancel();
+      from.current = { x: finger.clientX, y: finger.clientY };
+      timer.current = setTimeout(() => {
+        handled.current = true;
+        press();
+      }, longPressMs);
+    },
+    moved: (finger: { clientX: number; clientY: number }) => {
+      if (Math.hypot(finger.clientX - from.current.x, finger.clientY - from.current.y) > 10) cancel();
+    },
+  };
+}
+
+/**
  * A row that opens its thread on a tap, its menu when it is pressed for a moment, and its buttons when it is swiped
  * to the left. One row is open at a time: a touch anywhere else closes it.
  */
-function Pressable({ row, kind, menu, act, t, className, children }: {
-  row: ThreadRow; kind: RowKind; menu?: RowProps["menu"]; act?: RowProps["act"]; t: Text; className: string; children: ReactNode;
+function Pressable({ row, kind, menu, act, t, family, className, children }: {
+  row: ThreadRow; kind: RowKind; menu?: RowProps["menu"]; act?: RowProps["act"]; t: Text; family?: Family; className: string; children: ReactNode;
 }) {
   const swipes = act ? swipeActions(row, kind, t) : [];
   const width = swipes.length * swipeButtonWidth;
   const shell = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** A press that opened the menu, or a drag, must not also open the thread. */
+  const { handled, begin, moved, cancel } = useLongPress();
   /** The touch under way: where it began, where the row rested, and whether it turned out a swipe (null: not yet known). */
   const touch = useRef<{ x: number; y: number; rest: number; offset: number; swiping: boolean | null } | null>(null);
-  /** A press that opened the menu, or a drag, must not also open the thread. */
-  const handled = useRef(false);
-  const cancel = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-  };
   const slide = (offset: number, animated: boolean) => {
     const element = slider.current;
     if (!element) return;
@@ -127,7 +163,14 @@ function Pressable({ row, kind, menu, act, t, className, children }: {
       document.removeEventListener("mousedown", elsewhere);
     };
   }, [open]);
-  useEffect(() => cancel, []);
+  /** Does what a tap on the row says, unless the touch did something else. A tap on an open row closes it. */
+  const tap = (work?: () => void) => {
+    const taken = handled.current || open;
+    if (open && !handled.current) rest(false);
+    handled.current = false;
+    if (!taken) work?.();
+    return !taken;
+  };
 
   return (
     <div ref={shell} className={kind === "card" ? "swipe of-card" : "swipe"}>
@@ -152,10 +195,7 @@ function Pressable({ row, kind, menu, act, t, className, children }: {
           if (!finger || event.touches.length > 1) return void (touch.current = null);
           touch.current = { x: finger.clientX, y: finger.clientY, rest: open ? -width : 0, offset: open ? -width : 0, swiping: null };
           if (!menu || open) return;
-          timer.current = setTimeout(() => {
-            handled.current = true;
-            menu(row, kind);
-          }, longPressMs);
+          begin(finger, () => menu(row, kind));
         }}
         onTouchMove={(event) => {
           const finger = event.touches[0];
@@ -163,7 +203,7 @@ function Pressable({ row, kind, menu, act, t, className, children }: {
           if (!finger || !began) return cancel();
           const [dx, dy] = [finger.clientX - began.x, finger.clientY - began.y];
           // A finger that moves is scrolling the list or swiping the row, not pressing it.
-          if (Math.hypot(dx, dy) > 10) cancel();
+          moved(finger);
           if (began.swiping === null) {
             if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) began.swiping = width > 0;
             else if (Math.abs(dy) > 8) began.swiping = false;
@@ -183,6 +223,13 @@ function Pressable({ row, kind, menu, act, t, className, children }: {
           if (touch.current?.swiping) rest(open);
           touch.current = null;
         }}>
+        {family ? (
+          <button type="button" className="row-toggle" aria-expanded={!family.closed} onClick={() => tap(family.toggle)}
+            aria-label={family.closed ? t(`Show ${family.count} threads started from ${row.title}`, `「${row.title}」の子スレッド${family.count}件を表示`)
+              : t(`Hide threads started from ${row.title}`, `「${row.title}」の子スレッドを閉じる`)}>
+            <span className={family.closed ? "chevron closed" : "chevron"}><Icon name="down" size={12} /></span>
+          </button>
+        ) : null}
         <Link to="/t/$threadId" params={{ threadId: row.id }} className={className} draggable={false}
           onContextMenu={(event) => {
             if (!menu) return;
@@ -192,10 +239,7 @@ function Pressable({ row, kind, menu, act, t, className, children }: {
             handled.current = true;
           }}
           onClick={(event) => {
-            // A tap on an open row closes it.
-            if (handled.current || open) event.preventDefault();
-            if (open && !handled.current) rest(false);
-            handled.current = false;
+            if (!tap()) event.preventDefault();
           }}>
           {children}
         </Link>
@@ -263,11 +307,40 @@ const machineIcons: Record<Machine["kind"], IconName> = {
   laptop: "laptop", desktop: "monitor", macMini: "macMini", macStudio: "macStudio", server: "server",
 };
 
-/** The line under the title: the machine, then what still runs in the thread, its pull requests and issues, and its agent. */
-function Details({ row, machine, t }: { row: ThreadRow; machine?: Machine; t: Text }) {
+const originMarks: Record<ThreadOrigin["kind"], [IconName, string, string]> = {
+  fork: ["fork", "Forked", "フォーク"], task: ["bot", "Delegated to an agent", "エージェントに委任"], quote: ["quote", "Started from a quote", "引用から作成"],
+};
+
+/** The thread a row goes back to, unless the user took it out from under it. */
+const originOf = ({ origin }: ThreadRow) => (origin?.separated ? undefined : origin);
+
+function originTitle({ title, state }: ThreadOrigin, t: Text) {
+  if (state === "settled") return t(`${title} (settled)`, `${title}（対応済み）`);
+  return state === "archived" ? t(`${title} (archived)`, `${title}（アーカイブ済み）`) : title;
+}
+
+/** How the thread was started from another. On a row of one line an arrow adds that the other is not right above. */
+function OriginMark({ origin, elsewhere, t }: { origin: ThreadOrigin; elsewhere: boolean; t: Text }) {
+  const [icon, plain, japanese] = originMarks[origin.kind];
+  const title = originTitle(origin, t);
+  return (
+    <span className="origin-mark" role="img" aria-label={elsewhere ? t(`${plain}: ${title}`, `${japanese}：${title}`) : t(plain, japanese)}>
+      <Icon name={icon} size={12} />{elsewhere ? <Icon name="cornerLeftUp" size={12} /> : null}
+    </span>
+  );
+}
+
+/**
+ * The line under the title: the machine, or the thread it was started from when that is not right above, then what
+ * still runs in the thread, its pull requests and issues, and its agent.
+ */
+function Details({ row, machine, nested = false, t }: { row: ThreadRow; machine?: Machine; nested?: boolean; t: Text }) {
+  const origin = nested ? undefined : originOf(row);
   return (
     <span className="row-details">
-      {machine ? <span className="machine"><Icon name={machineIcons[machine.kind]} size={14} /><span>{machine.label}</span></span> : null}
+      {origin ? <span className="machine" role="img" aria-label={t(`Started from ${originTitle(origin, t)}`, `親スレッド：${originTitle(origin, t)}`)}>
+        <Icon name="cornerLeftUp" size={12} /><span>{originTitle(origin, t)}</span>
+      </span> : machine ? <span className="machine"><Icon name={machineIcons[machine.kind]} size={14} /><span>{machine.label}</span></span> : null}
       <span className="spacer" />
       {row.terminals ? <Terminals count={row.terminals} t={t} /> : null}
       {row.subagents ? (
@@ -289,7 +362,7 @@ function wakeTime(at: number, t: Text) {
     : { month: "short", day: "numeric", hour: "numeric" }).format(date);
 }
 
-export function ThreadRowView({ row, kind, multiline = false, machine, now, t, menu, act }: RowProps) {
+export function ThreadRowView({ row, kind, multiline = false, family, nested = false, machine, now, t, menu, act }: RowProps) {
   const shelf = row as Partial<ShelfRow>;
   const receded = row.receded ? " receded" : "";
   const title = <span className="row-title">{row.title}</span>;
@@ -309,19 +382,23 @@ export function ThreadRowView({ row, kind, multiline = false, machine, now, t, m
     );
   }
   if (kind === "folder") {
+    const origin = originOf(row);
     const line = (
       <span className="row-line">
         {row.unsent ? <UnsentPen t={t} /> : null}
+        {origin ? <OriginMark origin={origin} elsewhere={!nested && !multiline} t={t} /> : null}
         {title}
         {row.pinned ? <PinMark /> : null}
+        {family?.closed ? <span className="family-count">{family.urgent ? <span className={`dot ${family.urgent}`} /> : null}{family.count}</span> : null}
         {multiline ? null : <InlineItems row={row} t={t} />}
         <StatusSlot row={row} now={now} t={t} />
       </span>
     );
     return (
-      <Pressable row={row} kind={kind} menu={menu} act={act} t={t} className={`row${multiline ? " two-line" : ""}${receded}`}>
+      <Pressable row={row} kind={kind} menu={menu} act={act} t={t} family={family}
+        className={`row${multiline ? " two-line" : ""}${nested ? " nested" : ""}${receded}`}>
         {line}
-        {multiline ? <Details row={row} machine={machine} t={t} /> : null}
+        {multiline ? <Details row={row} machine={machine} nested={nested} t={t} /> : null}
       </Pressable>
     );
   }

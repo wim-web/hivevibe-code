@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ProjectFolder, ProjectGroup, ThreadList } from "../shared/protocol";
+import type { ProjectFolder, ProjectGroup, ThreadList, ThreadRow } from "../shared/protocol";
 
 // Which projects this device lists, and where its next new thread starts. The Mac keeps its own filter; a phone's is
 // kept on the phone.
@@ -36,6 +36,11 @@ export function useProjectFilter() {
     write(filterKey, next);
   };
   return [chosen, choose] as const;
+}
+
+/** The folder a row belongs to, wherever the list shows it. */
+export function folderOf(list: ThreadList, row: ThreadRow) {
+  return list.projects.find((project) => (row.projectID ? project.id === row.projectID : project.threads.some(({ id }) => id === row.id)));
 }
 
 /** The chosen projects that still exist: the filter in force. Empty shows every project. */

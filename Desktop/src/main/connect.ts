@@ -13,6 +13,7 @@ export const scopeID = (scope: Scope) => scope.sideChatID ?? scope.threadID;
 export interface Runtime {
   nodePath: string;
   serverPath: string;
+  clonePath: string;
   env: NodeJS.ProcessEnv;
   providers: Pick<ProviderHost, "runtime" | "credential" | "selectableModel" | "validateDraft">;
   handleTool?: (request: SessionToolRequest, signal: AbortSignal,

@@ -1,7 +1,7 @@
 import { FieldSelect, SelectItem } from "../ui/FieldSelect";
 import { useEffect, useState } from "react";
 import { SnoozeSettings } from "./SnoozeSettings";
-import { modelSchema, newThreadsUseWorktree, worktreesStartFromRemote, type ModelSettings, type Project, type Workspace } from "../domain";
+import { modelSchema, newThreadsUseWorktree, projectEnvironment, workspaceEnvironment, worktreesStartFromRemote, type ModelSettings, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { ModelPicker } from "../providers/ComposerControls";
 import { ProjectPermissionsSettings } from "../providers/ProvidersSettings";
@@ -188,7 +188,7 @@ export function ThreadsSettings({ workspace, project, save, providerInvoke, prov
   const set = (patch: WorkspacePatch) => workspaceSave(save, patch);
   const scoped = (projectPatch: ProjectPatch, workspacePatch: WorkspacePatch) => project ?
     save({ action: "project", projectID: project.id, patch: projectPatch }) : set(workspacePatch);
-  const mode = project?.threadEnvMode ?? (project ? "" : workspace.defaultThreadEnvMode ?? "local");
+  const mode = project ? projectEnvironment(project) ?? "" : workspaceEnvironment(workspace);
   const baseLabel = t("New worktree base", "新規ワークツリーの起点");
   const remote = t("Remote", "リモート");
   const local = t("Local", "ローカル");
@@ -219,12 +219,14 @@ export function ThreadsSettings({ workspace, project, save, providerInvoke, prov
           onChange={newThreadModelPriority => void set({ newThreadModelPriority })}/>
       </Row>}
       <Row title={t("New thread mode", "新規スレッドのモード")} id="new-threads"
-        description={t("Choose where new threads start.", "新規スレッドを開始する環境を選びます。")}
+        description={t("Choose where new threads start. A CoW worktree shares ignored files such as node_modules and .env with the project folder.",
+          "新規スレッドを開始する環境を選びます。CoW では、node_modules や .env など Git の管理外のファイルもプロジェクトのフォルダと共有します。")}
         reset={(project?.threadEnvMode || (!project && workspace.defaultThreadEnvMode)) ?
           () => void scoped({ threadEnvMode: null }, { defaultThreadEnvMode: null }) : undefined}>
         <Choice label={t("New thread mode", "新規スレッドのモード")} value={mode}
           choices={[...(project ? [["", t("Use workspace default", "ワークスペースの既定値を使用")]] as const : []),
-            ["local", t("Local", "ローカル")], ["worktree", t("New worktree", "新規ワークツリー")]]}
+            ["local", t("Local", "ローカル")], ["worktree", t("New worktree", "新規ワークツリー")],
+            ["cow", t("New worktree (CoW)", "新規ワークツリー（CoW）")]]}
           onChange={value => void scoped({ threadEnvMode: value || null }, { defaultThreadEnvMode: value || null })}/>
       </Row>
       {newThreadsUseWorktree(workspace, project) && <Row title={baseLabel} id="worktree-base"

@@ -1,5 +1,5 @@
-import { AlarmClock, Bot, Check, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleDotDashed, CircleX, Clock, Cloud, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
+import { AlarmClock, Bot, Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, CircleDot,
+  CircleDotDashed, CircleX, Clock, Cloud, CornerLeftUp, Ellipsis, GitFork, GitMerge, GitPullRequestArrow, GitPullRequestClosed,
   GitPullRequestDraft, GitBranch, Laptop, MessageCircleQuestion, Pin, PinOff, Quote, RotateCcw, ShieldQuestion, SquarePen,
   FolderOpen, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type DragEventHandler, type MouseEvent } from "react";
@@ -15,7 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { Row } from "../threads";
 import { IconButton, ProjectIcon, type PopupAnchor } from "./controls";
 import { elapsedTime, issueBadge, projectTitle, pullRequestBadge, relativeTime, shouldRecedeSidebarThread,
-  snoozeDeadline, threadRowState, type RowBadge } from "./model";
+  snoozeDeadline, threadRowState, type RowBadge, type RowOrigin } from "./model";
 
 export type RowVariant = "card" | "folder" | "snoozed" | "settled";
 export type RowOperation = "settle" | "unsettle" | "unpin" | "wake" | "dismissWoke" | "discard" | "clearDraft";
@@ -38,6 +38,16 @@ const checkGlyphs = {
   passed: [CircleCheck, "Checks passing", "チェック成功"],
 } as const;
 
+const originGlyphs = {
+  fork: [GitFork, "Forked", "フォーク"], task: [Bot, "Delegated to an agent", "エージェントに委任"],
+  quote: [Quote, "Started from a quote", "引用から作成"],
+} as const;
+
+function originTitle({ title, state }: RowOrigin) {
+  if (state === "settled") return t(`${title} (settled)`, `${title}（対応済み）`);
+  return state === "archived" ? t(`${title} (archived)`, `${title}（アーカイブ済み）`) : title;
+}
+
 function RunningCheck() {
   return <RefreshIcon refreshing size="xs" data-check="running" />;
 }
@@ -58,8 +68,8 @@ function StatusBadge({ badge, since }: { badge: RowBadge; since?: number }) {
   </span>;
 }
 
-function InlineRename({ original, onCommit, onCancel }: {
-  original: string; onCommit: (title: string) => void; onCancel: () => void;
+export function InlineRename({ original, label, testID, onCommit, onCancel }: {
+  original: string; label: string; testID: string; onCommit: (title: string) => void; onCancel: () => void;
 }) {
   const [value, setValue] = useState(original);
   const input = useRef<HTMLInputElement>(null);
@@ -70,9 +80,9 @@ function InlineRename({ original, onCommit, onCancel }: {
     finished.current = true;
     onCommit(value.trim());
   }
-  return <input ref={input} dir="auto" aria-label={t("Thread title", "スレッドのタイトル")} data-slot="thread-title-input"
+  return <input ref={input} dir="auto" aria-label={label} data-slot="thread-title-input"
     className="min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
-    data-keybinding-modal data-testid="sidebar-inline-rename" maxLength={512} value={value} onChange={event => setValue(event.target.value)}
+    data-keybinding-modal data-testid={testID} maxLength={512} value={value} onChange={event => setValue(event.target.value)}
     onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onPointerDown={event => event.stopPropagation()} onBlur={commit} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -91,8 +101,8 @@ function HoverBranch({ threadID, invoke }: { threadID: string; invoke: GitInvoke
     <span className="tn-sidebar-ellipsis">{branch}</span></div> : null;
 }
 
-function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke }: {
-  row: Row; snapshot: Snapshot; hostLabel?: string; gitInvoke?: GitInvoke;
+function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke, origin }: {
+  row: Row; snapshot: Snapshot; hostLabel?: string; gitInvoke?: GitInvoke; origin?: RowOrigin;
 }) {
   const { project, thread, title } = row;
   const MachineIcon = isCodexCloud(thread) ? Cloud : Laptop;
@@ -107,6 +117,8 @@ function SidebarThreadHoverCard({ row, snapshot, hostLabel, gitInvoke }: {
     <div className="tn-sidebar-hover-card-rows">
       <div className="tn-sidebar-hover-card-row"><ProjectIcon project={project} size={12} />
         <span className="tn-sidebar-ellipsis">{projectTitle(project)}</span></div>
+      {origin && <div className="tn-sidebar-hover-card-row"><CornerLeftUp aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{originTitle(origin)} · {t(originGlyphs[origin.kind][1], originGlyphs[origin.kind][2])}</span></div>}
       <div className="tn-sidebar-hover-card-row"><MachineIcon aria-hidden="true" />
         <span className="tn-sidebar-ellipsis">{machine}</span></div>
       {branch && <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
@@ -130,6 +142,9 @@ export interface ThreadRowProps {
   gitInvoke?: GitInvoke;
   onOperation: (operation: RowOperation) => void;
   quoteTarget?: { title: string; add: () => void };
+  /** The thread this one was started from. A nested row sits right under it and need not name it. */
+  origin?: RowOrigin; nested?: boolean;
+  family?: { count: number; collapsed: boolean; dot?: string; toggle: () => void };
   onPullRequest: (url: string, external: boolean) => void; onLinked: () => void; onTerminal?: () => void;
   drag?: { target?: boolean; source?: boolean; quote?: boolean; start?: DragEventHandler; end?: DragEventHandler;
     over?: DragEventHandler; leave?: DragEventHandler; drop?: DragEventHandler };
@@ -137,7 +152,7 @@ export interface ThreadRowProps {
 
 export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRunning, hostLabel, renaming,
   disabled, disableTooltip, canSnooze, canClearDraft, onSelect, onRename, onCancelRename, onCommitRename, onContextMenu,
-  snoozeItems, gitInvoke, onOperation, quoteTarget, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
+  snoozeItems, gitInvoke, onOperation, quoteTarget, origin, nested, family, onPullRequest, onLinked, onTerminal, drag }: ThreadRowProps) {
   const { project, thread, title } = row;
   const MachineIcon = isCodexCloud(thread) ? Cloud : Laptop;
   const machine = isCodexCloud(thread) ? cloudLabel(thread) : hostLabel ?? t("This Mac", "このMac");
@@ -156,7 +171,8 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const provider = multiline ? effectiveModel(snapshot.workspace, project, thread).provider : undefined;
   const pinLabel = t("Unpin thread", "スレッドのピン留めを解除");
   const canRename = !draft && !thread.archived;
-  const titleElement = renaming ? <InlineRename original={thread.title} onCommit={onCommitRename} onCancel={onCancelRename} />
+  const titleElement = renaming ? <InlineRename original={thread.title} label={t("Thread title", "スレッドのタイトル")}
+    testID="sidebar-inline-rename" onCommit={onCommitRename} onCancel={onCancelRename} />
     : <span className="tn-sidebar-thread-title tn-sidebar-ellipsis" title={title}>{title}</span>;
   const quotes = thread.composerAttachments?.filter(item => item.messageQuote).length;
   const pen = (draft || unsent) && <span className="tn-sidebar-unsent" title={unsent ? t("Unsent draft", "未送信の下書き") : undefined}>
@@ -175,6 +191,12 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     aria-label={t("Open linked issues", "リンク済みの Issue を開く")} data-testid={`thread-row-issues-${thread.id}`}>
     <CircleDot aria-hidden="true" size={14} />{issue.count > 1 ? `+${issue.count}` : issue.number ?? ""}
   </button>;
+
+  const glyph = variant === "folder" && origin ? originGlyphs[origin.kind] : undefined;
+  const OriginGlyph = glyph?.[0];
+  const originLabel = origin && !nested ? t(`Started from ${originTitle(origin)}`, `親スレッド：${originTitle(origin)}`) : undefined;
+  const originMark = OriginGlyph && <span className="tn-sidebar-origin-mark" role="img" aria-label={t(glyph[1], glyph[2])}>
+    <OriginGlyph aria-hidden="true" size={12} />{originLabel && !multiline && <CornerLeftUp aria-hidden="true" size={12} />}</span>;
 
   function prElement() {
     if (!pr) return null;
@@ -202,6 +224,12 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
       {quoteTarget && <IconButton label={t(`Quote this thread in ${quoteTarget.title}`, `「${quoteTarget.title}」にこのスレッドを引用`)}
         className="tn-sidebar-hover-button tn-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>}
       {shelfActions()}
+      {variant === "folder" && <IconButton label={t("Thread menu", "スレッドのメニュー")} className="tn-sidebar-hover-button" aria-haspopup="menu"
+        data-testid={`thread-menu-${thread.id}`} onClick={event => {
+          event.stopPropagation();
+          const { left, bottom } = event.currentTarget.getBoundingClientRect();
+          onContextMenu({ x: left, y: bottom, restoreFocus: event.currentTarget });
+        }}><Ellipsis /></IconButton>}
     </>;
   }
 
@@ -260,7 +288,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     drag?.start?.(event);
   }
   return <Tooltip disabled={renaming || snoozeOpen || disableTooltip || Boolean(drag?.source)}>
-    <TooltipTrigger delay={600} closeDelay={100} render={<div className={`tn-sidebar-thread tn-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}`}
+    <TooltipTrigger delay={600} closeDelay={100} render={<div className={`tn-sidebar-thread tn-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}${nested ? " is-nested" : ""}`}
     data-thread-row={thread.id} data-quote-target={drag?.quote ? "" : undefined} onContextMenu={context} data-actions-visible={snoozeOpen || undefined}
     draggable={!!drag?.start && !renaming}
     onDragStart={startDrag} onDragEnd={drag?.end} onDragOver={drag?.over} onDragLeave={drag?.leave} onDrop={drag?.drop}>
@@ -271,6 +299,11 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
           event.preventDefault(); event.stopPropagation(); onContextMenu({ element: event.currentTarget });
         }
       }} />}
+    {family && <button type="button" className="tn-sidebar-family-toggle" aria-expanded={!family.collapsed} onClick={family.toggle}
+      data-testid={`thread-family-${thread.id}`} aria-label={family.collapsed
+        ? t(`Show ${family.count} threads started from ${title}`, `「${title}」の子スレッド${family.count}件を表示`)
+        : t(`Hide threads started from ${title}`, `「${title}」の子スレッドを閉じる`)}>
+      <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /></button>}
     <div className="tn-sidebar-thread-content">
       {variant === "card" ? <>
         <div className="tn-sidebar-card-top">{pen}<ProjectIcon project={project} size={16} />{pin}
@@ -279,7 +312,9 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
         </div>
         <div className="tn-sidebar-card-title">{titleElement}</div>
       </> : <div className="tn-sidebar-thread-line">
-        {variant !== "folder" && <ProjectIcon project={project} size={14} />}{pen}{titleElement}{pin}
+        {variant !== "folder" && <ProjectIcon project={project} size={14} />}{pen}{originMark}{titleElement}{pin}
+        {family?.collapsed && <span className="tn-sidebar-family-count">
+          {family.dot && <span className="tn-sidebar-dot" data-status={family.dot} aria-hidden="true" />}{family.count}</span>}
         {!multiline && <>{terminal}{issues}</>}
         <div className="tn-sidebar-row-end">
           <span className="tn-sidebar-row-status">{status}</span>
@@ -287,16 +322,18 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
         </div>
       </div>}
       {multiline && <div className="tn-sidebar-thread-details">
-        <span className="tn-sidebar-host tn-sidebar-ellipsis" title={machine}>
+        {originLabel ? <span className="tn-sidebar-host tn-sidebar-parent tn-sidebar-ellipsis" title={originLabel} aria-label={originLabel}>
+          <CornerLeftUp aria-hidden="true" size={12} /><span className="tn-sidebar-ellipsis">{originTitle(origin!)}</span>
+        </span> : <span className="tn-sidebar-host tn-sidebar-ellipsis" title={machine}>
           <MachineIcon aria-hidden="true" size={14} /><span className="tn-sidebar-ellipsis">{machine}</span>
-        </span>{terminal}{subagents}{prElement()}{issues}
+        </span>}{terminal}{subagents}{prElement()}{issues}
         {provider && <span className="tn-sidebar-provider" title={providerName(provider)}><ProviderMark provider={provider} size={13} /></span>}
       </div>}
     </div>
     {variant === "card" && <div className="tn-sidebar-row-actions">{actions()}</div>}
   </div>} />
     <TooltipPopup variant="glass" side="right" align="start" sideOffset={4} className="tn-sidebar-hover-card">
-      <SidebarThreadHoverCard row={row} snapshot={snapshot} hostLabel={hostLabel} gitInvoke={gitInvoke} />
+      <SidebarThreadHoverCard row={row} snapshot={snapshot} hostLabel={hostLabel} gitInvoke={gitInvoke} origin={origin} />
     </TooltipPopup>
   </Tooltip>;
 }

@@ -554,8 +554,8 @@ describe("dragging a thread onto the composer", () => {
   const row = (threadID: string) => element(`[data-thread-row="${threadID}"]`);
   const hint = () => document.querySelector(".tn-chat-quote-drop")?.textContent;
 
-  it.each([{ grouped: false, effect: "copyMove" }, { grouped: true, effect: "copy" }])(
-    "quotes the whole thread when grouped by project is $grouped", async ({ grouped, effect }) => {
+  it.each([{ grouped: false }, { grouped: true }])(
+    "quotes the whole thread when grouped by project is $grouped", async ({ grouped }) => {
       const snapshot = fixture();
       snapshot.deviceSettings!.groupThreadsByProject = grouped;
       const invoke = await draw(snapshot);
@@ -563,7 +563,7 @@ describe("dragging a thread onto the composer", () => {
       const data = transfer();
       expect(row(b).draggable).toBe(true);
       await drag(row(b), "dragstart", data);
-      expect(data.effectAllowed).toBe(effect);
+      expect(data.effectAllowed).toBe("copyMove");
       expect(document.querySelectorAll(".tn-sidebar-drop-boundary").length > 0).toBe(!grouped);
       expect(hint()).toBeUndefined();
       expect(await drag(composer, "dragover", data)).toBe(true);
@@ -619,11 +619,13 @@ describe("dragging a thread onto the composer", () => {
     expect(hint()).toBeUndefined();
     expect(invoke).not.toHaveBeenCalled();
 
-    snapshot.deviceSettings!.groupThreadsByProject = true;
     snapshot.workspace.projects[0]!.conversations[0]!.composerSubmission = { id: id(92) };
     invoke = await draw(snapshot);
-    expect(row(a).draggable).toBe(false);
-    expect(row(b).draggable).toBe(false);
+    const other = transfer();
+    await drag(row(b), "dragstart", other);
+    expect(await drag(element("[data-composer-surface]"), "dragover", other)).toBe(false);
+    await drag(element("[data-composer-surface]"), "drop", other);
+    expect(hint()).toBeUndefined();
     expect(invoke).not.toHaveBeenCalled();
   });
 });
@@ -746,5 +748,152 @@ describe("sidebar state projection", () => {
     expect(customSnoozeDate("2050-02-30", "12:05", clock)).toBeUndefined();
     expect(customSnoozeDate("2001-12-20", "12:05", clock)).toBeUndefined();
     expect(customSnoozeDate("2050-02-28", "12:05", clock)).toBeGreaterThan(clock);
+  });
+});
+
+describe("thread groups and families in a project folder", () => {
+  const fork = id(30), task = id(31), quote = id(32), grandchild = id(33), orphan = id(34), group = id(40);
+  function family(): Snapshot {
+    const snapshot = fixture();
+    snapshot.deviceSettings!.groupThreadsByProject = true;
+    snapshot.deviceSettings!.sidebarFolderRowsMultiline = true;
+    const { workspace } = snapshot;
+    workspace.projects[1]!.inSidebarScope = true;
+    workspace.projects[1]!.conversations.push(
+      thread(fork, "Forked idea", { lastActiveAt: clock - 5000, forkOrigin: { threadID: b, messageID: "m" } }),
+      thread(task, "Agent job", { lastActiveAt: clock - 60 }),
+      thread(quote, "Quoted follow-up", { lastActiveAt: clock - 4000, quotedFrom: b }),
+      thread(grandchild, "Deeper", { lastActiveAt: clock - 9000, quotedFrom: fork }),
+      thread(orphan, "Outlives its parent", { lastActiveAt: clock - 200, quotedFrom: settled }),
+    );
+    workspace.delegatedTasks = [{ id: id(50), projectID: beta, parentThreadID: b, childThreadID: task }] as unknown as typeof workspace.delegatedTasks;
+    return snapshot;
+  }
+  const order = () => Array.from(container.querySelectorAll<HTMLElement>(".tn-sidebar-folder [data-thread-row]"), el => el.dataset.threadRow);
+  const nested = () => Array.from(container.querySelectorAll<HTMLElement>(".is-nested"), el => el.dataset.threadRow);
+  const row = (threadID: string) => element(`[data-thread-row="${threadID}"]`);
+  async function drag(target: HTMLElement, type: string) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: [], items: [], files: [], setData: vi.fn() } });
+    await act(async () => target.dispatchEvent(event));
+    return event;
+  }
+
+  it("puts forks, delegated threads and quote starts under their parent, moving with the newest of them", async () => {
+    const snapshot = family();
+    await render(<Sidebar {...attributes(snapshot)} />);
+    // The delegated job is the newest thread, so its whole family comes before the orphan.
+    expect(order()).toEqual([b, task, quote, fork, grandchild, orphan]);
+    expect(nested()).toEqual([task, quote, fork, grandchild]);
+    expect(visibleSidebarRows(snapshot).map(item => item.thread.id).slice(1, 7)).toEqual(order());
+    expect(row(orphan).textContent).toContain("Finished task (settled)");
+    expect(row(fork).textContent).not.toContain("Update docs");
+    expect(container.querySelector("[data-thread-group] > .tn-sidebar-thread-group-heading")).toBeNull();
+  });
+
+  it("folds a family, counts it and skips it in keyboard navigation", async () => {
+    const snapshot = family();
+    snapshot.threads[task] = { messages: [], phase: "running" };
+    const props = attributes(snapshot);
+    await render(<Sidebar {...props} />);
+    await useClick(testID(`thread-family-${b}`));
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadTree", threadID: b, operation: "collapse" });
+    const folded = structuredClone(snapshot);
+    folded.workspace.projects[1]!.conversations[0]!.childrenCollapsed = true;
+    await render(<Sidebar {...props} snapshot={folded} />);
+    expect(order()).toEqual([b, orphan]);
+    expect(row(b).querySelector(".tn-sidebar-family-count")?.textContent).toBe("4");
+    expect(row(b).querySelector(".tn-sidebar-dot")?.getAttribute("data-status")).toBe("working");
+    expect(visibleSidebarRows(folded).map(item => item.thread.id)).not.toContain(task);
+    await useClick(testID(`thread-family-${b}`));
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadTree", threadID: b, operation: "expand" });
+  });
+
+  it("lists groups first and names the parent of a child that is in another group", async () => {
+    const snapshot = family();
+    snapshot.workspace.threadGroups = [{ id: group, name: "Phone", folder: beta }, { id: id(41), name: "Elsewhere", folder: alpha }];
+    for (const item of snapshot.workspace.projects[1]!.conversations) if ([quote, orphan].includes(item.id)) item.threadGroupID = group;
+    const props = attributes(snapshot);
+    await render(<Sidebar {...props} />);
+    expect(order()).toEqual([orphan, quote, b, task, fork, grandchild]);
+    expect(row(quote).textContent).toContain("Update docs");
+    expect(container.textContent).toContain("No group");
+    expect(container.textContent).not.toContain("Elsewhere");
+    await useClick(testID(`thread-group-${group}`));
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadGroup", id: group, operation: "collapse" });
+    snapshot.workspace.threadGroups[0]!.collapsed = true;
+    await render(<Sidebar {...props} snapshot={{ ...snapshot }} />);
+    expect(order()).toEqual([b, task, fork, grandchild]);
+    expect(testID(`thread-group-${group}`).textContent).toContain("2");
+  });
+
+  it("creates a group from the row's menu and names it in place", async () => {
+    const snapshot = family();
+    const invoke = vi.fn<WorkspaceInvoke>(async request => request.action === "createThreadGroup" ? { ...done, groupID: group } : done);
+    const props = attributes(snapshot, invoke);
+    await render(<Sidebar {...props} />);
+    await useClick(testID(`thread-menu-${b}`));
+    await useClick(button("Add to group", "[role='menuitem']"));
+    await useClick(button("New group…", "[role='menuitem']"));
+    expect(invoke).toHaveBeenLastCalledWith({ action: "createThreadGroup", threadID: b, name: "New group" });
+    snapshot.workspace.threadGroups = [{ id: group, name: "New group", folder: beta }];
+    snapshot.workspace.projects[1]!.conversations[0]!.threadGroupID = group;
+    await render(<Sidebar {...props} snapshot={{ ...snapshot }} />);
+    const input = testID("sidebar-thread-group-rename") as unknown as HTMLInputElement;
+    await change(input, "Release");
+    await key(input, "Enter");
+    expect(invoke).toHaveBeenLastCalledWith({ action: "renameThreadGroup", id: group, name: "Release" });
+    await context(testID(`thread-group-${group}`));
+    await useClick(button("Ungroup (keeps threads)", "[role='menuitem']"));
+    expect(invoke).toHaveBeenLastCalledWith({ action: "threadGroup", id: group, operation: "delete" });
+    await context(row(b));
+    await useClick(button("Remove from group", "[role='menuitem']"));
+    expect(invoke).toHaveBeenLastCalledWith({ action: "moveToThreadGroup", threadID: b, groupID: null });
+  });
+
+  it("separates a child from its parent and puts it back", async () => {
+    const snapshot = family();
+    const props = attributes(snapshot);
+    await render(<Sidebar {...props} />);
+    await context(row(b));
+    expect([...document.querySelectorAll("[role='menuitem']")].map(el => el.textContent)).not.toContain("Separate from parent thread");
+    await key(element("[role='menuitem']"), "Escape");
+    await context(row(fork));
+    await useClick(button("Separate from parent thread", "[role='menuitem']"));
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadTree", threadID: fork, operation: "detach" });
+    snapshot.workspace.projects[1]!.conversations.find(item => item.id === fork)!.separateFromParent = true;
+    await render(<Sidebar {...props} snapshot={{ ...snapshot }} />);
+    expect(nested()).toEqual([task, quote, grandchild]);
+    expect(order().slice(-2)).toEqual([fork, grandchild]);
+    await context(row(fork));
+    await useClick(button("Put back under parent thread", "[role='menuitem']"));
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadTree", threadID: fork, operation: "attach" });
+  });
+
+  it("drags a thread into a group and out of it, within its own project only", async () => {
+    const snapshot = family();
+    snapshot.workspace.projects[1]!.inSidebarScope = undefined;
+    snapshot.workspace.threadGroups = [{ id: group, name: "Phone", folder: beta }];
+    snapshot.workspace.projects[1]!.conversations.find(item => item.id === orphan)!.threadGroupID = group;
+    const props = attributes(snapshot);
+    await render(<Sidebar {...props} />);
+    const named = () => element(`[data-thread-group="${group}"]`);
+    await drag(row(b), "dragstart");
+    expect((await drag(row(orphan), "dragover")).defaultPrevented).toBe(true);
+    expect(named().classList).toContain("is-drop-target");
+    expect(container.querySelector("[data-testid='sidebar-active-first-drop']")).toBeNull();
+    await drag(testID(`thread-group-${group}`), "drop");
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "moveToThreadGroup", threadID: b, groupID: group });
+    expect(named().classList).not.toContain("is-drop-target");
+    await drag(row(orphan), "dragstart");
+    await drag(row(b), "drop");
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "moveToThreadGroup", threadID: orphan, groupID: null });
+    const calls = vi.mocked(props.invoke).mock.calls.length;
+    await drag(row(a), "dragstart");
+    expect((await drag(row(orphan), "dragover")).defaultPrevented).toBe(false);
+    await drag(row(orphan), "drop");
+    await drag(row(orphan), "dragstart");
+    await drag(named(), "drop");
+    expect(vi.mocked(props.invoke).mock.calls).toHaveLength(calls);
   });
 });

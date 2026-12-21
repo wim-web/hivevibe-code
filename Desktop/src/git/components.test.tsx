@@ -217,7 +217,9 @@ describe("Branch picker and Git actions", () => {
     const invoke = vi.fn<GitInvoke>(async (request) => {
       if (request.action === "branches") return { action: "branches", choices };
       if (request.action === "setWorkspace") {
-        choices = { ...choices, workspaceMode: "newWorktree", selectedBase: main.id };
+        const { choice } = request;
+        choices = { ...choices, workspaceMode: "newWorktree", selectedBase: main.id, worktreeBranch: "thread-1",
+          cow: choice.kind === "newWorktree" && choice.cow };
         return { action: "setWorkspace" };
       }
       if (request.action === "switchBranch") {
@@ -250,6 +252,11 @@ describe("Branch picker and Git actions", () => {
     expect(invoke).toHaveBeenCalledWith({ action: "setStartFromRemote", threadID, enabled: false });
     expect(container.textContent).toContain("From release");
     expect(container.textContent).not.toContain("From release (remote)");
+    await click(button("Workspace"));
+    await click(button("New worktree (CoW)"));
+    expect(invoke).toHaveBeenCalledWith({ action: "setWorkspace", threadID,
+      choice: { kind: "newWorktree", branch: "thread-1", base: release.id, cow: true } });
+    expect(button("Workspace").textContent).toBe("Worktree (CoW)");
   });
 
   it("edits the file selection in the confirmation dialog without losing Git IDs", async () => {

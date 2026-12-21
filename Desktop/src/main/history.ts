@@ -3,6 +3,7 @@ import { cloudSettings, locate, newID, now, type ChatMessage, type ComposerAttac
 import type { Scope } from "./connect";
 import { WorkspaceState } from "./state";
 import { agentFamily } from "../providers/model";
+import { projectKey } from "../workspace/project-order";
 
 export function setDraft(parent: Conversation, sideChatID: string | undefined, text: string, files: ComposerAttachment[]) {
   if (sideChatID) {
@@ -20,6 +21,18 @@ export function sameDraft(thread: Conversation, sideChatID: string | undefined, 
   const side = sideChatID && thread.sideChats?.find(s => s.id === sideChatID);
   return (side ? side.draft : thread.composerText ?? "") === text
     && isDeepStrictEqual((side ? side.attachments : thread.composerAttachments) ?? [], files);
+}
+
+/** The thread a new one was started from: the first it quotes in its first message. */
+function quotedThread(state: WorkspaceState, draft: Conversation, files: ChatMessage["attachments"] | ComposerAttachment[]) {
+  const sourceID = files?.find(file => file.messageQuote)?.messageQuote?.threadID.toUpperCase();
+  if (!sourceID || sourceID === draft.id) return;
+  const { projects } = state.workspace();
+  const source = projects.find(p => p.conversations.some(t => t.id === sourceID));
+  const own = projects.find(p => p.conversations.some(t => t.id === draft.id));
+  if (!source || !own) return;
+  return { id: sourceID, threadGroupID: projectKey(source) === projectKey(own)
+    ? source.conversations.find(t => t.id === sourceID)?.threadGroupID : undefined };
 }
 
 export function acknowledge(state: WorkspaceState, scope: Scope, messages: ChatMessage[], model?: ModelSettings, handled = false, ended = false) {
@@ -59,6 +72,8 @@ export function acknowledge(state: WorkspaceState, scope: Scope, messages: ChatM
   if (!(submission && (submitted || handled || ended)) && remaining.length === queued.length) return;
   const recorded = messages.filter(m => m.role === "user" && (m === submitted && !!submission
     || queued.some(q => q.id === m.queuedID && !q.isTerminalReport)));
+  const quoted = thread.isDraft && (recorded.length || handled)
+    ? quotedThread(state, thread, recorded[0]?.attachments ?? thread.composerAttachments) : undefined;
   state.editThread(thread.id, current => {
     if (submission && (submitted || handled || ended)) {
       current.composerSubmission = undefined;
@@ -79,6 +94,10 @@ export function acknowledge(state: WorkspaceState, scope: Scope, messages: ChatM
       delete cloud.startFromRemote;
     }
     current.isDraft = false;
+    if (quoted) {
+      current.quotedFrom = quoted.id;
+      current.threadGroupID ??= quoted.threadGroupID;
+    }
     current.historyModel = model ?? current.historyModel;
     current.sidebarAnchorAt ??= current.lastActiveAt ?? now();
     current.lastActiveAt = now();

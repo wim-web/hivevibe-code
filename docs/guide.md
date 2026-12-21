@@ -20,6 +20,8 @@ Choose **Start without a project** on the empty home screen to work in a private
 
 - To start in a specific project, use **New Thread** on its folder row. Shift-click the sidebar’s **New Thread** button to use the current conversation’s project.
 - Filter the sidebar by project. Shift-click to select several projects, then choose **Save N selected as a group…** to reuse the selection.
+- With **Settings → Appearance → Group sidebar by project** on, threads you fork, that an agent delegates, or that quote another thread in their first message appear under the thread they came from. A thread you start while another is open stays on its own. Right-click a thread and choose **Separate from parent thread** to move it out.
+- To group threads inside a project, right-click one and choose **Add to group**, or drag it onto a group. The threads under it move along. Right-click the group’s heading to rename it or ungroup its threads.
 - Right-click a thread to pin, snooze, settle, rename or archive it. Recover archived threads under **Settings → Archive**.
 - If a project folder moves, use **Relink folder…** under **Project settings → Checkouts** to point the project at the new path and retain its conversations.
 - To import a local Pi session as a read-only conversation, open **Help → Show Welcome → Find Pi Projects**.
@@ -220,6 +222,8 @@ The Mac sends the project name, event type and thread ID through the browser’s
 
 ### Work in a thread
 
+With **Group sidebar by project** on, the phone lists the same groups and parent threads as the Mac. Tap the arrow beside a thread or group to close it on that phone only. Press and hold a thread to choose **Add to group**, **Remove from group** or **Separate from parent thread**. Press and hold a group’s heading to rename it or ungroup its threads.
+
 To quote a conversation on your phone, press and hold its row in the thread list and tap **Quote this thread**. Choose **Start a new thread** or search for an existing destination. The Mac copies the conversation text when you send, including any replies that arrived while you were writing. Tap **×** on the quote to remove it before sending.
 
 Use the paperclip to attach up to 10 files per message, up to 50 MB each. Files upload to your Mac. Tap the arrow to send. During a turn, leave the composer empty to see **Stop**. **Approve** and **Decline** respond to tool requests.
@@ -251,9 +255,11 @@ Turning remote access off or quitting HiveVibe Code removes the Tailscale Serve 
 ## Work in a Git checkout
 
 1. In a draft, click **Current checkout** below the composer or press ⌘⇧X to open the **Workspace** menu. Choose **New worktree** to prepare a separate checkout. If another thread in this project used a worktree, choose **Previous worktree** to reuse it. To name the new branch or select another existing worktree, right-click the workspace control and choose **Thread workspace**.
+
+   Choose **New worktree (CoW)** to also share the project folder's ignored files, such as `node_modules`, `.env` and build output, so the thread can start without reinstalling. They take almost no extra space until one side changes them, and changes never reach the other side. The app leaves out Python virtual environments, CMake build folders, Swift module caches, nested worktrees, sockets and PID files, which would still point to the project folder. If a lockfile differs from the project folder's, a notice in the thread suggests reinstalling. The worktree location must be on the same APFS volume as the project.
 2. Send the first message to create a new worktree. If preparation fails, correct the problem and select **Retry** in that thread. The app keeps the prompt and failed stage across relaunch. Before the agent starts the turn, **Cancel** returns the text to the draft. **Work locally** sends it from the project folder.
 
-With **Start from remote** enabled (the default), HiveVibe Code fetches the selected branch's upstream or the same branch on `origin`. Turn it off to use the local or cached ref. Choose the default checkout under **Settings → Threads → New threads → Workspace** and the storage folder under **Settings → Worktrees**.
+With **Start from remote** enabled (the default), HiveVibe Code fetches the selected branch's upstream or the same branch on `origin`. Turn it off to use the local or cached ref. Files shared by a CoW worktree always come from the project folder. Choose the default checkout under **Settings → Threads → New threads → Workspace** and the storage folder under **Settings → Worktrees**.
 
 ### Edit files and test changes
 

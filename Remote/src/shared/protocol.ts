@@ -5,10 +5,10 @@ import type { WorktreeProgress } from "../../../Desktop/src/chat/worktreeLaunch"
 import type { AgentQuestion } from "../../../Desktop/src/domain";
 import type { GithubItemRef, GithubLinkSnapshot } from "../../../Desktop/src/github/contract";
 import type { BrowserSubscription } from "../../../Desktop/src/remote/pushSubscription";
-import type { RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction } from "../../../Desktop/src/remote/threadRequests";
+import type { RemoteArrangement, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction } from "../../../Desktop/src/remote/threadRequests";
 import type { UpdateRequest } from "../../../Desktop/src/remote/updateRequest";
 
-export type { BrowserSubscription, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction, UpdateRequest };
+export type { BrowserSubscription, RemoteArrangement, RemoteGithub, RemoteGithubResult, RemoteQuestionReply, RemoteQueueAction, UpdateRequest };
 
 export const notificationKinds = ["done", "failed", "approval", "question"] as const;
 export type NotificationKind = typeof notificationKinds[number];
@@ -78,6 +78,28 @@ export interface ThreadRow {
   provider?: ProviderLogoName;
   /** Whether the Mac would offer Snooze for it now. */
   canSnooze?: boolean;
+  /** The group it is in, inside its project's folder. */
+  groupID?: string;
+  /** The row of its folder it is listed under: the first of the threads it goes back to. */
+  under?: string;
+  /** The thread it was started from. */
+  origin?: ThreadOrigin;
+}
+
+/** How a thread was started from another one: by a fork, by an agent's delegation, or by quoting it. */
+export interface ThreadOrigin {
+  kind: "fork" | "task" | "quote";
+  title: string;
+  /** Why the folder does not list that thread. */
+  state?: "settled" | "archived";
+  /** The user took the thread out from under it. */
+  separated?: boolean;
+}
+
+/** A named set of a project's threads, which its folder lists under a heading. */
+export interface ThreadGroup {
+  id: string;
+  name: string;
 }
 
 /** A row's pull request badge: the number (or `+count`), the state its glyph and color follow, and CI. */
@@ -199,8 +221,11 @@ export interface ModelPicker {
   disabled?: string;
 }
 
-/** Where a thread about to start runs: the project's checkout, a new worktree, or the worktree its latest thread in one runs in. */
-export type WorkspaceChoice = "local" | "worktree" | "previous";
+/**
+ * Where a thread about to start runs: the project's checkout, a new worktree, one that shares the project's ignored files
+ * (copy-on-write), or the worktree its latest thread in one runs in.
+ */
+export type WorkspaceChoice = "local" | "worktree" | "cow" | "previous";
 
 /** The Mac draft's Workspace menu for a project. A project without a Git repository has one choice alone. */
 export interface WorkspacePicker {
@@ -246,7 +271,10 @@ export interface ProjectFolder {
   title: string;
   /** The two letters of the project's icon. */
   monogram: string;
+  /** Group by group, those in none last, each thread right before the ones listed under it. */
   threads: ThreadRow[];
+  /** The groups a thread here can be added to, in the folder's order. Left out by a Mac that lists no folders. */
+  threadGroups?: ThreadGroup[];
   /** The folder of the threads without a project. A new one of those names no project. */
   scratch?: boolean;
   /** The model a new thread here starts on. */
@@ -450,7 +478,8 @@ export type PreviewRequest = { type: "preview"; threadID: string; messageID: str
  * `model` asks for a thread's model picker, after `change` if there is one; `draftModel` for the picker of a thread
  * about to start, for the `choice` made so far. `permission` and `draftPermission` ask the same of a thread's
  * permissions, and `draftWorkspace` where a thread about to start in a project can run. `row` settles, pins or wakes
- * a thread from the list; `snoozeOptions` asks for its Snooze menu and `snooze` picks a preset in it. `suggestions`
+ * a thread from the list, and `arrange` changes its folder's groups or takes it out from under the thread it was
+ * started from; `snoozeOptions` asks for its Snooze menu and `snooze` picks a preset in it. `suggestions`
  * asks what the composer's menu lists in a thread, and `draftSuggestions` in a thread about to start in `workspace`
  * with the `model` chosen for it.
  */
@@ -475,6 +504,7 @@ export type AppRequest =
   | { type: "refreshLimits" }
   | { type: "appUpdate"; request: UpdateRequest }
   | { type: "row"; threadID: string; action: RowAction }
+  | { type: "arrange"; request: RemoteArrangement }
   | { type: "snoozeOptions"; threadID: string }
   | { type: "snooze"; threadID: string; preset: string }
   | { type: "suggestions"; threadID: string; trigger: SuggestionTrigger }

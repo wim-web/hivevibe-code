@@ -4,9 +4,14 @@ import { parseGithubLocation, type GithubLink } from "../github/contract";
 import { t } from "../i18n";
 import { draftListing, sidebarRows, type Row } from "../threads";
 import { sidebarProjects } from "../workspace/project-order";
+import * as tree from "../workspace/thread-tree";
 
 export type ProjectGroup = NonNullable<Workspace["projectGroups"]>[number];
-export type Folder = { project: Project; rows: Row[]; hidden: Row[] };
+export type ThreadNode = tree.ThreadNode<Row>;
+export type ThreadSection = tree.ThreadSection<Row>;
+/** `rows` are on screen, in order. `hidden` holds every thread of a closed folder. */
+export type Folder = { project: Project; rows: Row[]; hidden: Row[]; sections: ThreadSection[] };
+export type RowOrigin = { kind: tree.ThreadOrigin["kind"]; title: string; state?: "settled" | "archived" };
 export type Section = { group?: ProjectGroup; folders: Folder[]; collapsed: boolean };
 export interface SidebarRowsOptions { settledExpanded?: boolean; query?: string; clock?: number }
 export type NewThreadOptions = { inCurrentProject?: boolean; source?: "mouse" | "shortcut" };
@@ -42,6 +47,8 @@ export function saveSidebarSettledExpanded(expanded: boolean): void {
   catch {}
 }
 
+export const nodeRows = ({ row, children }: ThreadNode) => [row, ...children];
+
 export function sidebarLayout(snapshot: Snapshot, options: SidebarRowsOptions = {}) {
   const { workspace } = snapshot;
   const current = selected(workspace);
@@ -63,14 +70,16 @@ export function sidebarLayout(snapshot: Snapshot, options: SidebarRowsOptions = 
     && current.project && !current.project.kind && available.includes(current.project)
     && !Object.values(shelves).some(rows => rows.some(row => row.project === current.project)) ? current.project : undefined;
   const folders: Folder[] = [];
+  const origin = tree.threadOrigins(workspace);
   if (grouped) {
     const rowsByProject = Map.groupBy(shelves.active.toSorted(recent), ({ project }) =>
       project.kind ? scratch?.id : project.id);
     for (const project of available) {
       const rows = rowsByProject.get(project.id) ?? [];
       if (!rows.length && !project.pinned && !project.inSidebarScope && project !== emptyProject) continue;
-      folders.push({ project, rows: project.sidebarFolderCollapsed ? [] : rows,
-        hidden: project.sidebarFolderCollapsed ? rows : [] });
+      const sections = project.sidebarFolderCollapsed ? [] : tree.threadSections(workspace, project, rows, origin);
+      folders.push({ project, sections, hidden: project.sidebarFolderCollapsed ? rows : [],
+        rows: sections.flatMap(section => section.collapsed ? [] : section.nodes.flatMap(node => node.collapsed ? [node.row] : nodeRows(node))) });
     }
   }
   const groups = workspace.projectGroups ?? [];
@@ -87,7 +96,13 @@ export function sidebarLayout(snapshot: Snapshot, options: SidebarRowsOptions = 
   const visibleSnoozed = workspace.snoozedShelfExpanded ? shelves.snoozed
     : shelves.snoozed.filter(({ thread }) => thread.id === current.thread?.id);
   const visibleSettled = (options.settledExpanded ?? readSidebarSettledExpanded()) ? shelves.settled : [];
-  return { ...shelves, active, projects, scoped, folders, sections, emptyProject, visibleSnoozed, visibleSettled };
+  const parentOf = tree.threadParents(workspace);
+  function rowOrigin(thread: Conversation): RowOrigin | undefined {
+    const parent = parentOf(thread);
+    return parent && !parent.separated ? { kind: parent.kind, title: parent.thread.title, state: parent.state } : undefined;
+  }
+  return { ...shelves, active, projects, scoped, folders, sections, emptyProject, visibleSnoozed, visibleSettled,
+    rowOrigin, startedFrom: origin };
 }
 
 export function visibleSidebarRows(snapshot: Snapshot, options?: SidebarRowsOptions): Row[] {

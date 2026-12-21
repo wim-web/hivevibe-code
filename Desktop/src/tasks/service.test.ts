@@ -271,12 +271,17 @@ test("worktree delegation runs at the original committed revision without copyin
   const head = git("rev-parse", "HEAD");
   writeFileSync(join(path, "file.txt"), "working edit");
   const box = fixture({ root: path, env });
-  box.edit((workspace) => { workspace.projects[0]!.path = path; });
+  const threadGroupID = newID();
+  box.edit((workspace) => {
+    workspace.projects[0]!.path = path;
+    locate(workspace, box.parentID).thread.threadGroupID = threadGroupID;
+  });
   box.start();
   const result = await box.service.handleTool(box.event("delegate_task", { task: "Inspect committed files", isolation: "worktree", mode: "wait", timeoutMs: 10_000 }));
   expect(result.status).toBe("completed");
   const task = box.workspace().delegatedTasks?.[0]!;
-  const location = locate(box.workspace(), task.childThreadID!).thread.location;
+  const { location, threadGroupID: inherited } = locate(box.workspace(), task.childThreadID!).thread;
+  expect(inherited).toBe(threadGroupID);
   expect(location && "worktree" in location).toBe(true);
   if (!location || !("worktree" in location)) throw new Error("Worktree unavailable.");
   expect(location.worktree.base).toBe(head);

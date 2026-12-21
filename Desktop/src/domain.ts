@@ -18,6 +18,7 @@ const strings = z.array(z.string()).optional();
 const id = uuid.optional();
 const idleMode = z.enum(["off", "onReturn", "beforeCacheExpires"]).optional();
 const streaming = z.enum(["turn", "paragraph"]).optional();
+// A new mode goes in a field of its own: builds that don't know it refuse the whole workspace.
 const environment = z.enum(["local", "worktree"]).optional();
 export const permissionSchema = z.enum(["supervised", "autoAcceptEdits", "auto", "fullAccess"]);
 export type ToolPermission = z.infer<typeof permissionSchema>;
@@ -72,7 +73,7 @@ const providerSubagent = z.looseObject({
 });
 const localLocation = z.union([
   z.strictObject({ project: z.object({}) }),
-  z.strictObject({ newWorktree: z.object({ branch: z.string(), base: z.string() }) }),
+  z.strictObject({ newWorktree: z.object({ branch: z.string(), base: z.string(), cow: flag }) }),
   z.strictObject({ worktree: z.object({ path: z.string(), base: text }) }),
 ]);
 const locationSchema = z.union([
@@ -84,7 +85,7 @@ const locationSchema = z.union([
 const worktreeLaunch = z.looseObject({
   prompt: z.string(), id, originalDraft: text, stage: z.enum(["createCheckout", "openThread", "sendPrompt"]),
   failure: text, targetPath: text, interruption: z.enum(["cancel", "workLocally"]).optional(),
-  checkout: z.looseObject({ path: z.string(), branch: z.string(), head: z.string(), owner: z.string(), base: text }).optional(),
+  checkout: z.looseObject({ path: z.string(), branch: z.string(), head: z.string(), owner: z.string(), base: text, shared: strings }).optional(),
 });
 const point = z.object({ threadID: uuid, messageID: z.string() });
 const contextTransfer = z.looseObject({
@@ -101,6 +102,7 @@ const conversation = z.looseObject({
   queuedMessages: z.array(queued).optional(), forkOrigin: z.looseObject({
     threadID: uuid, messageID: z.string(), sourceContext: threadContextRecordSchema.optional(),
   }).optional(),
+  quotedFrom: id, separateFromParent: flag, childrenCollapsed: flag, threadGroupID: id,
   dismissedPullRequests: z.array(z.string()).optional(),
   pullRequestWakes: z.array(z.looseObject({
     id: uuid, reference: z.string(), changes: z.array(z.string()),
@@ -141,9 +143,11 @@ const project = z.looseObject({
   detached: flag, pinned: flag, inSidebarScope: flag, sidebarFolderCollapsed: flag,
   conversations: z.array(conversation), selectedConversation: id, createdAt: time,
   modelOverride: modelSchema.optional(), kind: z.literal("scratch").optional(),
-  icon: projectIcon.optional(), threadEnvMode: environment, newWorktreesStartFromRemote: flag, responseStreamingMode: streaming,
+  icon: projectIcon.optional(), threadEnvMode: environment, threadEnvCow: flag, newWorktreesStartFromRemote: flag, responseStreamingMode: streaming,
 });
 export type Project = z.infer<typeof project>;
+const folderKey = z.union([uuid, z.literal("scratch")]);
+const threadGroup = z.looseObject({ id: uuid, name: z.string(), folder: folderKey, collapsed: flag });
 const projectGroup = z.looseObject({
   id: uuid, name: z.string(), projectIDs: z.array(uuid), includesScratch: flag, sidebarCollapsed: flag,
 });
@@ -163,13 +167,13 @@ export const workspaceSchema = z.looseObject({
   }).optional(),
   snoozeOptions: z.array(snoozeOptionSchema).optional(),
   welcomeCompleted: flag, addProjectBaseDirectory: text, confirmThreadArchive: flag, worktreesDirectory: text,
-  newWorktreesStartFromRemote: flag, defaultThreadEnvMode: environment, responseStreamingMode: streaming,
+  newWorktreesStartFromRemote: flag, defaultThreadEnvMode: environment, defaultThreadEnvCow: flag, responseStreamingMode: streaming,
   stashedPrompts: z.array(z.looseObject({ id: uuid, createdAt: z.number(), prompt: z.string(), attachments })).optional(),
   threadLinkID: id, snoozedShelfExpanded: flag,
   favoriteModels: z.array(z.object({ account: z.string(), model: z.string() })).optional(),
   providers: z.record(z.string(), preferences).optional(), piProviders: strings, idleCompaction: idleMode,
   dismissedResumeCompaction: strings, defaultToolPermission: savedPermission.optional(), toolsWithoutApproval: strings,
-  projectOrder: z.array(z.union([uuid, z.literal("scratch")])).optional(),
+  projectOrder: z.array(folderKey).optional(), threadGroups: z.array(threadGroup).optional(),
   projectGroups: z.array(projectGroup).optional(), ungroupedProjectsCollapsed: flag,
   automationTasks: z.array(automationTaskSchema).optional(), delegatedTasks: z.array(delegatedTaskSchema).optional(),
 }).refine(({ projects }) => {
@@ -255,8 +259,20 @@ export function locate(workspace: Workspace, threadID: string) {
   throw new Error("This thread is no longer available.");
 }
 
+export type ThreadEnvironment = "local" | "worktree" | "cow";
+const withCow = (mode?: "local" | "worktree", cow?: boolean) => mode === "worktree" && cow ? "cow" : mode;
+export const workspaceEnvironment = (workspace: Workspace): ThreadEnvironment =>
+  withCow(workspace.defaultThreadEnvMode, workspace.defaultThreadEnvCow) ?? "local";
+/** The project's own choice, if it has one. */
+export const projectEnvironment = (project?: Project): ThreadEnvironment | undefined =>
+  withCow(project?.threadEnvMode, project?.threadEnvCow);
+
+export function newThreadEnvironment(workspace: Workspace, project?: Project): ThreadEnvironment {
+  return project?.kind ? "local" : projectEnvironment(project) ?? workspaceEnvironment(workspace);
+}
+
 export function newThreadsUseWorktree(workspace: Workspace, project?: Project) {
-  return !project?.kind && (project?.threadEnvMode ?? workspace.defaultThreadEnvMode) === "worktree";
+  return newThreadEnvironment(workspace, project) !== "local";
 }
 
 export function worktreesStartFromRemote(workspace: Workspace, project?: Project) {

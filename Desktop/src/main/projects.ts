@@ -15,6 +15,7 @@ import { canQuoteThread, canReceiveQuote, createThread, draftListing, openThread
 import { WorkspaceDirectory } from "../workspace/io";
 import { folderID, projectFolder } from "../workspace/project-paths";
 import { projectKey, sidebarProjects } from "../workspace/project-order";
+import { createThreadGroup, findThreadGroup, moveToGroup, separateThread, ungroupThreads } from "../workspace/thread-tree";
 import { mergeBack } from "./history";
 import { WorkspaceState } from "./state";
 import { Turns } from "./turns";
@@ -315,6 +316,8 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           const p = requireProject(w, project.id);
           p.kind = undefined;
           p.title = locate(w, req.threadID).thread.title;
+          // The group stays with the threads that still have no project.
+          for (const thread of p.conversations) thread.threadGroupID = undefined;
         });
         break;
       }
@@ -413,6 +416,28 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           else if (!req.id) w.ungroupedProjectsCollapsed = !w.ungroupedProjectsCollapsed;
         });
         break;
+      case "createThreadGroup": {
+        let groupID: string | undefined;
+        edit(w => {
+          const { project, thread } = locate(w, req.threadID);
+          groupID = createThreadGroup(w, project, thread, req.name);
+        });
+        return { ...done, groupID };
+      }
+      case "moveToThreadGroup": edit(w => {
+        const { project, thread } = locate(w, req.threadID);
+        moveToGroup(w, project, thread, req.groupID ?? undefined);
+      }); break;
+      case "renameThreadGroup": edit(w => { findThreadGroup(w, req.id).name = req.name; }); break;
+      case "threadGroup": edit(w => {
+        if (req.operation === "delete") ungroupThreads(w, req.id);
+        else findThreadGroup(w, req.id).collapsed = req.operation === "collapse";
+      }); break;
+      case "threadTree": edit(w => {
+        const { project, thread } = locate(w, req.threadID);
+        if (req.operation === "expand" || req.operation === "collapse") thread.childrenCollapsed = req.operation === "collapse";
+        else separateThread(w, project, thread, req.operation === "detach");
+      }); break;
       case "mergeBack": {
         const threadID = mergeBack(state, req.threadID);
         edit(w => { const { thread, project } = locate(w, threadID); openThread(w, project, thread); });

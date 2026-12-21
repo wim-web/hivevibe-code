@@ -61,7 +61,25 @@ const flat: ThreadList = { ...list, grouped: false,
   active: list.projects.flatMap((project) => project.threads.map((row) => ({ ...row, project: project.title, projectID: project.id, monogram: project.monogram }))),
   projects: list.projects.map((project) => ({ ...project, threads: [] })) };
 
-const rowActions = { run: async () => ({ ok: true as const }), snoozes: async () => ({ ok: true as const }), snooze: async () => ({ ok: true as const }) };
+/** The first folder with a group in it, and threads under the ones they were started from. */
+const phoneGroup = { id: id(1).replace(/1/g, "a"), name: "スマホ対応" };
+const grouped: ThreadList = { ...list, pinned: [], projects: [{ id: "p1", title: "hivevibe-code", monogram: "HC", threadGroups: [phoneGroup], threads: [
+  { id: id(1), title: "スマホの通知を出し分ける", status: "working", provider: "claude", groupID: phoneGroup.id, canSnooze: true },
+  { id: id(2), title: "通知設定の画面を先に作る", status: "done", provider: "claude", groupID: phoneGroup.id, canSnooze: true, under: id(1),
+    origin: { kind: "fork", title: "スマホの通知を出し分ける" } },
+  { id: id(3), title: "スマホで添付を開く", updatedAt: now - 2 * 3_600_000, provider: "openai", groupID: phoneGroup.id, canSnooze: true },
+  { id: id(4), title: "サイドバーの並び順を直す", updatedAt: now - 40 * 60_000, provider: "claude", canSnooze: true,
+    pullRequest: { text: "131", state: "open", checks: "passed", label: "PR #131" } },
+  { id: id(5), title: "並び順のテストを追加", status: "working", provider: "openai", under: id(4), origin: { kind: "task", title: "サイドバーの並び順を直す" } },
+  { id: id(6), title: "ほかのアプリの並べ方を調べる", updatedAt: now - 35 * 60_000, provider: "claude", under: id(4),
+    origin: { kind: "quote", title: "サイドバーの並び順を直す" } },
+  { id: id(7), title: "CI のログをまとめて表示", updatedAt: now - 5 * 3_600_000, provider: "claude",
+    origin: { kind: "fork", title: "CI の状態を共有する", state: "settled" } },
+  { id: id(8), title: "起動が遅い原因を調べる", updatedAt: now - 26 * 3_600_000, provider: "claude" },
+] }] };
+
+const rowActions = { run: async () => ({ ok: true as const }), snoozes: async () => ({ ok: true as const }), snooze: async () => ({ ok: true as const }),
+  arrange: async () => ({ ok: true as const }) };
 const snoozePresets = [{ id: "later", label: "あとで", detail: "18:00" }, { id: "tomorrow", label: "明日", detail: "12月12日(土) 9:00" },
   { id: "week", label: "来週", detail: "12月14日(月) 9:00" }];
 
@@ -127,7 +145,7 @@ const sheet = { failure: "", busy: false, change: () => {}, close: () => {}, t: 
 
 /** The Mac's Workspace menu for a project with a repository whose last thread ran in a worktree. */
 const workspace: WorkspacePicker = {
-  choices: [{ id: "local", label: "現在のチェックアウト" }, { id: "worktree", label: "新しいワークツリー" },
+  choices: [{ id: "local", label: "現在のチェックアウト" }, { id: "worktree", label: "新しいワークツリー" }, { id: "cow", label: "新しいワークツリー（CoW）" },
     { id: "previous", label: "前のワークツリー", detail: "fix/sidebar-order" }],
   selected: "worktree",
 };
@@ -187,6 +205,16 @@ test("writes the screens", async () => {
       menu={{ row: second, kind: "folder" }} />);
     await page("18-list-snooze", <ThreadListView session={session} list={list} limits={limits} online now={now} actions={rowActions}
       menu={{ row: second, kind: "folder", presets: snoozePresets }} />);
+  }
+  const nested = grouped.projects[0]?.threads[1];
+  await page("40-list-groups", <ThreadListView session={session} list={grouped} limits={limits} online now={now} actions={rowActions} />);
+  await page("41-list-groups-one-line", <ThreadListView session={session} list={{ ...grouped, multiline: false }} limits={limits} online now={now} actions={rowActions} />);
+  await page("42-group-menu", <ThreadListView session={session} list={grouped} limits={limits} online now={now} actions={rowActions} groupMenu={phoneGroup} />);
+  if (nested) {
+    for (const [name, step] of [["43-group-row-menu", "menu"], ["44-group-choices", "groups"], ["45-group-new", "newGroup"]] as const) {
+      await page(name, <ThreadListView session={session} list={grouped} limits={limits} online now={now} actions={rowActions}
+        menu={{ row: step === "menu" ? nested : grouped.projects[0]?.threads[3] ?? nested, kind: "folder", step }} />);
+    }
   }
   const start = async () => ({ ok: true as const });
   const options = { workspace, permission };

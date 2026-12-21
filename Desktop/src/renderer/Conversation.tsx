@@ -206,7 +206,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
           <Lock className="size-3.5 shrink-0" /><span className="truncate" title={cloudLabel(thread)}>{cloudLabel(thread)}</span>
         </div>}
         {!cloud && !project.kind && <GitWorkspacePicker threadID={threadID} invoke={bridge.git}
-          workspaceMode={mode} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
+          workspaceMode={mode} cow={location && "newWorktree" in location && location.newWorktree.cow} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
           commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
           revision={state.lastFinishedTurnID} />}
       </>}

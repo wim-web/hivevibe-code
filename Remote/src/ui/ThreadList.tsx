@@ -1,8 +1,8 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
-import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadList as ThreadListData, ThreadRow,
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import { arrangeThreads, pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
+import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadGroup, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
 import { AppUpdateSheet, updateLabel } from "./AppUpdateSheet";
 import { Icon } from "./icons";
@@ -10,18 +10,19 @@ import { emptyLive, live } from "./live";
 import { activeGroup, filtered, useProjectFilter } from "./projects";
 import { ProjectSheet } from "./ProjectSheet";
 import { PushNotifications } from "./PushNotifications";
-import { RowMenu, type RowActions } from "./RowMenu";
+import { RowMenu, type RowActions, type RowMenuStep } from "./RowMenu";
 import { Sheet } from "./Sheet";
 import { useText } from "./text";
 import { attempt, problem } from "./Composer";
+import { GroupHeading, GroupMenu, threadSections } from "./ThreadGroups";
 import { ThreadRowView, type RowKind, type RowProps, type SwipeAction } from "./ThreadRows";
 import { useNow } from "./time";
 import { DoubleRing, summary, UsageSheet } from "./Usage";
 
 // The first screen: the Mac app's sidebar, laid out as the Mac's own is (Settings → Appearance). Its header filters
 // the projects and starts a thread. Pinned threads come first, as cards; then each project is a folder of its
-// threads, on one line or two, or, when they are not grouped, every thread is a card. Snoozed and settled threads
-// wait in shelves at the bottom; the footer has the settings and the accounts' limits. Swiping a row to the left
+// threads, on one line or two, in its groups and with the threads started from another under it, or, when they are not
+// grouped, every thread is a card. Snoozed and settled threads wait in shelves at the bottom; the footer has the settings and the accounts' limits. Swiping a row to the left
 // uncovers Snooze and Settle, and pressing it for a moment opens the rest of what the Mac's row offers: the pin.
 
 export function Wordmark({ appName }: { appName: string }) {
@@ -30,7 +31,7 @@ export function Wordmark({ appName }: { appName: string }) {
 
 const collapsedKey = "hvc.remote.collapsed";
 
-/** The folders and shelves this device keeps closed. */
+/** The folders, their groups, the threads with others under them, and the shelves this device keeps closed. */
 function useCollapsed() {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(["snoozed", "settled"]));
   useEffect(() => {
@@ -61,10 +62,12 @@ export function ThreadList({ session }: { session: Session }) {
   const run = useServerFn(rowAction);
   const presets = useServerFn(snoozeOptions);
   const snooze = useServerFn(snoozeThread);
+  const arrange = useServerFn(arrangeThreads);
   const actions: RowActions = {
     run: (threadID, action) => run({ data: { threadID, action } }),
     snoozes: (threadID) => presets({ data: { threadID } }),
     snooze: (threadID, preset) => snooze({ data: { threadID, preset } }),
+    arrange: (request) => arrange({ data: request }),
   };
   return <ThreadListView session={session} list={list} limits={limits} appUpdate={appUpdate} online={online} now={now} actions={actions} />;
 }
@@ -73,21 +76,24 @@ type Panel = "settings" | "update" | "projects" | "usage" | null;
 
 /**
  * The list as it looks for what the Mac sent. `open` and `chosen` start it with a sheet up or a filter set, and
- * `menu` with a row's menu open (on its Snooze presets, if given), for a preview or a test.
+ * `menu` with a row's menu open (on its Snooze presets, if given) or a group's, for a preview or a test.
  */
-export function ThreadListView({ session, list, limits = null, appUpdate, online, now, open = null, chosen: initial, actions, menu: shownMenu }: {
+export function ThreadListView({ session, list, limits = null, appUpdate, online, now, open = null, chosen: initial, actions,
+  menu: shownMenu, groupMenu: shownGroup }: {
   session: Session; list: ThreadListData | null; limits?: AccountLimits[] | null; online: boolean; now: number | null;
   appUpdate?: AppUpdate;
   open?: Panel; chosen?: string[];
   /** What a row's menu asks of the Mac. Without it the rows have no menu. */
   actions?: RowActions;
-  menu?: { row: ThreadRow; kind: RowKind; snooze?: boolean; presets?: SnoozeOption[] };
+  menu?: { row: ThreadRow; kind: RowKind; step?: RowMenuStep; presets?: SnoozeOption[] };
+  groupMenu?: ThreadGroup;
 }) {
   const t = useText();
   const [collapsed, toggle] = useCollapsed();
   const [panel, setPanel] = useState<Panel>(open);
   const [saved, choose] = useProjectFilter();
-  const [menu, setMenu] = useState<{ row: ThreadRow; kind: RowKind; snooze?: boolean } | null>(shownMenu ?? null);
+  const [menu, setMenu] = useState<{ row: ThreadRow; kind: RowKind; step?: RowMenuStep } | null>(shownMenu ?? null);
+  const [groupMenu, setGroupMenu] = useState<ThreadGroup | null>(shownGroup ?? null);
   /** Why a row's button did not do what it says. */
   const [failure, setFailure] = useState("");
   const chosen = initial ?? saved;
@@ -109,7 +115,7 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
     if (!actions) return;
     setFailure("");
     // Snooze has presets to choose from; the others are done as they are tapped, and the Mac's news moves the row.
-    if (action === "snooze") return setMenu({ row, kind, snooze: true });
+    if (action === "snooze") return setMenu({ row, kind, step: "snooze" });
     const outcome = await attempt(() => actions.run(row.id, action));
     if (!outcome.ok) setFailure(problem(outcome.error, t));
   };
@@ -146,8 +152,8 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
           <ul className="cards">{cards.map((row) => <li key={row.id}><ThreadRowView row={row} kind="card" {...rows} /></li>)}</ul>
         ) : null}
         {folders.map((project) => (
-          <Folder key={project.id} project={project} closed={collapsed.has(project.id)} toggle={() => toggle(project.id)}
-            multiline={list?.multiline === true} rows={rows} />
+          <Folder key={project.id} project={project} collapsed={collapsed} toggle={toggle}
+            multiline={list?.multiline === true} rows={rows} groupMenu={actions ? setGroupMenu : undefined} />
         ))}
         {snoozed.length > 0 ? (
           <Shelf title={t("Snoozed", "スヌーズ中")} kind="snoozed" threads={snoozed} closed={collapsed.has("snoozed")}
@@ -181,9 +187,10 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
       ) : null}
       {panel === "usage" && limits ? <UsageSheet accounts={limits} close={() => setPanel(null)} t={t} now={now ?? undefined} /> : null}
       {menu && actions ? (
-        <RowMenu key={`${menu.row.id} ${menu.snooze ? "snooze" : "menu"}`} row={menu.row} kind={menu.kind} actions={actions} list={list}
-          snooze={menu.snooze} close={() => setMenu(null)} t={t} presets={shownMenu?.presets} />
+        <RowMenu key={`${menu.row.id} ${menu.step ?? "menu"}`} row={menu.row} kind={menu.kind} actions={actions} list={list}
+          step={menu.step} close={() => setMenu(null)} t={t} presets={shownMenu?.presets} />
       ) : null}
+      {groupMenu && actions ? <GroupMenu group={groupMenu} arrange={actions.arrange} close={() => setGroupMenu(null)} t={t} /> : null}
     </div>
   );
 }
@@ -191,9 +198,13 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
 /** What every row of the list is drawn with. */
 type Rows = Pick<RowProps, "machine" | "now" | "t" | "menu" | "act">;
 
-function Folder({ project, closed, toggle, multiline, rows }: {
-  project: ProjectFolder; closed: boolean; toggle: () => void; multiline: boolean; rows: Rows;
+function Folder({ project, collapsed, toggle, multiline, rows, groupMenu }: {
+  project: ProjectFolder; collapsed: Set<string>; toggle: (id: string) => void; multiline: boolean; rows: Rows;
+  groupMenu?: (group: ThreadGroup) => void;
 }) {
+  const closed = collapsed.has(project.id);
+  const sections = closed ? [] : threadSections(project);
+  const headed = sections.some(({ group }) => group);
   // A closed folder shows its most urgent thread's color, as the Mac sidebar does.
   const urgent = closed ? urgency(project.threads) : null;
   const { t } = rows;
@@ -202,7 +213,7 @@ function Folder({ project, closed, toggle, multiline, rows }: {
   return (
     <section className="folder">
       <div className="folder-header">
-        <button type="button" className="folder-head" aria-expanded={!closed} onClick={toggle}>
+        <button type="button" className="folder-head" aria-expanded={!closed} onClick={() => toggle(project.id)}>
           <span className="monogram" aria-hidden="true">{project.monogram}</span>
           <span className="folder-name">{project.title}</span>
           {urgent ? <span className={`dot ${urgent}`} /> : null}
@@ -213,9 +224,31 @@ function Folder({ project, closed, toggle, multiline, rows }: {
           <Icon name="squarePen" />
         </Link>
       </div>
-      {closed ? null : (
-        <ul>{project.threads.map((row) => <li key={row.id}><ThreadRowView row={row} kind="folder" multiline={multiline} {...rows} /></li>)}</ul>
-      )}
+      {sections.map(({ group, nodes }) => {
+        const shut = group !== undefined && collapsed.has(group.id);
+        const threads = nodes.flatMap(({ row, children }) => [row, ...children]);
+        return (
+          <Fragment key={group?.id ?? "none"}>
+            {group ? <GroupHeading group={group} count={threads.length} closed={shut} urgent={shut ? urgency(threads) : null}
+              toggle={() => toggle(group.id)} menu={groupMenu} />
+              : headed ? <p className="group-head plain"><span>{t("No group", "グループなし")}</span><span className="group-line" /></p> : null}
+            {shut ? null : (
+              <ul>{nodes.map(({ row, children }) => {
+                const folded = children.length > 0 && collapsed.has(row.id);
+                return (
+                  <Fragment key={row.id}>
+                    <li><ThreadRowView row={row} kind="folder" multiline={multiline} {...rows} family={children.length > 0
+                      ? { count: children.length, closed: folded, urgent: folded ? urgency(children) : null, toggle: () => toggle(row.id) } : undefined} /></li>
+                    {folded ? null : children.map((child) => (
+                      <li key={child.id} className="nested-row"><ThreadRowView row={child} kind="folder" multiline={multiline} nested {...rows} /></li>
+                    ))}
+                  </Fragment>
+                );
+              })}</ul>
+            )}
+          </Fragment>
+        );
+      })}
     </section>
   );
 }

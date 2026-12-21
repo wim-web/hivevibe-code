@@ -1,6 +1,6 @@
 import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesColumn, Check, ChevronDown, Copy,
-  FolderPlus, Layers, ListFilter, PanelLeftClose, Pencil, Pin, PinOff, Plus, RotateCcw,
-  Settings, SquarePen, Timer, Trash2, X } from "lucide-react";
+  CornerLeftUp, Ellipsis, FolderPlus, Layers, ListFilter, PanelLeftClose, Pencil, Pin, PinOff, Plus, RotateCcw,
+  Settings, SquarePen, Timer, Trash2, Ungroup, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { appendAttachments, prepareAttachment } from "../chat/attachments";
 import { useQuoteDrag, useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
@@ -18,14 +18,15 @@ import type { SettingsInvoke, SettingsPage } from "../settings/contract";
 import { paneDragType } from "../panes";
 import { canQuoteThread, canReceiveQuote, type Row } from "../threads";
 import { projectKey } from "../workspace/project-order";
+import { openThreadGroups, threadGroups } from "../workspace/thread-tree";
 import { IconButton, ProjectIcon, restorePopupFocus, SidebarMenu, type MenuEntry, type MenuItem, type PopupAnchor } from "./controls";
-import { activeProjectGroup, folderDot, groupContains, projectTitle, readSidebarSettledExpanded, runningSubagents,
+import { activeProjectGroup, folderDot, groupContains, nodeRows, projectTitle, readSidebarSettledExpanded, runningSubagents,
   saveSidebarSettledExpanded, sidebarLayout, startSidebarThread, threadRowState, visibleSidebarRows,
-  type Folder, type Section } from "./model";
+  type Folder, type Section, type ThreadNode, type ThreadSection } from "./model";
 import { ProjectFilter } from "./ProjectFilter";
 import { ProjectOrderEditor } from "./ProjectOrderEditor";
 import { SnoozeDialog } from "./SnoozeDialog";
-import { ThreadRow, type RowOperation, type RowVariant } from "./ThreadRow";
+import { InlineRename, ThreadRow, type RowOperation, type RowVariant } from "./ThreadRow";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
 import "./sidebar.css";
@@ -103,6 +104,11 @@ export function Sidebar(props: SidebarProps) {
   const [reordering, setReordering] = useState(false);
   const dragOrigin = useRef<string>(undefined);
   const [drop, setDrop] = useState<Drop>();
+  // In project folders a dragged thread changes groups. It stays in its folder, named by its project key.
+  const [moving, setMoving] = useState<{ threadID: string; folder: string }>();
+  const movingOrigin = useRef<typeof moving>(undefined);
+  const [groupDrop, setGroupDrop] = useState<string>();
+  const [renamingGroup, setRenamingGroup] = useState<string>();
   const [attachmentTarget, setAttachmentTarget] = useState<string>();
   const [folderDrop, setFolderDrop] = useState(false);
   const quoteDrop = useQuoteDrop(blocked);
@@ -235,6 +241,26 @@ export function Sidebar(props: SidebarProps) {
     );
     return { label: t("Copy", "コピー"), icon: <Copy />, disabled: !items.length, items };
   }
+  function treeItems({ thread, project }: Row): MenuEntry[] {
+    const items: MenuEntry[] = [];
+    const current = threadGroups(workspace, project).find(group => group.id === thread.threadGroupID);
+    if (grouped) {
+      items.push({ label: t("Add to group", "グループに追加"), icon: <Layers />, items: [
+        ...openThreadGroups(workspace, project).filter(group => group !== current).map(group => ({ label: group.name, icon: <Layers />,
+          choose: () => perform({ action: "moveToThreadGroup", threadID: thread.id, groupID: group.id }) })),
+        { label: t("New group…", "新しいグループ…"), icon: <Plus />, choose: () => run(async () => {
+          const result = await invoke({ action: "createThreadGroup", threadID: thread.id, name: t("New group", "新しいグループ") });
+          if (result.type === "done") setRenamingGroup(result.groupID);
+        }) },
+      ] });
+      if (current) items.push({ label: t("Remove from group", "グループから外す"), icon: <X />,
+        choose: () => perform({ action: "moveToThreadGroup", threadID: thread.id, groupID: null }) });
+    }
+    if (rows.startedFrom(thread)) items.push({ icon: <CornerLeftUp />,
+      label: thread.separateFromParent ? t("Put back under parent thread", "親スレッドの下に戻す") : t("Separate from parent thread", "親スレッドから切り離す"),
+      choose: () => perform({ action: "threadTree", threadID: thread.id, operation: thread.separateFromParent ? "attach" : "detach" }) });
+    return items.length ? [...items, "separator"] : items;
+  }
   function threadItems(row: Row): MenuEntry[] {
     const { thread, project } = row;
     const op = (operation: RowOperation) => () => rowOperation(thread.id, operation);
@@ -256,7 +282,7 @@ export function Sidebar(props: SidebarProps) {
       snoozed ? { label: t("Wake thread", "スレッドを起こす"), icon: <AlarmClock />, choose: op("wake") }
         : { label: t("Snooze", "スヌーズ"), icon: <AlarmClock />, items: snoozeItems(row),
           disabled: !canSnoozeConversation(thread, snapshot.threads[thread.id], selectedThread?.id === thread.id, clock) },
-      "separator",
+      "separator", ...treeItems(row),
     );
     items.push({ label: t("Rename thread", "スレッド名を変更"), icon: <Pencil />, choose: () => setRenaming(thread.id) });
     if (project.kind) items.push({ label: t("Turn into project", "プロジェクトに変換"), icon: <FolderPlus />,
@@ -285,7 +311,9 @@ export function Sidebar(props: SidebarProps) {
 
   function clearDrag() {
     dragOrigin.current = undefined;
+    movingOrigin.current = undefined;
     setDragged(undefined); setReordering(false); setDrop(undefined); setAttachmentTarget(undefined); setFolderDrop(false);
+    setMoving(undefined); setGroupDrop(undefined);
   }
   function finishDrop(target: Drop) {
     const id = dragOrigin.current;
@@ -336,10 +364,10 @@ export function Sidebar(props: SidebarProps) {
     if (files.length) run(() => onProjectDrop(files));
   }
 
-  function threadRow(row: Row, variant: RowVariant) {
+  function threadRow(row: Row, variant: RowVariant, place: { nested?: boolean; node?: ThreadNode } = {}) {
     const id = row.thread.id;
     const current = selectedThread?.id === id;
-    const movable = !grouped && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
+    const movable = (!grouped || variant === "folder") && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
     const shelf = movable && variant === "card" ? row.thread.shelf === "pinned" ? "pinned" : "active" : undefined;
     const canDropFile = !row.thread.archived && !row.thread.importedPiSessionID && !row.thread.worktreeLaunch
       && !row.thread.composerSubmission && (!blocked || current) && Boolean(onThreadDrop || chatInvoke);
@@ -351,7 +379,10 @@ export function Sidebar(props: SidebarProps) {
     const opens = !!onThreadDrag && !blocked;
     const quotable = !!quoteTarget || opens && canQuoteThread(row.thread);
     return <ThreadRow key={id} row={row} snapshot={snapshot} selected={current} variant={variant} clock={clock}
-      quoteTarget={quoteTarget}
+      quoteTarget={quoteTarget} origin={rows.rowOrigin(row.thread)} nested={place.nested}
+      family={place.node?.children.length ? { count: place.node.children.length, collapsed: place.node.collapsed,
+        dot: statusOf(place.node.children),
+        toggle: () => perform({ action: "threadTree", threadID: id, operation: place.node!.collapsed ? "expand" : "collapse" }) } : undefined}
       childrenRunning={children.get(id) ?? 0} hostLabel={hostLabel} renaming={renaming === id}
       disabled={blocked} disableTooltip={Boolean(quote || menu || filterAnchor || customSnooze || archiveConfirm)} canClearDraft={Boolean(chatInvoke)}
       canSnooze={canSnoozeConversation(row.thread, snapshot.threads[id], current, clock)} onSelect={() => selectThread(id)}
@@ -372,8 +403,11 @@ export function Sidebar(props: SidebarProps) {
           event.dataTransfer.effectAllowed = !quotable ? "move" : movable || opens ? "copyMove" : "copy";
           if (movable) {
             event.dataTransfer.setData(dragType, id);
-            dragOrigin.current = id;
-            setReordering(true);
+            if (variant === "folder") setMoving(movingOrigin.current = { threadID: id, folder: projectKey(row.project) });
+            else {
+              dragOrigin.current = id;
+              setReordering(true);
+            }
           }
           if (quotable) quoteDrag?.start(event, { threadID: id });
           if (opens) {
@@ -419,8 +453,11 @@ export function Sidebar(props: SidebarProps) {
         },
       }} />;
   }
+  function statusOf(hidden: Row[]) {
+    return folderDot(hidden.map(({ thread }) => threadRowState(snapshot, thread, clock, children.get(thread.id))));
+  }
   function dot(hidden: Row[]) {
-    const status = folderDot(hidden.map(({ thread }) => threadRowState(snapshot, thread, clock, children.get(thread.id))));
+    const status = statusOf(hidden);
     return status && <span className="tn-sidebar-dot" data-status={status} aria-hidden="true" />;
   }
   function projectSettingsButton(project: Project) {
@@ -429,8 +466,68 @@ export function Sidebar(props: SidebarProps) {
     return <IconButton className="tn-sidebar-folder-settings" label={t(`Project settings for ${title}`, `${title} のプロジェクト設定`)}
       onClick={() => openSettings("project", project.id)}><Settings /></IconButton>;
   }
-  function renderFolder({ project, rows, hidden }: Folder) {
+  function groupMenu(group: NonNullable<ThreadSection["group"]>, anchor: PopupAnchor) {
+    setMenu({ label: group.name, anchor, items: [
+      { label: t("Rename group", "グループ名を変更"), icon: <Pencil />, choose: () => setRenamingGroup(group.id) },
+      { label: t("Ungroup (keeps threads)", "グループを解除（スレッドは残る）"), icon: <Ungroup />,
+        choose: () => perform({ action: "threadGroup", id: group.id, operation: "delete" }) },
+    ] });
+  }
+  function groupHeading(group: ThreadSection["group"], section: ThreadSection) {
+    if (!group) return <div className="tn-sidebar-thread-group-heading"><span>{t("No group", "グループなし")}</span>
+      <span className="tn-sidebar-boundary-line" /></div>;
+    if (renamingGroup === group.id) return <div className="tn-sidebar-thread-group-heading"><Layers aria-hidden="true" />
+      <InlineRename original={group.name} label={t("Group name", "グループ名")} testID="sidebar-thread-group-rename"
+        onCancel={() => setRenamingGroup(undefined)} onCommit={name => {
+          setRenamingGroup(undefined);
+          if (name && name !== group.name) perform({ action: "renameThreadGroup", id: group.id, name });
+        }} /></div>;
+    const threads = section.nodes.flatMap(nodeRows);
+    return <div className="tn-sidebar-thread-group-heading" onContextMenu={event => groupMenu(group, popupAt(event))}>
+      <button type="button" className="tn-sidebar-thread-group-toggle" aria-expanded={!section.collapsed} data-testid={`thread-group-${group.id}`}
+        onClick={() => perform({ action: "threadGroup", id: group.id, operation: section.collapsed ? "expand" : "collapse" })}>
+        <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /><Layers aria-hidden="true" />
+        <span className="tn-sidebar-ellipsis">{group.name}</span>{section.collapsed && dot(threads)}
+        <span className="tn-sidebar-boundary-line" /><span className="tn-sidebar-folder-count">{threads.length}</span>
+      </button>
+      <IconButton label={t(`Menu for group ${group.name}`, `グループ「${group.name}」のメニュー`)} aria-haspopup="menu"
+        data-testid={`thread-group-menu-${group.id}`} onClick={event => {
+          const { left, bottom } = event.currentTarget.getBoundingClientRect();
+          groupMenu(group, { x: left, y: bottom, restoreFocus: event.currentTarget });
+        }}><Ellipsis /></IconButton>
+    </div>;
+  }
+  function renderThreadGroup(folder: string, section: ThreadSection, headed: boolean) {
+    const { group, nodes, collapsed } = section;
+    const key = `${folder}/${group?.id ?? ""}`;
+    const accepts = () => movingOrigin.current?.folder === folder;
+    return <div className={`tn-sidebar-thread-group${group ? " is-named" : ""}${groupDrop === key ? " is-drop-target" : ""}`} key={key}
+      data-thread-group={group?.id ?? "none"} onDragOver={event => {
+        if (!headed || !accepts()) return;
+        event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "move";
+        setGroupDrop(key);
+      }} onDragLeave={event => {
+        if (groupDrop === key && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setGroupDrop(undefined);
+      }} onDrop={event => {
+        const threadID = movingOrigin.current?.threadID;
+        if (!headed || !accepts() || !threadID) return;
+        event.preventDefault(); event.stopPropagation();
+        clearDrag();
+        if (nodes.some(node => nodeRows(node).some(({ thread }) => thread.id === threadID))) return;
+        perform({ action: "moveToThreadGroup", threadID, groupID: group?.id ?? null });
+      }}>
+      {headed && groupHeading(group, section)}
+      {!collapsed && nodes.flatMap(node => [threadRow(node.row, "folder", { node }),
+        ...node.collapsed ? [] : node.children.map(row => threadRow(row, "folder", { nested: true }))])}
+    </div>;
+  }
+  function renderFolder({ project, hidden, sections }: Folder) {
     const expanded = !project.sidebarFolderCollapsed;
+    const folder = projectKey(project);
+    const named = sections.some(section => section.group);
+    // While a thread is dragged there is always a way out of its group.
+    const shown = named && moving?.folder === folder && sections.every(section => section.group)
+      ? [...sections, { nodes: [], collapsed: false }] : sections;
     return <div className="tn-sidebar-folder" key={project.id} data-project-row={project.id}>
       <div className="tn-sidebar-folder-heading" onContextMenu={event => projectMenu(project, popupAt(event))}>
         <button type="button" className="tn-sidebar-folder-toggle" aria-expanded={expanded} data-testid={`project-group-${project.id}`}
@@ -443,7 +540,7 @@ export function Sidebar(props: SidebarProps) {
         <IconButton className="tn-sidebar-folder-add" label={t(`New thread in ${projectTitle(project)}`, `${projectTitle(project)}で新しいスレッド`)}
           disabled={blocked} onClick={() => startIn(project)} data-testid={`project-new-thread-${project.id}`}><SquarePen /></IconButton>
       </div>
-      {rows.map(row => threadRow(row, "folder"))}
+      {shown.map(section => renderThreadGroup(folder, section, named))}
     </div>;
   }
   function renderSection(section: Section) {
@@ -455,7 +552,7 @@ export function Sidebar(props: SidebarProps) {
         onContextMenu={group ? event => setMenu({ anchor: popupAt(event), label, items: [{ label: t("Show only this group", "このグループのみ表示"),
           icon: <Layers />, choose: () => perform({ action: "scope", projectIDs: rows.projects.filter(p => groupContains(group, p)).map(p => p.id) }) }] }) : undefined}>
         <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /><span className="tn-sidebar-ellipsis">{label}</span>
-        {collapsed && dot(folders.flatMap(folder => [...folder.rows, ...folder.hidden]))}
+        {collapsed && dot(folders.flatMap(folder => [...folder.sections.flatMap(section => section.nodes.flatMap(nodeRows)), ...folder.hidden]))}
         <span className="tn-sidebar-boundary-line" /><span className="tn-sidebar-folder-count">{folders.length}</span>
       </button>
       {!collapsed && folders.map(renderFolder)}
