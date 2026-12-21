@@ -26,6 +26,31 @@ Choose **Start without a project** on the empty home screen to work in a private
 - If a project folder moves, use **Relink folder…** under **Project settings → Checkouts** to point the project at the new path and retain its conversations.
 - To import a local Pi session as a read-only conversation, open **Help → Show Welcome → Find Pi Projects**.
 
+### Work in two windows
+
+Choose **File → New Window** or press ⌃⌘N to open another window, for example to keep two projects side by side. Each window has its own selected thread, and both show the same projects, threads and settings. You can open the same thread in both.
+
+- A page in the in-app browser appears in one window at a time: the one you used last with that browser panel open.
+- Closing a window leaves the others open. Closing the last window quits the app, and the next launch opens a single window.
+
+### Split a window
+
+Drag a thread from the sidebar onto the edge of the open conversation to show both. The left and right edges place them side by side, and the top and bottom edges stack them. A window holds up to four panes.
+
+| Drop the thread on | Result |
+| --- | --- |
+| An edge of a pane | Divides that pane |
+| The outer edge of a split window | Places the thread along that whole side, for example one tall pane on the left with two stacked on the right |
+| The center of a pane | Opens the thread there |
+| A message box | [Quotes the thread](#quote-a-thread-or-a-message) |
+
+- To rearrange a split, drag a pane by its header to any of these places. Dropping it on the center of another pane swaps the two.
+- Drag the line between two panes to resize them. Double-click it to make them equal.
+- Click a pane to make it active. The line above its header marks it. Sidebar clicks, shortcuts and the right panel apply to the active pane.
+- A thread appears in one pane at a time. Opening a thread that already has a pane goes to that pane.
+- To close a pane, click **×** in its header, or press ⌘W after closing the panels in it. The thread itself stays in the sidebar.
+- Each window has its own split. It is not restored after you quit the app.
+
 ### Find commands, messages and files
 
 | Shortcut | Action |
@@ -35,6 +60,7 @@ Choose **Start without a project** on the empty home screen to work in a private
 | ⌘P | Find a file by name |
 | ⌘⇧F | Search text in the checkout |
 | ⌘1 through ⌘9 | Open a visible sidebar thread |
+| ⌃⌘N | Open a new window |
 | ⌘, | Open Settings |
 
 Change shortcuts in **Settings → Keybindings**. Use **When** to limit where a shortcut works. For example, `!terminalFocus` keeps a shortcut out of the terminal.
@@ -68,7 +94,7 @@ During a turn, **Steer** sends instructions to the running agent when supported.
 
 ### Quote a thread or a message
 
-To quote a conversation, open the destination thread and hover over the source thread in the sidebar. Click the quotation mark icon to add the conversation text to the open draft. **Undo** removes the entire addition. Long conversations are split into numbered parts of up to 64 KB each. Quotes include user and assistant text in order and leave out files, progress updates and side chats.
+To quote a conversation, open the destination thread and hover over the source thread in the sidebar. Click the quotation mark icon, or drag the thread onto the message box, to add the conversation text to the open draft. **Undo** removes the entire addition. Long conversations are split into numbered parts of up to 64 KB each. Quotes include user and assistant text in order and leave out files, progress updates and side chats.
 
 Hover over your message or an assistant reply and click **Quote** to choose a draft. You can also drag **Quote** onto a sidebar thread or the **New thread** button. Each quote adds a copy of that message’s text (up to 64 KB) to the draft. The surrounding conversation and files stay in the original thread.
 
@@ -272,7 +298,7 @@ Watches resume when you reopen HiveVibe Code. To stop one, choose **Stop watchin
 
 ## Recover a draft or workspace
 
-Unsent text stays with its thread when you switch threads or quit. If saving fails, restore write access and select **Retry Saving** or **Retry and Quit**.
+Unsent text stays with its thread when you switch threads or quit. If saving fails, restore write access and select **Retry Saving** or **Retry and Close**.
 
 If the app cannot read its workspace index, the startup screen shows the affected folder and offers **Retry**. If a valid previous index exists, **Restore Previous Workspace** restores that project and thread list and keeps the damaged index and conversation files.
 

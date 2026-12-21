@@ -7,9 +7,10 @@ import { attachmentPayloadSchema } from "../chat/contract";
 import { appendAttachments } from "../chat/attachments";
 import { quoteAttachments, threadQuoteAttachments } from "./quotes";
 import type { WorkspaceRequest, MessageHit, WorkspaceResponse } from "../commands";
-import { locate, newID, now, selected, type ComposerAttachment, type Conversation, type Project, type Workspace } from "../domain";
+import { findOpen, locate, newID, now, selected, type ComposerAttachment, type Conversation, type Project, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { applyRowAction, setShelf, snoozeThread } from "../remote/threadRows";
+import { paneThreads } from "../panes";
 import { canQuoteThread, canReceiveQuote, createThread, draftListing, openThread, sidebarRows } from "../threads";
 import { WorkspaceDirectory } from "../workspace/io";
 import { folderID, projectFolder } from "../workspace/project-paths";
@@ -244,6 +245,11 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
     undo.clear();
     state.publish({ snoozeUndoCount: 0 });
   }
+  /** A split goes on with another pane when its active thread is archived, discarded or detached. */
+  function openRemainingPane(data: Workspace) {
+    const rest = paneThreads(state.snapshot().panes).flatMap(id => findOpen(data, id) ?? [])[0];
+    if (rest) openThread(data, rest.project, rest.thread);
+  }
   return async function command(req: Exclude<WorkspaceRequest, { action: "link" }>): Promise<WorkspaceResponse> {
     const { edit, workspace, snapshot } = state;
     const done = { type: "done" } as const;
@@ -263,6 +269,18 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           openThread(w, project, thread);
         });
         break;
+      case "arrangePanes": {
+        const shown = paneThreads(req.panes);
+        if (req.panes && !shown.includes(req.threadID) || [req.threadID, ...shown].some(id => !findOpen(workspace(), id))) {
+          throw new Error("The thread is unavailable.");
+        }
+        state.publish({ panes: req.panes });
+        if (selected(workspace()).thread?.id !== req.threadID) edit(w => {
+          const { project, thread } = locate(w, req.threadID);
+          openThread(w, project, thread);
+        });
+        break;
+      }
       case "rename":
         state.editThread(req.threadID, t => { t.title = req.title; t.titleHistory = { manual: {} }; });
         break;
@@ -286,6 +304,7 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           }
           if (next.selectedConversation === thread.id && (req.action === "discard" || req.archived)) {
             next.selectedConversation = next.conversations.find(t => !t.archived)?.id;
+            if (w.selectedProject === next.id) openRemainingPane(w);
           }
         });
         break;
@@ -342,7 +361,10 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
               if (p.kind) for (const other of w.projects) if (other.kind && !other.detached) other.pinned = p.pinned;
               break;
             case "expand": case "collapse": p.sidebarFolderCollapsed = req.operation === "collapse"; break;
-            case "detach": p.detached = true; if (w.selectedProject === p.id) w.selectedProject = undefined; break;
+            case "detach":
+              p.detached = true;
+              if (w.selectedProject === p.id) { w.selectedProject = undefined; openRemainingPane(w); }
+              break;
             case "attach": p.detached = false; break;
             case "relink": {
               const chosen = projectFolder(folder!);

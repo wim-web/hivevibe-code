@@ -65,8 +65,10 @@ class Window extends EventEmitter {
   webContents: Content;
   destroyed = false;
   visible = false;
-  constructor(options?: { webPreferences: { session: Partition } }) {
+  readonly parent?: Window;
+  constructor(options?: { parent?: Window; webPreferences: { session: Partition } }) {
     super();
+    this.parent = options?.parent;
     electron.windows.push(this);
     this.webContents = new Content(options?.webPreferences.session ?? new Partition());
   }
@@ -82,6 +84,7 @@ class Window extends EventEmitter {
   isVisible = () => this.visible;
   showInactive = () => { this.visible = true; };
   hide = () => { this.visible = false; };
+  getParentWindow = () => this.parent ?? null;
 }
 
 vi.doMock("electron", () => ({
@@ -115,13 +118,19 @@ async function fixture(resolveShortcut?: BrowserServiceOptions["resolveShortcut"
     ] : []),
     stop: vi.fn(async (_threadID: string, _key: string) => {}),
   };
+  const main = { window: window as unknown as BrowserWindow, threadIDs: ["thread"] };
+  let windows = [main];
+  const received: { event: BrowserEvent; window?: BrowserWindow }[] = [];
   const service = new BrowserService({
-    window: () => window as unknown as BrowserWindow, runningShells: () => [],
-    hasThread: id => ["thread", "other"].includes(id), emit: event => events.push(event), scanner, resolveShortcut,
+    windows: () => windows.map(entry => ({ ...entry })), runningShells: () => [],
+    emit: (event, target) => { events.push(event); received.push({ event, window: target }); }, scanner, resolveShortcut,
   });
-  service.showThread("thread");
   const opened = state(await service.handle({ type: "ensureTab", threadID: "thread" }));
-  return { service, window, events, scanner, tabID: opened.selectedTabID!, view: electron.views[0]! };
+  function arrange(...next: typeof windows) { windows = next; service.refresh(); }
+  return {
+    service, window, main, events, received, scanner, arrange, tabID: opened.selectedTabID!, view: electron.views[0]!,
+    showThread(threadID: string) { arrange({ ...main, threadIDs: [threadID] }); },
+  };
 }
 
 describe("BrowserService", () => {
@@ -144,7 +153,7 @@ describe("BrowserService", () => {
   });
 
   it("removes the native view while a menu covers it and drops stale frames", async () => {
-    const { service, view, tabID, window } = await fixture();
+    const { service, view, tabID, window, showThread } = await fixture();
     const request = { type: "bounds", threadID: "thread", tabID, surface: "panel" };
     const visible = { ...request, bounds: { x: 90, y: 90, width: 600, height: 320 } };
     const covered = { ...request, bounds: null, covered: true };
@@ -156,7 +165,7 @@ describe("BrowserService", () => {
     expect(view.webContents.capturePage).toHaveBeenCalledOnce();
     await service.handle(visible);
     const pending = service.handle(covered);
-    service.showThread("other");
+    showThread("other");
     expect(await pending).toEqual({ type: "ok" });
     await expect(service.handle(covered)).rejects.toThrow("The browser thread is not open");
     expect(view.webContents.capturePage).toHaveBeenCalledTimes(2);
@@ -164,7 +173,7 @@ describe("BrowserService", () => {
   });
 
   it("uses one ephemeral session per thread and profile and denies guest capabilities", async () => {
-    const { service, view, tabID, window } = await fixture();
+    const { service, view, tabID, window, showThread } = await fixture();
     const content = view.webContents;
     expect(view.options.webPreferences).toMatchObject({
       sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
@@ -198,7 +207,7 @@ describe("BrowserService", () => {
     expect(electron.views[1]?.webContents.session).toBe(content.session);
     expect(electron.views[2]?.webContents.session).not.toBe(content.session);
     expect(window.contentView.removeChildView).toHaveBeenCalledWith(view);
-    service.showThread("other");
+    showThread("other");
     await service.handle({ type: "ensureTab", threadID: "other" });
     expect(electron.views[3]?.webContents.session).not.toBe(content.session);
     expect(electron.partitionNames).toHaveLength(3);
@@ -265,7 +274,7 @@ describe("BrowserService", () => {
   });
 
   it("validates server identity, previews the loopback URL, and clears stale thread views", async () => {
-    const { service, scanner, window, tabID, view } = await fixture();
+    const { service, scanner, window, tabID, view, showThread } = await fixture();
     await expect(service.handle({ type: "openServer", threadID: "thread", serverID: "3:5001", external: false }))
       .rejects.toThrow("no longer running");
     await service.handle({ type: "openServer", threadID: "thread", serverID: "3:5000", external: true });
@@ -279,11 +288,81 @@ describe("BrowserService", () => {
       type: "bounds", threadID: "thread", tabID: opened.selectedTabID, surface: "panel",
       bounds: { x: 5, y: 7, width: 280, height: 370 },
     });
-    service.showThread("other");
+    showThread("other");
     expect(window.contentView.removeChildView).toHaveBeenCalledWith(electron.views[1]);
     service.forgetThread("thread");
     expect(view.webContents.destroyed).toBe(true);
     expect(view.webContents.session.clearStorageData).toHaveBeenCalled();
+    service.dispose();
+  });
+
+  it("shows a tab in the last focused window that has room for it", async () => {
+    const { service, view, window, main, received, arrange, tabID } = await fixture();
+    const second = new Window();
+    const other = { window: second as unknown as BrowserWindow, threadIDs: ["thread"] };
+    const controls = { threadID: "thread", tabID };
+    const bounds = { x: 10, y: 10, width: 320, height: 200 };
+    const place = (entry: typeof main, value: typeof bounds | null, covered?: boolean) =>
+      service.handle({ type: "bounds", ...controls, surface: "panel", bounds: value, ...(covered && { covered }) }, entry.window);
+    await service.handle({ type: "navigate", ...controls, address: "localhost:5000" });
+    await place(main, bounds);
+    arrange(other, main);
+    expect(second.contentView.addChildView).not.toHaveBeenCalled();
+    await place(other, { ...bounds, x: 40 });
+    expect(window.contentView.removeChildView).toHaveBeenCalledWith(view);
+    expect(second.contentView.addChildView).toHaveBeenCalledWith(view);
+    expect(view.setBounds).toHaveBeenLastCalledWith({ ...bounds, x: 40 });
+
+    // A menu hides the tab for a moment. It must not jump to the other window meanwhile.
+    expect(await place(other, null, true)).toMatchObject({ type: "underlay" });
+    expect(window.contentView.addChildView).toHaveBeenCalledOnce();
+    await place(other, bounds);
+    arrange(main, other);
+    expect(window.contentView.addChildView).toHaveBeenCalledTimes(2);
+    await service.handle({ type: "action", ...controls, action: "openFind" }, other.window);
+    expect(received.at(-2)).toEqual({ event: { type: "focusFind", ...controls }, window: other.window });
+    expect(received.at(-1)).toMatchObject({ event: { type: "state" }, window: undefined });
+
+    arrange({ ...main, threadIDs: ["other"] }, other);
+    expect(second.contentView.addChildView).toHaveBeenCalledTimes(3);
+    await expect(service.handle({ type: "state", threadID: "thread" }, main.window)).rejects.toThrow("not open");
+    service.dispose();
+  });
+
+  it("serves every thread of a split window and shows only the tab whose panel is open", async () => {
+    const { service, view, window, main, arrange, tabID } = await fixture();
+    const bounds = { x: 10, y: 10, width: 320, height: 200 };
+    const place = (threadID: string, id: string, value: typeof bounds | null) =>
+      service.handle({ type: "bounds", threadID, tabID: id, surface: "panel", bounds: value }, main.window);
+    await service.handle({ type: "navigate", threadID: "thread", tabID, address: "localhost:5000" });
+    await place("thread", tabID, bounds);
+    arrange({ ...main, threadIDs: ["thread", "beside"] });
+    expect(window.contentView.removeChildView).not.toHaveBeenCalled();
+    const other = state(await service.handle({ type: "ensureTab", threadID: "beside" })).selectedTabID!;
+    await service.handle({ type: "navigate", threadID: "beside", tabID: other, address: "localhost:5000" });
+
+    // The right panel follows the active pane.
+    await place("thread", tabID, null);
+    await place("beside", other, bounds);
+    expect(window.contentView.removeChildView).toHaveBeenCalledExactlyOnceWith(view);
+    expect(window.contentView.addChildView).toHaveBeenLastCalledWith(electron.views[1]);
+    expect(state(await service.handle({ type: "state", threadID: "thread" })).tabs).toHaveLength(1);
+    service.dispose();
+  });
+
+  it("returns a floating tab to the panel when the window it left closes", async () => {
+    const { service, main, received, arrange, tabID } = await fixture();
+    const second = new Window();
+    const other = { window: second as unknown as BrowserWindow, threadIDs: ["thread"] };
+    arrange(other, main);
+    await service.handle({ type: "action", threadID: "thread", tabID, action: "floating" }, other.window);
+    const floating = electron.windows.at(-1)!;
+    expect(floating.getParentWindow()).toBe(second);
+    service.releaseWindow(main.window);
+    expect(floating.isDestroyed()).toBe(false);
+    service.releaseWindow(other.window);
+    expect(floating.isDestroyed()).toBe(true);
+    expect(received.at(-1)).toMatchObject({ event: { type: "state", state: { tabs: [{ id: tabID, surface: "panel" }] } } });
     service.dispose();
   });
 

@@ -30,6 +30,8 @@ interface LinkServiceOptions {
   readClipboard(): string | Promise<string>;
   emit(event: LinkEvent): void;
   canNavigate?(): boolean;
+  /** Projects of drafts sent since launch, shared by the windows' services. */
+  promotedDrafts?: Map<string, string>;
   resolveModel?(hint: { provider: string; model: string; account?: string }, current?: ModelSettings): Promise<ModelSettings>;
   validateDraft?(model: ModelSettings, text: string): Promise<void>;
   runGithub?: GithubRunner;
@@ -100,7 +102,7 @@ export function createLinkService(options: LinkServiceOptions) {
   let opening: AbortController | undefined;
   let disposed = false;
   let previous = state.workspace();
-  const promotedDrafts = new Map<string, string>();
+  const promotedDrafts = options.promotedDrafts ?? new Map<string, string>();
   const unsubscribe = state.subscribe(({ workspace }) => {
     if (previous === workspace) return;
     const drafts = new Set(previous.projects.flatMap(project => project.conversations.filter(thread => thread.isDraft).map(thread => thread.id)));

@@ -207,6 +207,7 @@ export function fixture(bundle: HostBundle) {
     savedTranscript: () => readFileSync(join(savedHistory, "messages.ndjson"), "utf8"),
     oldTranscript,
     get api() { return host!.api; },
+    get host() { return host!; },
     subscribe(callback: (change: Changes) => void) {
       updates.add(callback);
       return () => { updates.delete(callback); };

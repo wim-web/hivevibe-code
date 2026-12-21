@@ -20,7 +20,7 @@ import { settleStaleProviderChildren } from "./children";
 import { ThreadContexts } from "./context";
 import { TurnEvents } from "./events";
 import { acknowledge, pendingTransfer, sameDraft, setDraft, sideCutoff } from "./history";
-import { emptyState, errorText, WorkspaceState } from "./state";
+import { emptyState, errorText, WorkspaceState, type WindowView } from "./state";
 
 type MessageInput = Omit<PromptInput, "turnID"> & { turnID?: string; remoteDeviceID?: string };
 const ended: Partial<ThreadState> = {
@@ -54,7 +54,7 @@ export class Turns {
   private readonly scopes = new Map<string, Scope>();
   private readonly running = new Map<string, AbortController>();
   private readonly settled = new Map<string, PromiseWithResolvers<void>>();
-  private readonly editing = new Map<string, string>();
+  private readonly editing = new Map<string, { queuedID: string; view: WindowView }>();
   private readonly writes = new Map<string, Promise<unknown>>();
   private closed = false;
   private historyMutation = false;
@@ -70,9 +70,10 @@ export class Turns {
       (id, event) => this.receive(id, event), (id, error) => this.fail(id, error), id => this.events.children.settle(id));
   }
 
-  canNavigateLinks() {
-    const active = selected(this.state.workspace()).thread;
-    return !this.historyMutation && !this.editing.size && !active?.worktreeLaunch && (!active || !this.running.has(active.id));
+  /** Whether a link or a background task may take over this thread, by default the one open in the calling window. */
+  canNavigateLinks(id = selected(this.state.workspace()).thread?.id) {
+    if (this.historyMutation) return false;
+    return !id || !this.editing.has(id) && !this.running.has(id) && !locate(this.state.workspace(), id).thread.worktreeLaunch;
   }
 
   validateMessage(threadID: string, text: string, attachments: ComposerAttachment[]) {
@@ -374,7 +375,7 @@ export class Turns {
         if (sideChatID) throw new Error("This action requires a main thread.");
         const item = thread.queuedMessages?.find(m => m.id === request.queuedID);
         if (request.action === "endQueueEdit") {
-          if (this.editing.get(id) === request.queuedID) this.editing.delete(id);
+          if (this.editing.get(id)?.queuedID === request.queuedID) this.editing.delete(id);
           this.resume(threadID);
           return;
         }
@@ -384,7 +385,7 @@ export class Turns {
           }
           return;
         }
-        if (request.action === "beginQueueEdit") { this.editing.set(id, item.id); return; }
+        if (request.action === "beginQueueEdit") { this.editing.set(id, { queuedID: item.id, view: this.state.view() }); return; }
         if (request.action === "queueSendNow" && this.running.has(id)) {
           this.deliverNow(id, item);
           return;
@@ -397,7 +398,7 @@ export class Turns {
               ? { ...m, text: request.text, attachments: request.attachments } : m);
           } else current.queuedMessages = [item, ...rest];
         });
-        if (this.editing.get(id) === item.id && request.action !== "queueMoveFirst") this.editing.delete(id);
+        if (this.editing.get(id)?.queuedID === item.id && request.action !== "queueMoveFirst") this.editing.delete(id);
         if (request.action === "queueSendNow") this.state.update(id, { queuePaused: false });
         this.resume(id);
       }
@@ -416,7 +417,7 @@ export class Turns {
     let item: QueuedMessage;
     if ("queuedID" in input) {
       const queued = thread.queuedMessages?.find(m => m.id === input.queuedID);
-      if (!queued?.remoteDeviceID || state.queueDelivery?.[queued.id] || this.editing.get(id) === queued.id) {
+      if (!queued?.remoteDeviceID || state.queueDelivery?.[queued.id] || this.editing.get(id)?.queuedID === queued.id) {
         throw new Error(t("This message is no longer available.", "このメッセージはもう送信できません。"));
       }
       item = queued;
@@ -471,18 +472,20 @@ export class Turns {
     }
   }
 
-  releaseInactive(focusedID?: string) {
+  releaseInactive(viewed: ReadonlySet<string>) {
     if (this.historyMutation || this.closed) return;
     for (const id of this.connections.connectedIDs()) {
       const thread = this.state.thread(id);
-      if (id === focusedID || this.scopes.get(id)?.threadID === focusedID || this.running.has(id) || this.state.busy(id)
+      if (viewed.has(id) || viewed.has(this.scopes.get(id)?.threadID ?? id) || this.running.has(id) || this.state.busy(id)
         || this.writes.has(id) || this.editing.has(id) || thread.backgroundTasks?.length || thread.runningSubagentCount) continue;
       void this.connections.close(id).catch(error => this.state.publish({ error: errorText(error) }));
     }
   }
 
-  releaseEditors() {
-    for (const id of this.editing.keys()) {
+  /** A window that reloads or closes can no longer finish its queued message edits. */
+  releaseEditors(view = this.state.view()) {
+    for (const [id, edit] of this.editing) {
+      if (edit.view !== view) continue;
       this.editing.delete(id);
       this.state.update(id, { queuePaused: true });
     }
@@ -604,9 +607,9 @@ export class Turns {
           current.lastActiveAt = now();
         });
       }
-      if (!side && (!prompt.idleCompaction || result.error) && (contextHandoff || selected(this.state.workspace()).thread?.id !== id)) {
+      if (!side && (!prompt.idleCompaction || result.error) && (contextHandoff || !this.state.viewed().has(id))) {
         this.state.editThread(id, current => {
-          if (selected(this.state.workspace()).thread?.id !== id) current.unseenTurnEnd = result.error ? "failed" : "done";
+          if (!this.state.viewed().has(id)) current.unseenTurnEnd = result.error ? "failed" : "done";
           const taken = transfer && current.contextTransfers?.find(t => t.id === transfer.id);
           if (taken && contextHandoff && result.messages.some(m => m.role === "user" &&
             ((prompt.submissionID && m.submissionID === prompt.submissionID) || (prompt.queuedID && m.queuedID === prompt.queuedID)))) {

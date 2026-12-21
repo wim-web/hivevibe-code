@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { effectiveModel, isCodexCloud, locate, newID, now, selected, workingDirectory, type Conversation, type Project, type Snapshot } from "../domain";
+import { effectiveModel, isCodexCloud, locate, newID, now, workingDirectory, type Conversation, type Project, type Snapshot } from "../domain";
 import { parseGithubLocation, type GithubDetail, type GithubItemRef, type GithubObservation as Observation, type GithubLink, type GithubLinks, type GithubLinkSnapshot } from "../github/contract";
 import { pullRequestSnapshot } from "../github/checks";
 import { GithubCLI } from "../github/cli";
 import { readDetail } from "../github/read";
 import type { GithubService, GithubServiceOptions } from "../github/service";
 import { readStack, stackLayers } from "../github/write";
-import type { WorkspaceState } from "../main/state";
+import type { WindowView, WorkspaceState } from "../main/state";
 import type { Turns } from "../main/turns";
 import { setShelf } from "../remote/threadRows";
 import { readBranchPullRequest } from "./branch";
@@ -48,6 +48,8 @@ function sameLinkStatus(a: GithubLink[], b: GithubLink[]) {
   });
 }
 
+type Selection = { checkout: string; checkedStacks: Set<string>; inferred?: GithubLink[] };
+
 export function createTracking(
   state: WorkspaceState,
   turns: Pick<Turns, "history" | "send" | "canNavigateLinks">,
@@ -61,20 +63,19 @@ export function createTracking(
   let timer: NodeJS.Timeout | undefined;
   let polling: Promise<void> | undefined;
   let requested = false;
-  let chosen: { id: string; checkout: string } | undefined;
-  let inferred: { id: string; checkout: string; links: GithubLink[] } | undefined;
-  let visibleLinksKey = "";
+  // The threads open in any window, with the pull requests inferred from their branches.
+  const chosen = new Map<string, Selection>();
+  let visibleLinksKey = "[]";
   let observedWorkspace: Snapshot["workspace"] | undefined;
   let observedThreads: Snapshot["threads"] | undefined;
   const discoveries = new Map<string, boolean>();
   const lookups = new Map<string, Promise<GithubDetail | undefined>>();
   const deliveries = new Set<string>();
-  const checkedStacks = new Set<string>();
   const previousBusy = new Set<string>();
   const statuses = new Map<string, ReadStatus>();
   const pendingReads = new Map<string, Promise<Observation>>();
   let pollReads: Map<string, Observation> | undefined;
-  let viewed: { id: string; ref: GithubItemRef } | undefined;
+  const viewed = new Map<WindowView, { id: string; ref: GithubItemRef }>();
 
   // Polls and panel requests share one read. Individual agent requests keep their own cancellation.
   function observe(cli: GithubCLI, ref: GithubItemRef) {
@@ -88,8 +89,10 @@ export function createTracking(
         const observation = { detail, snapshot };
         pollReads?.set(url, observation);
         statuses.set(url, { checkedAt: snapshot.readAt, snapshot, failed: false });
-        if (viewed?.ref.url === url && !isDeepStrictEqual(state.snapshot().githubPullRequest?.detail, detail)) {
-          state.publish({ githubPullRequest: observation });
+        for (const [view, { ref }] of viewed) {
+          if (ref.url === url) state.in(view, () => {
+            if (!isDeepStrictEqual(state.snapshot().githubPullRequest?.detail, detail)) state.publish({ githubPullRequest: observation });
+          });
         }
         return observation;
       }).finally(() => pendingReads.delete(url));
@@ -131,9 +134,12 @@ export function createTracking(
   }
 
   function viewPullRequest(id: string, ref: GithubItemRef, visible: boolean) {
-    if (!visible && (viewed?.id !== id || viewed.ref.url !== ref.url)) return;
-    viewed = visible ? { id, ref } : undefined;
-    if (state.snapshot().githubPullRequest?.detail.ref.url !== viewed?.ref.url) {
+    const view = state.view();
+    const current = viewed.get(view);
+    if (!visible && (current?.id !== id || current.ref.url !== ref.url)) return;
+    if (visible) viewed.set(view, { id, ref });
+    else viewed.delete(view);
+    if (state.snapshot().githubPullRequest?.detail.ref.url !== viewed.get(view)?.ref.url) {
       state.publish({ githubPullRequest: undefined });
     }
     if (visible) schedule(refreshInterval);
@@ -175,9 +181,10 @@ export function createTracking(
   function readLinks(id: string): GithubLinks {
     const links = linksOf(locate(state.workspace(), id).thread);
     const current = live(id);
-    if (current && inferred?.id === id && inferred.checkout === checkout(current)) {
+    const selection = chosen.get(id);
+    if (current && selection?.inferred && selection.checkout === checkout(current)) {
       const known = new Set([...links.pullRequests.map(link => link.reference), ...links.dismissed ?? []]);
-      links.pullRequests = [...links.pullRequests, ...inferred.links.filter(link => !known.has(link.reference))];
+      links.pullRequests = [...links.pullRequests, ...selection.inferred.filter(link => !known.has(link.reference))];
     }
     return structuredClone({
       ...links,
@@ -192,21 +199,26 @@ export function createTracking(
     });
   }
 
+  function choose(id: string, stamp: string) {
+    chosen.set(id, { checkout: stamp, checkedStacks: new Set() });
+  }
+
   function setInferred(id: string, stamp: string, links: GithubLink[]) {
-    if (chosen?.id !== id || chosen.checkout !== stamp) return;
-    if (inferred?.id === id && inferred.checkout === stamp && sameLinkStatus(inferred.links, links)) return;
-    inferred = { id, checkout: stamp, links };
+    const selection = chosen.get(id);
+    if (selection?.checkout !== stamp || selection.inferred && sameLinkStatus(selection.inferred, links)) return;
+    selection.inferred = links;
     publishVisibleLinks();
   }
 
   function publishVisibleLinks() {
-    const id = chosen?.id;
-    const links = id && live(id) && readLinks(id);
-    const key = links ? JSON.stringify([
-      id, links.pullRequests.map(link => ({
-        ...link, snapshot: link.snapshot && { ...link.snapshot, readAt: undefined },
-      })), links.issues, links.watches?.map(watch => [watch.reference, watch.until]),
-    ]) : "";
+    const key = JSON.stringify([...chosen.keys()].filter(live).map(id => {
+      const links = readLinks(id);
+      return [
+        id, links.pullRequests.map(link => ({
+          ...link, snapshot: link.snapshot && { ...link.snapshot, readAt: undefined },
+        })), links.issues, links.watches?.map(watch => [watch.reference, watch.until]),
+      ];
+    }));
     if (key === visibleLinksKey) return;
     visibleLinksKey = key;
     state.publish({ githubLinkRevision: (state.snapshot().githubLinkRevision ?? 0) + 1 });
@@ -217,7 +229,7 @@ export function createTracking(
     if (!github || !item || item.project.kind === "scratch" || !checkoutReady(item.thread)) return;
     const stamp = checkout(item);
     const key = id + "/" + stamp;
-    const selection = chosen;
+    const selection = chosen.get(id);
     const currentSignal = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
     const exact = Boolean(item.thread.location && "worktree" in item.thread.location);
     let lookup = lookups.get(key);
@@ -232,7 +244,7 @@ export function createTracking(
     currentSignal.throwIfAborted();
     const current = live(id);
     if (!current || checkout(current) !== stamp || !checkoutReady(current.thread)
-      || !afterTurn && (selection?.id !== id || chosen !== selection)) return;
+      || !afterTurn && (!selection || chosen.get(id) !== selection)) return;
     if (!detail) { setInferred(id, stamp, []); return; }
     const snapshot = pullRequestSnapshot(detail, clock());
     if (!ownsBranchPullRequest(current.thread, snapshot) || current.thread.dismissedPullRequests?.includes(detail.ref.url)) {
@@ -275,31 +287,31 @@ export function createTracking(
 
   async function discoverStacks(id: string) {
     const item = live(id);
-    if (!github || !item || chosen?.id !== id || !checkoutReady(item.thread)) return;
+    const selection = chosen.get(id);
+    if (!github || !item || !selection || !checkoutReady(item.thread)) return;
     const stamp = checkout(item);
-    const selection = chosen;
     const { cli } = github.context({ threadId: id }, signal);
     const { pullRequests, dismissed } = linksOf(item.thread);
-    const inferredBranch = inferred?.id === id && inferred.checkout === stamp ? inferred.links.find(link => link.source === "branch") : undefined;
+    const inferredBranch = selection.checkout === stamp ? selection.inferred?.find(link => link.source === "branch") : undefined;
     const anchors = [...pullRequests, ...(inferredBranch ? [inferredBranch] : [])];
     for (const anchor of anchors) {
       const ref = parseGithubLocation(anchor.reference)?.ref;
-      if (ref?.kind !== "pullRequest" || dismissed?.includes(ref.url) || checkedStacks.has(ref.url)) continue;
+      if (ref?.kind !== "pullRequest" || dismissed?.includes(ref.url) || selection.checkedStacks.has(ref.url)) continue;
       let stack: Awaited<ReturnType<typeof readStack>>;
       try { stack = await readStack(cli, ref); }
       catch { continue; }
       signal.throwIfAborted();
       const current = live(id);
-      if (!current || chosen !== selection || checkout(current) !== stamp) return;
+      if (!current || chosen.get(id) !== selection || checkout(current) !== stamp) return;
       const persisted = current.thread.linkedPullRequests?.some(link => sameRegistration(link, anchor));
       if (!persisted && inferredBranch !== anchor) continue;
-      checkedStacks.add(ref.url);
+      selection.checkedStacks.add(ref.url);
       const layers = stack && stackLayers(stack, ref);
       const links: GithubLink[] = layers ? layers.layers.map((layer, index) => ({
         reference: layer.ref.url, title: layer.title, source: "stack",
         stackPosition: { number: layers.number, layer: index + 1, count: layers.layers.length },
       })) : [];
-      for (const link of links) checkedStacks.add(link.reference);
+      for (const link of links) selection.checkedStacks.add(link.reference);
       const positions = new Map(links.map(link => [link.reference, link.stackPosition]));
       if (persisted) saveLinks(id, current => {
         if (!current.pullRequests.some(link => sameRegistration(link, anchor))) return current;
@@ -330,7 +342,7 @@ export function createTracking(
     const id = thread.id;
     const stamp = checkout(item);
     const links = linksOf(thread);
-    const selected = id === chosen?.id;
+    const selected = chosen.has(id);
     const preferences = state.workspace().threadPullRequestPreferences;
     const settle = automaticSettlement(preferences) && canSettle(thread, state.snapshot(), clock());
     const sidebar = !thread.isDraft && thread.shelf !== "settled";
@@ -406,7 +418,7 @@ export function createTracking(
     });
     const currentPreferences = state.workspace().threadPullRequestPreferences;
     const canAutoSettle = automaticSettlement(currentPreferences) && canSettle(latest, state.snapshot(), clock())
-      && (id !== chosen?.id || turns.canNavigateLinks())
+      && (!chosen.has(id) || turns.canNavigateLinks(id))
       && saved.every(link => links.pullRequests.some(before => sameRegistration(before, link) && isDeepStrictEqual(before.snapshot, link.snapshot)))
       && saved.every(link => observed.get(link.reference) === statuses.get(link.reference)?.snapshot)
       && shouldSettle(latest, currentPreferences, observed, clock());
@@ -423,7 +435,7 @@ export function createTracking(
     const item = live(id);
     if (!item || !canSendWake(item) || !checkoutReady(item.thread) || state.busy(id)
       || item.thread.composerSubmission || item.thread.queuedMessages?.length || deliveries.has(id)
-      || id === chosen?.id && !turns.canNavigateLinks()) return;
+      || chosen.has(id) && !turns.canNavigateLinks(id)) return;
     const wake = item.thread.pullRequestWakes?.[0];
     if (!wake || parseGithubLocation(wake.reference)?.ref.kind !== "pullRequest") return;
     const stamp = checkout(item);
@@ -456,10 +468,10 @@ export function createTracking(
 
   function needsPolling() {
     const { projects, threadPullRequestPreferences: preferences } = state.workspace();
-    return !!viewed || !!inferred?.links.length || projects.some(project => !project.detached && project.conversations.some(thread => {
+    return !!viewed.size || [...chosen.values()].some(({ inferred }) => inferred?.length) || projects.some(project => !project.detached && project.conversations.some(thread => {
       if (thread.archived) return false;
       const links = thread.linkedPullRequests ?? [];
-      return thread.id === chosen?.id && !!links.length
+      return chosen.has(thread.id) && !!links.length
         || thread.pullRequestWatches?.some(watch => !watch.automatic || !thread.isDraft) || thread.pullRequestWakes?.length
         || links.some(link => checkoutReady(thread) && thread.shelf !== "settled" && link.pendingAutomaticWatch
           || !thread.isDraft && thread.shelf !== "settled" && !isTerminal(link.snapshot))
@@ -494,12 +506,13 @@ export function createTracking(
         try { await discover(id, afterTurn); }
         catch { signal.throwIfAborted(); }
       }
-      if (viewed && live(viewed.id)) {
-        try { await readObservation(viewed.id, viewed.ref, failed); }
+      for (const { id, ref } of viewed.values()) {
+        if (!live(id)) continue;
+        try { await readObservation(id, ref, failed); }
         catch { signal.throwIfAborted(); }
       }
-      if (chosen) {
-        try { await discoverStacks(chosen.id); }
+      for (const id of chosen.keys()) {
+        try { await discoverStacks(id); }
         catch { signal.throwIfAborted(); }
       }
       const watches = new Map<string, Awaited<ReturnType<typeof readWatchSnapshot>>>();
@@ -513,18 +526,20 @@ export function createTracking(
           catch { signal.throwIfAborted(); }
         }
       }
-      const displayed = inferred;
-      if (displayed) {
+      for (const [id, selection] of chosen) {
+        const displayed = selection.inferred;
+        if (!displayed) continue;
+        const replaced = () => chosen.get(id) !== selection || selection.inferred !== displayed;
         const links: GithubLink[] = [];
-        for (const link of displayed.links) {
+        for (const link of displayed) {
           const ref = parseGithubLocation(link.reference)?.ref;
           if (ref?.kind !== "pullRequest") continue;
-          const read = await readObservation(displayed.id, ref, failed);
+          const read = await readObservation(id, ref, failed);
           const snapshot = read?.observation?.snapshot;
           links.push(snapshot ? { ...link, title: snapshot.title, snapshot } : link);
-          if (inferred !== displayed) break;
+          if (replaced()) break;
         }
-        if (inferred === displayed) setInferred(displayed.id, displayed.checkout, links);
+        if (!replaced()) setInferred(id, selection.checkout, links);
       }
       publishVisibleLinks();
     }).catch(() => {}).finally(() => {
@@ -539,6 +554,7 @@ export function createTracking(
   }
 
   function update(snapshot: Snapshot) {
+    for (const view of viewed.keys()) if (!state.isOpen(view)) viewed.delete(view);
     if (observedThreads !== snapshot.threads) {
       observedThreads = snapshot.threads;
       for (const id of previousBusy) {
@@ -555,15 +571,21 @@ export function createTracking(
     let selectionChanged = false;
     if (workspaceChanged) {
       observedWorkspace = snapshot.workspace;
-      if (viewed && !live(viewed.id)) viewPullRequest(viewed.id, viewed.ref, false);
-      const { thread, project } = selected(snapshot.workspace);
-      const next = thread && project ? { id: thread.id, checkout: checkout({ project, thread }) } : undefined;
-      selectionChanged = !isDeepStrictEqual(chosen, next);
-      if (selectionChanged) {
-        checkedStacks.clear();
-        inferred = undefined;
-        chosen = next;
-        if (next && !discoveries.has(next.id)) discoveries.set(next.id, false);
+      for (const [view, { id, ref }] of viewed) {
+        if (!live(id)) state.in(view, () => viewPullRequest(id, ref, false));
+      }
+      const open = state.viewed();
+      for (const id of chosen.keys()) {
+        if (open.has(id)) continue;
+        chosen.delete(id);
+        selectionChanged = true;
+      }
+      for (const id of open) {
+        const stamp = checkout(locate(state.workspace(), id));
+        if (chosen.get(id)?.checkout === stamp) continue;
+        choose(id, stamp);
+        selectionChanged = true;
+        if (!discoveries.has(id)) discoveries.set(id, false);
       }
       publishVisibleLinks();
     }
@@ -605,10 +627,9 @@ export function createTracking(
       if (needsPolling()) schedule();
     },
     checkoutChanged(id: string) {
-      if (chosen?.id === id) {
-        chosen = { ...chosen };
-        inferred = undefined;
-        checkedStacks.clear();
+      const selection = chosen.get(id);
+      if (selection) {
+        choose(id, selection.checkout);
         publishVisibleLinks();
         discoveries.set(id, false);
         schedule();

@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, Bell, Check, ChevronDown, CircleX, Clock, Copy, Folder, GitBranch,
   GitFork, GitMerge, Globe, Hash, Link, ListTree, PanelBottom, PanelLeft, PanelRight, Pencil, Pin,
-  PinOff, Search, Settings, SquareMenu } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent, type ComponentProps } from "react";
+  PinOff, Search, Settings, SquareMenu, X } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type ComponentProps } from "react";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
 import type { WorkspaceRequest } from "../commands";
@@ -35,6 +35,8 @@ export interface ThreadHeaderProps extends ThreadDetailsProps {
   detailsOpen?: boolean;
   onDetailsOpenChange?: (open: boolean) => void;
   inlineDetails?: boolean;
+  /** Set while the thread is one of several panes, which its header moves and closes. */
+  pane?: { dragStart(event: DragEvent): void; dragEnd(): void; close(): void };
 }
 
 const menuEvent = "hvc:open-thread-header-menu";
@@ -51,7 +53,7 @@ export function ThreadHeader(props: ThreadHeaderProps) {
 
 function Header(props: ThreadHeaderProps) {
   const { snapshot, project, thread, bridge, sidebarCollapsed, onToggleSidebar, terminalOpen, rightPanelOpen,
-    onToggleTerminal, onToggleRightPanel, onOpenSettings, onReportError, onSurface, inlineDetails } = props;
+    onToggleTerminal, onToggleRightPanel, onOpenSettings, onReportError, onSurface, inlineDetails, pane } = props;
   const [actions, setActions] = useState<{ anchor: PopupAnchor; draft: boolean }>();
   const [surfaces, setSurfaces] = useState<PopupAnchor>();
   const [renaming, setRenaming] = useState(false);
@@ -143,7 +145,9 @@ function Header(props: ThreadHeaderProps) {
   };
 
   return <>
-    <header className="tn-thread-header" data-sidebar-collapsed={Boolean(sidebarCollapsed)}>
+    <header className="tn-thread-header" data-sidebar-collapsed={Boolean(sidebarCollapsed)} data-pane-grip={pane && ""}
+      draggable={pane && !renaming ? true : undefined} onDragEnd={pane?.dragEnd}
+      onDragStart={event => { if (event.target === event.currentTarget) pane?.dragStart(event); }}>
       {sidebarCollapsed && onToggleSidebar && <HeaderButton label={t("Show sidebar", "サイドバーを表示")}
         onClick={onToggleSidebar}><PanelLeft size={16} /></HeaderButton>}
       <WorkspaceBreadcrumb className="tn-thread-breadcrumb flex-1 overflow-clip [overflow-clip-margin:2px]" ariaLabel={t("Thread breadcrumb", "スレッドのパンくずリスト")}
@@ -194,6 +198,7 @@ function Header(props: ThreadHeaderProps) {
             event.preventDefault();
             setSurfaces({ x: event.clientX, y: event.clientY, restoreFocus: event.currentTarget });
           } : undefined}><PanelRight size={16} /></HeaderButton>}
+        {pane && <HeaderButton label={t("Close this split", "この分割を閉じる")} onClick={pane.close}><X size={16} /></HeaderButton>}
       </div>
     </header>
     {actions && (actions.draft ? <SidebarMenu label={t("Project settings", "プロジェクト設定")} items={[projectSettings]}

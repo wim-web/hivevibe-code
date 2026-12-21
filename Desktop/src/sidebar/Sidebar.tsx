@@ -3,7 +3,7 @@ import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesCol
   Settings, SquarePen, Timer, Trash2, Ungroup, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { appendAttachments, prepareAttachment } from "../chat/attachments";
-import { useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
+import { useQuoteDrag, useQuoteDrop, useThreadQuote } from "../chat/MessageQuote";
 import { maxAttachmentCount, type ChatRequest } from "../chat/contract";
 import type { WorkspaceInvoke, WorkspaceRequest } from "../commands";
 import { isCodexCloud, locate, now, selected, workingDirectory, type ComposerAttachment, type Project, type Snapshot } from "../domain";
@@ -15,6 +15,7 @@ import type { KeyCommand } from "../keys/contract";
 import { useKeyRules } from "../keys/useKeybindings";
 import { canSnoozeConversation, threadSnoozePresets } from "../remote/threadRows";
 import type { SettingsInvoke, SettingsPage } from "../settings/contract";
+import { paneDragType } from "../panes";
 import { canQuoteThread, canReceiveQuote, type Row } from "../threads";
 import { projectKey } from "../workspace/project-order";
 import { openThreadGroups, threadGroups } from "../workspace/thread-tree";
@@ -56,6 +57,8 @@ export interface SidebarProps {
   canGoForward?: boolean;
   onProjectDrop?: (files: File[]) => void | Promise<unknown>;
   onThreadDrop?: (threadID: string, files: File[]) => void | Promise<unknown>;
+  /** Reports the thread being dragged, which the window can open in a split, and then the end of the drag. */
+  onThreadDrag?: (threadID?: string) => void;
   update?: ReactNode;
   hostLabel?: string;
   blocked?: boolean;
@@ -80,7 +83,7 @@ const lastProjectActivity = (project: Project) => project.conversations.reduce(
 export function Sidebar(props: SidebarProps) {
   const { appName, snapshot, invoke, openSettings, addProject, openLinkedItems, commandPalette,
     toggleSidebar, platform = "darwin", accountRings, settingsInvoke, gitInvoke, chatInvoke, openTerminal,
-    openPullRequest, browserBack, browserForward, canGoBack, canGoForward, onProjectDrop, onThreadDrop, update,
+    openPullRequest, browserBack, browserForward, canGoBack, canGoForward, onProjectDrop, onThreadDrop, onThreadDrag, update,
     hostLabel, blocked, toggleScheduledTasks, closeScheduledTasks, stage } = props;
   const { workspace, deviceSettings } = snapshot;
   const keyRules = useKeyRules();
@@ -98,6 +101,7 @@ export function Sidebar(props: SidebarProps) {
   const [archiveConfirm, setArchiveConfirm] = useState<Row>();
   const [error, setError] = useState<string>();
   const [dragged, setDragged] = useState<string>();
+  const [reordering, setReordering] = useState(false);
   const dragOrigin = useRef<string>(undefined);
   const [drop, setDrop] = useState<Drop>();
   // In project folders a dragged thread changes groups. It stays in its folder, named by its project key.
@@ -109,6 +113,7 @@ export function Sidebar(props: SidebarProps) {
   const [folderDrop, setFolderDrop] = useState(false);
   const quoteDrop = useQuoteDrop(blocked);
   const quoteThread = useThreadQuote();
+  const quoteDrag = useQuoteDrag();
   const newQuote = quoteDrop(null);
   const quoting = !!newQuote;
   const list = useRef<HTMLDivElement>(null);
@@ -307,7 +312,7 @@ export function Sidebar(props: SidebarProps) {
   function clearDrag() {
     dragOrigin.current = undefined;
     movingOrigin.current = undefined;
-    setDragged(undefined); setDrop(undefined); setAttachmentTarget(undefined); setFolderDrop(false);
+    setDragged(undefined); setReordering(false); setDrop(undefined); setAttachmentTarget(undefined); setFolderDrop(false);
     setMoving(undefined); setGroupDrop(undefined);
   }
   function finishDrop(target: Drop) {
@@ -321,7 +326,7 @@ export function Sidebar(props: SidebarProps) {
     });
   }
   function boundary(shelf: DragShelf, first: boolean, label?: string) {
-    if (!dragged) return null;
+    if (!reordering) return null;
     const target = { shelf, first };
     const current = drop?.shelf === shelf && drop?.first === first;
     return <div className={`tn-sidebar-drop-boundary${label ? " has-label" : ""}${current ? " is-target" : ""}`}
@@ -362,8 +367,8 @@ export function Sidebar(props: SidebarProps) {
   function threadRow(row: Row, variant: RowVariant, place: { nested?: boolean; node?: ThreadNode } = {}) {
     const id = row.thread.id;
     const current = selectedThread?.id === id;
-    const dragSource = (!grouped || variant === "folder") && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
-    const shelf = dragSource && variant === "card" ? row.thread.shelf === "pinned" ? "pinned" : "active" : undefined;
+    const movable = (!grouped || variant === "folder") && !blocked && !row.thread.isDraft && !row.thread.archived && !row.thread.worktreeLaunch;
+    const shelf = movable && variant === "card" ? row.thread.shelf === "pinned" ? "pinned" : "active" : undefined;
     const canDropFile = !row.thread.archived && !row.thread.importedPiSessionID && !row.thread.worktreeLaunch
       && !row.thread.composerSubmission && (!blocked || current) && Boolean(onThreadDrop || chatInvoke);
     const dragTarget = drop?.targetID === id || attachmentTarget === id;
@@ -371,6 +376,8 @@ export function Sidebar(props: SidebarProps) {
     const quoteTarget = quoteThread && !blocked && !closeScheduledTasks && selectedThread && canQuoteThread(row.thread)
       && canReceiveQuote(selectedThread, id)
       ? { title: selectedThread.title, add: () => quoteThread(id, selectedThread.id) } : undefined;
+    const opens = !!onThreadDrag && !blocked;
+    const quotable = !!quoteTarget || opens && canQuoteThread(row.thread);
     return <ThreadRow key={id} row={row} snapshot={snapshot} selected={current} variant={variant} clock={clock}
       quoteTarget={quoteTarget} origin={rows.rowOrigin(row.thread)} nested={place.nested}
       family={place.node?.children.length ? { count: place.node.children.length, collapsed: place.node.collapsed,
@@ -391,18 +398,29 @@ export function Sidebar(props: SidebarProps) {
         if (external || deviceSettings?.pullRequestLinksOpenInApp === false) perform({ action: "external", url });
         else selectAndOpen(id, () => openPullRequest ? openPullRequest(id, url) : openLinkedItems(id));
       }} onLinked={() => selectAndOpen(id, () => openLinkedItems(id))}
-      drag={{ target: dragTarget, source: dragged === id || moving?.threadID === id, quote: !!quote,
-        start: dragSource ? event => {
-          event.dataTransfer.setData(dragType, id);
-          event.dataTransfer.effectAllowed = "move";
-          if (variant === "folder") {
-            setMoving(movingOrigin.current = { threadID: id, folder: projectKey(row.project) });
-            return;
+      drag={{ target: dragTarget, source: dragged === id, quote: !!quote,
+        start: movable || quotable || opens ? event => {
+          event.dataTransfer.effectAllowed = !quotable ? "move" : movable || opens ? "copyMove" : "copy";
+          if (movable) {
+            event.dataTransfer.setData(dragType, id);
+            if (variant === "folder") setMoving(movingOrigin.current = { threadID: id, folder: projectKey(row.project) });
+            else {
+              dragOrigin.current = id;
+              setReordering(true);
+            }
           }
-          dragOrigin.current = id;
+          if (quotable) quoteDrag?.start(event, { threadID: id });
+          if (opens) {
+            event.dataTransfer.setData(paneDragType, id);
+            onThreadDrag?.(id);
+          }
           setDragged(id);
         } : undefined,
-        end: clearDrag,
+        end: () => {
+          clearDrag();
+          quoteDrag?.end();
+          onThreadDrag?.();
+        },
         over: event => {
           if (quote) {
             quote.onDragOver(event);

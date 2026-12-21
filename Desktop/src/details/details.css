@@ -14,6 +14,12 @@
 }
 
 .tn-thread-header[data-sidebar-collapsed="true"] { padding-inline-start: var(--tn-traffic-lights-inset, 91px); }
+/* The header of a pane moves the pane. Next to the window controls it still moves the window. */
+.tn-thread-header[data-pane-grip] { app-region: no-drag; -webkit-app-region: no-drag; position: relative; cursor: grab; user-select: none; }
+.tn-thread-header[data-pane-grip][data-sidebar-collapsed="true"]::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: var(--tn-traffic-lights-inset, 91px);
+  app-region: drag; -webkit-app-region: drag;
+}
 .tn-thread-header button,
 .tn-thread-title-field { app-region: no-drag; -webkit-app-region: no-drag; }
 

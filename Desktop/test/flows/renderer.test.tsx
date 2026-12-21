@@ -7,7 +7,7 @@ import { draftText, editPrompt } from "../prompt";
 import { editorPosition, referenceIDs } from "../../src/chat/promptDocument";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Desktop, Notifications, Startup } from "../../src/bridge";
 import { DesktopRoot } from "../../src/renderer";
 import { bundleHost, fixture, waitFor } from "./fixture";
@@ -96,7 +96,7 @@ async function setField(selector: string, text: string) {
 test("a local preview shows its name and has no update action in the sidebar", async () => {
   ready.name = "HiveVibe Code Preview";
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
-  expect(document.title).toBe(ready.name);
+  expect(document.title.endsWith(" – " + ready.name)).toBe(true);
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe(ready.name);
   expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
@@ -149,7 +149,7 @@ test("the release sidebar follows update events through download and restart", a
   desktop.update = vi.fn(async () => {});
   ready.update = {status: "idle"};
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
-  expect(document.title).toBe("HiveVibe Code");
+  expect(document.title.endsWith(" – HiveVibe Code")).toBe(true);
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
   const version = "2026.12.14-aaaaaaa";
   const action = () => container.querySelector<HTMLButtonElement>('[data-testid="sidebar-update"]')!;
@@ -430,7 +430,7 @@ test("retry and quit waits for the previously failed draft to reach disk", async
   await act(async () => menu("shutdown"));
   expect(desktop.finishClose).toHaveBeenCalledWith(false);
   expect(draftText(composer())).toBe("書きかけの文章");
-  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Retry and Quit");
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Retry and Close");
   expect(retry).toBeDefined();
   canWrite = true;
   await act(async () => {
@@ -442,4 +442,131 @@ test("retry and quit waits for the previously failed draft to reach disk", async
   await app.stop();
   app.start();
   expect(app.thread().composerText).toBe("書きかけの文章");
+});
+
+describe("splitting the window by dragging", () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} });
+  function transfer() {
+    const payload = new Map<string, string>();
+    return { setData: (k: string, v: string) => payload.set(k, v), getData: (k: string) => payload.get(k) ?? "", files: [], items: [],
+      get types() { return [...payload.keys()]; }, effectAllowed: "", dropEffect: "" };
+  }
+  async function drag(target: Element, type: string, dataTransfer: ReturnType<typeof transfer>, clientX = 0, clientY = 0) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    await act(async () => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  }
+  const pane = (id: string) => container.querySelector<HTMLElement>(`[data-pane="${id}"]`)!;
+  const row = (id: string) => container.querySelector(`[data-thread-row="${id}"]`)!;
+  const grip = (id: string) => pane(id).querySelector("header")!;
+  const layout = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-pane]")].map(element =>
+    [element.dataset.pane, [element.style.left, element.style.top, element.style.width, element.style.height].join(" ")]));
+  const active = () => container.querySelector<HTMLElement>("[data-pane][data-active]")?.dataset.pane;
+  const label = () => container.querySelector(".tn-pane-drop")?.textContent;
+  // React shows an update only after act ends, so each attempt needs its own.
+  const settle = <T,>(check: () => T) => waitFor(async () => { await act(async () => {}); return check(); });
+  /** Drags over a point of the 1000 × 800 area and drops there. Returns the label shown before the drop. */
+  async function drop(source: Element, over: string, x: number, y: number) {
+    const data = transfer();
+    await drag(source, "dragstart", data);
+    await drag(pane(over), "dragover", data, x, y);
+    const shown = label();
+    await drag(pane(over), "drop", data, x, y);
+    await drag(source, "dragend", data);
+    expect(label()).toBeUndefined();
+    return shown;
+  }
+
+  beforeEach(async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tn-panes")) return rect(0, 0, 1000, 800);
+      const pane = this.closest<HTMLElement>("[data-pane]");
+      if (!pane || pane !== this && !this.matches("[data-composer-surface]")) return rect(0, 0, 0, 0);
+      const [left, top, width, height] = [pane.style.left, pane.style.top, pane.style.width, pane.style.height].map(parseFloat) as [number, number, number, number];
+      return pane === this ? rect(left * 10, top * 8, width * 10, height * 8) : rect(left * 10, (top + height) * 8 - 120, width * 10, 80);
+    });
+    await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  test("a sidebar thread splits the window, and pane headers rearrange, swap and close the split", async () => {
+    const { threadID, otherID } = app;
+    expect(layout()).toEqual({ [threadID]: "0% 0% 100% 100%" });
+    expect(grip(threadID).draggable).toBe(false);
+    expect(container.querySelector('[aria-label="Close this split"]')).toBeNull();
+
+    expect(await drop(row(otherID), threadID, 900, 400)).toBe("Place on the right");
+    await settle(() => expect(layout()).toEqual({ [threadID]: "0% 0% 50% 100%", [otherID]: "50% 0% 50% 100%" }));
+    expect(active()).toBe(otherID);
+    expect(row(otherID).classList.contains("is-selected")).toBe(true);
+
+    // The same two panes turn from side by side to stacked.
+    expect(await drop(grip(otherID), threadID, 250, 780)).toBe("Place below");
+    await settle(() => expect(layout()).toEqual({ [threadID]: "0% 0% 100% 50%", [otherID]: "0% 50% 100% 50%" }));
+    // The area above the composer ends at 680, so its center is higher than the pane's.
+    expect(await drop(grip(threadID), otherID, 500, 560)).toBe("Swap");
+    await settle(() => expect(layout()).toEqual({ [threadID]: "0% 50% 100% 50%", [otherID]: "0% 0% 100% 50%" }));
+    expect(active()).toBe(threadID);
+
+    // A third thread takes the whole left side.
+    await act(async () => { await app.api.workspace({ action: "new", projectID: app.snapshot().workspace.selectedProject! }); });
+    const third = await settle(() => {
+      const id = Object.keys(layout()).find(id => id !== threadID && id !== otherID);
+      expect(id).toBeDefined();
+      return id!;
+    });
+    await act(async () => { await app.api.workspace({ action: "select", threadID: otherID }); });
+    await settle(() => expect(active()).toBe(otherID));
+    expect(await drop(row(threadID), otherID, 5, 200)).toBe("Place left of everything");
+    await settle(() => expect(layout()).toEqual({
+      [threadID]: "0% 0% 50% 100%", [otherID]: "50% 0% 50% 50%", [third]: "50% 50% 50% 50%",
+    }));
+
+    const divider = container.querySelector<HTMLElement>('[role="separator"][aria-label="Resize panes"][aria-orientation="horizontal"]')!;
+    await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await settle(() => expect(app.snapshot().panes).toMatchObject({ ratio: .5, second: { ratio: .52 } }));
+
+    await act(async () => { grip(threadID).querySelector<HTMLElement>('[aria-label="Close this split"]')!.click(); });
+    await settle(() => expect(layout()).toEqual({ [otherID]: "0% 0% 100% 52%", [third]: "0% 52% 100% 48%" }));
+    const press = async () => {
+      const event = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
+      await act(async () => { document.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(await press()).toBe(true);
+    await settle(() => expect(Object.keys(layout())).toHaveLength(1));
+    // With a single pane left, the shortcut goes on to close the window as before.
+    expect(await press()).toBe(false);
+    expect(desktop.finishClose).not.toHaveBeenCalled();
+  }, 20_000);
+
+  test("clicking a pane makes it active, and shortcuts and quotes go to the right conversation", async () => {
+    const { threadID, otherID } = app;
+    await drop(row(otherID), threadID, 100, 400);
+    await settle(() => expect(active()).toBe(otherID));
+    await act(async () => { pane(threadID).querySelector(".tn-chat")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    await settle(() => expect(active()).toBe(threadID));
+    // Clicking a message must not move the focus and drop the text selection.
+    expect(pane(threadID).contains(document.activeElement)).toBe(false);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: true, bubbles: true })); });
+    expect(pane(threadID).querySelector("[data-thread-find-bar]")).not.toBeNull();
+    expect(pane(otherID).querySelector("[data-thread-find-bar]")).toBeNull();
+
+    const composer = pane(threadID).querySelector("[data-composer-surface]")!;
+    const data = transfer();
+    await drag(grip(otherID), "dragstart", data);
+    expect(await drag(composer, "dragover", data, 700, 700)).toBe(true);
+    expect(composer.textContent).toContain("Drop here to quote");
+    expect(label()).toBeUndefined();
+    expect(await drag(composer, "dragover", data, 995, 700)).toBe(true);
+    expect(label()).toBe("Place right of everything");
+    await drag(composer, "dragover", data, 700, 700);
+    await drag(composer, "drop", data, 700, 700);
+    await drag(grip(otherID), "dragend", data);
+    await settle(() => expect(app.thread().composerAttachments?.some(file => file.messageQuote?.threadID === otherID)).toBe(true));
+    expect(Object.keys(layout())).toHaveLength(2);
+    expect(composer.classList.contains("is-dropping")).toBe(false);
+  }, 20_000);
 });

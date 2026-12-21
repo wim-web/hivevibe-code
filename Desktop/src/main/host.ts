@@ -31,7 +31,7 @@ import { addFolder, createCommands, restoreSelection, type SystemActions } from 
 import { remoteCommands } from "./remote";
 import { repositories } from "./repositories";
 import { type Runtime } from "./connect";
-import { WorkspaceState, errorText } from "./state";
+import { WorkspaceState, errorText, type WindowView } from "./state";
 import { Turns } from "./turns";
 
 export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopChild" | "worktree"> {
@@ -52,7 +52,7 @@ export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopCh
   files: Omit<FileHostOptions, "workingDirectory">;
   resizeImage?: RemoteAccessOptions["resizeImage"];
   emit<K extends keyof Notifications>(channel: K, data: Notifications[K]): void;
-  onSelection(id?: string): void;
+  onSelection(): void;
   onThreadClosed(id: string): void;
 }
 
@@ -79,8 +79,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   setLanguage(device.language === "system" ? options.language : device.language);
 
   function refreshThread(threadID: string) {
-    const active = selected(workspace()).thread;
-    if (active?.id === threadID && !state.busy(threadID)) {
+    if (state.viewed().has(threadID) && !state.busy(threadID)) {
       void turns.connections.close(threadID).then(() => turns.open({ threadID })).catch(report);
     }
   }
@@ -138,11 +137,19 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     }),
   });
   turns.events.notify = (id, kind, remoteDeviceID) => remote.notify(id, kind, remoteDeviceID);
-  const links = createLinkService({
-    state, turns, env, scheme: options.release ? "hvc" : previewScheme, copy: options.copy, readClipboard: options.readClipboard, emit: event => emit("link", event),
-    canNavigate: () => turns.canNavigateLinks(), validateDraft: providers.validateDraft,
-    resolveModel: (hint, current) => providers.resolveModel(hint, current),
-  });
+  // Each window reviews its own prompt link.
+  const links = new Map<WindowView, ReturnType<typeof createLinkService>>();
+  const promotedDrafts = new Map<string, string>();
+  function openLinks(view: WindowView) {
+    links.set(view, createLinkService({
+      state, turns, env, scheme: options.release ? "hvc" : previewScheme, copy: options.copy, readClipboard: options.readClipboard,
+      emit: event => state.in(view, () => emit("link", event)), promotedDrafts,
+      canNavigate: () => turns.canNavigateLinks(), validateDraft: providers.validateDraft,
+      resolveModel: (hint, current) => providers.resolveModel(hint, current),
+    }));
+  }
+  openLinks(state.view());
+  const currentLinks = () => links.get(state.view())!;
   const terminal = new TerminalService({
     resolve(id) {
       const { project, thread } = state.writable(id);
@@ -195,13 +202,13 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     async workspace(value) {
       const request = workspaceRequest.parse(value);
       if (request.action === "link") {
-        const copied = await links.dispatch({ action: "copyThread", threadID: request.threadID });
+        const copied = await currentLinks().dispatch({ action: "copyThread", threadID: request.threadID });
         if (copied.type === "copied") return { type: "link", text: copied.text };
         throw new Error("Could not copy the thread link.");
       }
       return commands(request);
     },
-    project: projects.invoke, link: links.dispatch,
+    project: projects.invoke, link: request => currentLinks().dispatch(request),
     chat: async raw => {
       const request = chatRequest.parse(raw);
       if (request.action === "stop" && !request.sideChatID && await tasks.stopChild(request.threadID)) return;
@@ -238,8 +245,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       const result = await providers.invoke(request);
       if (result.type === "providerLimits") remote.changed();
       if (result.type !== "error" && ["loginAnswer", "saveKey", "saveServerPassword"].includes(request.type)) {
-        const id = selected(workspace()).thread?.id;
-        if (id) refreshThread(id);
+        for (const id of state.viewed()) refreshThread(id);
       }
       return result;
     },
@@ -250,11 +256,11 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   let stopped = false;
   let delivered = snapshot();
   let scheduled: NodeJS.Timeout | undefined;
-  let currentID: string | undefined;
+  let viewed: ReadonlySet<string> = new Set();
   const notify = () => {
     scheduled = undefined;
     if (stopped) return;
-    turns.releaseInactive(currentID);
+    turns.releaseInactive(viewed);
     const next = snapshot();
     if (next !== delivered) {
       const patch = changes(delivered, next);
@@ -265,11 +271,10 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   };
 
   function focus() {
-    const next = selected(workspace()).thread?.id;
-    if (next === currentID) return;
-    currentID = next;
-    options.onSelection(next);
-    if (next) void turns.open({ threadID: next }).catch(report);
+    const previous = viewed;
+    viewed = state.viewed();
+    options.onSelection();
+    for (const id of viewed) if (!previous.has(id)) void turns.open({ threadID: id }).catch(report);
   }
   const unsubscribe = state.subscribe(() => {
     if (stopped) return;
@@ -278,11 +283,23 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   });
   let sweep: (() => void) | undefined;
   return {
-    state, api, terminal, settings, keys, turns, links, updates, updateChanged,
+    state, api, terminal, settings, keys, turns, updates, updateChanged,
+    receiveLink: (url: string) => currentLinks().receive(url),
+    openWindow() {
+      const view = state.openView();
+      openLinks(view);
+      return view;
+    },
+    closeWindow(view: WindowView) {
+      turns.releaseEditors(view);
+      state.closeView(view);
+      links.get(view)?.dispose();
+      links.delete(view);
+    },
     start() {
       try { store.clearAbandonedAttachments(); } catch (error) { report(error); }
       sweep = startSecretFileSweep(join(root, "secrets"));
-      if (!currentID) {
+      if (!viewed.size) {
         try { restoreSelection(state); }
         catch (error) { report(error); }
       }
@@ -301,7 +318,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       repos.tracking.dispose();
       tasks.dispose();
       projects.close();
-      links.dispose();
+      for (const service of links.values()) service.dispose();
       terminal.dispose();
       providers.close();
       await Promise.allSettled([remote.terminate(), turns.close()]);
