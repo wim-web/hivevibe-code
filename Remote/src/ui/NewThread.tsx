@@ -147,7 +147,7 @@ export function NewThreadView({ list, online, start, models, workspaces, permiss
   const model = chosen?.chip ?? (project ? project.model : list?.scratchModel);
   const { shown: startsIn, sent: placeSent } = startingPlace(workspace, place);
   const send = async (text: string, attachments: Upload[], key: string, quotes: QuoteRef[]) => {
-    const progress: WorktreeProgress | undefined = startsIn === "worktree"
+    const progress: WorktreeProgress | undefined = startsIn === "worktree" || startsIn === "cow"
       ? { stage: "createCheckout", message: { text: text.trim(), attachments: draftFiles.list(draft).map(file => file.name) } } : undefined;
     setCreating(progress ?? "local");
     // The project that was chosen is asked for even if it has left the list since: the Mac then says it is gone,

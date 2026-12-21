@@ -5,8 +5,8 @@ import { Icon, type IconName } from "./icons";
 import { Sheet } from "./Sheet";
 import type { Text } from "./text";
 
-/** The Mac's icons for a thread's place: the checkout, a new worktree, the worktree used before. */
-const workspaceIcons: Record<WorkspaceChoice, IconName> = { local: "folder", worktree: "folderGit", previous: "history" };
+/** The Mac's icons for a thread's place: the checkout, a new worktree, one that shares ignored files, the worktree used before. */
+const workspaceIcons: Record<WorkspaceChoice, IconName> = { local: "folder", worktree: "folderGit", cow: "folderPlus", previous: "history" };
 
 /** The Mac's icons for the modes (T3 Code's runtimeModeConfig). */
 const permissionIcons: Record<PermissionMode, IconName> = {
@@ -52,7 +52,7 @@ export function ContextStrip({ model, chooseModel, workspace, permission, choose
       key: "workspace", title: t("Workspace", "ワークスペース"), value,
       label: t(`Thread workspace, ${value}`, `スレッドのワークスペース、${value}`), choose: workspace?.choose,
       compact: <><Icon name={workspaceIcons[place.id]} size={15} />
-        <span>{place.id === "worktree" ? t("Worktree", "ワークツリー") : place.label}</span></>,
+        <span>{place.id === "worktree" ? t("Worktree", "ワークツリー") : place.id === "cow" ? "CoW" : place.label}</span></>,
     });
   }
   if (permission) {

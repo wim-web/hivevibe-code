@@ -12,14 +12,23 @@ export function electronBundle(desktop) {
   return app;
 }
 
+function compile(source, output, args = []) {
+  mkdirSync(dirname(output), {recursive: true});
+  execFileSync("/usr/bin/clang++", [
+    "-std=c++17", "-Os", "-mmacosx-version-min=14.0", "-arch", process.arch === "x64" ? "x86_64" : process.arch,
+    source, ...args, "-o", output,
+  ]);
+}
+
+export function compileClone(desktop, output) {
+  compile(join(desktop, "native/clone.cc"), output);
+}
+
 export function compileLauncher(desktop, launcher, contents) {
   const frameworks = join(contents ?? join(electronBundle(desktop), "Contents"), "Frameworks");
   mkdirSync(dirname(launcher), {recursive: true});
-  execFileSync("/usr/bin/clang++", [
-    "-std=c++17", "-Os", "-mmacosx-version-min=14.0", "-arch", process.arch === "x64" ? "x86_64" : process.arch,
-    join(desktop, "native/runtime.cc"), "-F", frameworks, "-framework", "Electron Framework",
+  compile(join(desktop, "native/runtime.cc"), launcher, ["-F", frameworks, "-framework", "Electron Framework",
     "-Xlinker", "-rpath", "-Xlinker", "@executable_path/" + relative(realpathSync(dirname(launcher)), realpathSync(frameworks)),
-    "-o", launcher,
   ]);
 }
 
@@ -27,9 +36,10 @@ export function compileLauncher(desktop, launcher, contents) {
 // basename "node" for CLIs using "#!/usr/bin/env node" next to process.execPath.
 export function buildRuntime(desktop, contents) {
   const output = contents ?? join(desktop, "dist");
-  const launcher = join(output, "Helpers/node");
-  compileLauncher(desktop, launcher, contents);
-  return launcher;
+  const helpers = { node: join(output, "Helpers/node"), clone: join(output, "Helpers/clone") };
+  compileLauncher(desktop, helpers.node, contents);
+  compileClone(desktop, helpers.clone);
+  return helpers;
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

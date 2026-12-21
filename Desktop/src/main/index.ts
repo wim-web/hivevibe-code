@@ -30,6 +30,7 @@ import { Updater } from "../update/updater";
 
 const home = homedir();
 const resources = app.isPackaged ? process.resourcesPath : resolve(__dirname, "../..");
+const helpers = join(app.isPackaged ? join(resources, "..") : __dirname, "Helpers");
 const metadata = join(resources, "release.json");
 const release: Build | undefined = app.isPackaged && existsSync(metadata)
   ? JSON.parse(readFileSync(metadata, "utf8")) : undefined;
@@ -131,7 +132,7 @@ async function openWorkspace(restoring: boolean): Promise<Startup> {
         env, language: app.getLocale(), release: !!release, allowTailscale: !options.custom,
         vault: keyringVault(options.custom ? keychainService + "." + workspaceKey : keychainService, app.isPackaged),
         linkedVault,
-        nodePath: join(app.isPackaged ? join(resources, "..") : __dirname, "Helpers/node"),
+        nodePath: join(helpers, "node"), clonePath: join(helpers, "clone"),
         server: join(resources, "Server"),
         remoteEntry: join(resources, app.isPackaged ? "Remote" : "Remote/dist", "server/server.js"),
         updates: release && updater ? {

@@ -15,7 +15,7 @@ const changesScope = z.discriminatedUnion("kind", [
 
 const workspaceChoice = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("local") }),
-  z.strictObject({ kind: z.literal("newWorktree"), branch: text.optional(), base: text.optional() }),
+  z.strictObject({ kind: z.literal("newWorktree"), branch: text.optional(), base: text.optional(), cow: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("previousWorktree") }),
   z.strictObject({ kind: z.literal("existingWorktree"), path: text }),
 ]);
@@ -66,7 +66,7 @@ export type GitPublishInput = Omit<Extract<GitRequest, { action: "publish" }>, "
 
 export type WorkspaceSelection =
   | { location: { project: Record<string, never> }; startFromRemote?: undefined }
-  | { location: { newWorktree: { branch: string; base: string } }; startFromRemote?: boolean }
+  | { location: { newWorktree: { branch: string; base: string; cow?: boolean } }; startFromRemote?: boolean }
   | { location: { worktree: { path: string; base?: string } }; startFromRemote?: undefined };
 
 export interface PendingCheckout {
@@ -75,6 +75,8 @@ export interface PendingCheckout {
   head: string;
   owner: string;
   base?: string;
+  /** The ignored files of the project folder that a CoW worktree shares. */
+  shared?: string[];
 }
 
 export interface GitFileChange {
@@ -145,6 +147,7 @@ export interface GitBranchChoices {
   defaultBase?: string;
   selectedBase?: string;
   worktreeBranch?: string;
+  cow?: boolean;
   startFromRemote: boolean;
   previousWorktree?: GitCheckout;
   refs: GitBranchRef[];

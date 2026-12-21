@@ -36,6 +36,7 @@ import { Turns } from "./turns";
 
 export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopChild" | "worktree"> {
   nodePath: string;
+  clonePath: string;
   server: string;
   remoteEntry: string;
   updates?: UpdateOptions;
@@ -87,7 +88,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     root, env, nodePath, server, workspace, edit, vault: options.vault, openExternal: options.openExternal,
     isThreadBusy: state.busy, onModelChanged: refreshThread,
   });
-  const runtime: Runtime = { nodePath, serverPath: server, env, providers };
+  const runtime: Runtime = { nodePath, serverPath: server, clonePath: options.clonePath, env, providers };
   const turns = new Turns(state, runtime);
   const repos = repositories(state, turns, runtime);
   runtime.prepare = repos.prepare;

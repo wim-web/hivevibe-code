@@ -221,8 +221,11 @@ export interface ModelPicker {
   disabled?: string;
 }
 
-/** Where a thread about to start runs: the project's checkout, a new worktree, or the worktree its latest thread in one runs in. */
-export type WorkspaceChoice = "local" | "worktree" | "previous";
+/**
+ * Where a thread about to start runs: the project's checkout, a new worktree, one that shares the project's ignored files
+ * (copy-on-write), or the worktree its latest thread in one runs in.
+ */
+export type WorkspaceChoice = "local" | "worktree" | "cow" | "previous";
 
 /** The Mac draft's Workspace menu for a project. A project without a Git repository has one choice alone. */
 export interface WorkspacePicker {

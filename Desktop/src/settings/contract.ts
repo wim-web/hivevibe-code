@@ -64,7 +64,7 @@ const devicePatch = deviceSettingsSchema.extend({ typography: typography.partial
 const model = z.strictObject(modelSchema.shape).refine(row => row.model.trim().length > 0 && row.model.length <= 300,
   "Enter a model ID.");
 const streaming = z.enum(["turn", "paragraph"]);
-const environment = z.enum(["local", "worktree"]);
+const environment = z.enum(["local", "worktree", "cow"]);
 const commitStyle = z.enum(["repo_conventions", "conventional_commits", "custom"]);
 const instructions = z.string().max(120_000);
 const ordinaryReaction = z.enum(["ignore", "report", "act"]);

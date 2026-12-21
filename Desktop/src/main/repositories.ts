@@ -1,16 +1,21 @@
+import { constants } from "node:os";
 import { join } from "node:path";
+import { getSystemErrorMessage } from "node:util";
 import { createTracking } from "../tracking";
 import { effectiveModel, isCodexCloud, locate, newID, workingDirectory, worktreesStartFromRemote, type Conversation, type ModelSettings } from "../domain";
 import { createGitService, type GitContext } from "../git/service";
+import type { GitRepository } from "../git/repository";
+import { ignoredPaths, shareIgnoredFiles } from "../git/sharedFiles";
 import { discardPendingCheckout, prepareWorktree } from "../git/worktree";
 import { createCommentReceiptStore, createIssueReceiptStore } from "../github/receipts";
 import { GithubService } from "../github/service";
 import type { GithubScope } from "../github/contract";
 import { handlePullRequestTool } from "../github/agent";
+import { t } from "../i18n";
 import { generateSessionText, type SessionToolRequest } from "../sessions";
 import { workerEnvironment, type Runtime } from "./connect";
 import { requireProject } from "./projects";
-import type { WorkspaceState } from "./state";
+import { errorText, type WorkspaceState } from "./state";
 import type { Turns } from "./turns";
 
 export function previousWorktree(project: { conversations: Conversation[] }, excluding?: string) {
@@ -34,7 +39,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       projectID: project.id, cwd: workingDirectory(project, thread), projectPath: project.path,
       worktreesRoot: data.worktreesDirectory || join(state.store.root, "worktrees"), env: runtime.env,
       workspaceMode: plan ? "newWorktree" : checkout ? "worktree" : "local",
-      baseRef: plan?.base ?? checkout?.base, worktreeBranch: plan?.branch,
+      baseRef: plan?.base ?? checkout?.base, worktreeBranch: plan?.branch, cow: plan?.cow,
       previousWorktree: previousWorktree(project, id)?.path,
       startFromRemote: thread.worktreeStartsFromRemote, defaultStartFromRemote: worktreesStartFromRemote(data, project),
       canChangeWorkspace: !isCodexCloud(thread) && !!thread.isDraft && !thread.worktreeLaunch && !thread.composerSubmission && !state.busy(id),
@@ -43,6 +48,34 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
         : state.busy(id) ? "Wait for this turn to finish." : undefined,
       protectedCheckouts: data.projects.flatMap(p => p.conversations.flatMap(t => t.worktreeLaunch?.targetPath ?? [])),
     };
+  }
+
+  /** The worktree works without these files, so a problem with them only leaves a notice in the thread. */
+  async function share(id: string, repo: GitRepository, [project, worktree]: [string, string], signal: AbortSignal,
+    onPaths: (paths: string[]) => void) {
+    const warn = (text: string) => turns.events.receive(id, { type: "notice", level: "warning", text }, "");
+    try {
+      const paths = await ignoredPaths(repo, project);
+      onPaths(paths);
+      const { failed, outdated } = await shareIgnoredFiles(repo, runtime.clonePath, project, worktree, paths, signal);
+      if (outdated.length) {
+        const names = outdated.join(", ");
+        warn(t(`The shared dependencies may not match this branch. Reinstall them if needed. Different from the project folder: ${names}`,
+          `共有した依存が、このブランチと合っていない可能性があります。必要に応じてインストールし直してください。プロジェクトのフォルダと違うファイル: ${names}`));
+      }
+      if (failed.some(({ errno }) => errno === constants.errno.EXDEV || errno === constants.errno.ENOTSUP)) {
+        warn(t("Could not share the project’s ignored files. The worktree location must be on the same APFS volume as the project.",
+          "Git の管理外のファイルを共有できませんでした。ワークツリーの場所を、プロジェクトと同じ APFS ボリュームにしてください。"));
+      } else if (failed.length) {
+        const names = failed.slice(0, 3).map(({ path, errno }) => `${path} (${getSystemErrorMessage(-errno)})`).join(", ");
+        warn(t(`Could not share ${failed.length} of the project’s ignored files: ${names}`,
+          `Git の管理外のファイルのうち ${failed.length} 件を共有できませんでした: ${names}`));
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      warn(t(`Could not share the project’s ignored files. ${errorText(error)}`,
+        `Git の管理外のファイルを共有できませんでした。${errorText(error)}`));
+    }
   }
 
   async function prepare(id: string, signal: AbortSignal) {
@@ -55,12 +88,15 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
         if (!current.worktreeLaunch || current.worktreeLaunch.id !== launch.id) throw new Error("The worktree launch changed.");
         change(current.worktreeLaunch);
       });
-    const ready = await prepareWorktree(context(id), {
+    const source = context(id);
+    const ready = await prepareWorktree(source, {
       threadID: id, owner, targetPath: launch.targetPath, checkout: launch.checkout,
     }, {
       signal,
       onTarget: path => update(item => { item.targetPath = path; }),
       onPinned: checkout => update(item => { item.checkout = { ...checkout }; }),
+      onCreated: source.cow ? (repo, root, path) => share(id, repo, [root, path], signal,
+        shared => update(item => { if (item.checkout) item.checkout.shared = shared; })) : undefined,
     });
     signal.throwIfAborted();
     editThread(id, current => {
@@ -99,7 +135,9 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
           t.location = { project: {} };
           delete t.worktreeStartsFromRemote;
         } else if (saved.checkout && t.location && "worktree" in t.location && t.location.worktree.path === saved.checkout.path) {
-          t.location = { newWorktree: { branch: saved.checkout.branch, base: t.location.worktree.base ?? saved.checkout.head } };
+          t.location = { newWorktree: {
+            branch: saved.checkout.branch, base: t.location.worktree.base ?? saved.checkout.head, cow: saved.checkout.shared && true,
+          } };
         }
         t.composerText ??= saved.originalDraft ?? saved.prompt;
       });

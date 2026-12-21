@@ -23,7 +23,7 @@ function setup() {
   const threadID = createThread(workspace, project).id;
   const state = new WorkspaceState(store, workspace);
   const runtime: Runtime = {
-    nodePath: process.execPath, serverPath: join(import.meta.dirname, "../sessions/fixtures"),
+    nodePath: process.execPath, serverPath: join(import.meta.dirname, "../sessions/fixtures"), clonePath: "/usr/bin/false",
     env: { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin" },
     providers: {
       runtime: async () => ({ loginDirectory: root, launchArgs: undefined }),

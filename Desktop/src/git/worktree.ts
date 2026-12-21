@@ -4,6 +4,7 @@ import { lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/pro
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { GitBranchRef, GitCheckout, PendingCheckout, WorkspaceSelection } from "./contract";
 import { GitCommandError, GitRepository, displayRef, isGitHubRemote, localPrefix, primaryRemote, remotePrefix, safeSwitch, type GitContext } from "./repository";
+import { hasOtherFiles, removeStaging } from "./sharedFiles";
 
 const lockPrefix = "hvc preparing ";
 const ownerFile = "hvc-owner";
@@ -20,6 +21,8 @@ interface WorktreePreparation {
   signal?: AbortSignal;
   onTarget?(target: string): void | Promise<void>;
   onPinned?(checkout: PendingCheckout): void | Promise<void>;
+  /** The checkout is complete, but no other thread can use it yet. */
+  onCreated?(repo: GitRepository, root: string, path: string): Promise<void>;
 }
 
 export function defaultWorktreeBranch(threadID: string): string {
@@ -163,7 +166,8 @@ async function saveReceipt(repo: GitRepository, root: string, checkout: PendingC
   }
 }
 
-async function hasPendingFiles(repo: GitRepository, target: string): Promise<boolean> {
+async function hasPendingFiles(repo: GitRepository, { path: target, shared }: PendingCheckout): Promise<boolean> {
+  if (shared) return hasOtherFiles(repo, target, shared);
   const result = await repo.run(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none"],
     { cwd: target, maxBytes: 1, readOnly: true });
   return result.stdout.length > 0 || result.truncated;
@@ -235,7 +239,7 @@ export async function prepareWorktree(context: GitContext, plan: WorktreePlan, o
   signal?.throwIfAborted();
   if (current) {
     if (!(await ownsCheckout(repo, root, current, checkout))) throw new GitCommandError("The worktree directory changed.");
-    if (await hasPendingFiles(repo, path)) throw new GitCommandError("The pending worktree contains changes.");
+    if (await hasPendingFiles(repo, checkout)) throw new GitCommandError("The pending worktree contains changes.");
   } else {
     if (await existingEntry(path)) throw new GitCommandError("The worktree location already exists.");
     await repo.run(["worktree", "add", "--detach", "--lock", "--reason", lockReason(checkout), "--", path, head], { cwd: root });
@@ -253,6 +257,7 @@ export async function prepareWorktree(context: GitContext, plan: WorktreePlan, o
   if (!resolved || resolved.branch !== branch || resolved.head !== head || !(await ownsCheckout(repo, root, resolved, checkout))) {
     throw new GitCommandError("The worktree directory changed.");
   }
+  await options.onCreated?.(repo, root, path);
   if (hasLock) await repo.run(["worktree", "unlock", "--", path], { cwd: root });
   if (checkout.base) await recordBranchBase(repo, root, branch, checkout.base).catch(() => {});
   signal?.throwIfAborted();
@@ -266,10 +271,11 @@ export async function discardPendingCheckout(context: GitContext, checkout: Pend
   if (!root || !(await isCanonicalTarget(checkout.path))) return;
   await validateBranch(repo, checkout.branch, root);
   const { path, branch, head } = checkout;
+  if (checkout.shared) await removeStaging(path);
   const current = (await repo.checkouts(root)).find((item) => item.path === path);
   if (current) {
     if ((attached && current.branch !== branch) || !(await ownsCheckout(repo, root, current, checkout))) return;
-    if ((current.branch && !(await ownsBranch(repo, root, checkout))) || await hasPendingFiles(repo, path)) return;
+    if ((current.branch && !(await ownsBranch(repo, root, checkout))) || await hasPendingFiles(repo, checkout)) return;
     const locked = current.lockReason === lockReason(checkout);
     if (locked) await repo.run(["worktree", "unlock", "--", path], { cwd: root });
     await repo.run(["worktree", "remove", "--", path], { cwd: root });

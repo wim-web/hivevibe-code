@@ -95,6 +95,30 @@ test("new worktrees inherit the workspace base unless the project overrides it",
   expect(workspace.projects[0]?.conversations[1]?.worktreeStartsFromRemote).toBe(true);
 });
 
+test("CoW worktrees are saved so that earlier builds still read the workspace", async () => {
+  const settings = host();
+  const draft = () => {
+    const copy = structuredClone(workspace);
+    return createThread(copy, copy.projects[0]!).location;
+  };
+  const cow = { newWorktree: expect.objectContaining({ cow: true }) };
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
+  expect(workspace).toMatchObject({ defaultThreadEnvMode: "worktree", defaultThreadEnvCow: true });
+  expect(draft()).toEqual(cow);
+  await settings.invoke({ action: "project", projectID: id, patch: { threadEnvMode: "worktree" } });
+  expect(draft()).not.toEqual(cow);
+  await settings.invoke({ action: "project", projectID: id, patch: { threadEnvMode: "cow" } });
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "local" } });
+  expect(workspace.defaultThreadEnvCow).toBeUndefined();
+  expect(draft()).toEqual(cow);
+  await settings.invoke({ action: "project", projectID: id, patch: { threadEnvMode: null } });
+  expect(draft()).toBeUndefined();
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
+  await settings.invoke({ action: "resetDefaults" });
+  expect(workspace).not.toHaveProperty("defaultThreadEnvMode");
+  expect(workspace).not.toHaveProperty("defaultThreadEnvCow");
+});
+
 test("scope updates preserve unrelated settings and normalize inherited settings", async () => {
   workspace.lastPickedModel = workspace.model;
   workspace.threadPullRequestPreferences = { extra: "future", watchReactions: { feedback: "report" } };

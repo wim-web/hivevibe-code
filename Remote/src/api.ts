@@ -109,7 +109,7 @@ const modelChange = (value: unknown): ModelChange | undefined => {
 
 const project = (value: unknown) => (value === null || value === undefined ? null : thread(value));
 
-const workspaces: readonly string[] = ["local", "worktree", "previous"] satisfies WorkspaceChoice[];
+const workspaces: readonly string[] = ["local", "worktree", "cow", "previous"] satisfies WorkspaceChoice[];
 
 /** Where a page chose to start a thread. Whether the project has such a place is the Mac's to say. */
 const workspaceChoice = (value: unknown): WorkspaceChoice | undefined => {
