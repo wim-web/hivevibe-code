@@ -16,7 +16,8 @@ interface LiveTab {
   state: BrowserTab;
   view: WebContentsView;
   owner?: BrowserWindow;
-  bounds?: BrowserBounds;
+  /** Where each window lays the tab out. Null keeps the place of a tab hidden behind that window's menu. */
+  places: Map<BrowserWindow, BrowserBounds | null>;
   findRequest?: number;
   navigation: number;
   retryAddress?: string;
@@ -32,11 +33,18 @@ interface LiveThread {
   sessions: Map<BrowserProfile, Session>;
 }
 
+export interface BrowserHostWindow {
+  window: BrowserWindow;
+  /** The thread the window has open. */
+  threadID?: string;
+}
+
 export interface BrowserServiceOptions {
-  window: () => BrowserWindow | undefined;
+  /** The app's windows, most recently focused first. */
+  windows: () => BrowserHostWindow[];
   runningShells: () => RunningShell[];
-  hasThread: (threadID: string) => boolean;
-  emit: (event: BrowserEvent) => void;
+  /** Sends an event to one window, or to all of them. */
+  emit: (event: BrowserEvent, window?: BrowserWindow) => void;
   resolveShortcut?: (event: ShortcutEventLike, context: KeybindingContext) => KeyCommand | undefined;
   searchSettings?: {
     read: () => BrowserSearchSettings;
@@ -86,23 +94,56 @@ const ok = { type: "ok" } as const;
 export class BrowserService {
   private readonly threads = new Map<string, LiveThread>();
   private readonly scanner: Pick<ThreadServerScanner, "list" | "stop">;
-  private activeThread?: string;
+  private shown: BrowserHostWindow[] = [];
   private localSettings = defaultBrowserSearch;
   private settingsWrites = Promise.resolve();
   private disposed = false;
 
   constructor(private readonly options: BrowserServiceOptions) {
-    this.scanner = options.scanner ?? new ThreadServerScanner(options.runningShells, options.hasThread);
+    this.scanner = options.scanner ?? new ThreadServerScanner(options.runningShells, id => this.isShown(id));
+    this.refresh();
   }
 
-  showThread(threadID?: string): void {
-    if (this.activeThread === threadID) return;
-    this.activeThread = threadID;
+  /** Call when a window opens, closes, takes focus or selects another thread. */
+  refresh(): void {
+    const previous = this.shown;
+    this.shown = this.disposed ? [] : this.options.windows();
+    if (previous.length === this.shown.length && previous.every((entry, index) =>
+      entry.window === this.shown[index]!.window && entry.threadID === this.shown[index]!.threadID)) return;
     for (const thread of this.threads.values()) {
       for (const tab of thread.tabs.values()) {
-        tab.bounds = undefined;
+        for (const window of tab.places.keys()) if (!this.showsIn(window, thread.id)) tab.places.delete(window);
         this.syncView(thread, tab);
       }
+    }
+  }
+
+  /** Returns a closing window's floating tabs to the panel before the window takes them down. */
+  releaseWindow(window: BrowserWindow): void {
+    for (const thread of this.threads.values()) {
+      for (const tab of thread.tabs.values()) {
+        tab.places.delete(window);
+        if (tab.owner === window) this.detach(tab);
+        if (tab.floating?.getParentWindow() !== window) continue;
+        this.presentation(thread, tab, "panel");
+        this.publish(thread);
+      }
+    }
+  }
+
+  private showsIn(window: BrowserWindow | undefined, threadID: string): boolean {
+    return this.shown.some(entry => entry.window === window && entry.threadID === threadID);
+  }
+
+  private isShown(threadID: string): boolean {
+    return this.shown.some(entry => entry.threadID === threadID);
+  }
+
+  /** A native view can be in one window. Prefer the last focused one that has room for it. */
+  private place(thread: LiveThread, tab: LiveTab): { window: BrowserWindow; bounds: BrowserBounds | null } | undefined {
+    for (const { window, threadID } of this.shown) {
+      const bounds = threadID === thread.id ? tab.places.get(window) : undefined;
+      if (bounds !== undefined) return { window, bounds };
     }
   }
 
@@ -118,11 +159,12 @@ export class BrowserService {
 
   dispose(): void {
     this.disposed = true;
-    this.activeThread = undefined;
+    this.shown = [];
     for (const threadID of this.threads.keys()) this.forgetThread(threadID);
   }
 
-  async handle(raw: unknown): Promise<BrowserResponse> {
+  /** Handles a request from one of the windows, by default the last focused one. */
+  async handle(raw: unknown, window = this.shown[0]?.window): Promise<BrowserResponse> {
     const request = browserRequest.parse(raw);
     if (this.disposed) throw new Error("Browser service is closed.");
     if (request.type === "searchSettings") {
@@ -138,7 +180,7 @@ export class BrowserService {
     }
 
     const { threadID } = request;
-    this.requireThread(threadID);
+    this.requireThread(threadID, window);
     if (request.type === "servers") return { type: "servers", servers: await this.scanner.list(threadID) };
     if (request.type === "stopServer") {
       await this.scanner.stop(threadID, request.serverID);
@@ -148,7 +190,7 @@ export class BrowserService {
     const thread = this.thread(threadID);
     if (request.type === "openServer") {
       const server = (await this.scanner.list(threadID)).find(candidate => candidate.id === request.serverID);
-      this.requireThread(threadID);
+      this.requireThread(threadID, window);
       if (!server) throw new Error(t("This server is no longer running.", "このサーバーはすでに停止しています。"));
       if (request.external) await shell.openExternal(serverURL(server));
       else {
@@ -180,17 +222,19 @@ export class BrowserService {
       case "bounds":
         if (tab.state.surface === request.surface) {
           if (request.surface === "panel" && thread.selectedTabID !== tab.state.id) return ok;
+          if (!window) return ok;
           // Native child views paint above the entire renderer, including its menus.
           // Keep just the visible guest frame behind an open menu, never a window or desktop capture.
           const navigation = tab.navigation;
-          const frame = request.covered && !request.bounds && tab.owner && tab.bounds && thread.id === this.activeThread
+          const frame = request.covered && !request.bounds && tab.owner === window && tab.places.get(window)
             ? tab.view.webContents.capturePage().catch(() => undefined) : undefined;
-          tab.bounds = request.bounds ?? undefined;
+          if (request.bounds || request.covered) tab.places.set(window, request.bounds);
+          else tab.places.delete(window);
           this.syncView(thread, tab);
           if (frame) {
             const image = await frame;
-            if (image && !image.isEmpty() && !tab.bounds && tab.navigation === navigation &&
-                thread.id === this.activeThread && thread.tabs.get(tab.state.id) === tab && tab.state.surface === request.surface) {
+            if (image && !image.isEmpty() && !tab.places.get(window) && tab.navigation === navigation &&
+                this.showsIn(window, thread.id) && thread.tabs.get(tab.state.id) === tab && tab.state.surface === request.surface) {
               const { width, height } = image.getSize();
               const factor = Math.min(1, 1600 / Math.max(width, height));
               const preview = factor < 1 ? image.resize({ width: Math.max(1, Math.round(width * factor)) }) : image;
@@ -219,7 +263,7 @@ export class BrowserService {
         this.find(tab, request.query, request.direction);
         break;
       case "action":
-        await this.action(thread, tab, request.action);
+        await this.action(thread, tab, request.action, window);
         break;
     }
     this.publish(thread);
@@ -240,8 +284,8 @@ export class BrowserService {
     else this.localSettings = settings;
   }
 
-  private requireThread(threadID: string): void {
-    if (this.disposed || this.activeThread !== threadID || !this.options.hasThread(threadID)) {
+  private requireThread(threadID: string, window?: BrowserWindow): void {
+    if (this.disposed || !this.showsIn(window, threadID)) {
       throw new Error(t("The browser thread is not open.", "ブラウザを使用するスレッドが開かれていません。"));
     }
   }
@@ -288,7 +332,7 @@ export class BrowserService {
       id: randomUUID(), profile, surface: "panel", address: "", title: "", loading: false,
       canGoBack: false, canGoForward: false, zoom: 100,
     };
-    const tab: LiveTab = { state, view, navigation: 0 };
+    const tab: LiveTab = { state, view, navigation: 0, places: new Map() };
     thread.tabs.set(state.id, tab);
     this.select(thread, tab);
     this.bindNavigation(thread, tab);
@@ -365,13 +409,13 @@ export class BrowserService {
       this.publish(thread);
     });
     contents.on("before-mouse-event", (_, event) => {
-      if (event.type === "mouseMove" && state.surface === "mini" && tab.bounds && thread.id === this.activeThread &&
-          event.x >= tab.bounds.width - 22 && event.y < 22) {
-        this.options.emit({ type: "miniControls", threadID: thread.id, tabID: state.id });
+      const bounds = tab.owner && tab.places.get(tab.owner);
+      if (event.type === "mouseMove" && state.surface === "mini" && bounds && event.x >= bounds.width - 22 && event.y < 22) {
+        this.options.emit({ type: "miniControls", threadID: thread.id, tabID: state.id }, tab.owner);
       }
     });
     contents.on("before-input-event", (event, input) => {
-      if (input.type !== "keyDown" || this.activeThread !== thread.id || input.isComposing ||
+      if (input.type !== "keyDown" || !this.isShown(thread.id) || input.isComposing ||
         input.key === "Process" || input.key === "Dead" && !input.meta) return;
       const resolve = this.options.resolveShortcut ?? resolveCommand;
       const command = resolve({
@@ -384,7 +428,7 @@ export class BrowserService {
       if (command === "preview.find") {
         event.preventDefault();
         if (!input.isAutoRepeat) {
-          this.openFind(thread, tab);
+          this.openFind(thread, tab, tab.owner);
           this.publish(thread);
         }
       } else if (input.key === "Escape" && state.find && !input.meta && !input.control && !input.alt && !input.shift) {
@@ -398,7 +442,7 @@ export class BrowserService {
   private select(thread: LiveThread, tab: LiveTab): void {
     const previous = thread.selectedTabID && thread.tabs.get(thread.selectedTabID);
     if (previous && previous !== tab && previous.state.surface === "panel") {
-      previous.bounds = undefined;
+      previous.places.clear();
       this.closeFind(previous);
     }
     thread.selectedTabID = tab.state.id;
@@ -451,13 +495,13 @@ export class BrowserService {
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.stopFindInPage("clearSelection");
   }
 
-  private openFind(thread: LiveThread, tab: LiveTab): void {
+  private openFind(thread: LiveThread, tab: LiveTab, window: BrowserWindow | undefined): void {
     tab.state.find ??= { query: "", matches: 0, active: 0, searching: false };
     if (tab.floating) tab.floating.webContents.focus();
-    else this.options.emit({ type: "focusFind", threadID: thread.id, tabID: tab.state.id });
+    else this.options.emit({ type: "focusFind", threadID: thread.id, tabID: tab.state.id }, window);
   }
 
-  private async action(thread: LiveThread, tab: LiveTab, action: BrowserTabAction): Promise<void> {
+  private async action(thread: LiveThread, tab: LiveTab, action: BrowserTabAction, window = this.floatingHome(thread, tab)): Promise<void> {
     const { state, view } = tab;
     const contents = view.webContents;
     switch (action) {
@@ -501,18 +545,18 @@ export class BrowserService {
         break;
       case "mini":
       case "floating":
-        this.presentation(thread, tab, action);
+        this.presentation(thread, tab, action, window);
         break;
       case "dismiss":
       case "dock":
         this.presentation(thread, tab, "panel");
         if (action === "dock") {
           this.select(thread, tab);
-          this.options.emit({ type: "showPanel", threadID: thread.id });
+          this.options.emit({ type: "showPanel", threadID: thread.id }, window);
         }
         break;
       case "openFind":
-        this.openFind(thread, tab);
+        this.openFind(thread, tab, window);
         break;
       case "closeFind":
         this.closeFind(tab);
@@ -521,25 +565,26 @@ export class BrowserService {
     }
   }
 
-  private presentation(thread: LiveThread, tab: LiveTab, surface: BrowserTab["surface"]): void {
+  private presentation(thread: LiveThread, tab: LiveTab, surface: BrowserTab["surface"], window?: BrowserWindow): void {
     if (tab.state.surface === surface) return;
     if (surface !== "panel") {
       for (const other of thread.tabs.values()) {
         if (other !== tab && other.state.surface !== "panel") this.presentation(thread, other, "panel");
       }
     }
-    if (surface === "mini" && tab.bounds) tab.state.miniAspect = tab.bounds.width / tab.bounds.height;
+    const bounds = tab.owner && tab.places.get(tab.owner);
+    if (surface === "mini" && bounds) tab.state.miniAspect = bounds.width / bounds.height;
     this.detach(tab);
-    tab.bounds = undefined;
+    tab.places.clear();
     if (tab.floating) this.closeFloating(tab);
     tab.state.surface = surface;
     tab.view.setBorderRadius(surface === "mini" ? 12 : 0);
-    if (surface === "floating") this.createFloating(thread, tab);
+    if (surface === "floating") this.createFloating(thread, tab, window);
   }
 
-  private createFloating(thread: LiveThread, tab: LiveTab): void {
+  private createFloating(thread: LiveThread, tab: LiveTab, parent?: BrowserWindow): void {
     const window = new BrowserWindow({
-      parent: this.options.window(), width: 500, height: 360, minWidth: 320, minHeight: 200,
+      parent, width: 500, height: 360, minWidth: 320, minHeight: 200,
       show: false, alwaysOnTop: true, autoHideMenuBar: true,
       title: t("Floating Browser Preview", "フローティングブラウザプレビュー"),
       webPreferences: { ...lockedPreferences, session: guestSession() },
@@ -548,7 +593,7 @@ export class BrowserService {
     preventGuests(window.webContents);
     window.webContents.on("will-frame-navigate", event => {
       event.preventDefault();
-      if (!event.isMainFrame || tab.floating !== window || this.activeThread !== thread.id) return;
+      if (!event.isMainFrame || tab.floating !== window || !this.isShown(thread.id)) return;
       const control = floatingControl(event.url);
       if (!control) return;
       if (control.type === "menu") {
@@ -571,11 +616,17 @@ export class BrowserService {
     });
   }
 
+  /** The window a floating tab returns to: the one it left, unless that now shows another thread. */
+  private floatingHome(thread: LiveThread, tab: LiveTab): BrowserWindow | undefined {
+    const parent = tab.floating?.getParentWindow() ?? undefined;
+    return this.showsIn(parent, thread.id) ? parent : this.shown.find(entry => entry.threadID === thread.id)?.window;
+  }
+
   private floatingMenu(thread: LiveThread, tab: LiveTab, window: BrowserWindow): void {
     const item = (label: string, action: BrowserTabAction, enabled = true) => ({
       label, enabled,
       click: () => {
-        if (tab.floating !== window || this.activeThread !== thread.id) return;
+        if (tab.floating !== window || !this.isShown(thread.id)) return;
         void this.action(thread, tab, action).then(() => this.publish(thread)).catch(() => {});
       },
     });
@@ -596,11 +647,10 @@ export class BrowserService {
     if (tab.view.webContents.isDestroyed()) return;
     const { state } = tab;
     const floating = tab.floating;
-    const active = this.activeThread === thread.id;
     let owner: BrowserWindow | undefined;
-    let bounds = tab.bounds;
+    let bounds: BrowserBounds | null = null;
     if (floating && !floating.isDestroyed()) {
-      if (!active) floating.hide();
+      if (!this.isShown(thread.id)) floating.hide();
       else {
         const html = floatingDocument(state);
         if (tab.floatingHTML !== html) {
@@ -613,8 +663,9 @@ export class BrowserService {
         owner = floating;
         bounds = { x: 0, y, width, height: Math.max(1, height - y) };
       }
-    } else if (active && (state.surface === "mini" || thread.selectedTabID === state.id)) {
-      owner = this.options.window();
+    } else if (state.surface === "mini" || thread.selectedTabID === state.id) {
+      const place = this.place(thread, tab);
+      if (place) ({ window: owner, bounds } = place);
     }
     if (!owner || owner.isDestroyed() || !bounds || !state.address || state.error) {
       this.detach(tab);

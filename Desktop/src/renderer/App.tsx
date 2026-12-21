@@ -451,7 +451,7 @@ export function App({ bridge: raw, startup, device }: Props) {
     onReportError: report,
   };
   return <KeybindingProvider state={keys} context={keyContext}>
-    <title>{startup.name}</title>
+    <title>{[thread?.title, project?.kind ? undefined : project?.title, startup.name].filter(Boolean).join(" – ")}</title>
     <WordWrapDefault value={device.wordWrap}>
     <MessageQuotes workspace={snapshot.workspace} invoke={bridge.workspace} openThread={actions.openThread} report={report}
       previousID={visits.entries[visits.at - 1]}>
@@ -538,7 +538,7 @@ export function App({ bridge: raw, startup, device }: Props) {
       {quitError && <ChatDialog title={t("Could not save changes", "変更を保存できませんでした")} onClose={() => setQuitError(undefined)}
         actions={<>
           <Button type="button" variant="outline" onClick={() => setQuitError(undefined)}>{t("Keep editing", "編集を続ける")}</Button>
-          <Button type="button" onClick={() => void saveAndClose(true)}>{t("Retry and Quit", "再試行して終了")}</Button>
+          <Button type="button" onClick={() => void saveAndClose(true)}>{t("Retry and Close", "再試行して閉じる")}</Button>
         </>}>
         <p role="alert">{quitError}</p>
         <p>{t("The window will stay open until your changes are saved.", "変更を保存できるまでウィンドウを開いたままにします。")}</p>

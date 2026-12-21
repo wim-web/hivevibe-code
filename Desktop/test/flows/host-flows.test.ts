@@ -366,6 +366,62 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     expect(app.wire("turn/start")).toHaveLength(1);
   });
 
+  test("two windows show different threads side by side without marking either as unseen", async () => {
+    const { threadID, otherID, host } = app;
+    await ready();
+    const first = host.state.view();
+    const second = host.openWindow();
+    const select = (id: string) => host.state.in(second, () => app.api.workspace({ action: "select", threadID: id }));
+    await select(otherID);
+    await ready(otherID);
+    expect(selection()).toBe(threadID);
+    host.state.focusView(second);
+    await waitFor(() => expect(selection()).toBe(otherID));
+    await app.send("from the window behind");
+    await waitFor(() => expect(texts()).toEqual(["from the window behind", "echo from the window behind"]));
+    await ready();
+    expect(app.thread().unseenTurnEnd).toBeUndefined();
+    expect([threadID, otherID].every(id => host.turns.connections.connectedIDs().includes(id))).toBe(true);
+
+    const review = async (view: typeof first) => {
+      const response = await host.state.in(view, () => app.api.link({ action: "state" }));
+      return response.type === "state" ? response.state.review?.link.prompt : undefined;
+    };
+    await host.state.in(second, () => host.receiveLink("hvc-preview://new/v1?prompt=Second"));
+    expect(await review(first)).toBeUndefined();
+    expect(await review(second)).toBe("Second");
+    await host.state.in(first, () => host.receiveLink("hvc-preview://new/v1?prompt=First"));
+    expect([await review(first), await review(second)]).toEqual(["First", "Second"]);
+
+    host.closeWindow(second);
+    await waitFor(() => expect(selection()).toBe(threadID));
+    await waitFor(() => expect(host.turns.connections.connectedIDs()).not.toContain(otherID));
+    expect(host.turns.connections.connectedIDs()).toContain(threadID);
+  }, 20_000);
+
+  test("a queued edit is released only by the window that started it", async () => {
+    const { threadID, host } = app;
+    await ready();
+    const first = host.state.view();
+    const second = host.openWindow();
+    await app.send("wait");
+    await waitFor(() => expect(threadState()?.partial).toBe("partial"));
+    await app.send("queued", { mode: "queue" });
+    const queuedID = await waitFor(() => {
+      expect(app.thread().queuedMessages).toHaveLength(1);
+      return app.thread().queuedMessages![0]!.id;
+    });
+    await host.state.in(second, () => app.chat({ action: "beginQueueEdit", queuedID }));
+    expect(host.turns.canNavigateLinks(threadID)).toBe(false);
+    await app.chat({ action: "stop" });
+    await ready();
+    host.turns.releaseEditors(first);
+    expect(host.turns.canNavigateLinks(threadID)).toBe(false);
+    host.closeWindow(second);
+    expect(host.turns.canNavigateLinks(threadID)).toBe(true);
+    await waitFor(() => expect(threadState()?.queuePaused).toBe(true));
+  }, 20_000);
+
   test("keeps the queue on hold while editing and lets a scoped question finish the active turn", async () => {
     const { threadID } = app;
     await ready();

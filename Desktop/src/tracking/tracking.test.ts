@@ -391,3 +391,34 @@ test("rejects a guide when its writer completes after cancellation", async () =>
   await expect(generateGuide(write, { projectId: newID() }, detail, [file("route", patch)], true, "", () => timestamp, controller.signal))
     .rejects.toThrow(/aborted/);
 });
+
+test("keeps the branch pull request and the open panel of each window", async () => {
+  using f = fixture({ location: "project" });
+  f.data.remote = true;
+  const other = newID();
+  f.state.edit(workspace => {
+    workspace.projects[0]!.conversations.push({ id: other, title: "Other", archived: false, location: { project: {} } });
+  });
+  const first = f.state.view();
+  const second = f.state.openView();
+  f.state.in(second, () => f.state.edit(workspace => { workspace.projects[0]!.selectedConversation = other; }));
+  await f.tracking.poll();
+  const inferred = async (id: string) => {
+    const response = await f.service.handle({ op: "links", scope: { threadId: id } });
+    return "links" in response && response.links.pullRequests.map(link => link.reference);
+  };
+  expect(await inferred(f.scope.threadId)).toEqual([ref.url]);
+  f.state.focusView(second);
+  await f.tracking.poll();
+  expect(await inferred(f.scope.threadId)).toEqual([ref.url]);
+  f.state.focusView(first);
+
+  const observed = (view = f.state.view()) => f.state.in(view, () => f.state.snapshot().githubPullRequest?.detail.ref.url);
+  await f.state.in(second, () => f.service.handle({ op: "viewPullRequest", scope: f.scope, target: ref.url, visible: true }));
+  await f.tracking.poll();
+  expect(observed(second)).toBe(ref.url);
+  expect(observed()).toBeUndefined();
+  f.state.closeView(second);
+  await f.tracking.poll();
+  expect(observed()).toBeUndefined();
+});

@@ -96,7 +96,7 @@ async function setField(selector: string, text: string) {
 test("a local preview shows its name and has no update action in the sidebar", async () => {
   ready.name = "HiveVibe Code Preview";
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
-  expect(document.title).toBe(ready.name);
+  expect(document.title.endsWith(" – " + ready.name)).toBe(true);
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe(ready.name);
   expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
@@ -149,7 +149,7 @@ test("the release sidebar follows update events through download and restart", a
   desktop.update = vi.fn(async () => {});
   ready.update = {status: "idle"};
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
-  expect(document.title).toBe("HiveVibe Code");
+  expect(document.title.endsWith(" – HiveVibe Code")).toBe(true);
   expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
   const version = "2026.12.14-aaaaaaa";
   const action = () => container.querySelector<HTMLButtonElement>('[data-testid="sidebar-update"]')!;
@@ -430,7 +430,7 @@ test("retry and quit waits for the previously failed draft to reach disk", async
   await act(async () => menu("shutdown"));
   expect(desktop.finishClose).toHaveBeenCalledWith(false);
   expect(draftText(composer())).toBe("書きかけの文章");
-  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Retry and Quit");
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Retry and Close");
   expect(retry).toBeDefined();
   canWrite = true;
   await act(async () => {

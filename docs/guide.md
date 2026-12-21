@@ -24,6 +24,13 @@ Choose **Start without a project** on the empty home screen to work in a private
 - If a project folder moves, use **Relink folder…** under **Project settings → Checkouts** to point the project at the new path and retain its conversations.
 - To import a local Pi session as a read-only conversation, open **Help → Show Welcome → Find Pi Projects**.
 
+### Work in two windows
+
+Choose **File → New Window** or press ⌃⌘N to open another window, for example to keep two projects side by side. Each window has its own selected thread, and both show the same projects, threads and settings. You can open the same thread in both.
+
+- A page in the in-app browser appears in one window at a time: the one you used last with that browser panel open.
+- Closing a window leaves the others open. Closing the last window quits the app, and the next launch opens a single window.
+
 ### Find commands, messages and files
 
 | Shortcut | Action |
@@ -33,6 +40,7 @@ Choose **Start without a project** on the empty home screen to work in a private
 | ⌘P | Find a file by name |
 | ⌘⇧F | Search text in the checkout |
 | ⌘1 through ⌘9 | Open a visible sidebar thread |
+| ⌃⌘N | Open a new window |
 | ⌘, | Open Settings |
 
 Change shortcuts in **Settings → Keybindings**. Use **When** to limit where a shortcut works. For example, `!terminalFocus` keeps a shortcut out of the terminal.
@@ -266,7 +274,7 @@ Watches resume when you reopen HiveVibe Code. To stop one, choose **Stop watchin
 
 ## Recover a draft or workspace
 
-Unsent text stays with its thread when you switch threads or quit. If saving fails, restore write access and select **Retry Saving** or **Retry and Quit**.
+Unsent text stays with its thread when you switch threads or quit. If saving fails, restore write access and select **Retry Saving** or **Retry and Close**.
 
 If the app cannot read its workspace index, the startup screen shows the affected folder and offers **Retry**. If a valid previous index exists, **Restore Previous Workspace** restores that project and thread list and keeps the damaged index and conversation files.
 

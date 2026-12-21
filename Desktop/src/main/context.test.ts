@@ -205,3 +205,14 @@ test("skips failed turns and explicit compactions and clears a rewound thread's 
     [f.otherID]: { provider: "claude", reading: { usage: { usedTokens: 200_000, promptCacheExpiresAt: +startedAt + 300_000 }, at: now() - 180 } },
   });
 });
+
+test("reports a stale cache for the threads open in every window", () => {
+  using f = fixture();
+  const second = f.state.openView();
+  f.state.in(second, () => f.state.edit(workspace => { workspace.projects[0]!.selectedConversation = f.otherID; }));
+  const usage = { usedTokens: 200_000, promptCacheTtlMs: 300_000 };
+  for (const id of [f.id, f.otherID]) f.contexts.receive(id, "claude", { type: "contextUsage", usage });
+  expect([f.id, f.otherID].map(id => f.state.thread(id).compactBeforeSendTokens)).toEqual([undefined, undefined]);
+  vi.advanceTimersByTime(300_000);
+  expect([f.id, f.otherID].map(id => f.state.thread(id).compactBeforeSendTokens)).toEqual([200_000, 200_000]);
+});

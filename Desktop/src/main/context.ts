@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { effectiveModel, now, selected, threadContextRecordSchema, uuid, type ChatMessage } from "../domain";
+import { effectiveModel, now, threadContextRecordSchema, uuid, type ChatMessage } from "../domain";
 import { agentFamily, enabled } from "../providers/model";
 import {
   cacheCompactionWindow, isCompactionCommand, recordContextCompaction, recordContextUsage, reportedContextUsage,
@@ -21,7 +21,7 @@ export class ThreadContexts {
   private readonly unsubscribe: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private timerAt?: number;
-  private returnCheck?: { id: string; at: number };
+  private readonly returnChecks = new Map<string, number>();
   private saveTimer?: ReturnType<typeof setTimeout>;
   private dirty = false;
   private disposed = false;
@@ -47,12 +47,10 @@ export class ThreadContexts {
     this.unsubscribe = state.subscribe(snapshot => {
       if (workspace === snapshot.workspace) return;
       workspace = snapshot.workspace;
-      const id = selected(workspace).thread?.id;
-      if (id) this.hydrate(id);
-      else if (this.returnCheck) {
-        this.returnCheck = undefined;
-        this.schedule();
-      }
+      const viewed = state.viewed();
+      for (const id of this.returnChecks.keys()) if (!viewed.has(id)) this.returnChecks.delete(id);
+      this.schedule();
+      for (const id of viewed) this.hydrate(id);
     });
   }
 
@@ -92,12 +90,11 @@ export class ThreadContexts {
     const usage = reportedContextUsage({ provider, reading, compaction: own?.compaction });
     const returning = this.returnRecord(id);
     const tokens = returning && returnCompactionTokens(returning.record, returning.mode, now());
-    if (selected(this.state.workspace()).thread?.id === id) {
+    if (this.state.viewed().has(id)) {
       const waiting = returning && tokens === undefined &&
         returnCompactionTokens(returning.record, returning.mode, Infinity) !== undefined;
-      this.returnCheck = waiting
-        ? { id, at: this.returnCheck?.id === id ? this.returnCheck.at : now() + 60 }
-        : undefined;
+      if (!waiting) this.returnChecks.delete(id);
+      else if (!this.returnChecks.has(id)) this.returnChecks.set(id, now() + 60);
       this.schedule();
     }
     const current = this.state.thread(id);
@@ -125,7 +122,7 @@ export class ThreadContexts {
   }
 
   cancel(id: string) {
-    if (this.returnCheck?.id === id) this.returnCheck = undefined;
+    this.returnChecks.delete(id);
     this.pending.delete(id);
     this.schedule();
   }
@@ -206,7 +203,7 @@ export class ThreadContexts {
 
   private schedule() {
     if (this.disposed) return;
-    let next = this.returnCheck?.at ?? Infinity;
+    let next = Math.min(...this.returnChecks.values());
     for (const pending of this.pending.values()) next = Math.min(next, pending.start);
     if (next === this.timerAt) return;
     clearTimeout(this.timer);
@@ -220,10 +217,10 @@ export class ThreadContexts {
   private wake() {
     this.timerAt = undefined;
     const at = now();
-    if (this.returnCheck && this.returnCheck.at <= at) {
-      const { id } = this.returnCheck;
-      this.returnCheck = undefined;
-      if (selected(this.state.workspace()).thread?.id === id) this.hydrate(id);
+    for (const [id, due] of this.returnChecks) {
+      if (due > at) continue;
+      this.returnChecks.delete(id);
+      if (this.state.viewed().has(id)) this.hydrate(id);
     }
     for (const [id, pending] of this.pending) {
       if (pending.start > at) continue;
