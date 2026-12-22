@@ -6,7 +6,7 @@ import { comboboxEmptyClass } from "../ui/combobox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Kbd } from "../ui/kbd";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, ChevronRight, Lock, PenLine, RotateCcw, Search, ShieldCheck, ShieldOff, Star, Workflow, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Lock, MessageSquare, PenLine, RotateCcw, Search, ShieldCheck, ShieldOff, Star, Workflow, Zap } from "lucide-react";
 import { account, effectiveModel, isCodexCloud, permission, type ModelSettings, type ToolPermission, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { modelPickerJumps } from "../keys/commands";
@@ -134,7 +134,9 @@ export interface ModelPickerProps {
   onProviders?: (entries: ProviderEntry[]) => void;
   workspace: Workspace;
   model: ModelSettings;
-  target: ModelScope | { scope: "draft"; change(model: ModelSettings | undefined): void; defaultLabel: string };
+  target: ModelScope
+    | { scope: "draft"; change(model: ModelSettings | undefined): void; defaultLabel: string }
+    | { scope: "writer"; change(model: ModelSettings | undefined): void; inheritedLabel?: string };
   invoke: ProviderInvoke;
   disabled?: boolean;
   onOpenSettings?: OpenPermissionSettings;
@@ -149,7 +151,7 @@ function matches(row: {entry: ProviderEntry; model: ProviderModel}, query: strin
 export function ModelPicker({workspace, model, target, invoke, disabled, onOpenSettings, onProviders, codexCloud}: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<ProviderList>();
-  const [tab, setTab] = useState(model.provider);
+  const [requestedTab, setTab] = useState(model.provider);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string>();
   const [checking, setChecking] = useState(false);
@@ -160,16 +162,24 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const listID = useId();
   const keyRules = useKeyRules();
   const keyContext = { ...useKeybindingContext(), platform: keyboardPlatform, modelPickerOpen: true };
+  const writer = target.scope === "writer";
+  const inheritedLabel = writer ? target.inheritedLabel : undefined;
   const favorites = workspace.favoriteModels ?? [];
-  const currentKey = modelKey(account(model), model.model);
-  const entries = list?.entries.filter(entry => (entry.enabled || entry.id === model.provider) &&
+  const currentKey = inheritedLabel ? undefined : modelKey(account(model), model.model);
+  const entries = list?.entries.filter(entry => (entry.enabled || (!inheritedLabel && entry.id === model.provider)) &&
+    (!writer || entry.id !== "copilot") &&
     (!codexCloud || agentFamily(entry.id) === "codex")) ?? [];
-  const current = entries.find(({id}) => id === model.provider);
+  const valid = (entry: ProviderEntry) => entry.enabled && entry.status !== "warning" && entry.status !== "error";
+  const tab = writer && requestedTab !== "favorites" && !entries.some(entry => entry.id === requestedTab)
+    ? entries.find(valid)?.id ?? entries[0]?.id ?? "favorites" : requestedTab;
+  const current = inheritedLabel ? undefined : entries.find(({id}) => id === model.provider);
   const descriptor = current?.models.find(({id}) => id === model.model);
   const activeName = accountName(current ?? {id: model.provider, name: providerName(model.provider), preferences: workspace.providers?.[model.provider] ?? {}});
   const modelName = descriptor?.name ?? model.model;
-  const levels = codexCloud ? [] : (descriptor?.efforts ?? descriptor?.levels ?? []).filter((item) => thinkingLevel.safeParse(item).success);
-  const selectedLevel = model.thinkingLevel ?? descriptor?.defaultEffort ?? (levels.includes("medium") ? "medium" : levels[0]);
+  const offeredLevels = codexCloud ? [] : (descriptor?.efforts ?? descriptor?.levels ?? []).filter((item) => thinkingLevel.safeParse(item).success);
+  // Writers choose their own default effort, which can differ from the chat model's.
+  const levels = writer && offeredLevels.length ? [undefined, ...offeredLevels] : offeredLevels;
+  const selectedLevel = model.thinkingLevel ?? (writer ? undefined : descriptor?.defaultEffort ?? (levels.includes("medium") ? "medium" : levels[0]));
   const composerTarget = target.scope === "thread" || target.scope === "side";
   const optionDescriptors = codexCloud ? [] : descriptor?.options ?? [];
   const footerOptionIDs = composerTarget ? new Set(["serviceTier", "fastMode", "ultracode"]) : new Set<string>();
@@ -182,7 +192,6 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const ultracodeOn = ultracode ? (model.options?.[ultracode.id] ?? ultracode.currentValue) === true : false;
   const columnOptions = optionDescriptors.filter((option) => !footerOptionIDs.has(option.id));
   const activeEntry = entries.find(({id}) => id === tab);
-  const valid = (entry: ProviderEntry) => entry.enabled && entry.status !== "warning" && entry.status !== "error";
   const selectedProviderUnavailable = activeEntry && !valid(activeEntry);
   // Codex and Claude can have several accounts. The rail keeps one button per agent, and the
   // account is chosen under the search field.
@@ -203,7 +212,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   const firstPi = rail.findIndex(({entry}) => !agentFamily(entry.id));
   const rows = entries.flatMap((entry) => {
     const profile = entry.profiles[0];
-    const entryAccount = entry.id === model.provider && (!profile || model.piLoginProfile)
+    const entryAccount = entry === current && (!profile || model.piLoginProfile)
       ? account(model) : profile && account(profile);
     const inScope = Boolean(query.trim()) || tab === entry.id || tab === "favorites";
     if (!inScope) return [];
@@ -211,7 +220,7 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
     if (!available.some(({id}) => id === entry.defaultModel) && entry.defaultModel) {
       available.unshift({id: entry.defaultModel, name: entry.defaultModel});
     }
-    if (entry.id === model.provider && !available.some(({id}) => id === model.model)) {
+    if (entry === current && !available.some(({id}) => id === model.model)) {
       available.unshift({id: model.model, name: model.model});
     }
     return available.flatMap((option) => {
@@ -272,12 +281,12 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
   };
 
   const choose = (row: typeof rows[number]) => {
-    if (target.scope !== "draft") return submit({type: "chooseModel", target, provider: row.entry.id, model: row.model.id, account: row.account});
+    if (!("change" in target)) return submit({type: "chooseModel", target, provider: row.entry.id, model: row.model.id, account: row.account});
     const profile = row.entry.profiles[0] ?? modelSettings(row.entry.id, row.model.id);
     target.change(row.key === currentKey ? model : {...profile, model: row.model.id, thinkingLevel: undefined, options: undefined});
   };
   const tweak = (patch: Pick<Extract<ProviderRequest, {type: "chooseModel"}>, "thinkingLevel" | "options">) => {
-    if (target.scope !== "draft") return submit({type: "chooseModel", target, provider: model.provider, model: model.model, account: account(model), ...patch});
+    if (!("change" in target)) return submit({type: "chooseModel", target, provider: model.provider, model: model.model, account: account(model), ...patch});
     const options = {...model.options};
     for (const [id, value] of Object.entries(patch.options ?? {})) {
       if (value === null) delete options[id];
@@ -324,8 +333,8 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       if (row?.enabled && !saving) void choose(row);
     }
   };
-  const showEffort = !codexCloud && (levels.length > 1 || (!descriptor && !!model.thinkingLevel));
-  const title = [activeName, modelName, showEffort ? effortName(selectedLevel) : undefined].filter(Boolean).join(" ");
+  const showEffort = !codexCloud && !!selectedLevel && (levels.length > 1 || !descriptor);
+  const title = inheritedLabel ?? [activeName, modelName, showEffort ? effortName(selectedLevel) : undefined].filter(Boolean).join(" ");
   const inlineModelName = composerTarget && /^gpt-/i.test(modelName)
     ? modelName.replace(/^GPT-/i, "").replace(/-/g, " ").replace(/\b[a-z]/g, value => value.toUpperCase())
     : modelName;
@@ -338,15 +347,18 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
       setOpen(next);
       if (!next) return;
       setQuery(""); setError(undefined); setHighlight(undefined);
-      setTab(current && valid(current) && favorites.length ? "favorites" : model.provider);
+      const hasFavorites = favorites.some(item => !writer || item.account !== "copilot");
+      setTab((inheritedLabel || current && valid(current)) && hasFavorites ? "favorites" : model.provider);
     }}>
       <PopoverTrigger className="provider-chip provider-model-chip" disabled={disabled}
         aria-label={t("Choose model, " + title, "モデルを選択、" + title)} title={title}>
-      <ProviderMark provider={model.provider} size={16}/>
-      {chipAccount && <span className="provider-chip-account">{chipAccount}</span>}
-      <span>{chipModelName}
-        {showEffort && <span className="provider-effort-label"> {effortName(selectedLevel)}</span>}</span>
-      {!codexCloud && Boolean(model.options?.fastMode || model.options?.serviceTier === "fast") && <Zap size={12}/>}
+      {inheritedLabel ? <><MessageSquare size={16}/><span>{inheritedLabel}</span></> : <>
+        <ProviderMark provider={model.provider} size={16}/>
+        {chipAccount && <span className="provider-chip-account">{chipAccount}</span>}
+        <span>{chipModelName}
+          {showEffort && <span className="provider-effort-label"> {effortName(selectedLevel)}</span>}</span>
+        {!codexCloud && Boolean(model.options?.fastMode || model.options?.serviceTier === "fast") && <Zap size={12}/>}
+      </>}
       {!composerTarget && <ChevronDown size={12}/>}
       </PopoverTrigger>
       <PopoverPopup ref={ref} initialFocus={search} side={composerTarget ? "top" : "bottom"} align="end" padding="none"
@@ -426,11 +438,11 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
           {levels.length > 1 && <>
             <div className="provider-traits-heading"><strong>{t("Reasoning", "Reasoning")}</strong><small>{inlineModelName}</small></div>
             <div className="provider-effort-options" role="radiogroup" aria-label={t("Reasoning", "Reasoning")}>
-              {levels.map((level) => <button type="button" key={level} className={level === selectedLevel ? "provider-selected" : ""}
+              {levels.map((level) => <button type="button" key={level ?? "default"} className={level === selectedLevel ? "provider-selected" : ""}
                 role="radio" tabIndex={level === selectedLevel ? 0 : -1} disabled={saving} aria-checked={level === selectedLevel}
-                onClick={() => void tweak({thinkingLevel: thinkingLevel.parse(level)})}>
-                <span>{effortName(level)}</span>
-                {level === descriptor?.defaultEffort && <small>{t("Default", "デフォルト")}</small>}
+                onClick={() => void tweak({thinkingLevel: level ? thinkingLevel.parse(level) : null})}>
+                <span>{level ? effortName(level) : t("Default effort", "既定の強度")}</span>
+                {!writer && level === descriptor?.defaultEffort && <small>{t("Default", "デフォルト")}</small>}
                 {level === selectedLevel && <Check size={14}/>}</button>)}
             </div>
           </>}
@@ -491,8 +503,8 @@ export function ModelPicker({workspace, model, target, invoke, disabled, onOpenS
           aria-pressed={ultracodeOn} disabled={saving}
           onClick={() => void tweak({options: {[ultracode.id]: !ultracodeOn}})}>
           <Workflow size={12}/>{ultracode.label}</button>}
-        {target.scope !== "workspace" && <button type="button" className="provider-footer-default" disabled={saving}
-          onClick={() => target.scope === "draft" ? target.change(undefined) : void submit({type: "inheritModel", target})}>
+        {target.scope !== "workspace" && !inheritedLabel && <button type="button" className="provider-footer-default" disabled={saving}
+          onClick={() => "change" in target ? target.change(undefined) : void submit({type: "inheritModel", target})}>
           {target.scope === "draft" ? target.defaultLabel : t("Use default", "デフォルトを使用")}
         </button>}
         {target.scope === "thread" && <ComposerPermissions workspace={workspace} threadID={target.threadID} invoke={invoke}

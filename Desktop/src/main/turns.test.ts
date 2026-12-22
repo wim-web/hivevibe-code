@@ -338,6 +338,93 @@ test("a hidden open draft stays hidden while editing and appears when sent", asy
   expect(selected(state.store.load()).thread?.composerText).toBeUndefined();
 });
 
+test("automatic titles keep the first request alongside the latest three and stop after a manual rename", async () => {
+  await using f = setup();
+  const { state, threadID, turns, runtime } = f;
+  state.edit(w => { w.threadTitles = { enabled: true, interval: 2 }; });
+  const generate = runtime.generateTitle = vi.fn(async () => "Search speed");
+  const send = (text: string) => turns.send({ threadID }, { text, submissionID: newID() });
+  for (const text of ["Search is slow", "Please investigate", "History tab only", "Continue", "Add tests"]) await send(text);
+  expect(generate.mock.calls).toEqual([
+    [threadID, ["Search is slow"]],
+    [threadID, ["Search is slow", "Please investigate", "History tab only"]],
+    [threadID, ["Search is slow", "History tab only", "Continue", "Add tests"]],
+  ]);
+  expect(locate(state.workspace(), threadID).thread.title).toBe("Search speed");
+  const command = createCommands(state, turns, {} as SystemActions);
+  await command({ action: "rename", threadID, title: "My title" });
+  await send("Check again");
+  await send("Commit");
+  expect(generate).toHaveBeenCalledTimes(3);
+  expect(locate(state.workspace(), threadID).thread.title).toBe("My title");
+});
+
+test("a one-off title uses tracked user messages with automatic titles off and protects a concurrent rename", async () => {
+  await using f = setup();
+  const { state, threadID, turns, runtime } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const request = { action: "regenerateTitle", threadID } as const;
+  const pending = Promise.withResolvers<string>();
+  runtime.generateTitle = vi.fn(() => pending.promise);
+  await expect(command(request)).rejects.toThrow(/unavailable/);
+  await turns.send({ threadID }, { text: "Fix search", submissionID: newID() });
+  expect(runtime.generateTitle).not.toHaveBeenCalled();
+  expect(workspaceRequest.parse(request)).toEqual(request);
+  const work = command(request);
+  expect(state.thread(threadID).titleGeneration).toBeDefined();
+  await command(request);
+  expect(runtime.generateTitle).toHaveBeenCalledExactlyOnceWith(threadID, ["Fix search"]);
+  await command({ action: "rename", threadID, title: "My own title" });
+  pending.resolve("Late result");
+  await work;
+  expect(state.thread(threadID).titleGeneration).toBeUndefined();
+  expect(locate(state.store.load(), threadID).thread.title).toBe("My own title");
+});
+
+test("regenerating a manual title can retry after failure without enabling automatic renames", async () => {
+  await using f = setup();
+  const { state, threadID, turns, runtime } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const request = { action: "regenerateTitle", threadID } as const;
+  state.editThread(threadID, thread => { thread.isDraft = false; });
+  await command({ action: "rename", threadID, title: "Old name" });
+  state.update(threadID, { messages: [
+    ...["Opening", "Older", "One", "Two", "Three"].map(text => ({ id: newID(), text, role: "user" as const })),
+    { id: newID(), text: "Response", role: "assistant" },
+    { id: newID(), text: "/compact", role: "user", idleCompaction: "onReturn" },
+    { id: newID(), text: "Terminal report", role: "user", queuedID: newID() },
+  ] });
+  runtime.generateTitle = vi.fn(async () => "New name").mockRejectedValueOnce(new Error("Model unavailable"));
+  await expect(command(request)).rejects.toThrow("Model unavailable");
+  expect(locate(state.workspace(), threadID).thread.title).toBe("Old name");
+  expect(state.thread(threadID).titleGeneration).toBeUndefined();
+  await command(request);
+  expect(runtime.generateTitle).toHaveBeenLastCalledWith(threadID, ["Opening", "One", "Two", "Three"]);
+  expect(locate(state.store.load(), threadID).thread).toMatchObject({ title: "New name", titleHistory: { manual: {} } });
+});
+
+test("a more recent automatic title takes precedence over a pending regeneration across windows", async () => {
+  await using f = setup();
+  const { state, threadID, turns, runtime } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const request = { action: "regenerateTitle", threadID } as const;
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  runtime.generateTitle = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  state.edit(w => { w.threadTitles = { enabled: true, interval: 1 }; });
+  await turns.send({ threadID }, { text: "Search is slow", submissionID: newID() });
+  await state.in(state.openView(), () => command(request));
+  expect(runtime.generateTitle).toHaveBeenCalledOnce();
+  await turns.send({ threadID }, { text: "Only on mobile", submissionID: newID() });
+  first.resolve("Old title");
+  await first.promise;
+  expect(state.thread(threadID).titleGeneration).toBeDefined();
+  expect(locate(state.workspace(), threadID).thread.title).toBe("Search is slow");
+  second.resolve("Mobile search speed");
+  await vi.waitFor(() => expect(state.thread(threadID).titleGeneration).toBeUndefined());
+  expect(locate(state.store.load(), threadID).thread.title).toBe("Mobile search speed");
+});
+
 test("only finishing, stopping or failing a turn advances the last finished turn", async () => {
   await using f = setup();
   const { state, threadID, turns } = f;

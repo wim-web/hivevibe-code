@@ -192,6 +192,7 @@ export type ThreadState = {
   turnID?: string;
   remoteDeviceID?: string;
   lastFinishedTurnID?: string;
+  titleGeneration?: { messageID: string };
   partial?: string;
   activity?: string;
   error?: string;

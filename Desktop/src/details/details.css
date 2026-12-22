@@ -97,6 +97,15 @@
   background: transparent;
   color: var(--contrast-foreground);
 }
+.tn-thread-breadcrumb .tn-thread-header-button {
+  flex: none;
+  height: 28px;
+  padding-inline: 7px;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: .75rem;
+  color: var(--muted-foreground);
+}
 .tn-thread-header-button > svg { opacity: .8; }
 .tn-thread-header-button:hover > svg, .tn-thread-header-button[aria-pressed=true] > svg { opacity: 1; }
 

@@ -12,7 +12,7 @@ import { Choice, DraftField, Row, Toggle } from "./components";
 import { defaultThreadTitles, type ProjectOverride, type SettingsInvoke, type SettingsRequest } from "./contract";
 import { ThreadControls, ThreadSection, ThreadSettingRow } from "./ThreadSettingRow";
 import { ThreadPreferences, ToolApprovals } from "./ThreadPreferences";
-import { AuxiliaryModel, useProviders, type SaveSettings } from "./WorkspaceSettings";
+import { AuxiliaryModel, type SaveSettings } from "./WorkspaceSettings";
 
 const tabs = [
   ["start", "New threads", "新規スレッド"],
@@ -189,7 +189,6 @@ function Permissions({ workspace, project, providerInvoke, providerID }: Props) 
 }
 
 function Replies({ workspace, project, save, providerInvoke }: Props) {
-  const entries = useProviders(providerInvoke);
   const defaults = workspace.threadTitles ?? defaultThreadTitles;
   const set = (patch: WorkspacePatch) => save({ action: "workspace", patch });
   return <>
@@ -217,8 +216,8 @@ function Replies({ workspace, project, save, providerInvoke }: Props) {
           value={String(defaults.interval)} onSave={value => set({ threadTitles: { interval: Number(value) } })}/>
       </Row>
       {providerInvoke && <AuxiliaryModel title={t("Thread title model", "スレッド名を生成するモデル")} id="thread-title-model"
-        description={t("Use the thread’s model by default.", "既定ではスレッドのモデルを使用します。")} entries={entries}
-        workspace={workspace} model={workspace.threadTitles?.model} excludeCopilot onChange={model => void set({ threadTitles: { model } })}/>}
+        invoke={providerInvoke} workspace={workspace} model={workspace.threadTitles?.model}
+        onChange={model => void set({ threadTitles: { model } })}/>}
     </ThreadSection>
   </>;
 }

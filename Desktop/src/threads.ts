@@ -1,5 +1,18 @@
-import { isCodexCloud, newID, newThreadEnvironment, now, worktreesStartFromRemote, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
+import { isCodexCloud, newID, newThreadEnvironment, now, worktreesStartFromRemote, type ChatMessage, type Conversation, type Project, type Snapshot, type Workspace } from "./domain";
 import { compareSidebarOrder } from "./remote/threadRows";
+
+export function canRegenerateTitle(thread: Conversation) {
+  return !thread.isDraft && !thread.archived && !thread.worktreeLaunch && !thread.importedPiSessionID &&
+    !thread.providerSubagent && !isCodexCloud(thread);
+}
+
+export function isTitleMessage(thread: Conversation, message: ChatMessage) {
+  if (message.role !== "user" || message.idleCompaction || message.isProgress || message.widget) return false;
+  const history = thread.titleHistory;
+  const ids = history && "automatic" in history ? history.automatic._0.recentMessageIDs : undefined;
+  // Manual and older titles have no tracked IDs. Untracked queue entries may contain terminal output.
+  return (ids ? ids.includes(message.id) : !message.queuedID) && !!message.text.trim();
+}
 
 export function canReceiveQuote(thread: Conversation, sourceID: string) {
   return thread.id !== sourceID && !thread.archived && !thread.importedPiSessionID && !thread.providerSubagent

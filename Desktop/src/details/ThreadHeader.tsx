@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, Bell, Check, ChevronDown, CircleX, Clock, Copy, Folder, GitBranch,
   GitFork, GitMerge, Globe, Hash, Link, ListTree, PanelBottom, PanelLeft, PanelRight, Pencil, Pin,
-  PinOff, Search, Settings, SquareMenu, X } from "lucide-react";
+  PinOff, Search, Settings, Sparkles, SquareMenu, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type ComponentProps } from "react";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
@@ -8,6 +8,8 @@ import type { WorkspaceRequest } from "../commands";
 import { isCodexCloud, now } from "../domain";
 import { useGitStatus } from "../git/rendererState";
 import { t } from "../i18n";
+import { canRegenerateTitle, isTitleMessage } from "../threads";
+import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSeparator, WorkspaceBreadcrumbText } from "../ui/WorkspaceBreadcrumb";
 import { effectiveShortcutLabel } from "../keys/config";
@@ -68,7 +70,10 @@ function Header(props: ThreadHeaderProps) {
   const detailsVisible = props.detailsOpen ?? detailsOpen;
   const draft = Boolean(thread.isDraft && !thread.archived);
   const preparing = Boolean(thread.worktreeLaunch);
-  const working = preparing || threadRunning(snapshot.threads[thread.id]);
+  const state = snapshot.threads[thread.id];
+  const working = preparing || threadRunning(state);
+  const generatingTitle = !!state?.titleGeneration;
+  const regenerateLabel = t("Regenerate thread title", "スレッド名を再生成");
   const canArchive = !working && !thread.sideChats?.some(side => threadRunning(snapshot.threads[side.id]));
   const needsWorktree = Boolean(thread.location && "newWorktree" in thread.location);
   const title = !thread.title || (draft && thread.title === "New thread") ? t("New thread", "新しいスレッド") : thread.title;
@@ -166,7 +171,7 @@ function Header(props: ThreadHeaderProps) {
         </button>
         </WorkspaceBreadcrumbItem>
         <WorkspaceBreadcrumbSeparator/>
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1 @container/title">
         {renaming ? <TitleEditor title={title} onClose={finishRename} onCommit={next => invoke({ action: "rename", threadID: thread.id, title: next })} />
           : draft ? <h2 className="tn-thread-title tn-thread-ellipsis" title={title} dir="auto"><WorkspaceBreadcrumbText>{title}</WorkspaceBreadcrumbText></h2>
           : <button type="button" ref={titleTrigger} className="tn-thread-title tn-thread-title-trigger" title={title}
@@ -177,6 +182,19 @@ function Header(props: ThreadHeaderProps) {
             }}>
             <WorkspaceBreadcrumbText dir="auto">{title}</WorkspaceBreadcrumbText><ChevronDown className="tn-thread-title-chevron" size={14} />
           </button>}
+        {!renaming && !project.detached && canRegenerateTitle(thread) &&
+          <HeaderButton label={regenerateLabel} aria-busy={generatingTitle}
+            hint={t("Generate a new thread title from the conversation", "会話の内容からスレッド名を付け直す")}
+            disabled={generatingTitle || !state?.messages.some(message => isTitleMessage(thread, message))}
+            onClick={run({ action: "regenerateTitle", threadID: thread.id })}>
+            {generatingTitle ? <Spinner size="sm" /> : <Sparkles size={14} aria-hidden />}
+            <span className="hidden @min-[18rem]/title:inline">
+              {generatingTitle ? t("Regenerating…", "再生成中…") : regenerateLabel}
+            </span>
+            <span className="hidden @min-[10rem]/title:inline @min-[18rem]/title:hidden">
+              {generatingTitle ? t("Generating…", "生成中…") : t("Regenerate", "再生成")}
+            </span>
+          </HeaderButton>}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       <div className="tn-thread-header-tools">

@@ -6,14 +6,14 @@ import { isDeepStrictEqual } from "node:util";
 import { cloudAttachmentError } from "../chat/attachments";
 import { attachmentPayloadSchema, chatRequest, maxDraftLength, type ChatRequest, type QuestionAnswer } from "../chat/contract";
 import {
-  effectiveModel, interruptibleTurn, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
+  effectiveModel, findOpen, interruptibleTurn, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
   type Conversation, type Project, type QueuedMessage, type ThreadState,
 } from "../domain";
 import {
   closeHistoryReader, readAttachment, readHistory, startsWithCompaction, sideChatContext, sideChatReference,
   type PromptInput, type SessionEvent,
 } from "../sessions";
-import { openThread } from "../threads";
+import { canRegenerateTitle, isTitleMessage, openThread } from "../threads";
 import { t } from "../i18n";
 import { Connections, scopeID, target, threadContexts, type Runtime, type Scope } from "./connect";
 import { settleStaleProviderChildren } from "./children";
@@ -647,7 +647,9 @@ export class Turns {
           questions: result.asyncQuestions };
       }
       completion = "completed";
-      if (!side && !isCodexCloud(thread) && !signal.aborted && !prompt.idleCompaction) this.suggestTitle(id);
+      if (!side && !signal.aborted && !prompt.idleCompaction && !isCodexCloud(thread)) {
+        void this.generateTitle(id, "automatic").catch(() => {});
+      }
       return signal.aborted ? "stopped" : "completed";
     } catch (error) {
       if (!this.closed) {
@@ -685,19 +687,37 @@ export class Turns {
     }
   }
 
-  private suggestTitle(id: string) {
-    const settings = this.state.workspace().threadTitles;
-    if (!settings?.enabled || !this.runtime.generateTitle) return;
-    const { titleHistory } = locate(this.state.workspace(), id).thread;
-    if (!titleHistory || !("automatic" in titleHistory)) return;
-    const { messageCount, recentMessageIDs } = titleHistory.automatic._0;
-    if (messageCount !== 1 && !(settings.interval && (messageCount - 1) % settings.interval === 0)) return;
-    const messages = this.state.thread(id).messages.filter(m => recentMessageIDs.includes(m.id)).map(m => m.text);
-    void this.runtime.generateTitle(id, messages).then(title => {
-      if (!this.closed && title && isDeepStrictEqual(locate(this.state.workspace(), id).thread.titleHistory, titleHistory)) {
-        this.state.editThread(id, thread => { thread.title = title; });
-      }
-    }).catch(() => {});
+  async generateTitle(id: string, trigger: "manual" | "automatic") {
+    const { thread } = this.state.writable(id);
+    const { titleHistory } = thread;
+    if (trigger === "automatic") {
+      const settings = this.state.workspace().threadTitles;
+      if (!settings?.enabled || !titleHistory || !("automatic" in titleHistory)) return;
+      const { messageCount } = titleHistory.automatic._0;
+      if (messageCount !== 1 && !(settings.interval && (messageCount - 1) % settings.interval === 0)) return;
+    }
+    if (this.closed || !canRegenerateTitle(thread) || !this.runtime.generateTitle) {
+      throw new Error(t("Title generation is unavailable for this thread.", "このスレッドでは名前を生成できません。"));
+    }
+    const state = this.state.thread(id);
+    const requests = state.messages.filter(message => isTitleMessage(thread, message));
+    const last = requests.at(-1);
+    if (!last) throw new Error(t("Send a message before generating a title.", "メッセージを送信してからスレッド名を生成してください。"));
+    if (state.titleGeneration && (trigger === "manual" || state.titleGeneration.messageID === last.id)) return;
+    const generation = { messageID: last.id };
+    this.state.update(id, { titleGeneration: generation });
+    try {
+      const messages = requests.length > 4 ? [requests[0]!, ...requests.slice(-3)] : requests;
+      const title = await this.runtime.generateTitle(id, messages.map(m => m.text));
+      if (this.closed || !title || this.state.thread(id).titleGeneration !== generation) return;
+      const current = findOpen(this.state.workspace(), id)?.thread;
+      if (!current || !canRegenerateTitle(current) || current.title !== thread.title ||
+          !isDeepStrictEqual(current.titleHistory, titleHistory)) return;
+      if (this.state.thread(id).messages.findLast(message => isTitleMessage(current, message))?.id !== last.id) return;
+      this.state.editThread(id, next => { next.title = title; });
+    } finally {
+      if (!this.closed && this.state.thread(id).titleGeneration === generation) this.state.update(id, { titleGeneration: undefined });
+    }
   }
 
   async startSideChat(threadID: string, text: string, attachments: ComposerAttachment[]) {
