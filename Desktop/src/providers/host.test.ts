@@ -213,7 +213,6 @@ describe("provider host", () => {
     });
     expect(await host.selectableModel({...chosen, thinkingLevel: "high", options: {serviceTier: "invalid"}}))
       .toMatchObject({thinkingLevel: "high", options: undefined});
-    // A model the status did not list, and the other providers, keep their choices.
     const unlisted = {...chosen, model: "claude-next-1"};
     expect(await host.selectableModel(unlisted)).toEqual(unlisted);
     const codex = {...chosen, provider: "codex"};

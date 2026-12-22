@@ -623,18 +623,13 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     return oneCard(show).finally(() => { asking -= 1; });
   };
   const requestBudget = overrides.retryBudgetMs ?? retryBudgetMs;
-  // How full the context is, as T3 Code's ClaudeAdapterV2 reads it: the root model call's usage while it streams, the
-  // count Claude reports after compacting, and the model's window: the one Claude Code read for the model when it
-  // started (in place of T3 Code's catalog), else the one a result's modelUsage reported for the model this thread
-  // sends, here or in an earlier thread (`contextWindows`).
-  let startWindow: number | undefined;
+  let sdkWindowAtStartup: number | undefined;
   const context: { stream: StreamUsage | undefined; compacted: number | undefined; windows: Map<string, number> } =
     { stream: undefined, compacted: undefined, windows: new Map(Object.entries(options.contextWindows ?? {})) };
   let autoCompactWindow: number | undefined;
   // How long the thread sat idle when the user chose Compact and continue at Claude's resume prompt: the compaction
   // that follows reads as T3 Code's "Context compacted after {age} idle".
   let resumedIdleAge: string | undefined;
-  // Claude Code's aliases ("sonnet") and the models they run, from the models it reported when it started.
   let aliases = new Map<string, string>();
   // Claude's own subagents (its Agent tool), each a child thread in hvc, as T3 Code's ClaudeAdapterV2 tracks them.
   const subagents = createClaudeSubagents(host, {
@@ -1002,9 +997,8 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       reportContext(0);
     } else if (message.type === "result") {
       let windowChanged = false;
-      // Claude Code's reading at the start wins over a result's window for the thread's model.
       for (const [model, entry] of Object.entries(message.modelUsage ?? {})) {
-        if (model === selection.model && startWindow) continue;
+        if (model === selection.model && sdkWindowAtStartup) continue;
         if (learnWindow(model, tokenCount(entry?.contextWindow))) windowChanged = true;
       }
       const usage = context.stream?.usage ?? context.compacted;
@@ -1012,12 +1006,10 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     }
   }
 
-  /** The window of the model this thread runs on: Claude Code's reading, else the one reported for the id it sends. */
   function contextWindow() {
-    return startWindow ?? context.windows.get(selection.model);
+    return sdkWindowAtStartup ?? context.windows.get(selection.model);
   }
 
-  /** A model's window as Claude Code reported it, kept for this thread and the app's later ones. */
   function learnWindow(model: string, window: number | undefined) {
     if (!window || context.windows.get(model) === window) return false;
     context.windows.set(model, window);
@@ -1034,7 +1026,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       const window = tokenCount(reading?.rawMaxTokens);
       if (!window) return;
       const before = contextWindow();
-      startWindow = window;
+      sdkWindowAtStartup = window;
       learnWindow(selection.model, window);
       const usage = context.stream?.usage ?? context.compacted;
       if (before !== window && usage != null) reportContext(usage, context.stream?.requestedAt);
