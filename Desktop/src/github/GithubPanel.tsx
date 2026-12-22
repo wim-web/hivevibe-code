@@ -42,7 +42,7 @@ export function GithubPanel(props: GithubPanelProps) {
   const live = target && props.observation?.detail.ref.url === target ? props.observation.detail : undefined;
   return <section className="gh-panel" hidden={!visible} aria-label={t("GitHub", "GitHub")}>
     {location ? <ItemDetail live={live} key={location.ref.url} location={location} scope={scope} threadScope={scope}
-      invoke={invoke} revision={revision} refresh={refresh} showGuide={showGuide} visible={visible}
+      trackingRevision={props.trackingRevision} invoke={invoke} revision={revision} refresh={refresh} showGuide={showGuide} visible={visible}
       nav={{openExternal, openLocation}} onAsk={onAsk} />
       : <LinkedItems {...props} revision={revision} refresh={refresh} />}
   </section>;
