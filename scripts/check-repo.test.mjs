@@ -52,6 +52,20 @@ test("finds unguarded desktop commands in nested scripts and tests", t => {
   });
 });
 
+test("a script cannot grant itself or its children a dedicated desktop", t => {
+  expectGuardErrors(t, {
+    "scripts/write.mjs": 'process.env.TNCODE_TEST_DESKTOP = "dedicated";',
+    "scripts/brackets.ts": 'process.env["TNCODE_TEST_DESKTOP"] = value;',
+    "scripts/child.mjs": 'spawn(node, args, {env: {TNCODE_TEST_DESKTOP: "dedicated"}});',
+    "scripts/env.mjs": 'execFileSync("/usr/bin/env", ["TNCODE_TEST_DESKTOP=dedicated", node, file]);',
+    "scripts/shell.mjs": 'execSync("TNCODE_TEST_DESKTOP=dedicated node ui.mjs");',
+  });
+  assert.deepEqual(check(t, {
+    "scripts/read.mjs": "const mode = process.env.TNCODE_TEST_DESKTOP;",
+    "scripts/destructure.mjs": "const {TNCODE_TEST_DESKTOP} = process.env;",
+  }), []);
+});
+
 test("accepts guarded scripts and ignores headless operations", t => {
   assert.deepEqual(check(t, {
     "scripts/valid.mjs": ["#!/usr/bin/env node", guard, "import fs from 'node:fs';", call, drive],

@@ -24,13 +24,21 @@ function desktopCommand(node) {
     /^(?:.*\/)?(?:open|osascript|screencapture|cliclick|(?:npx )?electron)(?:\s|$)|(?:^|\/)Electron$/.test(text);
 }
 
-function drivesDesktop(program) {
+function desktopAccess(program) {
   const desktopPath = /Contents\/MacOS\/HiveVibe Code|HiveVibe Code(?: Preview)?\.app|\/usr\/bin\/(?:open|osascript|screencapture)\b|AXUIElement/;
   const launcher = /^(?:exec(?:File)?|spawn|run|execa)(?:Sync)?$/;
   const aliases = new Set();
   const commands = new Set(["ax", "driver", "electron"]);
   let found = false;
+  let bypass = false;
+  const desktopFlag = key => (key?.name ?? key?.value) === "TNCODE_TEST_DESKTOP";
   new Visitor({
+    AssignmentExpression({left}) {
+      if (desktopFlag(left.property)) bypass = true;
+    },
+    ObjectExpression({properties}) {
+      if (properties.some(entry => desktopFlag(entry.key))) bypass = true;
+    },
     ImportDeclaration(node) {
       if (node.importKind === "type") return;
       if (node.source.value === "electron" &&
@@ -56,15 +64,18 @@ function drivesDesktop(program) {
     TemplateElement(node) {
       if (desktopPath.test(node.value.cooked)) found = true;
     },
-    CallExpression({ callee, arguments: [command] }) {
+    CallExpression({ callee, arguments: [command, args] }) {
       const name = callee.name ?? callee.property?.name;
       if (name === "require" && command?.value === "electron") found = true;
       if (name === "launch" && /^(?:_?electron|electronLauncher)$/.test(callee.object?.name)) found = true;
-      if ((launcher.test(name) || aliases.has(name)) &&
-          (commands.has(command?.name) || desktopCommand(command))) found = true;
+      if (launcher.test(name) || aliases.has(name)) {
+        const setsFlag = arg => /\bTNCODE_TEST_DESKTOP=/.test(arg?.value ?? arg?.quasis?.[0].value.cooked);
+        if (setsFlag(command) || args?.elements?.some(setsFlag)) bypass = true;
+        if (commands.has(command?.name) || desktopCommand(command)) found = true;
+      }
     },
   }).visit(program);
-  return found;
+  return {found, bypass};
 }
 
 function checkDesktopScripts(root, errors) {
@@ -82,7 +93,10 @@ function checkDesktopScripts(root, errors) {
     const guard = program.body.find(node => node.type === "ImportDeclaration" && node.importKind !== "type" &&
       node.source.value.startsWith(".") &&
       resolve(dirname(path), node.source.value) === resolve(root, "scripts/fixtures/desktop-session.mjs"));
-    if (guard ? !guarded(program.body, guard) : drivesDesktop(program)) {
+    const {found, bypass} = desktopAccess(program);
+    if (bypass) {
+      errors.push(file + ": leave TNCODE_TEST_DESKTOP to the desktop operator and use requireDedicatedDesktop().");
+    } else if (guard ? !guarded(program.body, guard) : found) {
       errors.push(file + ": import requireDedicatedDesktop from scripts/fixtures/desktop-session.mjs " +
         "and call requireDedicatedDesktop() as the first statement after imports.");
     }
