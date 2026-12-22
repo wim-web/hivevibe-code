@@ -129,6 +129,12 @@ export const appToolNames = [
 ] as const;
 const toolProvider = z.string().regex(/^(?:(?:codex|claude)(?::[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?|copilot|opencode|local|openai|anthropic|pi(?:-key)?:[a-z0-9][a-z0-9-]{0,63})$/i);
 
+const projectSetting = z.union([
+  z.enum(["modelOverride", "threadEnvMode", "newWorktreesStartFromRemote", "responseStreamingMode"]),
+  z.strictObject({ provider: toolProvider, basePermission: permissionSchema }),
+]);
+export type ProjectSetting = z.infer<typeof projectSetting>;
+
 export const macIconExtension = z.enum(["icns", "heic", "heif", "tif", "tiff"]);
 export const settingsRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("device"), patch: devicePatch }),
@@ -137,12 +143,14 @@ export const settingsRequest = z.discriminatedUnion("action", [
     bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= 8 * 1024 * 1024) }),
   z.strictObject({ action: z.literal("project"), projectID: uuid, patch: projectPatch }),
   z.strictObject({ action: z.literal("projectPermission"), projectID: uuid, provider: toolProvider, permission: permissionSchema.nullable() }),
+  z.strictObject({ action: z.literal("clearProjectOverrides"), setting: projectSetting, projectIDs: z.array(uuid).min(1) }),
+  z.strictObject({ action: z.literal("undoProjectOverrides"), undoID: uuid }),
   z.strictObject({ action: z.literal("toolApproval"), name: z.enum(appToolNames), asks: z.boolean() }),
   z.strictObject({ action: z.literal("resetDefaults") }),
 ]);
 export type SettingsRequest = z.infer<typeof settingsRequest>;
 export type SettingsProjectIcon = z.infer<typeof projectIcon>;
-export type SettingsResponse = { type: "saved"; device: DeviceSettings };
+export type SettingsResponse = { type: "saved"; device: DeviceSettings; undoID?: string };
 export type SettingsInvoke = (request: SettingsRequest) => Promise<SettingsResponse>;
 
 export { defaultSnoozeOptions } from "../remote/snoozeOption";

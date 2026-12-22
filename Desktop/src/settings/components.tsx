@@ -11,13 +11,13 @@ import { Button } from "../ui/button";
 import { SettingsGroup } from "../ui/SettingsGroup";
 
 // Layout adapted from T3 Code v0.1.16, apps/web/src/components/settings/settingsLayout.tsx.
-export function Section({ title, children, id, action }: { title?: string; children: ReactNode; id?: string; action?: ReactNode }) {
+export function Section({ title, children, id, action, readOnly }: { title?: string; children: ReactNode; id?: string; action?: ReactNode; readOnly?: boolean }) {
   return <section className={title ? "space-y-2.5" : undefined} id={id} tabIndex={id ? -1 : undefined}>
     {title && <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 sm:px-4">
       <h2 className="text-base font-semibold text-foreground">{title}</h2>
       {action}
     </div>}
-    <SettingsGroup>{children}</SettingsGroup>
+    <SettingsGroup inert={readOnly} className={readOnly ? "opacity-70" : undefined}>{children}</SettingsGroup>
   </section>;
 }
 

@@ -69,21 +69,25 @@ function ScopeMenu({label, options, value, all, onChange}: {
   </Menu>;
 }
 
-export function SettingsScopeSentence({projects, projectID, machine, choose}: {
-  projects: Project[]; projectID?: string; machine?: string; choose: (id?: string) => void;
+export function SettingsScopeSentence({projects, projectID, machine, choose, threads}: {
+  projects: Project[]; projectID?: string; machine?: string; choose: (id?: string) => void; threads?: boolean;
 }) {
   const projectOptions = projects.map(project => ({
     value: project.id, label: project.title, icon: <ProjectIcon project={project} size={14} />,
   }));
   return <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-    {t("Applying settings for", "")}
+    {threads ? t("Editing", "設定対象") : t("Applying settings for", "")}
     <ScopeMenu label={t("Project scope", "プロジェクトの範囲")} options={projectOptions}
-      all={{value: "all", label: t("All projects", "すべてのプロジェクト")}}
+      all={{value: "all", label: threads ? t("Global settings", "全体設定") : t("All projects", "すべてのプロジェクト")}}
       value={projectID ?? "all"} onChange={value => choose(value === "all" ? undefined : value)} />
-    {t("on", "の設定を")}
-    <ScopeMenu label={t("Environment scope", "環境の範囲")} value="local" options={[
-      {value: "local", label: machine ?? t("This computer", "このコンピュータ"), icon: <Laptop className="size-3.5 shrink-0" />},
-    ]} />
-    {t("", "に適用中")}
+    {threads ? <span className="ms-auto inline-flex min-w-0 items-center gap-1.5 text-xs">
+      <Laptop className="size-3.5 shrink-0"/><span className="truncate">{machine ?? t("This computer", "このコンピュータ")}</span>
+    </span> : <>
+      {t("on", "の設定を")}
+      <ScopeMenu label={t("Environment scope", "環境の範囲")} value="local" options={[
+        {value: "local", label: machine ?? t("This computer", "このコンピュータ"), icon: <Laptop className="size-3.5 shrink-0" />},
+      ]} />
+      {t("", "に適用中")}
+    </>}
   </div>;
 }

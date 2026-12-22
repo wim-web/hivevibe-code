@@ -10,6 +10,7 @@ import {
 } from "./contract";
 import { changedWorkspaceDefaults, restoredDeviceDefaults, resetWorkspaceDefaults } from "./defaults";
 import { decodeDeviceSettings } from "./deviceSettings";
+import { clearProjectOverrides } from "./projectOverrides";
 
 const settingsFile = "device-settings.json";
 
@@ -17,6 +18,7 @@ interface SettingsHostOptions {
   root: string;
   workspace: () => Workspace;
   edit: (change: (workspace: Workspace) => void) => void;
+  isThreadBusy?: (id: string) => boolean;
   onChange?: (device: DeviceSettings) => void;
   resetRemote?: () => Promise<void> | void;
 }
@@ -106,6 +108,7 @@ function patchWorkspace(workspace: Workspace, patch: WorkspacePatch) {
 
 export function createSettingsHost(options: SettingsHostOptions) {
   let device = initialDeviceSettings(options.root);
+  let lastClear: ReturnType<typeof clearProjectOverrides> | undefined;
   const persist = (updated: DeviceSettings) => {
     if (JSON.stringify(updated) === JSON.stringify(device)) return;
     disk(options.root, directory => directory.write(settingsFile, JSON.stringify(updated)));
@@ -139,6 +142,21 @@ export function createSettingsHost(options: SettingsHostOptions) {
       case "workspace":
         options.edit(workspace => patchWorkspace(workspace, request.patch));
         break;
+      case "clearProjectOverrides": {
+        let change!: ReturnType<typeof clearProjectOverrides>;
+        options.edit(workspace => {
+          change = clearProjectOverrides(workspace, request.setting, request.projectIDs, options.isThreadBusy);
+        });
+        lastClear = change;
+        return { type: "saved", device, undoID: change.id };
+      }
+      case "undoProjectOverrides": {
+        const change = lastClear;
+        if (change?.id !== request.undoID) throw new Error("This change can no longer be undone.");
+        options.edit(change.undo);
+        lastClear = undefined;
+        break;
+      }
       case "projectIcon": {
         const png = await projectIconPNG(request.extension, request.bytes);
         return invoke({ action: "project", projectID: request.projectID, patch: { icon: { image: { png } } } });

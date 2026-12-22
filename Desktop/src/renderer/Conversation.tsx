@@ -62,7 +62,8 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const scope = useMemo(() => ({ threadID, sideChatID }), [threadID, sideChatID]);
   const lastActivity = thread.lastActiveAt && date(thread.lastActiveAt).valueOf();
   const onOpenSettings = (scope: "provider" | "project", provider: string) =>
-    settings(scope === "provider" ? "model" : "project", scope === "project" ? project.id : undefined, undefined, provider);
+    scope === "project" ? settings("threads", project.id, "project-permissions", provider)
+      : settings("model", undefined, undefined, provider);
   const onExternalLink = (url: string, external = false) => {
     if (/^hvc(?:-preview)?:\/\//i.test(url)) {
       void bridge.link({ action: "open", url }).catch(report);

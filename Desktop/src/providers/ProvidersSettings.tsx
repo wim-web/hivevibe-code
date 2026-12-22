@@ -19,7 +19,7 @@ import { Check, KeyRound, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "luc
 import { type ToolPermission, type Workspace } from "../domain";
 import { t } from "../i18n";
 import type { LoginState, ProviderEntry, ProviderInvoke, ProviderList, ProviderPreferencePatch, ProviderRequest } from "./contract";
-import { accountName, basePermission, localModel, namedAccount, offeredPermissions, permissionLabel, providerName } from "./model";
+import { basePermission, localModel, namedAccount, offeredPermissions, permissionLabel, providerName } from "./model";
 import { ModelPicker, type OpenPermissionSettings } from "./ComposerControls";
 import { ProviderMark } from "./ProviderMark";
 import "./providers.css";
@@ -566,42 +566,5 @@ function LoginRow({entry, invoke, changed}: {entry: ProviderEntry; invoke: Provi
         <Button type="submit" variant="default" size="sm" disabled={prompt.kind === "select" && !answer}>{t("Continue", "続行")}</Button>
       </form> : <small>{t("Waiting for sign-in…", "サインインを待っています…")}</small>}
     </div>}
-  </div>;
-}
-
-export function ProjectPermissionsSettings({workspace, projectID, invoke, providerID}: {
-  workspace: Workspace; projectID: string; invoke: ProviderInvoke; providerID?: string;
-}) {
-  const [entries, setEntries] = useState<ProviderEntry[]>([]);
-  const [error, setError] = useState<string>();
-  const project = workspace.projects.find(({id}) => id === projectID);
-  useEffect(() => {
-    let alive = true;
-    void invoke({type: "providers"}).then((result) => {
-      if (!alive) return;
-      if (result.type === "providers") setEntries(result.list.entries);
-      else if (result.type === "error") setError(result.error);
-    }).catch((error) => { if (alive) setError(errorMessage(error)); });
-    return () => { alive = false; };
-  }, [invoke]);
-  if (!project) return null;
-  return <div className="providers-settings">
-    <Group title={t("Project permissions", "プロジェクトの権限")}>
-      {entries.map((entry) => <Row key={entry.id} title={accountName(entry)}>
-        <FieldSelect autoFocus={providerID === entry.id} aria-label={accountName(entry)} value={project.toolPermissions?.[entry.id] ?? ""}
-          onValueChange={async picked => {
-            setError(undefined);
-            try {
-              const result = await invoke({type: "projectPermission", projectID, provider: entry.id,
-                permission: (picked || null) as ToolPermission | null});
-              if (result.type === "error") setError(result.error);
-            } catch (error) { setError(errorMessage(error)); }
-          }}>
-          <SelectItem value="">{t("Use provider default", "プロバイダーのデフォルトを使用")}</SelectItem>
-          {offeredPermissions(entry.id).map((mode) => <SelectItem value={mode} key={mode}>{permissionLabel(mode)}</SelectItem>)}
-        </FieldSelect>
-      </Row>)}
-      {error && <div className="provider-error" role="alert">{error}</div>}
-    </Group>
   </div>;
 }

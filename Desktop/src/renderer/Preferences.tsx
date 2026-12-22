@@ -49,7 +49,8 @@ export function Preferences({ update, startup, desktop, device, destination, onN
     slots={{
       model: <ProvidersSettings workspace={workspace} invoke={desktop.provider} providerID={providerID}
         projectID={projectID} onOpenSettings={(scope, id) => onNavigate({
-          page: scope === "project" ? "project" : "model", providerID: id, projectID,
+          page: scope === "project" ? "threads" : "model", providerID: id, projectID,
+          anchor: scope === "project" ? "project-permissions" : undefined,
         })} />,
       keybindings: <KeySettings invoke={desktop.keys} state={keys} focusCommand={keyCommands.find(c => c === anchor)}
         sendShortcut={device.sendShortcut} />,

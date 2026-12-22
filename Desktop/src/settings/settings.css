@@ -57,3 +57,52 @@
   .settings-usage-dialog { grid-template-columns: minmax(0, 1fr); }
   .settings-search kbd { display: none; }
 }
+
+.settings-detail[data-page="threads"] { padding-top: 0; gap: 18px; }
+.thread-settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: clamp(10px, 2.5vw, 22px);
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--contrast-border);
+}
+.thread-settings-tabs button {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 12px 1px 10px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--contrast-muted-foreground);
+  cursor: pointer;
+}
+.thread-settings-tabs button:is(:hover, [aria-current]) { color: var(--contrast-foreground); }
+.thread-settings-tabs button[aria-current] { font-weight: 600; border-color: currentColor; }
+.settings-detail[data-page="threads"] section:has(.thread-scope-label) > div:first-child {
+  justify-content: flex-start;
+  column-gap: 10px;
+}
+.thread-scope-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--contrast-muted-foreground);
+  background: var(--contrast-accent);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+}
+.thread-scope-label svg { width: 13px; height: 13px; }
+.thread-scope-label.override {
+  color: color-mix(in srgb, var(--primary) 74%, var(--foreground));
+  background: color-mix(in srgb, var(--primary) 9%, var(--background));
+}
+.thread-setting-row { padding: 10px 14px; }
+.thread-setting-row [data-slot=select-trigger] { width: auto; min-width: min(10rem, 100%); }
+@media (max-width: 640px) {
+  .settings-detail[data-page="threads"] { padding-inline: 12px; gap: 14px; }
+  .thread-settings-tabs { justify-content: space-between; padding-inline: 4px; gap: 0 6px; }
+  .thread-settings-tabs button { font-size: .75rem; }
+  .thread-setting-row { padding-inline: 10px; }
+}

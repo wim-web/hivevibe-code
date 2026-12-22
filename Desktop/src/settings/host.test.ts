@@ -179,3 +179,89 @@ test("imports a macOS icon as a PNG and preserves it when another file fails", a
   expect(workspace.projects[0]!.icon).toEqual(icon);
   expect(settingsRequest.safeParse({ ...request, bytes: new Uint8Array(8 * 1024 * 1024 + 1) }).success).toBe(false);
 });
+
+test("selected folders inherit subsequent defaults and undo restores only their original modes, including CoW", async () => {
+  const settings = host();
+  const first = workspace.projects[0]!;
+  const second = { ...first, id: id.slice(0, -1) + "0", threadEnvMode: "local" as const };
+  workspace.projects.push(second);
+  first.threadEnvMode = "worktree";
+  first.threadEnvCow = true;
+  first.newWorktreesStartFromRemote = false;
+  const { undoID } = await settings.invoke({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [id] });
+  expect(workspace.projects[0]).not.toHaveProperty("threadEnvMode");
+  expect(workspace.projects[0]).not.toHaveProperty("threadEnvCow");
+  expect(workspace.projects[1]).toEqual(second);
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "worktree" } });
+  await settings.invoke({ action: "project", projectID: id, patch: { title: "Changed" } });
+  expect(createThread(workspace, workspace.projects[0]!).location).toHaveProperty("newWorktree");
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects[0]).toMatchObject({ title: "Changed", threadEnvMode: "worktree", threadEnvCow: true, newWorktreesStartFromRemote: false });
+  expect(workspace.defaultThreadEnvMode).toBe("worktree");
+  await expect(settings.invoke({ action: "undoProjectOverrides", undoID: undoID! })).rejects.toThrow("no longer");
+});
+
+test("a batch never touches unavailable projects, unrelated fields or newer overrides", async () => {
+  const edit = vi.fn((change: (ws: Workspace) => void) => change(workspace));
+  const settings = host({ edit });
+  const first = workspace.projects[0]!;
+  first.newWorktreesStartFromRemote = false;
+  first.responseStreamingMode = "turn";
+  const second = { ...first, id: id.slice(0, -1) + "0", detached: true };
+  workspace.projects.push(second);
+  const request = { action: "clearProjectOverrides", setting: "newWorktreesStartFromRemote", projectIDs: [id, second.id] } as const;
+  const clear = () => settings.invoke({ ...request, projectIDs: [...request.projectIDs] });
+  await expect(clear()).rejects.toThrow("no longer available");
+  second.detached = false;
+  Object.assign(second, { kind: "scratch" });
+  await expect(clear()).rejects.toThrow("no longer available");
+  expect(first.newWorktreesStartFromRemote).toBe(false);
+  Reflect.deleteProperty(second, "kind");
+  edit.mockClear();
+  const { undoID } = await clear();
+  expect(edit).toHaveBeenCalledTimes(1);
+  expect(workspace.projects.every(p => p.newWorktreesStartFromRemote == null && p.responseStreamingMode === "turn")).toBe(true);
+  second.newWorktreesStartFromRemote = true;
+  await expect(settings.invoke({ action: "undoProjectOverrides", undoID: undoID! })).rejects.toThrow("changed");
+  expect(first.newWorktreesStartFromRemote).toBeUndefined();
+  expect(second.newWorktreesStartFromRemote).toBe(true);
+  await settings.invoke({ action: "clearProjectOverrides", setting: "responseStreamingMode", projectIDs: [id] });
+  expect(first.responseStreamingMode).toBeUndefined();
+  expect(second.responseStreamingMode).toBe("turn");
+  expect(settingsRequest.safeParse({ ...request, setting: "title" }).success).toBe(false);
+  expect(settingsRequest.safeParse({ ...request, projectIDs: [] }).success).toBe(false);
+});
+
+test("permission batches check the displayed base and clear just one provider, even when an override equals the base", async () => {
+  const settings = host();
+  const first = workspace.projects[0]!;
+  first.toolPermissions = { codex: "auto", claude: "supervised" };
+  const second = { ...first, id: id.slice(0,-1) + "0", toolPermissions: { codex: "supervised" as const } };
+  workspace.projects.push(second);
+  const projectIDs = [id, second.id];
+  await expect(settings.invoke({ action: "clearProjectOverrides", projectIDs,
+    setting: { provider: "codex", basePermission: "supervised" } })).rejects.toThrow("base permission");
+  const { undoID } = await settings.invoke({ action: "clearProjectOverrides", projectIDs,
+    setting: { provider: "codex", basePermission: "auto" } });
+  expect(workspace.projects.map(p => p.toolPermissions)).toEqual([{ claude: "supervised" }, undefined]);
+  expect(workspace.providers).toBeUndefined();
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects).toEqual([first, second]);
+});
+
+test("applying the workspace model preserves busy threads and started conversations across account changes", async () => {
+  const project = workspace.projects[0]!;
+  const other = { ...workspace.model, provider: "claude", model: "other" };
+  project.modelOverride = other;
+  const running = createThread(workspace, project);
+  const started = createThread(workspace, project);
+  started.isDraft = false;
+  const settings = host({ isThreadBusy: threadID => threadID === running.id });
+  const { undoID } = await settings.invoke({ action: "clearProjectOverrides", setting: "modelOverride", projectIDs: [id] });
+  const updated = workspace.projects[0]!;
+  expect(updated.modelOverride).toBeUndefined();
+  expect(updated.conversations.find(c => c.id === running.id)).toMatchObject({ historyModel: other, retainsHistoryModel: true });
+  expect(updated.conversations.find(c => c.id === started.id)).toMatchObject({ historyModel: other });
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects[0]!.modelOverride).toEqual(other);
+});

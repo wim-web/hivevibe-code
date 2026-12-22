@@ -20,7 +20,8 @@ import { defaultDeviceSettings, type DeviceSettings, type SettingsInvoke, type S
 import { changedSettings } from "./defaults";
 import { pageTitle, settingsPage, settingsSearchRows, type SettingsSearchRow } from "./navigation";
 import { ArchiveSettings, ProjectSettings, type WorkspaceAction } from "./Projects";
-import { SourceControlSettings, ThreadsSettings, type SaveSettings } from "./WorkspaceSettings";
+import { SourceControlSettings, type SaveSettings } from "./WorkspaceSettings";
+import { ThreadsSettings, ThreadTabs } from "./ThreadsSettings";
 import "./settings.css";
 
 export interface SettingsDialogProps {
@@ -185,12 +186,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
   ].filter(row => available(row.page)).filter(row => !row.anchor || !(row.anchor === "boring-sidebar-multiline" && !device.groupThreadsByProject)
     && !(["prompt-font", "terminal-font"].includes(row.anchor) && !device.typography.separate)
     && !(row.anchor === "worktree-base" && !newThreadsUseWorktree(workspace, project))
-    && !(row.anchor === "project-permissions" && !project));
+    && !(row.anchor === "project-permissions" && !providerInvoke));
   const changed = changedSettings(workspace, device, props.remoteEnabled);
   const chooseProject = (id?: string) => onProject ? onProject(id) : setLocalProject(id);
   const navigate = (row: SettingsSearchRow) => {
-    if (["automatic-thread-titles", "thread-title-interval", "thread-title-model", "snooze-options",
-      "tool-approvals", "pull-request-watch-reactions", "add-project-starts-in"].includes(row.anchor ?? "")) chooseProject();
     setError("");
     onPage(row.page, row.anchor);
   };
@@ -207,7 +206,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         if (!target.contains(document.activeElement)) target.focus();
       } else {
         detail.current?.scrollTo?.(0, 0);
-        if (page === "usage" || !document.activeElement?.closest(".settings-nav-row")) heading.current?.focus({ preventScroll: true });
+        if (page === "usage" || !document.activeElement?.closest(".settings-nav-row, .thread-settings-tabs")) heading.current?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -247,7 +246,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
       case "chat": return <Chat device={device} set={setDevice}/>;
       case "diffs": return <Diffs device={device} set={setDevice}/>;
       case "threads": return projectID && !project ? <p>{t("This project is no longer available.", "このプロジェクトは利用できなくなりました。")}</p>
-        : <ThreadsSettings workspace={workspace} project={project} save={save} providerInvoke={providerInvoke} providerID={props.providerID}/>;
+        : <ThreadsSettings workspace={workspace} projects={projects} project={project} save={save} invoke={invoke}
+            anchor={anchor} choose={chooseProject} go={id => onPage("threads", id)}
+            providerInvoke={providerInvoke} providerID={props.providerID}/>;
       case "project": return <ProjectSettings key={projectID} snapshot={snapshot} project={project} projectID={projectID}
         choose={chooseProject} save={save} run={run} providerInvoke={providerInvoke} machineName={props.machineName}/>;
       case "source-control": return <SourceControlSettings workspace={workspace} save={save} providerInvoke={providerInvoke}/>;
@@ -285,7 +286,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
         <ScrollArea className="settings-scroll" viewportRef={detail} focusRing={false} observeContent>
           <div className="settings-detail" data-page={page}>
             {error && <p className="settings-error" role="alert">{error}</p>}
-            {showScope && <SettingsScopeSentence projects={projects} projectID={projectID} machine={props.machineName}
+            {page === "threads" && <ThreadTabs anchor={anchor} go={id => onPage("threads", id)}/>}
+            {showScope && <SettingsScopeSentence projects={projects} projectID={projectID} machine={props.machineName} threads={page === "threads"}
               choose={id => { setError(""); chooseProject(id); }} />}
             {renderPage()}
           </div>
