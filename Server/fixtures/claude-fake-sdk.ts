@@ -1,6 +1,6 @@
 // A stand-in for the Claude Agent SDK in claude-agent.test.ts. Each query() records its options and the user messages
 // it reads; the test's `onPrompt` answers them with SDK messages through `emit`.
-import type { AgentRuntime } from "../agent-adapter.ts";
+import type { AgentOpenOptions, AgentRuntime } from "../agent-adapter.ts";
 import type {
   ClaudeInit, ClaudeMessage, ClaudeQuery, ClaudeQueryOptions, ClaudeSdk, ClaudeSettings, ClaudeUserMessage,
 } from "../claude-agent.ts";
@@ -147,6 +147,29 @@ export async function status({ runtime, cwd }: { runtime: AgentRuntime & { env: 
     findAgent: () => ({ path: runtime.binaryPath!, folders: [] }),
     programVersion: () => runtime.env.CLAUDE_FIXTURE_VERSION,
   });
+}
+
+/** Exercise the real Claude adapter through agent-worker with a shell that outlives several replies. */
+export async function open(options: AgentOpenOptions) {
+  const claude = await import("../claude-agent.ts");
+  const sdk = fakeClaudeSdk({
+    onPrompt(record, { uuid, message }) {
+      if (message.content === "serve") {
+        record.emit(toolUse(uuid, ["Bash", { command: "serve" }]), {
+          type: "system", subtype: "task_started", task_type: "local_bash", tool_use_id: "tool_0",
+          task_id: "server", run_id: "server-run", is_backgrounded: true,
+        }, ...reply(uuid, "Server started."), result(uuid, { result: "Server started." }));
+      } else if (message.content === "port?") {
+        record.emit(result(uuid, { result: "Port 8080." }));
+      } else {
+        record.emit(...reply(uuid, "Stopping."), result(uuid),
+          { type: "system", subtype: "task_notification", run_id: "server-run", status: "completed" },
+          result([], { origin: { kind: "task-notification", runId: "server-run" }, result: "Server stopped." }));
+      }
+    },
+  });
+  return claude.open(options, { query: sdk.query, resolveSettings: sdk.resolveSettings,
+    findAgent: () => ({ path: "/opt/claude", folders: [] }) });
 }
 
 let messageNumber = 0;

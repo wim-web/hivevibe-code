@@ -121,10 +121,11 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const launched = useRef<{ working: boolean; failure?: string; freshSession: boolean }>(undefined);
   const queue = sideChatID ? [] : (thread.queuedMessages ?? []).filter(({ id }) =>
     !state.messages.some(({ queuedID }) => queuedID === id));
-  const isWorking = state.phase === "running" || state.phase === "stopping" || state.phase === "starting";
-  const isRunning = state.phase === "running";
-  const isFollowing = isRunning && !sideChatID;
   const hasQuestion = !!state.agentQuestions?.length;
+  const backgroundOnly = state.inputMode === "background" && !sideChatID && !hasQuestion && !state.toolApprovals?.length;
+  const isRunning = state.phase === "running" && !backgroundOnly;
+  const isWorking = isRunning || state.phase === "stopping" || state.phase === "starting";
+  const isFollowing = isRunning && !sideChatID;
   const answering = state.agentQuestions?.some(card => !card.secret && card.questions.length > 0) ?? false;
   const canSteer = isFollowing && state.inputMode === "steer" && !hasQuestion;
   const canSendNow = !isWorking || canSteer || (isRunning && state.inputMode === "compacting" &&

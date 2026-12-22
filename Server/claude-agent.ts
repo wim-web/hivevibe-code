@@ -295,6 +295,7 @@ interface Turn {
   tasks: Map<string, TaskEntry>;
   unattributedTasks: Map<string, TaskEntry>;
   waitingForTasks: boolean;
+  onBackground?: () => void;
   onActivity?: (label: string) => void;
   done: boolean;
   stopping: boolean;
@@ -304,10 +305,12 @@ interface Turn {
   usageLimits?: Map<string, string>;
   cursor?: string;
   failureHint?: string;
+  beforeSteer?: string;
   held?: ClaudeMessage;
   result?: ClaudeMessage;
   live?: QueryHandle;
   reply(): string;
+  resetReply(keepBlocks?: boolean): void;
   emitText(): void;
   finish(outcome: { error?: string }): void;
 }
@@ -1219,12 +1222,14 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     const pendingTasks = hasBackgroundTasks(turn);
     // The result identifies the task Claude answered. Earlier unlabelled text may belong to other tasks.
     const hasReply = turn.segments.some((segment) => segment.trim());
-    if (!error && !turn.compacts && typeof message.result === "string" && message.result.trim() &&
+    // The result of the preceding request can repeat text already recorded before a pending steer.
+    const replay = !taskReply && turn.steers.size && typeof message.result === "string" && turn.beforeSteer?.endsWith(message.result);
+    if (!replay && !error && !turn.compacts && typeof message.result === "string" && message.result.trim() &&
         ((taskReply && turn.waitingForTasks) || (pendingTasks && !hasReply))) {
       turn.segments.push(message.result);
       turn.emitText();
     }
-    turn.result = message;
+    turn.result = replay ? undefined : message;
     if (!error && pendingTasks) turn.waitingForTasks = true;
     // Claude answers a steer it has not read yet as its next turn, whose result then ends this one.
     if (!error && turn.steers.size && (echoed.length || taskReply)) {
@@ -1232,6 +1237,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       return;
     }
     if (error || !pendingTasks) turn.finish(error ? { error } : {});
+    else if (!turn.compacts) turn.onBackground?.();
   }
 
   function acceptSteers(turn: Turn, message: ClaudeMessage, echoed: string[]) {
@@ -1242,6 +1248,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     for (const uuid of accepted) {
       if (!turn.steers.delete(uuid)) continue;
       turn.held = undefined;
+      turn.beforeSteer = undefined;
       turn.waitingForTasks = false;
     }
     if (lifecycle && (["cancelled", "discarded", "refused"] as OptionalName[]).includes(lifecycle.state) && turn.steers.has(lifecycle.uuid)) {
@@ -1249,6 +1256,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       turn.steers.delete(lifecycle.uuid);
       host.notice("warning", `Claude did not read your steer. Resend it if needed: "${text}"`);
       if (!turn.steers.size && (turn.held || turn.waitingForTasks) && !hasBackgroundTasks(turn)) turn.finish({});
+      else if (!turn.steers.size && turn.waitingForTasks) turn.onBackground?.();
     }
   }
 
@@ -1308,7 +1316,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     turn.finish?.(outcome);
   }
 
-  async function turn({ text, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
+  async function turn({ text, images = [], mentions, onText, onBackground, onActivity, signal }: TurnInput): Promise<TurnResult> {
     if (closed) return { text: "", error: "This conversation is closed." };
     // What the worker read before it put this turn's prompt together.
     const lossKnown = lost;
@@ -1335,6 +1343,23 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       if (reply === lastText) return;
       lastText = reply;
       onText?.(reply);
+    };
+    run.resetReply = (keepBlocks = false) => {
+      run.segments.length = 0;
+      // An ordinary steer can land in the middle of a text block. Its next delta still names the same index.
+      if (keepBlocks) {
+        for (const index of run.blocks.keys()) run.blocks.set(index, run.segments.push("") - 1);
+      } else run.blocks.clear();
+      run.result = undefined;
+      lastText = "";
+    };
+    // A shell can outlive many native replies. Keep listening for its notifications and approvals,
+    // but start the next reply with an empty stream and its own fork cursor.
+    if (onBackground) run.onBackground = () => {
+      onBackground(run.reply(), run.cursor);
+      run.resetReply();
+      run.streamed.clear();
+      run.cursor = undefined;
     };
     current = run;
     try {
@@ -1398,12 +1423,10 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       run.steers.set(uuid, { text, interrupt });
       // Ordinary steers wait for running tools. Only an explicit interruption may cancel them.
       handle.input.push(userMessage(text, images, { uuid, priority: interrupt ? "now" : "next", skills: skillsByName(), mentions }));
-      // Keep the interrupted answer before the user's message, even when the SDK replays the old stream's end.
-      if (interrupt && onAccepted?.(run.reply())) {
-        run.segments.length = 0;
-        run.blocks.clear();
-        run.result = undefined;
-        run.emitText();
+      const preceding = run.reply();
+      if (onAccepted?.(preceding)) {
+        if (preceding) run.beforeSteer = preceding;
+        run.resetReply(!interrupt);
       }
       return true;
     },

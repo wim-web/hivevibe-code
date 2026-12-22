@@ -120,6 +120,10 @@ export class Turns {
       }
     }
     this.events.receive(id, event, model?.provider ?? "");
+    if (!scope.sideChatID && this.state.thread(id).inputMode === "background" &&
+        (event.type === "inputMode" || event.type === "toolApprovalEnded" || event.type === "agentQuestionEnded")) {
+      this.resume(id);
+    }
   }
 
   async open(scope: Scope) {
@@ -273,6 +277,7 @@ export class Turns {
             setDraft(t, undefined, "", []);
           });
           if (request.mode === "steer" && !request.newSession) this.deliverNow(threadID, item);
+          else if (session?.inputMode === "background") this.resume(threadID, request.mode === "send" ? item : undefined);
           return;
         }
         pendingTransfer(thread, text, request.newSession);
@@ -440,11 +445,19 @@ export class Turns {
   }
 
   private resume(id: string, requested?: QueuedMessage) {
-    if (this.closed || this.running.has(id) || this.editing.has(id)) return false;
+    if (this.closed || this.editing.has(id)) return false;
+    const state = this.state.thread(id);
+    const running = this.running.has(id);
+    if (running && (state.inputMode !== "background" || state.phase !== "running" || state.queueDelivery ||
+        state.agentQuestions?.length || state.toolApprovals?.length)) return false;
     // A phone send can start its own turn without releasing earlier messages paused by Stop.
-    const next = this.state.thread(id).queuePaused === false ? this.state.writable(id).thread.queuedMessages?.[0] : requested;
+    const next = state.queuePaused === false ? this.state.writable(id).thread.queuedMessages?.[0] : requested;
     if (!next) return false;
-    this.launchQueued(id, next);
+    if (running) {
+      // Claude is still listening for task notifications. Send one prompt on that connection per finished reply.
+      if (next.freshContext) return false;
+      this.deliverNow(id, next);
+    } else this.launchQueued(id, next);
     return true;
   }
 

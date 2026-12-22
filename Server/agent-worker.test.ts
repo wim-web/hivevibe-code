@@ -201,6 +201,42 @@ test("Codex commentary stays on its side of a steer during streaming and after r
   reopened.close();
 });
 
+test("Claude saves each answer before the next prompt while a background shell runs", { timeout: 15_000 }, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { HVC_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/claude-fake-sdk.ts") };
+  const open = openCommand(home, randomUUID(), { config: { provider: "claude", model: "claude-test" } });
+  const worker = startWorker(t, home, env);
+  worker.send(open);
+  await worker.next(event => event.type === "ready");
+  const turnID = randomUUID();
+  worker.send({ type: "prompt", turnID, text: "serve" });
+  const first = await worker.next(event => event.type === "partial" || event.type === "history" && event.messages.length === 2);
+  assert.equal(first.type, "history");
+  assert.deepEqual(first.messages.map(m => m.text), ["serve", "Server started."]);
+  const followUps = ["port?", "stop"].map(text => ({ text, queuedID: randomUUID() }));
+  for (const input of followUps) {
+    await worker.next(event => event.type === "inputMode" && event.mode === "background");
+    worker.send({ type: "steer", turnID, ...input });
+    const live = await worker.next(event => event.type === "history" && event.messages.at(-1)?.queuedID === input.queuedID);
+    assert.equal(live.messages.at(-1)?.steered, undefined);
+    assert.equal(live.messages.at(-2)?.role, "assistant");
+  }
+  const { messages, error } = await worker.next(event => event.type === "finished");
+  assert.equal(error, undefined);
+  assert.deepEqual(messages.map(m => m.text), [
+    "serve", "Server started.", "port?", "Port 8080.", "stop", "Stopping.", "Server stopped.",
+  ]);
+  assert.ok(messages.every(m => !m.isProgress && !m.incompleteReply));
+  assert.ok(!worker.events.some(event => event.type === "partial" && event.text?.includes("Server started.")));
+  worker.close();
+  await worker.exited;
+  const reopened = startWorker(t, home, env);
+  reopened.send(open);
+  assert.deepEqual((await reopened.next(event => event.type === "ready")).messages, messages);
+  reopened.close();
+});
+
 test("the agent's own subagents reach the app as child thread events, and Stop reaches one of them", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));

@@ -1,4 +1,4 @@
-import { newID, type ThreadState, type ToolApproval } from "../domain";
+import { newID, now, type ThreadState, type ToolApproval } from "../domain";
 import { t } from "../i18n";
 import type { SessionEvent } from "../sessions";
 import { ProviderChildren } from "./children";
@@ -85,7 +85,9 @@ export class TurnEvents {
         else delete statuses[event.key];
         return update({ extensionStatuses: statuses });
       }
-      case "inputMode": return update({ inputMode: event.mode });
+      case "inputMode": return update({ inputMode: event.mode,
+        ...(event.mode === "background" && { activity: undefined }),
+        ...(current.inputMode === "background" && event.mode === "steer" && { workingSince: now() }) });
       case "steerAccepted": return update({ queueDelivery: { ...current.queueDelivery, [event.queuedID]: "accepted" } });
       case "queueRejected": {
         const delivery = { ...current.queueDelivery };

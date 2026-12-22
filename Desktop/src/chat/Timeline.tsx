@@ -298,7 +298,8 @@ function WorktreeStatus({ progress, onAction, background }: {
 
 function WorkStatus({ state, background }: { state: ThreadState; background?: ReactNode }) {
   const running = threadRunning(state);
-  const elapsed = useElapsed(running && state.workingSince !== undefined ? date(state.workingSince).getTime() : undefined);
+  const backgroundOnly = state.phase === "running" && state.inputMode === "background";
+  const elapsed = useElapsed(running && !backgroundOnly && state.workingSince !== undefined ? date(state.workingSince).getTime() : undefined);
   const waiting = !!state.agentQuestions?.length;
   const command = state.toolApprovals?.[0]?.tool === "bash" && state.activity
     ? state.activity.replace(/^(?:\/[^\s/]+)+\//, "") : undefined;
@@ -306,11 +307,12 @@ function WorkStatus({ state, background }: { state: ThreadState; background?: Re
     : state.phase === "stopping" ? t("Stopping…", "停止中…")
     : state.inputMode === "compacting" ? t("Compacting context…", "コンテキストを圧縮中…")
     : waiting ? t("Waiting for you", "応答待ち")
+    : backgroundOnly ? t("Running in the background", "バックグラウンドで実行中")
     : t("Working", "作業中");
-  const workLabel = state.phase === "running" && state.inputMode !== "compacting" && !waiting
+  const working = state.phase === "running" && !backgroundOnly && state.inputMode !== "compacting";
+  const workLabel = working && !waiting
     ? t(`Working for ${elapsed}`, `作業中 ${elapsed}`) : status;
-  const activity = state.activity || (waiting ? status
-    : state.phase === "running" && state.inputMode !== "compacting" ? t("Thinking", "思考中") : "");
+  const activity = state.activity || (waiting ? status : working ? t("Thinking", "思考中") : "");
   const ActivityIcon = command ? Terminal : state.activity ? LoaderCircle : waiting ? MessageSquare : Brain;
   const interrupted = state.interruptedAfter && state.messages.at(-1)?.id === state.interruptedAfter;
   return <>
