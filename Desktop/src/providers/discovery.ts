@@ -308,6 +308,8 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
   return {
     profiles, list, refresh, checkAgents, refreshLocal, readLimits, cloudEnvironments, cloudEnvironment,
     cachedList: () => lastList, cachedLimits: () => [...limits.values()],
+    /** The models the provider's last status check listed, without checking again. */
+    cachedModels: (provider: string) => agent(provider)?.models,
     catalogFor: (provider: string) => catalog.get(piCatalogID(provider) ?? ""),
     invalidate(provider: string) {
       generations.set(provider, (generations.get(provider) ?? 0) + 1);

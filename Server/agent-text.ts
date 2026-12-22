@@ -177,8 +177,8 @@ async function claudeText(
     binaryPath: runtime.binaryPath, cwd, env: runtime.env, label: "Claude Code", namedClaude: runtime.namedClaude,
   });
   const env = claudeEnvironment(runtime, folders);
-  // The model with its context window, the effort Claude Code takes for it, and the chosen options as settings, as
-  // T3 Code's ClaudeTextGeneration sends them; Fast Mode only when it is on.
+  // The model, the chosen effort, and the chosen options as settings, as T3 Code's ClaudeTextGeneration sends them;
+  // Fast Mode only when it is on.
   const selection = compileClaudeSelection({ model, effort, modelOptions });
   const { fastMode, ...settings }: { fastMode?: unknown; [key: string]: unknown } = selection.settings;
   if (fastMode) settings.fastMode = true;

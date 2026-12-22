@@ -203,6 +203,23 @@ describe("provider host", () => {
     expect(await host.invoke({type: "projectPermission", projectID: removed, provider: "codex", permission: "auto"})).toMatchObject({type: "error"});
   });
 
+  it("sends Claude only the effort and options its cached status offered for the model", async () => {
+    const {host} = await fixture();
+    await host.refresh();
+    const chosen = {...modelSettings("claude", providerModel.id), thinkingLevel: "max" as const,
+      options: {serviceTier: "fast", fastMode: true}};
+    expect(await host.selectableModel(chosen)).toMatchObject({
+      provider: "claude", model: providerModel.id, thinkingLevel: undefined, options: {serviceTier: "fast"},
+    });
+    expect(await host.selectableModel({...chosen, thinkingLevel: "high", options: {serviceTier: "invalid"}}))
+      .toMatchObject({thinkingLevel: "high", options: undefined});
+    // A model the status did not list, and the other providers, keep their choices.
+    const unlisted = {...chosen, model: "claude-next-1"};
+    expect(await host.selectableModel(unlisted)).toEqual(unlisted);
+    const codex = {...chosen, provider: "codex"};
+    expect(await host.selectableModel(codex)).toEqual(codex);
+  });
+
   it("checks two saved API keys without reading either secret at startup or while refreshing limits", async () => {
     const {host, workspace, saved, get, exists} = await fixture();
     workspace.piProviders = ["openai", "anthropic"];
