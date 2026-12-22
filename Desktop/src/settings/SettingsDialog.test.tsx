@@ -93,6 +93,88 @@ test("chooses or hides the local device icon in two-line project folders", async
   expect(invoke).toHaveBeenLastCalledWith({ action: "device", patch: { sidebarDeviceIcon: "none" } });
 });
 
+test("edits the sidebar in a local preview and applies ordered hover buttons and pixel sizes together", async () => {
+  const deviceSettings = { ...defaultDeviceSettings, groupThreadsByProject: true, sidebarFolderRowsMultiline: true };
+  const { invoke, workspace } = install({ ...baseline, deviceSettings }, "appearance");
+  const editor = container.querySelector<HTMLElement>(".sl-editor")!;
+  const preview = editor.querySelector<HTMLElement>(".sl-preview .tn-sidebar")!;
+  const actions = () => [...preview.querySelectorAll(".tn-sidebar-thread:nth-last-child(2) .tn-sidebar-row-actions [data-row-item]")]
+    .map(item => item.getAttribute("data-row-item"));
+  const choose = (label: string, value: string) => act(() => {
+    const select = editor.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  act(() => button("Read").click());
+  const first = preview.querySelector(".tn-sidebar-folder-icons")!;
+  expect(first.querySelector("[data-row-item=status]")?.childElementCount).toBe(0);
+  choose("When Status is absent", "pack");
+  expect(first.querySelector("[data-row-item=status]")).toBeNull();
+  act(() => button("One line").click());
+  act(() => button("Hover actions").click());
+  expect(actions()).toEqual(["quote", "settle", "menu"]);
+  act(() => button("Left").click());
+  act(() => { button("Move Menu").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+  choose("Show Settle", "hidden");
+  choose("Show Menu", "always");
+  expect(actions()).toEqual(["quote", "menu"]);
+  expect(preview.querySelector(".tn-sidebar-folder-strip")?.getAttribute("data-side")).toBe("left");
+  act(() => button("Sizes & spacing").click());
+  expect(preview.querySelector("[data-actions-visible]")).not.toBeNull();
+  const size = input("Action icons");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(size, "16");
+    size.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(preview.style.getPropertyValue("--folder-action-size")).toBe("16px");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(workspace).not.toHaveBeenCalled();
+  await act(async () => button("Apply layout").click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "device", patch: { sidebarRowLayout: expect.objectContaining({
+    actionSide: "left", titleLines: 1, actionSize: 16,
+    actions: [{ id: "quote", display: "hover", reserve: true }, { id: "menu", display: "always", reserve: false },
+      { id: "settle", display: "hidden", reserve: false }],
+  }) } });
+});
+
+test("drags preview actions without invoking them and can discard the arrangement", async () => {
+  const deviceSettings = { ...defaultDeviceSettings, groupThreadsByProject: true, sidebarFolderRowsMultiline: true };
+  const { invoke, workspace } = install({ ...baseline, deviceSettings }, "appearance");
+  act(() => button("Hover actions").click());
+  const editor = container.querySelector<HTMLElement>(".sl-editor")!;
+  editor.setPointerCapture = vi.fn();
+  const actions = editor.querySelectorAll(".tn-sidebar-row-actions")[1]!;
+  const order = () => [...actions.children].map(item => item.getAttribute("data-row-item"));
+  [...actions.children].forEach((item, i) =>
+    vi.spyOn(item, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 26, 0, 24, 20)));
+  const drag = (target: Element, type: string, clientX: number, pointerId = 1) => act(() => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, pointerId, button: 0 }));
+  });
+  const last = editor.querySelectorAll(".tn-sidebar-row-actions")[2]!;
+  [...last.children].forEach((item, i) =>
+    vi.spyOn(item, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 26, 0, 24, 20)));
+  drag(last.lastElementChild!, "pointerdown", 53);
+  expect(last.closest("[data-actions-visible]")).not.toBeNull();
+  drag(editor, "pointermove", 49);
+  expect(order()).toEqual(["quote", "settle", "menu"]);
+  drag(editor, "pointermove", 1, 2);
+  drag(editor, "pointerup", 1, 2);
+  expect(order()).toEqual(["quote", "settle", "menu"]);
+  drag(editor, "pointermove", 1);
+  expect(order()).toEqual(["menu", "quote", "settle"]);
+  drag(editor, "pointercancel", 1);
+  expect(order()).toEqual(["quote", "settle", "menu"]);
+  expect(last.closest("[data-actions-visible]")).toBeNull();
+  drag(actions.lastElementChild!, "pointerdown", 64);
+  drag(editor, "pointermove", 12);
+  drag(editor, "pointerup", 12);
+  expect(order()).toEqual(["menu", "quote", "settle"]);
+  await act(async () => button("Cancel").click());
+  expect(order()).toEqual(["quote", "settle", "menu"]);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(workspace).not.toHaveBeenCalled();
+});
+
 test("Escape clears a settings query before closing and arrows move between categories without switching", async () => {
   const {onClose} = install();
   const search = input("Search settings");

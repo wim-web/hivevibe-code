@@ -15,6 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { Row } from "../threads";
 import { IconButton, ProjectIcon, type PopupAnchor } from "./controls";
 import { deviceIcons } from "./deviceIcons";
+import { FolderRow } from "./FolderRow";
 import { elapsedTime, issueBadge, projectTitle, pullRequestBadge, relativeTime, shouldRecedeSidebarThread,
   snoozeDeadline, threadRowState, type RowBadge, type RowOrigin } from "./model";
 
@@ -229,21 +230,23 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     </button>;
   }
 
+  const actionable = !thread.archived && !renaming;
+  const discard = actionable && canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="tn-sidebar-hover-button"
+    disabled={disabled} onClick={() => onOperation("discard")} data-testid={`discard-draft-${thread.id}`}><Trash2 /></IconButton>;
+  const quote = quoteTarget && <IconButton label={t(`Quote this thread in ${quoteTarget.title}`, `「${quoteTarget.title}」にこのスレッドを引用`)}
+    className="tn-sidebar-hover-button tn-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>;
+  const menu = variant === "folder" && <IconButton label={t("Thread menu", "スレッドのメニュー")} className="tn-sidebar-hover-button" aria-haspopup="menu"
+    data-testid={`thread-menu-${thread.id}`} onClick={event => {
+      event.stopPropagation();
+      const { left, bottom } = event.currentTarget.getBoundingClientRect();
+      onContextMenu({ x: left, y: bottom, restoreFocus: event.currentTarget });
+    }}><Ellipsis /></IconButton>;
+  const settle = <IconButton side="right" label={t("Settle thread", "スレッドを対応済みにする")} className="tn-sidebar-hover-button tn-sidebar-settle" disabled={disabled}
+    data-testid={`settle-thread-${thread.id}`} onClick={() => onOperation("settle")}><Check />
+    {variant === "card" && <span>{t("Settle", "対応済みにする")}</span>}</IconButton>;
+
   function actions() {
-    if (thread.archived || renaming) return null;
-    if (draft) return canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="tn-sidebar-hover-button"
-      disabled={disabled} onClick={() => onOperation("discard")} data-testid={`discard-draft-${thread.id}`}><Trash2 /></IconButton>;
-    return <>
-      {quoteTarget && <IconButton label={t(`Quote this thread in ${quoteTarget.title}`, `「${quoteTarget.title}」にこのスレッドを引用`)}
-        className="tn-sidebar-hover-button tn-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>}
-      {shelfActions()}
-      {variant === "folder" && <IconButton label={t("Thread menu", "スレッドのメニュー")} className="tn-sidebar-hover-button" aria-haspopup="menu"
-        data-testid={`thread-menu-${thread.id}`} onClick={event => {
-          event.stopPropagation();
-          const { left, bottom } = event.currentTarget.getBoundingClientRect();
-          onContextMenu({ x: left, y: bottom, restoreFocus: event.currentTarget });
-        }}><Ellipsis /></IconButton>}
-    </>;
+    return actionable && (draft ? discard : <>{quote}{shelfActions()}{menu}</>);
   }
 
   const woke = state.woke && <button type="button" className="tn-sidebar-woke" title={t("Dismiss Woke mark", "再開の通知を閉じる")}
@@ -257,7 +260,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     if (variant === "settled") return <IconButton label={t("Un-settle thread", "スレッドの対応済みを解除")}
       className="tn-sidebar-hover-button" onClick={() => onOperation("unsettle")} data-testid={`unsettle-thread-${thread.id}`}><RotateCcw /></IconButton>;
     return <>
-      {!twoLine && woke}
+      {woke}
       {variant === "card" && canClearDraft && unsent && <IconButton label={t("Discard unsent draft", "未送信の下書きを破棄")}
         className="tn-sidebar-hover-button tn-sidebar-clear-draft" onClick={() => onOperation("clearDraft")}><X /></IconButton>}
       {variant === "card" && canSnooze && <Menu open={snoozeOpen} onOpenChange={setSnoozeOpen}>
@@ -278,9 +281,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
           ])}
         </MenuPopup>
       </Menu>}
-      <IconButton side="right" label={t("Settle thread", "スレッドを対応済みにする")} className="tn-sidebar-hover-button tn-sidebar-settle" disabled={disabled}
-        data-testid={`settle-thread-${thread.id}`} onClick={() => onOperation("settle")}><Check />
-        {variant === "card" && <span>{t("Settle", "対応済みにする")}</span>}</IconButton>
+      {settle}
     </>;
   }
 
@@ -295,31 +296,11 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const familyCount = family?.collapsed && <span className="tn-sidebar-family-count">
     {family.dot && <span className="tn-sidebar-dot" data-status={family.dot} aria-hidden="true" />}{family.count}</span>;
   const providerMark = provider && <span className="tn-sidebar-provider" role="img" aria-label={providerName(provider)} title={providerName(provider)}>
-    <ProviderMark provider={provider} size={twoLine ? 14 : 13} /></span>;
+    <ProviderMark provider={provider} size={13} /></span>;
 
-  function folderLines() {
-    const foreground = state.status === "working";
-    return <div className="tn-sidebar-folder-lines">
-      <div className="tn-sidebar-folder-icons">
-        <div className="tn-sidebar-row-actions">{issues}{foreground && terminal}{actions()}</div>
-        {familyCount}
-        {originLabel && <span className="tn-sidebar-origin-mark" role="img" aria-label={originLabel}>
-          <CornerLeftUp size={14} aria-hidden="true" /><span className="sr-only">{originLabel}</span>
-        </span>}
-        {state.badge !== "woke" && woke}
-        {!foreground && subagents}
-        {!foreground && (terminals ? terminal : background > 0 && <span className="tn-sidebar-background" role="img" aria-label={backgroundLabel}>
-          <Terminal size={14} aria-hidden="true" /></span>)}
-        {prElement()}
-        {MachineIcon && <span className="tn-sidebar-device" role="img" aria-label={machine}><MachineIcon size={15} aria-hidden="true" /></span>}
-        {providerMark}
-        <span className="tn-sidebar-folder-status">
-          {state.badge === "woke" ? woke : state.badge && state.badge !== "waiting" && <StatusBadge badge={state.badge} iconOnly />}
-        </span>
-      </div>
-      {titleElement}
-    </div>;
-  }
+  const foreground = state.status === "working";
+  const folderBadge = state.badge && state.badge !== "woke" && state.badge !== "waiting"
+    && <StatusBadge badge={state.badge} iconOnly />;
 
   function folderDetails() {
     return <>
@@ -366,7 +347,20 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
         : t(`Hide threads started from ${title}`, `「${title}」の子スレッドを閉じる`)}>
       <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /></button>}
     <div className="tn-sidebar-thread-content">
-      {twoLine ? folderLines() : variant === "card" ? <>
+      {twoLine ? <FolderRow layout={device.sidebarRowLayout} title={titleElement} time={relativeTime(thread.lastActiveAt, clock)}
+        actions={actionable && !draft ? { quote, settle, menu } : undefined} draftAction={discard}
+        icons={{
+          status: woke && folderBadge ? <>{folderBadge}{woke}</> : woke || folderBadge,
+          provider: providerMark,
+          device: MachineIcon && <span className="tn-sidebar-device" role="img" aria-label={machine}><MachineIcon size={14} aria-hidden="true" /></span>,
+          pr: prElement(), issue: issues, family: familyCount,
+          subagents: !foreground && subagents,
+          terminal: terminals ? terminal : !foreground && background > 0 && <span className="tn-sidebar-background" role="img" aria-label={backgroundLabel}>
+            <Terminal size={14} aria-hidden="true" /></span>,
+          origin: originLabel && <span className="tn-sidebar-origin-mark" role="img" aria-label={originLabel}>
+            <CornerLeftUp size={14} aria-hidden="true" /><span className="sr-only">{originLabel}</span>
+          </span>,
+        }}/> : variant === "card" ? <>
         <div className="tn-sidebar-card-top">{pen}<ProjectIcon project={project} size={16} />{pin}
           <span className="tn-sidebar-project-title tn-sidebar-ellipsis">{projectTitle(project)}</span>
           {!draft && <span className="tn-sidebar-row-status">{status}</span>}

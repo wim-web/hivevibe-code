@@ -3,6 +3,7 @@ import { browserSearchSettings } from "../browser/contract";
 import { defaultBrowserSearch } from "../browser/address";
 import { modelSchema, permissionSchema, uuid } from "../domain";
 import { snoozeOptionSchema } from "../remote/snoozeOption";
+import { defaultSidebarRow, sidebarRowSchema } from "./sidebarLayout";
 
 export const settingsPages = [
   "general", "appearance", "chat", "diffs", "keybindings", "model", "threads", "scheduled-tasks",
@@ -43,6 +44,7 @@ export const deviceSettingsSchema = z.strictObject({
   groupThreadsByProject: z.boolean(),
   sidebarFolderRowsMultiline: z.boolean(),
   sidebarDeviceIcon: z.enum(sidebarDeviceIcons),
+  sidebarRowLayout: sidebarRowSchema,
   sidebarLimits: preferenceText,
   threadDetailsHiddenItems: preferenceText,
   preferredEditor: preferenceText,
@@ -60,6 +62,7 @@ export const defaultDeviceSettings: DeviceSettings = {
   sendShortcut: "enter", followUpBehavior: "steer", sideThreadOpenTarget: "panel", confirmTerminalClose: true,
   pullRequestLinksOpenInApp: true, wordWrap: true, ignoreWhitespace: true,
   groupThreadsByProject: false, sidebarFolderRowsMultiline: false, sidebarDeviceIcon: "laptop",
+  sidebarRowLayout: defaultSidebarRow,
   sidebarLimits: "", threadDetailsHiddenItems: "", preferredEditor: "", browserSearch: defaultBrowserSearch,
 };
 

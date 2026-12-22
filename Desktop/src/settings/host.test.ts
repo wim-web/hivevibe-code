@@ -63,6 +63,31 @@ test("the sidebar device icon defaults to a laptop, persists locally and resets"
   expect(host().device().sidebarDeviceIcon).toBe("laptop");
 });
 
+test("keeps a validated sidebar layout on this device, including hover order and empty slots", async () => {
+  const settings = host();
+  const layout = structuredClone(defaultDeviceSettings.sidebarRowLayout);
+  layout.actions.reverse();
+  layout.actions[0]!.display = "always";
+  layout.icons[0]!.reserve = false;
+  layout.actionSide = "left";
+  layout.titleLines = 1;
+  layout.iconSize = 17;
+  const request = (patch: object) => ({ action: "device", patch: { sidebarRowLayout: { ...layout, ...patch } } });
+  await settings.invoke(settingsRequest.parse(request({})));
+  expect(host().device().sidebarRowLayout).toEqual(layout);
+  expect(workspace).not.toHaveProperty("sidebarRowLayout");
+  expect(changedSettings(workspace, settings.device())).toHaveLength(1);
+  for (const patch of [
+    { actions: [layout.actions[0], ...layout.actions.slice(0, 2)] }, { actions: layout.actions.slice(1) },
+    { icons: layout.icons.map(item => ({ ...item, id: "unknown" })) }, { extra: true },
+    { actionGap: -1 }, { titleSize: 1000 }, { iconSize: 11.5 }, { titleLines: 3 },
+  ]) expect(settingsRequest.safeParse(request(patch)).success).toBe(false);
+  await settings.invoke({ action: "resetDefaults" });
+  expect(host().device().sidebarRowLayout).toEqual(defaultDeviceSettings.sidebarRowLayout);
+  writeFileSync(join(root, "workspace", "device-settings.json"), JSON.stringify({ language: "ja", sidebarRowLayout: { icons: [] } }));
+  expect(host().device()).toMatchObject({ language: "ja", sidebarRowLayout: defaultDeviceSettings.sidebarRowLayout });
+});
+
 test("invalid requests stay outside persisted state and an explicit settings reset can be retried", async () => {
   const resetRemote = vi.fn();
   const settings = host({ resetRemote });

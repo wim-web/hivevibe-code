@@ -184,7 +184,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     ...((props.keybindingSearch ?? []).map(({ command, title, keywords }) =>
       ({ page: "keybindings" as const, title, keywords, anchor: command }))),
   ].filter(row => available(row.page)).filter(row => !row.anchor || !(row.anchor === "boring-sidebar-multiline" && !device.groupThreadsByProject)
-    && !(row.anchor === "sidebar-device-icon" && !(device.groupThreadsByProject && device.sidebarFolderRowsMultiline))
+    && !(["sidebar-device-icon", "sidebar-row-layout"].includes(row.anchor) && !(device.groupThreadsByProject && device.sidebarFolderRowsMultiline))
     && !(["prompt-font", "terminal-font"].includes(row.anchor) && !device.typography.separate)
     && !(row.anchor === "worktree-base" && !newThreadsUseWorktree(workspace, project))
     && !(row.anchor === "project-permissions" && !providerInvoke));

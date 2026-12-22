@@ -27,6 +27,7 @@ import { ProjectFilter } from "./ProjectFilter";
 import { ProjectOrderEditor } from "./ProjectOrderEditor";
 import { SnoozeDialog } from "./SnoozeDialog";
 import { InlineRename, ThreadRow, type RowOperation, type RowVariant } from "./ThreadRow";
+import { folderRowStyle } from "./FolderRow";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
 import "./sidebar.css";
@@ -582,7 +583,8 @@ export function Sidebar(props: SidebarProps) {
       : t("No threads in these projects yet", "選択したプロジェクトにスレッドはまだありません")
       : empty ? t("No projects yet", "プロジェクトはまだありません") : t("No threads yet", "スレッドはまだありません");
 
-  return <nav className="tn-sidebar" data-platform={mac ? "darwin" : platform} aria-label={t("Threads", "スレッド")} onDragOver={event => {
+  return <nav className="tn-sidebar" style={deviceSettings?.sidebarFolderRowsMultiline ? folderRowStyle(deviceSettings.sidebarRowLayout) : undefined}
+    data-platform={mac ? "darwin" : platform} aria-label={t("Threads", "スレッド")} onDragOver={event => {
     if (!onProjectDrop || blocked || !filesIn(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
