@@ -135,11 +135,20 @@ export const appToolNames = [
 ] as const;
 const toolProvider = z.string().regex(/^(?:(?:codex|claude)(?::[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?|copilot|opencode|local|openai|anthropic|pi(?:-key)?:[a-z0-9][a-z0-9-]{0,63})$/i);
 
+const providerSetting = z.strictObject({ provider: toolProvider, basePermission: permissionSchema });
 const projectSetting = z.union([
   z.enum(["modelOverride", "threadEnvMode", "newWorktreesStartFromRemote", "responseStreamingMode"]),
-  z.strictObject({ provider: toolProvider, basePermission: permissionSchema }),
+  providerSetting,
 ]);
 export type ProjectSetting = z.infer<typeof projectSetting>;
+const projectOverride = z.union([
+  z.strictObject({ setting: z.literal("threadEnvMode"), value: environment }),
+  z.strictObject({ setting: z.literal("newWorktreesStartFromRemote"), value: z.boolean() }),
+  z.strictObject({ setting: z.literal("responseStreamingMode"), value: streaming }),
+  z.strictObject({ setting: z.literal("modelOverride"), value: model }),
+  z.strictObject({ setting: providerSetting, value: permissionSchema }),
+]);
+export type ProjectOverride = z.infer<typeof projectOverride>;
 
 export const macIconExtension = z.enum(["icns", "heic", "heif", "tif", "tiff"]);
 export const settingsRequest = z.discriminatedUnion("action", [
@@ -150,6 +159,7 @@ export const settingsRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("project"), projectID: uuid, patch: projectPatch }),
   z.strictObject({ action: z.literal("projectPermission"), projectID: uuid, provider: toolProvider, permission: permissionSchema.nullable() }),
   z.strictObject({ action: z.literal("clearProjectOverrides"), setting: projectSetting, projectIDs: z.array(uuid).min(1) }),
+  z.strictObject({ action: z.literal("setProjectOverrides"), override: projectOverride, projectIDs: z.array(uuid).min(1) }),
   z.strictObject({ action: z.literal("undoProjectOverrides"), undoID: uuid }),
   z.strictObject({ action: z.literal("toolApproval"), name: z.enum(appToolNames), asks: z.boolean() }),
   z.strictObject({ action: z.literal("resetDefaults") }),

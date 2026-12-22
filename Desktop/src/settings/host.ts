@@ -1,7 +1,7 @@
 import { projectIconPNG } from "../files/media";
 import { searchTemplateIssue } from "../browser/address";
 import type { BrowserSearchSettings } from "../browser/contract";
-import type { ModelSettings, ThreadEnvironment, Workspace } from "../domain";
+import type { ModelSettings, Workspace } from "../domain";
 import { normalizeLocalEndpoint, offeredPermissions } from "../providers/model";
 import { WorkspaceDirectory } from "../workspace/io";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./contract";
 import { changedWorkspaceDefaults, restoredDeviceDefaults, resetWorkspaceDefaults } from "./defaults";
 import { decodeDeviceSettings } from "./deviceSettings";
-import { clearProjectOverrides } from "./projectOverrides";
+import { applyProjectOverrides, storedEnvironment } from "./projectOverrides";
 
 const settingsFile = "device-settings.json";
 
@@ -41,9 +41,6 @@ function initialDeviceSettings(root: string) {
 }
 
 const nullable = <T>(value: T | null) => value === null ? undefined : value;
-
-const storedEnvironment = (choice: ThreadEnvironment | null) => choice === "cow"
-  ? { mode: "worktree" as const, cow: true } : { mode: nullable(choice), cow: undefined };
 
 type StoredModel = NonNullable<Extract<SettingsRequest, { action: "workspace" }>["patch"]["model"]>;
 function saveModel(model: StoredModel): ModelSettings {
@@ -108,7 +105,7 @@ function patchWorkspace(workspace: Workspace, patch: WorkspacePatch) {
 
 export function createSettingsHost(options: SettingsHostOptions) {
   let device = initialDeviceSettings(options.root);
-  let lastClear: ReturnType<typeof clearProjectOverrides> | undefined;
+  let lastBatch: ReturnType<typeof applyProjectOverrides> | undefined;
   const persist = (updated: DeviceSettings) => {
     if (JSON.stringify(updated) === JSON.stringify(device)) return;
     disk(options.root, directory => directory.write(settingsFile, JSON.stringify(updated)));
@@ -142,19 +139,22 @@ export function createSettingsHost(options: SettingsHostOptions) {
       case "workspace":
         options.edit(workspace => patchWorkspace(workspace, request.patch));
         break;
+      case "setProjectOverrides":
       case "clearProjectOverrides": {
-        let change!: ReturnType<typeof clearProjectOverrides>;
+        const override = request.action === "setProjectOverrides" ? request.override : { setting: request.setting, value: null };
+        if (override.setting === "modelOverride" && override.value) override.value = saveModel(override.value);
+        let change!: ReturnType<typeof applyProjectOverrides>;
         options.edit(workspace => {
-          change = clearProjectOverrides(workspace, request.setting, request.projectIDs, options.isThreadBusy);
+          change = applyProjectOverrides(workspace, override, request.projectIDs, options.isThreadBusy);
         });
-        lastClear = change;
+        lastBatch = change;
         return { type: "saved", device, undoID: change.id };
       }
       case "undoProjectOverrides": {
-        const change = lastClear;
+        const change = lastBatch;
         if (change?.id !== request.undoID) throw new Error("This change can no longer be undone.");
         options.edit(change.undo);
-        lastClear = undefined;
+        lastBatch = undefined;
         break;
       }
       case "projectIcon": {

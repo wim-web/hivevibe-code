@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Pencil, Undo2 } from "lucide-react";
+import { ChevronRight, Pencil, Undo2 } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Project } from "../domain";
 import { t } from "../i18n";
@@ -6,8 +6,9 @@ import { ProjectIcon } from "../sidebar/controls";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Row, Section } from "./components";
-import type { ProjectSetting, SettingsInvoke, SettingsRequest } from "./contract";
+import type { ProjectOverride, SettingsInvoke, SettingsRequest } from "./contract";
 
 type Scope = {
   project?: Project;
@@ -35,67 +36,89 @@ export function ThreadSection({ title, children, id, overridable, links }: {
   return <Section title={title} id={id} readOnly={locked && !links} action={locked
     ? <Button size="xs" variant="outline" onClick={() => choose()}>{t("Edit global settings", "全体設定で編集")}</Button>
     : !project && <span className="text-xs text-muted-foreground">{overridable
-      ? t("Changes save automatically. Project overrides stay in place.", "変更は自動保存され、個別設定は維持されます。")
+      ? t("Defaults save automatically. Fixed values stay in place.", "既定値は自動保存され、固定した値は変わりません。")
       : t("Global only", "全体のみ")}</span>}>{children}</Section>;
 }
 
-type SettingRowProps = {
-  id: string; title: string; setting: ProjectSetting; children: ReactNode;
-  defaultLabel: string; overrideLabel: (project: Project) => string | undefined;
+type BatchField<T> = {
+  title: string; base: T; label: (value: T) => string;
+  override: (project: Project) => T | undefined;
+  fixed: (value: T) => ProjectOverride;
+  picker: (value: T, change: (next?: T) => void, busy: boolean) => ReactNode;
+  permission?: (value: T) => string;
+};
+type SettingRowProps<T> = BatchField<T> & {
+  id: string; children: ReactNode;
   description?: string; inherit: () => void; reset?: () => void; disabled?: boolean;
 };
 
-type Override = { project: Project; label: string };
-
-function OverrideDialog({ title, defaultLabel, permission, overrides, disabled, busy, error, close, apply }: {
-  title: string; defaultLabel: string; permission?: string; overrides: Override[];
-  disabled?: boolean; busy: boolean; error: string; close: () => void; apply: (ids: string[]) => void;
+function OverrideDialog<T>({ field, busy, error, close, apply }: {
+  field: BatchField<T>; busy: boolean; error: string; close: () => void; apply: (ids: string[], value?: T) => void;
 }) {
-  const { choose } = useContext(Context)!;
-  const ids = overrides.map(({ project }) => project.id);
-  const [selected, setSelected] = useState(() => new Set(ids));
+  const { choose, projects } = useContext(Context)!;
+  const { title, base, label, override, picker, permission } = field;
+  const [following, setFollowing] = useState(false);
+  const [value, setValue] = useState<T>(() => base);
+  const [selected, setSelected] = useState(() => new Set(projects.map(p => p.id)));
+  const rows = projects.flatMap(project => {
+    const current = override(project);
+    if (following && current == null) return [];
+    const unchanged = !following && (typeof current === "object" ? JSON.stringify(current) === JSON.stringify(value) : current === value);
+    return [{ project, unchanged, current: current == null ? t("Using default", "既定値を使用") : label(current) }];
+  });
+  const ids = rows.filter(row => !row.unchanged).map(row => row.project.id);
   const targets = ids.filter(id => selected.has(id));
   const all = ids.length > 0 && targets.length === ids.length;
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogPopup showCloseButton={false} className="max-h-[min(80dvh,38rem)]">
+    <DialogPopup showCloseButton={false} className="max-h-[min(90dvh,42rem)]">
       <DialogHeader className="shrink-0">
         <DialogTitle className="text-base">{permission ? t(`${title} permissions`, `${title} の権限`) : title}</DialogTitle>
-        <DialogDescription className="text-sm leading-relaxed">
-          {t("Clear the selected overrides. These projects will follow future changes to the default.",
-            "選択したプロジェクトの個別設定を解除します。今後は既定値の変更が反映されます。")}
+        <ToggleGroup aria-label={t("How to apply", "適用方法")} className="w-full" disabled={busy}
+          value={[following ? "inherit" : "fixed"]} onValueChange={next => {
+            if (next.length) setFollowing(next[0] === "inherit");
+          }}>
+          <Toggle className="flex-1" value="fixed">{t("Set a fixed value", "値を固定")}</Toggle>
+          <Toggle className="flex-1" value="inherit">{t("Use default", "既定値を使用")}</Toggle>
+        </ToggleGroup>
+        <DialogDescription className="text-sm leading-relaxed">{following
+          ? t("Remove project overrides. Future changes to the default will apply.", "個別設定を解除し、今後は既定値の変更を反映します。")
+          : t("Keep this value for the selected projects even if the default changes.", "選択したプロジェクトでは、既定値を変更してもこの値を維持します。")}
         </DialogDescription>
-        <div className="mt-1 rounded-lg bg-muted/60 px-3 py-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <span className="text-xs text-muted-foreground">{t("Default", "既定値")}</span>
-            <strong className="text-sm font-medium wrap-anywhere">{defaultLabel}</strong>
+        <div className="rounded-lg bg-muted/60 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="text-xs text-muted-foreground">{following ? t("Current default", "現在の既定値") : t("Fixed value", "固定する値")}</span>
+            {following ? <strong className="text-sm font-medium wrap-anywhere">{label(base)}</strong>
+              : picker(value, next => { if (next == null) setFollowing(true); else setValue(next); }, busy)}
           </div>
-          {permission && <p className="mt-1 text-xs text-muted-foreground">{permission}</p>}
+          {permission && <p className="mt-1 text-xs text-muted-foreground">{permission(following ? base : value)}</p>}
         </div>
         <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
           <label className="flex cursor-pointer items-center gap-2">
             <Checkbox disabled={busy || !ids.length} checked={all} indeterminate={!all && targets.length > 0}
-              onCheckedChange={value => setSelected(new Set(value ? ids : []))}/>
+              onCheckedChange={checked => setSelected(new Set(checked ? ids : []))}/>
             {t("Select all", "すべて選択")}
           </label>
-          <span className="pe-8">{t("Current setting", "現在の個別設定")}</span>
+          <span className="pe-8">{t("Current setting", "現在の設定")}</span>
         </div>
       </DialogHeader>
       <DialogPanel className="pb-3">
-        {!ids.length && <p className="text-sm text-muted-foreground">{t("No project overrides remain.", "個別設定のあるプロジェクトはありません。")}</p>}
+        {!ids.length && <p className="text-sm text-muted-foreground">{following
+          ? t("All projects already use the default.", "すべてのプロジェクトが既定値を使用中です。")
+          : t("All projects already have this fixed value.", "すべてのプロジェクトでこの値に固定済みです。")}</p>}
         <div className="divide-y divide-border/50">
-          {overrides.map(({ project, label }) => {
+          {rows.map(({ project, current, unchanged }) => {
             const edit = t(`Edit ${project.title}`, `${project.title}を編集`);
             return <div key={project.id} className="flex min-w-0 items-center gap-2 hover:bg-accent/40">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2 text-sm" title={project.path}>
-                <Checkbox aria-label={project.title} aria-description={project.path} checked={selected.has(project.id)} disabled={busy}
-                  onCheckedChange={value => setSelected(previous => {
-                    const next = new Set(previous);
-                    if (value) next.add(project.id); else next.delete(project.id);
-                    return next;
-                  })}/>
+              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2 text-sm has-data-disabled:cursor-default has-data-disabled:opacity-60" title={project.path}>
+                <Checkbox aria-label={project.title} aria-description={project.path} checked={!unchanged && selected.has(project.id)} disabled={busy || unchanged}
+                  onCheckedChange={checked => {
+                    const next = new Set(targets);
+                    if (checked) next.add(project.id); else next.delete(project.id);
+                    setSelected(next);
+                  }}/>
                 <ProjectIcon project={project} size={16}/>
                 <span className="min-w-0 flex-1 truncate">{project.title}</span>
-                <span className="max-w-[45%] text-right text-xs wrap-anywhere text-muted-foreground">{label}</span>
+                <span className="max-w-[45%] text-right text-xs wrap-anywhere text-muted-foreground">{current}</span>
               </label>
               <Button variant="ghost-muted" size="icon-xs" disabled={busy} aria-label={edit} title={edit}
                 onClick={() => { close(); choose(project.id); }}><Pencil/></Button>
@@ -108,27 +131,24 @@ function OverrideDialog({ title, defaultLabel, permission, overrides, disabled, 
         <Button variant="outline" size="sm" disabled={busy} data-slot="dialog-action" onClick={close}>
           {t("Cancel", "キャンセル")}
         </Button>
-        <Button size="sm" disabled={busy || disabled || !targets.length} onClick={() => apply(targets)}>
-          {t(`Apply default to ${targets.length}`, `${targets.length}件に既定値を適用`)}
+        <Button size="sm" disabled={busy || !targets.length} onClick={() => apply(targets, following ? undefined : value)}>
+          {following ? t(`Use default for ${targets.length}`, `${targets.length}件で既定値を使用`)
+            : t(`Set fixed value for ${targets.length}`, `${targets.length}件に適用`)}
         </Button>
       </DialogFooter>
     </DialogPopup>
   </Dialog>;
 }
 
-export function ThreadSettingRow({ id, title, setting, children, defaultLabel, overrideLabel, description, inherit, reset, disabled }: SettingRowProps) {
+export function ThreadSettingRow<T>(props: SettingRowProps<T>) {
+  const { id, title, children, base, label, override, fixed, description, inherit, reset, disabled } = props;
   const { projects, project, notice, report, invoke } = useContext(Context)!;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const own = project && overrideLabel(project) != null;
-  const overrides = project ? [] : projects.flatMap(p => {
-    const label = overrideLabel(p);
-    return label == null ? [] : [{ project: p, label }];
-  });
-  const count = overrides.length;
-  const inherited = projects.length - count;
-  const apply = async (request: Extract<SettingsRequest, { action: "clearProjectOverrides" | "undoProjectOverrides" }>) => {
+  const defaultLabel = label(base);
+  const count = project ? 0 : projects.filter(p => override(p) != null).length;
+  const apply = async (request: Extract<SettingsRequest, { action: "setProjectOverrides" | "clearProjectOverrides" | "undoProjectOverrides" }>) => {
     setError("");
     setBusy(true);
     try {
@@ -136,7 +156,9 @@ export function ThreadSettingRow({ id, title, setting, children, defaultLabel, o
       if (request.action === "undoProjectOverrides") report();
       else {
         const total = request.projectIDs.length;
-        report({ row: id, undoID: result.undoID, text: t(`Applied the default to ${total}.`, `${total}件に既定値を適用しました。`) });
+        report({ row: id, undoID: result.undoID, text: request.action === "clearProjectOverrides"
+          ? t(`${total} now use the default.`, `${total}件を「既定値を使用」に変更しました。`)
+          : t(`Set a fixed value for ${total}.`, `${total}件の値を固定しました。`) });
       }
       setOpen(false);
     } catch (e) {
@@ -152,19 +174,19 @@ export function ThreadSettingRow({ id, title, setting, children, defaultLabel, o
   const failure = !open && error && <p role="alert" className="settings-error">{error}</p>;
   const status = () => {
     if (project) {
-      if (!own) return t("Using default", "既定値を使用中");
+      if (override(project) == null) return t("Using default", "既定値を使用中");
       return <>
         <span className="wrap-anywhere">{t(`Default is ${defaultLabel}`, `既定値は「${defaultLabel}」`)}</span>
         <InlineButton disabled={disabled} onClick={inherit}><Undo2 className="size-3"/>{t("Use default", "既定値に戻す")}</InlineButton>
       </>;
     }
-    if (!count) return <><Check className="size-3.5"/>{t(`Applied to all ${projects.length}`, `全${projects.length}件に適用済み`)}</>;
     return <>
-      <span>{t(`${inherited} using default`, `${inherited}件に適用中`)}</span>
+      <span>{count ? t(`${count} fixed`, `${count}件で固定中`)
+        : t(`All ${projects.length} use default`, `全${projects.length}件で既定値を使用`)}</span>
       <InlineButton className="text-primary" aria-haspopup="dialog" disabled={busy || disabled}
-        aria-label={t(`Manage project overrides for ${title} (${count})`, `${title}の個別設定を管理（${count}件）`)}
+        aria-label={t(`Apply ${title} to projects`, `${title}をプロジェクトに適用`)}
         onClick={() => { setError(""); setOpen(true); }}>
-        {t(count === 1 ? "1 project override" : `${count} project overrides`, `個別設定 ${count}件`)}<ChevronRight className="size-3.5"/>
+        {t("Apply to projects", "プロジェクトに適用")}<ChevronRight className="size-3.5"/>
       </InlineButton>
     </>;
   };
@@ -176,9 +198,10 @@ export function ThreadSettingRow({ id, title, setting, children, defaultLabel, o
         {status()}
       </div>}
     </div>
-    {open && <OverrideDialog title={title} defaultLabel={defaultLabel} overrides={overrides}
-      permission={typeof setting === "object" ? description : undefined} disabled={disabled} busy={busy} error={error}
+    {open && !project && <OverrideDialog field={props} busy={busy || !!disabled} error={error}
       close={() => { setOpen(false); setError(""); }}
-      apply={projectIDs => void apply({ action: "clearProjectOverrides", setting, projectIDs })}/>}
+      apply={(projectIDs, value) => void apply(value == null
+        ? { action: "clearProjectOverrides", setting: fixed(base).setting, projectIDs }
+        : { action: "setProjectOverrides", override: fixed(value), projectIDs })}/>}
   </Row>;
 }

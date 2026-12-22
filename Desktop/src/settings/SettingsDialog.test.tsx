@@ -388,35 +388,68 @@ test("choosing a mode saves the default immediately and applying it clears only 
   const { invoke } = install(threadFixture, "threads");
   await selectOption("New thread mode", "New worktree (CoW)");
   expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
-  await act(async () => button("2 project overrides").click());
+  await act(async () => button("Apply New thread mode to projects").click());
   expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async () => button("Use default").click());
   const panel = container.querySelector('[data-slot="dialog-panel"]')!;
   expect(panel.textContent).not.toContain("Inherited");
   expect(panel.textContent).not.toContain("Detached");
   const checks = panel.querySelectorAll<HTMLElement>('[role="checkbox"]');
   expect(checks).toHaveLength(2);
-  expect(button("Apply default to 2").disabled).toBe(false);
+  expect(button("Use default for 2").disabled).toBe(false);
   const all = container.querySelector<HTMLElement>('[data-slot="dialog-header"] [role="checkbox"]')!;
   await act(async () => all.click());
-  expect(button("Apply default to 0").disabled).toBe(true);
+  expect(button("Use default for 0").disabled).toBe(true);
   await act(async () => checks[1]!.click());
   expect(all.getAttribute("aria-checked")).toBe("mixed");
-  await act(async () => button("Apply default to 1").click());
+  await act(async () => button("Use default for 1").click());
   expect(invoke).toHaveBeenLastCalledWith({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [secondID] });
-  await act(async () => button("2 project overrides").click());
-  await act(async () => button("Apply default to 2").click());
+  await act(async () => button("Apply New thread mode to projects").click());
+  await act(async () => button("Use default").click());
+  await act(async () => button("Use default for 2").click());
   expect(invoke).toHaveBeenLastCalledWith({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [projectID, secondID] });
+});
+
+test("setting a fixed worktree mode can target just an inheriting project without editing the default", async () => {
+  const { invoke } = install(threadFixture, "threads");
+  await act(async () => button("Apply New thread mode to projects").click());
+  await selectOption("Fixed value", "New worktree");
+  expect(button("New thread mode").textContent).toBe("Local");
+  expect(invoke).not.toHaveBeenCalled();
+  const panel = container.querySelector('[data-slot="dialog-panel"]')!;
+  expect(panel.querySelector('[aria-label="Other"]')?.hasAttribute("data-disabled")).toBe(true);
+  expect(button("Set fixed value for 2").disabled).toBe(false);
+  await act(async () => panel.querySelector<HTMLElement>('[role="checkbox"][aria-label="Example project"]')!.click());
+  await act(async () => button("Set fixed value for 1").click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "setProjectOverrides",
+    override: { setting: "threadEnvMode", value: "worktree" }, projectIDs: [threadFixture.workspace.projects[2]!.id] });
+});
+
+test("a proposed fixed permission is summarized and does not change the provider default", async () => {
+  const provider = mockProvider();
+  const { invoke } = install(threadFixture, "threads", undefined, "permissions", provider);
+  await act(async () => {});
+  await act(async () => button("Apply Codex to projects").click());
+  await selectOption("Fixed value", "Full access");
+  expect(container.querySelector('[data-slot="dialog-header"]')?.textContent).toContain("Run tools without asking for approval.");
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => button("Set fixed value for 3").click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "setProjectOverrides",
+    override: { setting: { provider: "codex", basePermission: "auto" }, value: "fullAccess" },
+    projectIDs: threadFixture.workspace.projects.slice(0, 3).map(p => p.id) });
+  expect(provider).not.toHaveBeenCalledWith(expect.objectContaining({ type: "providerPreferences" }));
 });
 
 test("a failed apply keeps the selection for retry and a successful change can be undone", async () => {
   const { invoke } = install(threadFixture, "threads");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Save failed"))
     .mockResolvedValueOnce({ type: "saved", device: defaultDeviceSettings, undoID: threadID });
-  await act(async () => button("2 project overrides").click());
+  await act(async () => button("Apply New thread mode to projects").click());
+  await act(async () => button("Use default").click());
   await act(async () => container.querySelector<HTMLElement>('[role="checkbox"][aria-label="Other"]')!.click());
-  await act(async () => button("Apply default to 1").click());
+  await act(async () => button("Use default for 1").click());
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("Save failed");
-  await act(async () => button("Apply default to 1").click());
+  await act(async () => button("Use default for 1").click());
   expect(invoke).toHaveBeenLastCalledWith({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [projectID] });
   expect(container.querySelector('[data-slot="dialog-panel"]')).toBeNull();
   await act(async () => button("Undo").click());
@@ -426,7 +459,7 @@ test("a failed apply keeps the selection for retry and a successful change can b
 
 test("inspect, edit and remove an override while keeping global settings read-only until the scope changes", async () => {
   const { invoke } = install(threadFixture, "threads");
-  await act(async () => button("2 project overrides").click());
+  await act(async () => button("Apply New thread mode to projects").click());
   await act(async () => button("Edit Example project").click());
   expect(button("Project scope: Example project")).toBeTruthy();
   expect(container.querySelector("#new-threads")?.textContent).toContain("Default is Local");
@@ -455,16 +488,17 @@ test("permissions use the provider host for automatic saving and confirm clearin
   const { invoke } = install(threadFixture, "threads", undefined, "project-permissions", provider);
   await act(async () => {});
   expect(button("Permissions").getAttribute("aria-current")).toBe("page");
-  await act(async () => button("1 project override").click());
+  await act(async () => button("Apply Codex to projects").click());
   expect(invoke).not.toHaveBeenCalled();
   await act(async () => button("Cancel").click());
   expect(invoke).not.toHaveBeenCalled();
-  await act(async () => button("1 project override").click());
+  await act(async () => button("Apply Codex to projects").click());
+  await act(async () => button("Use default").click());
   const header = container.querySelector('[data-slot="dialog-header"]')!;
   expect(header.textContent).toContain("Automatic review");
   expect(header.textContent).toContain("Let the provider review tool actions automatically.");
   expect(container.querySelector('[data-slot="dialog-panel"]')?.textContent).toContain("Supervised");
-  await act(async () => button("Apply default to 1").click());
+  await act(async () => button("Use default for 1").click());
   expect(invoke).toHaveBeenCalledExactlyOnceWith({
     action: "clearProjectOverrides", setting: { provider: "codex", basePermission: "auto" }, projectIDs: [projectID],
   });
@@ -511,20 +545,29 @@ test("settings search and a snooze shortcut open the appropriate thread category
   expect(container.querySelector("#auto-settle-merged-threads")).toBeNull();
 });
 
-test("when every project inherits a setting, choosing a new default needs no second apply step", async () => {
+test("projects using the default can explicitly pin that exact value", async () => {
   setLanguage("ja");
   const projects = Array.from({ length: 16 }, (_, index) => ({
     ...baseline.workspace.projects[0]!, id: projectID.slice(0, -1) + index.toString(16),
   }));
   const { invoke } = install({ ...baseline, workspace: { ...baseline.workspace, projects, defaultThreadEnvMode: "worktree" } }, "threads");
-  await selectOption("新規スレッドのモード", "新規ワークツリー（CoW）");
-  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
   expect(container.textContent).toContain("新規スレッドの既定値");
   expect(container.textContent).toContain("自動保存");
-  expect(container.querySelector("#new-threads")?.textContent).toContain("全16件に適用済み");
-  expect(container.querySelector("#new-threads button:disabled")).toBeNull();
-  expect(container.querySelector("#new-threads [aria-haspopup=dialog]")).toBeNull();
+  expect(container.querySelector("#new-threads")?.textContent).toContain("全16件で既定値を使用");
+  const apply = button("新規スレッドのモードをプロジェクトに適用");
+  expect(apply.disabled).toBe(false);
+  await act(async () => apply.click());
+  expect(button("固定する値").textContent).toBe("新規ワークツリー");
+  expect(button("16件に適用").disabled).toBe(false);
+  await act(async () => button("既定値を使用").click());
+  expect(button("0件で既定値を使用").disabled).toBe(true);
+  await act(async () => button("値を固定").click());
+  await act(async () => button("16件に適用").click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "setProjectOverrides", override: { setting: "threadEnvMode", value: "worktree" },
+    projectIDs: projects.map(p => p.id) });
+  await selectOption("新規スレッドのモード", "新規ワークツリー（CoW）");
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
   await selectOption("新規ワークツリーの起点", "ローカル");
   expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { newWorktreesStartFromRemote: false } });
-  expect(container.querySelector("#worktree-base")?.textContent).toContain("全16件に適用済み");
+  expect(button("新規ワークツリーの起点をプロジェクトに適用").disabled).toBe(false);
 });
