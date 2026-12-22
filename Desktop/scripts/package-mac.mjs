@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flipFuses, FuseV1Options, FuseVersion } from "@electron/fuses";
 import { appIdentity, validBuild } from "../src/update/release.ts";
 import { signMacApp, signingIdentity, signingTool } from "./keychain.mjs";
+import { publishBundle } from "./publish-bundle.mjs";
 import { buildRuntime, electronBundle } from "./runtime.mjs";
 import { serverRuntimeFiles } from "../../scripts/fixtures/server-files.mjs";
 import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from "./runtime-packages.mjs";
@@ -152,20 +153,6 @@ function verifyRuntime(contents, appName) {
   `, app, join(resources, "Server/opencode-agent.ts"), join(resources, "Remote/server/server.js"), ...nativePackages]);
 }
 
-function existingBundle(outputApp, { name: appName, bundleID }) {
-  if (!existsSync(outputApp)) return false;
-  const plist = join(outputApp, "Contents/Info.plist");
-  if (!lstatSync(outputApp).isDirectory() ||
-      command("/usr/bin/plutil", ["-extract", "CFBundleIdentifier", "raw", plist]).trim() !== bundleID) {
-    throw new Error(`Cannot replace a different bundle at ${outputApp}.`);
-  }
-  const binary = join(outputApp, "Contents/MacOS", appName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (spawnSync("/usr/bin/pgrep", ["-f", `^${binary}( |$)`]).status === 0) {
-    throw new Error(`Quit ${appName} before rebuilding its bundle.`);
-  }
-  return true;
-}
-
 function installIcon(desktop, staging, contents) {
   const iconset = join(staging, "HiveVibe.iconset");
   mkdirSync(iconset);
@@ -189,15 +176,9 @@ export async function packageMac(repository = repositoryRoot, {release, identity
   const arch = process.arch === "x64" ? "x86_64" : process.arch;
   command("/usr/bin/lipo", [join(electron, "Contents/MacOS/Electron"), "-verify_arch", arch]);
 
-  mkdirSync(output, { recursive: true });
-  const outputApp = join(output, `${appName}.app`);
-  const staging = mkdtempSync(join(output, ".electron-package-"));
-  const app = join(staging, `${appName}.app`);
-  const contents = join(app, "Contents");
-  const previous = join(staging, "previous.app");
-  let preserveStaging = false;
-
-  try {
+  const target = await publishBundle(output, bundle, async staging => {
+    const app = join(staging, `${appName}.app`);
+    const contents = join(app, "Contents");
     command("/usr/bin/ditto", ["--norsrc", "--noextattr", "--noqtn", electron, app]);
     const version = stageRuntime({ repository, contents, release });
     setBundleIdentity(contents, version, bundle, release);
@@ -216,25 +197,22 @@ export async function packageMac(repository = repositoryRoot, {release, identity
     signMacApp({ app, staging, rcodesign: signingTool(staging), bundleID, identity: identity ?? signingIdentity() });
     verifyRuntime(contents, appName);
 
-    if (existingBundle(outputApp, bundle)) renameSync(outputApp, previous);
-    try {
-      renameSync(app, outputApp);
-    } catch (error) {
-      if (existsSync(previous)) {
-        try {
-          renameSync(previous, outputApp);
-        } catch (restoreError) {
-          preserveStaging = true;
-          throw new AggregateError([error, restoreError], `Previous bundle kept at ${previous}.`);
-        }
-      }
-      throw error;
-    }
-    console.log(outputApp);
-    return outputApp;
-  } finally {
-    if (!preserveStaging) rmSync(staging, { recursive: true, force: true });
-  }
+    return app;
+  });
+  if (release) console.log(target);
+  return target;
 }
 
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await packageMac();
+export function previewReport(app, repository = repositoryRoot) {
+  const {status, stdout} = spawnSync("/usr/bin/git", ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+    {cwd: repository, encoding: "utf8"});
+  const commit = stdout?.match(/^# branch\.oid (.+)$/m)?.[1];
+  const branch = stdout?.match(/^# branch\.head (.+)$/m)?.[1];
+  const changes = /^[^#\n]/m.test(stdout) ? "modified" : "clean";
+  const revision = status === 0 && commit && branch ? `${branch} · ${commit} · ${changes}` : "Git status unavailable";
+  return `[${basename(app)}](<${app}>)\n${revision}`;
+}
+
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  console.log(previewReport(await packageMac()));
+}

@@ -82,7 +82,7 @@ async function verify() {
 
   try {
     await run("Repository invariant checks", process.execPath, ["scripts/check-repo.mjs"]);
-    await run("Repository guard tests", process.execPath, ["--test", "scripts/check-repo.test.mjs"]);
+    await run("Repository guard tests", process.execPath, ["--test", "scripts/check-repo.test.mjs", "scripts/bundle.test.mjs"]);
     for (const fixture of ["server", "queued-server", "conversation-fork"]) {
       await run(`Pi ${fixture} fixture`, process.execPath, [`scripts/verify-${fixture}.mjs`]);
     }
