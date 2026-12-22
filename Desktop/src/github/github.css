@@ -83,10 +83,12 @@
 .gh-panel .gh-chip > button svg { width: 0.625rem; height: 0.625rem; }
 .gh-chip[data-review="APPROVED"] { color: var(--success-foreground, var(--green)); border-color: color-mix(in srgb, var(--success-foreground, var(--green)) 35%, transparent); }
 .gh-chip[data-review="CHANGES_REQUESTED"] { color: var(--error-foreground, var(--danger)); border-color: color-mix(in srgb, var(--error-foreground, var(--danger)) 35%, transparent); }
-.gh-state-open, .gh-added { color: var(--success-foreground, var(--green)); }
-.gh-state-merged { color: var(--primary, var(--accent)); }
-.gh-state-draft { color: var(--muted-foreground, var(--muted)); }
-.gh-state-closed, .gh-removed, .gh-danger { color: var(--error-foreground, var(--danger)); }
+.gh-state-open { color: var(--pr-open); }
+.gh-state-merged { color: var(--pr-merged); }
+.gh-state-draft { color: var(--pr-draft); }
+.gh-state-closed { color: var(--pr-closed); }
+.gh-added { color: var(--success-foreground, var(--green)); }
+.gh-removed, .gh-danger { color: var(--error-foreground, var(--danger)); }
 .gh-state-icon { margin-block-start: 0.08rem; }
 .gh-notice {
   display: flex;
