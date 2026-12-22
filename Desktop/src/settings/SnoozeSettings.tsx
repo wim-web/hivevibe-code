@@ -10,7 +10,8 @@ import { Input } from "../ui/input";
 import { NumberField, NumberFieldDecrement, NumberFieldGroup, NumberFieldIncrement, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
-import { Row, Section } from "./components";
+import { Row } from "./components";
+import { ThreadSection } from "./ThreadSettingRow";
 import type { SaveSettings } from "./WorkspaceSettings";
 
 const units = {minutes: 1, hours: 60, days: 1440};
@@ -154,7 +155,7 @@ export function SnoozeSettings({options, save}: {options: Option[]; save: SaveSe
   const order = menu.map(item => menu.filter(other => other.label === item.label).length > 1 ? item.label + " " + item.detail : item.label);
   const atLimit = rows.length >= 8;
   const reset = () => void update(sortRows(defaultSnoozeOptions.map(option => ({key: nextKey.current++, option})), clock), true);
-  return <Section title={t("Snooze", "スヌーズ")}>
+  return <ThreadSection title={t("Snooze", "スヌーズ")}>
     <Row title={t("Snooze options", "スヌーズのオプション")} id="snooze-options" reset={defaults ? undefined : reset}
       description={t("Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.",
         "すべてのスヌーズメニューに表示される選択肢で、早い順に並びます。曜日は今日以降の次のその曜日を指します。")}
@@ -199,5 +200,5 @@ export function SnoozeSettings({options, save}: {options: Option[]; save: SaveSe
           <span className="sr-only" aria-live="polite">{announced > 0 && t("Snooze option added", "スヌーズの選択肢を追加しました")}</span>
         </div>
       </div>} />
-  </Section>;
+  </ThreadSection>;
 }

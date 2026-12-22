@@ -67,7 +67,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     emit: event => emit("keys", event),
   });
   const settings = createSettingsHost({
-    root, workspace, edit,
+    root, workspace, edit, isThreadBusy: state.busy,
     onChange(deviceSettings) {
       setLanguage(deviceSettings.language === "system" ? options.language : deviceSettings.language);
       state.publish({ deviceSettings });

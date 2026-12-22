@@ -16,6 +16,7 @@ import { providerLogin, validateKey } from "./login";
 import { agentFamily, authKind, canChooseCodexDestination, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
   normalizeLocalEndpoint, offeredChoices, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
 import { serverTransport } from "./server";
+import { retainThreadModels } from "./retainThreadModels";
 import { savedUsage } from "./usage";
 
 export interface ProviderHostOptions {
@@ -236,19 +237,8 @@ export function createProviderHost(options: ProviderHostOptions) {
     if (target.scope === "workspace" && !next) throw new Error("Choose a workspace default model.");
     const projects = target.scope === "project" ? [activeProject(ws, target.projectID)] : ws.projects;
     for (const project of projects) {
-      const oldDefault = project.modelOverride ?? ws.model;
       const newDefault = target.scope === "workspace" ? project.modelOverride ?? next! : next ?? ws.model;
-      if (isDeepStrictEqual(oldDefault, newDefault)) continue;
-      for (const thread of project.conversations) {
-        if (thread.modelSelection || thread.importedPiSessionID) continue;
-        const running = options.isThreadBusy?.(thread.id);
-        const started = thread.historyModel != null || thread.isDraft === false || thread.forkOrigin ||
-          thread.composerSubmission || thread.worktreeLaunch?.stage === "sendPrompt";
-        if (running || started && account(oldDefault) !== account(newDefault)) {
-          thread.historyModel = effectiveModel(ws, project, thread);
-          if (running) thread.retainsHistoryModel = true;
-        }
-      }
+      retainThreadModels(ws, project, newDefault, options.isThreadBusy);
     }
     if (target.scope === "workspace") {
       if (!isDeepStrictEqual(ws.model, next)) ws.lastPickedModel = undefined;

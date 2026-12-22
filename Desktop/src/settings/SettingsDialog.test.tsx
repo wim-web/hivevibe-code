@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceInvoke } from "../commands";
 import type { Snapshot } from "../domain";
+import type { ProviderInvoke } from "../providers/contract";
 import { setLanguage } from "../i18n";
 import { defaultDeviceSettings, type SettingsInvoke, type SettingsPage } from "./contract";
 import { SettingsDialog } from "./SettingsDialog";
@@ -53,13 +54,13 @@ function input(label: string) {
   return element;
 }
 
-function install(snapshot = baseline, start: SettingsPage = "general", scope?: string) {
+function install(snapshot = baseline, start: SettingsPage = "general", scope?: string, anchor?: string, providerInvoke?: ProviderInvoke) {
   const onClose = vi.fn();
   const invoke: SettingsInvoke = vi.fn(async () => ({ type: "saved" as const, device: defaultDeviceSettings }));
   const workspace: WorkspaceInvoke = vi.fn(async () => ({ type: "done" as const }));
   function Harness() {
-    const [selected, setSelected] = useState<{ page: SettingsPage; anchor?: string }>({ page: start });
-    return <SettingsDialog projectID={scope} snapshot={snapshot} invoke={invoke} workspace={workspace} page={selected.page}
+    const [selected, setSelected] = useState<{ page: SettingsPage; anchor?: string }>({ page: start, anchor });
+    return <SettingsDialog projectID={scope} snapshot={snapshot} invoke={invoke} workspace={workspace} page={selected.page} providerInvoke={providerInvoke}
       anchor={selected.anchor} onPage={(page, anchor) => setSelected({ page, anchor })} onClose={onClose}
       about={{ name: "HiveVibe Code", version: "1.2.3" }} onWelcome={vi.fn()}/>;
   }
@@ -161,6 +162,8 @@ test("the new thread settings use the workspace worktree base", async () => {
 
 test("shows the same snooze options as the sidebar and saves the time in the workspace format", async () => {
   const {invoke} = install(baseline, "threads");
+  await act(async () => button("Organization").click());
+  await act(async () => button("Snooze options").click());
   expect(container.querySelectorAll('#snooze-options [aria-label="When"]')).toHaveLength(5);
   expect(container.querySelectorAll('#snooze-options [aria-label="Unit"]')).toHaveLength(2);
   const time = input("Time");
@@ -229,4 +232,133 @@ test("stage identification chooses tinted artwork or a version pill for Dev buil
   expect(source).toContain('data-stage-art="nightly"');
   expect(source).not.toContain("var(--stage-");
   expect(stageAppearance({ ...defaultDeviceSettings, environmentIdentification: "pill" }, "1.2.3-dev.1")).toEqual({ label: "Dev" });
+});
+
+const secondID = projectID.slice(0, -1) + "0";
+const threadFixture: Snapshot = {
+  ...baseline,
+  workspace: {
+    ...baseline.workspace,
+    projects: [
+      { ...baseline.workspace.projects[0]!, threadEnvMode: "local", toolPermissions: { codex: "supervised" } },
+      { id: secondID, title: "Other", path: "/tmp/other", conversations: [], threadEnvMode: "worktree" },
+      { id: projectID.slice(0, -1) + "1", title: "Inherited", path: "/tmp/inherited", conversations: [] },
+      { id: projectID.slice(0, -1) + "2", title: "Detached", path: "/tmp/closed", conversations: [], detached: true, threadEnvMode: "local" },
+    ],
+  },
+};
+
+async function selectOption(label: string, value: string) {
+  await act(async () => button(label).click());
+  const option = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === value);
+  expect(option).toBeDefined();
+  await act(async () => option!.click());
+}
+
+test("choosing a mode saves the default immediately and applying it clears only the requested overrides", async () => {
+  const { invoke } = install(threadFixture, "threads");
+  await selectOption("New thread mode", "New worktree (CoW)");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
+  await act(async () => button("Apply to selected…").click());
+  const checks = container.querySelectorAll<HTMLElement>('[role="checkbox"]');
+  expect(checks).toHaveLength(3);
+  expect(checks[2]?.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => checks[1]!.click());
+  await act(async () => button("Apply to 1").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [secondID] });
+  await act(async () => button("Apply to all 3").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [projectID, secondID] });
+});
+
+test("inspect, edit and remove an override while keeping global settings read-only until the scope changes", async () => {
+  const { invoke } = install(threadFixture, "threads");
+  await act(async () => button("View overrides").click());
+  await act(async () => button("Edit").click());
+  expect(button("Project scope: Example project")).toBeTruthy();
+  expect(container.querySelector("#new-threads")?.textContent).toContain("Overridden");
+  expect(container.querySelector("#new-thread-model")?.closest("[inert]")).toBeTruthy();
+  await act(async () => button("Use default").click());
+  expect(invoke).toHaveBeenCalledWith({ action: "project", projectID, patch: { threadEnvMode: null } });
+  await act(async () => button("Replies & titles").click());
+  expect(container.querySelector("#response-streaming")?.textContent).toContain("Using default");
+  expect(container.querySelector("#thread-title-interval")?.closest("[inert]")).toBeTruthy();
+  await act(async () => button("Edit global settings").click());
+  expect(button("Project scope: Global settings")).toBeTruthy();
+  expect(container.querySelector("#thread-title-interval")?.closest("[inert]")).toBeNull();
+});
+
+function mockProvider(): ProviderInvoke {
+  return vi.fn<ProviderInvoke>(async request => request.type === "providers" ? {
+    type: "providers", list: { addable: [], entries: [{
+      id: "codex", name: "Codex", kind: "agentCLI", enabled: true, status: "ready", signedIn: true,
+      preferences: {}, models: [], profiles: [], defaultModel: "fixture",
+    }] },
+  } : { type: "ok" });
+}
+
+test("permissions use the provider host for automatic saving and confirm clearing overrides for just that provider", async () => {
+  const provider = mockProvider();
+  const { invoke } = install(threadFixture, "threads", undefined, "project-permissions", provider);
+  await act(async () => {});
+  expect(button("Permissions").getAttribute("aria-current")).toBe("page");
+  await act(async () => button("Apply to all 3").click());
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => button("Cancel").click());
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => button("Apply to all 3").click());
+  const confirm = container.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-footer"] button');
+  await act(async () => confirm[1]!.click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({
+    action: "clearProjectOverrides", setting: { provider: "codex", basePermission: "auto" }, projectIDs: [projectID],
+  });
+  await selectOption("Codex", "Supervised");
+  expect(provider).toHaveBeenCalledWith({ type: "providerPreferences", provider: "codex", patch: { toolPermission: "supervised" } });
+});
+
+test("a permission deep link shows the project value and the four tool groups cover every approval", async () => {
+  const provider = mockProvider();
+  const { invoke } = install(threadFixture, "threads", projectID, "project-permissions", provider);
+  await act(async () => {});
+  expect(button("Codex").textContent).toBe("Supervised");
+  await act(async () => button("Use default").click());
+  expect(provider).toHaveBeenCalledWith({ type: "projectPermission", provider: "codex", projectID, permission: null });
+  await act(async () => button("Edit global settings").click());
+  const names: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const links = container.querySelectorAll<HTMLButtonElement>("#tool-approvals button");
+    await act(async () => links[i]!.click());
+    const toggles = [...container.querySelectorAll<HTMLElement>('[role="switch"]')];
+    names.push(...toggles.map(item => item.getAttribute("aria-label")!));
+    if (i === 3) await act(async () => toggles[1]!.click());
+    await act(async () => button("Back to Permissions").click());
+  }
+  expect(new Set(names).size).toBe(20);
+  expect(invoke).toHaveBeenCalledWith({ action: "toolApproval", name: "delete_scheduled_task", asks: false });
+});
+
+test("settings search and a snooze shortcut open the appropriate thread category and drill-down", async () => {
+  install(baseline, "threads", undefined, "snooze-options");
+  expect(button("Organization").getAttribute("aria-current")).toBe("page");
+  expect(container.querySelector("#snooze-options")).not.toBeNull();
+  const search = input("Search settings");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "watched pull request changes");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(button("PRs").getAttribute("aria-current")).toBe("page");
+  expect(container.querySelectorAll('#pull-request-watch-reactions [data-slot="select-trigger"]')).toHaveLength(5);
+  await act(async () => button("Back to Pull requests").click());
+  expect(container.querySelector("#watch-new-pull-request-links")).not.toBeNull();
+  expect(container.querySelector("#auto-settle-merged-threads")).toBeNull();
+});
+
+test("a collapsed setting exposes its apply buttons after picking a value, with no separate default save button", async () => {
+  setLanguage("ja");
+  const { invoke } = install({ ...threadFixture, workspace: { ...threadFixture.workspace, defaultThreadEnvMode: "worktree" } }, "threads");
+  await selectOption("新規ワークツリーの起点", "ローカル");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "workspace", patch: { newWorktreesStartFromRemote: false } });
+  expect(container.querySelector("#worktree-base")?.textContent).toContain("選択して適用");
+  expect(container.textContent).not.toContain("既定値のみ変更");
+  expect(container.querySelector("#new-threads")?.textContent).not.toContain("選択して適用");
 });
