@@ -24,6 +24,7 @@ const deviceDefaults: Resettable<DeviceSettings>[] = [
   deviceField("colorScheme", () => t("Color scheme", "配色モード")),
   deviceField("chatWidth", () => t("Chat width", "チャットの幅")),
   deviceField("sidebarDeviceIcon", () => t("Sidebar device icon", "サイドバーの端末アイコン")),
+  deviceField("sidebarRowLayout", () => t("Sidebar thread layout", "サイドバーのスレッド表示")),
   { label: () => t("Theme", "テーマ"),
     changed: d => d.lightTheme !== "t3-code" || d.darkTheme !== "t3-code",
     reset: d => { d.lightTheme = d.darkTheme = "t3-code"; } },

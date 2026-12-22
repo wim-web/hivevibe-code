@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -731,14 +733,66 @@ describe("two-line project rows", () => {
   const row = () => element(`[data-thread-row="${a}"]`);
   const icons = () => element(`[data-thread-row="${a}"] .tn-sidebar-folder-icons`);
 
-  it("reserves the rightmost status slot across read, working, completed and snooze states", async () => {
+  it("keeps the default actions on the right of the icon row regardless of the available badges", async () => {
+    const { snapshot, props } = setup();
+    const source = snapshot.workspace.projects[1]!.conversations[0]!;
+    const css = readFileSync(join(import.meta.dirname, "sidebar.css"), "utf8");
+    const draw = () => render(<MessageQuotes workspace={snapshot.workspace} invoke={props.invoke} report={vi.fn()} openThread={vi.fn()}>
+      <style>{css}</style>
+      <Sidebar {...props} />
+    </MessageQuotes>);
+    await draw();
+    const check = (id: string, expected: HTMLElement[]) => {
+      const selector = `[data-thread-row="${id}"]`;
+      const strip = element(`${selector} .tn-sidebar-folder-strip`);
+      const actions = element(`${selector} .tn-sidebar-row-actions`);
+      const badges = element(`${selector} .tn-sidebar-folder-icons`);
+      expect(strip.dataset.side).toBe("right");
+      expect(strip.firstElementChild).toBe(badges);
+      expect(strip.lastElementChild).toBe(actions.parentElement);
+      expect(strip.nextElementSibling?.classList.contains("tn-sidebar-thread-title")).toBe(true);
+      expect([...actions.children].map(slot => slot.getAttribute("data-row-item"))).toEqual(["quote", "settle", "menu"]);
+      expect([...actions.querySelectorAll("button")]).toEqual(expected);
+      expect(getComputedStyle(strip).height).toBe("20px");
+      for (const slot of actions.children) {
+        expect(getComputedStyle(slot).width).toBe("24px");
+        if (slot.firstElementChild) expect(getComputedStyle(slot.firstElementChild).pointerEvents).toBe("none");
+      }
+    };
+    const quote = element(`[data-thread-row="${b}"] .tn-sidebar-quote`);
+    const settle = testID(`settle-thread-${b}`);
+    const menu = testID(`thread-menu-${b}`);
+    check(a, [testID(`settle-thread-${a}`), testID(`thread-menu-${a}`)]);
+    check(b, [quote, settle, menu]);
+    const title = (id: string) => getComputedStyle(element(`[data-thread-row="${id}"] .tn-sidebar-thread-title`));
+    expect(title(a).fontWeight).toBe("500");
+    source.linkedIssues = [{ reference: "https://github.com/example/repo/issues/469", title: "Review" }];
+    source.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/482", title: "Fix" }];
+    snapshot.terminalJobs = { [b]: 1 };
+    snapshot.threads[b] = { messages: [], phase: "running" };
+    await draw();
+    check(b, [quote, settle, menu]);
+    expect(title(b).fontWeight).toBe("400");
+    expect(getComputedStyle(element(".tn-sidebar")).getPropertyValue("--folder-icon-size")).toBe("14px");
+    await key(testID(`thread-${b}`), "Tab");
+    await act(async () => quote.focus());
+    expect(document.activeElement).toBe(quote);
+    expect(getComputedStyle(quote).pointerEvents).toBe("auto");
+    expect(getComputedStyle(settle).pointerEvents).toBe("auto");
+    await useClick(quote);
+    expect(props.invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteThread", threadID: b, targetID: a });
+    await useClick(settle);
+    expect(props.invoke).toHaveBeenLastCalledWith({ action: "row", threadID: b, operation: "settle" });
+  });
+
+  it("reserves the status slot across read, working, completed and snooze states", async () => {
     const { snapshot, parent, props } = setup();
     parent.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/482", title: "Review" }];
     const check = async (badge?: string) => {
       await render(<Sidebar {...props} />);
       const slot = element(".tn-sidebar-folder-status");
-      expect(icons().lastElementChild).toBe(slot);
-      expect(icons().querySelector("[data-pr-state] + .tn-sidebar-device + .tn-sidebar-provider + .tn-sidebar-folder-status")).toBe(slot);
+      expect(icons().firstElementChild).toBe(slot);
+      expect([...icons().children].slice(0, 4).map(item => item.getAttribute("data-row-item"))).toEqual(["status", "provider", "device", "pr"]);
       expect(slot.querySelector("[data-status]")?.getAttribute("data-status")).toBe(badge);
       if (!badge) expect(slot.childElementCount).toBe(0);
     };
@@ -758,6 +812,48 @@ describe("two-line project rows", () => {
     expect(icons().querySelectorAll(".tn-sidebar-woke")).toHaveLength(1);
   });
 
+  it("honors left-side, reordered, always-on and hidden actions without changing the single-line menu", async () => {
+    const { device, props } = setup();
+    const layout = device.sidebarRowLayout;
+    layout.actionSide = "left";
+    layout.titleFirst = true;
+    layout.titleLines = 1;
+    layout.titleSize = 16;
+    layout.showTime = false;
+    layout.actions.reverse();
+    layout.actions[0]!.display = "always";
+    layout.actions[1]!.display = "hidden";
+    layout.actions[2]!.reserve = false;
+    layout.icons.reverse();
+    layout.icons.find(item => item.id === "device")!.display = "hidden";
+    layout.icons.find(item => item.id === "status")!.reserve = false;
+    layout.icons.find(item => item.id === "issue")!.reserve = true;
+    layout.icons.find(item => item.id === "provider")!.display = "hover";
+    const css = readFileSync(join(import.meta.dirname, "sidebar.css"), "utf8");
+    await render(<><style>{css}</style><Sidebar {...props}/></>);
+    const strip = row().querySelector(".tn-sidebar-folder-strip")!;
+    expect(strip.previousElementSibling?.classList.contains("tn-sidebar-thread-title")).toBe(true);
+    expect(strip.firstElementChild?.classList.contains("tn-sidebar-row-end")).toBe(true);
+    expect(strip.querySelector(".tn-sidebar-row-status")).toBeNull();
+    expect(element(".tn-sidebar").style.getPropertyValue("--folder-lines")).toBe("1");
+    expect(element(".tn-sidebar").style.getPropertyValue("--folder-title-size")).toBe("16px");
+    const actions = strip.querySelector(".tn-sidebar-row-actions")!;
+    expect(actions.children).toHaveLength(1);
+    const menu = testID(`thread-menu-${a}`);
+    expect(actions.firstElementChild?.firstElementChild).toBe(menu);
+    expect(getComputedStyle(menu).pointerEvents).toBe("auto");
+    expect(getComputedStyle(menu).opacity).toBe("1");
+    expect([...icons().children].map(slot => slot.getAttribute("data-row-item"))).toEqual(["issue", "provider"]);
+    expect(icons().firstElementChild?.childElementCount).toBe(0);
+    expect(getComputedStyle(icons().lastElementChild!).opacity).toBe("0");
+    await useClick(menu);
+    expect(button("Settle thread", "[role=menuitem]")).toBeTruthy();
+    expect(props.invoke).not.toHaveBeenCalled();
+    device.sidebarFolderRowsMultiline = false;
+    await render(<Sidebar {...props}/>);
+    expect(testID(`settle-thread-${a}`)).toBeTruthy();
+  });
+
   it("keeps the whole title and icon-only markers, with labels and link targets on focus", async () => {
     const { parent, props } = setup();
     const url = "https://github.com/example/repo/pull/482";
@@ -767,7 +863,8 @@ describe("two-line project rows", () => {
     parent.linkedIssues = [{ reference: "https://github.com/example/repo/issues/469", title: "Review" }];
     parent.unseenTurnEnd = "done";
     await render(<Sidebar {...props} />);
-    expect(row().textContent).toBe(parent.title);
+    expect(row().querySelector(".tn-sidebar-thread-title")?.textContent).toBe(parent.title);
+    expect(icons().textContent).toBe("");
     expect(row().querySelector(".tn-sidebar-thread-title")?.classList.contains("tn-sidebar-ellipsis")).toBe(false);
     expect(icons().querySelector(".tn-sidebar-device .lucide-laptop")).toBeTruthy();
     expect(icons().querySelector(".tn-sidebar-provider")?.getAttribute("aria-label")).toBe("Codex");

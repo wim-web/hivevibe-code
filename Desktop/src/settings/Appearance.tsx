@@ -16,6 +16,7 @@ import { ThemeWireframe } from "./ThemeWireframe";
 import { ThemePreviewButton, STANDARD_THEME_PREVIEW_COLORS } from "./ThemePreviewCircles";
 import { Choice, DraftField, Row, Section, Toggle } from "./components";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { SidebarLayoutEditor } from "./SidebarLayoutEditor";
 import { FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { PromptFontPreview, CodeFontPreview, TerminalFontPreview } from "./FontPreviews";
 
@@ -211,8 +212,9 @@ export function Appearance({ device, save, providerInvoke, anchor, machineName, 
         <Toggle label={t("Group sidebar by project", "サイドバーをプロジェクトごとにまとめる")}
           value={device.groupThreadsByProject} onChange={groupThreadsByProject => void save({ groupThreadsByProject })}/>
       </Row>
-      {device.groupThreadsByProject && <Row title={t("Two-line folder rows", "フォルダの行を2行にする")} id="boring-sidebar-multiline">
-        <Toggle label={t("Two-line folder rows", "フォルダの行を2行にする")} value={device.sidebarFolderRowsMultiline}
+      {device.groupThreadsByProject && <Row title={t("Separate icon and title rows", "アイコン行とタイトル行に分ける")} id="boring-sidebar-multiline"
+        description={t("Customize icons, hover actions and spacing below.", "下の設定でアイコンやホバー操作、余白を調整できます。")}>
+        <Toggle label={t("Separate icon and title rows", "アイコン行とタイトル行に分ける")} value={device.sidebarFolderRowsMultiline}
           onChange={sidebarFolderRowsMultiline => void save({ sidebarFolderRowsMultiline })}/>
       </Row>}
       {device.groupThreadsByProject && device.sidebarFolderRowsMultiline &&
@@ -239,6 +241,8 @@ export function Appearance({ device, save, providerInvoke, anchor, machineName, 
           onChange={environmentIdentification => void save({ environmentIdentification })}/>
       </Row>
     </Section>
+    {device.groupThreadsByProject && device.sidebarFolderRowsMultiline &&
+      <SidebarLayoutEditor device={device} save={sidebarRowLayout => save({ sidebarRowLayout })}/>}
     <Section title={t("Typography", "タイポグラフィ")}>
       {roles.filter(([family]) => typography.separate || family === "sans" || family === "code").map(([family, size, min, max, en, ja, id]) => {
         const label = family === "code" && !typography.separate ? t("Monospace font", "等幅フォント") : t(en, ja);

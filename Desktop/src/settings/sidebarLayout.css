@@ -1,0 +1,102 @@
+.sl-editor { container-type: inline-size; font-size: 13px; }
+.sl-grid { display: grid; grid-template-columns: minmax(0, 1fr) 282px; }
+.sl-controls, .sl-preview { display: flex; flex-direction: column; min-width: 0; gap: 10px; padding: 14px; }
+.sl-field, .sl-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sl-options { display: flex; padding: 3px; gap: 2px; border-radius: 8px; background: var(--hover); }
+.sl-options button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--contrast-muted-foreground);
+  border-radius: 6px;
+}
+.sl-options button[aria-pressed=true] {
+  color: var(--fg);
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px var(--hover);
+}
+.sl-labels, .sl-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 78px 82px;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 6px;
+}
+.sl-labels { margin: 4px 0 -5px; font-size: 11px; color: var(--contrast-muted-foreground); }
+.sl-labels span:first-child { grid-column: span 2; }
+.sl-slots { border: 1px solid var(--border); border-radius: 9px; }
+.sl-slot { height: 38px; }
+.sl-slot + .sl-slot { border-top: 1px solid var(--border); }
+.sl-slot[data-moving] { background: var(--active); border-radius: 6px; }
+button.sl-handle {
+  display: flex;
+  gap: 6px;
+  height: 32px;
+  min-width: 0;
+  padding: 0;
+  font-size: 12px;
+  justify-content: start;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sl-handle svg { width: 14px; height: 14px; flex: none; }
+.sl-handle svg:first-child { color: var(--muted); }
+.sl-handle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-move { display: flex; }
+.sl-slot select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 2px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 12px;
+}
+.sl-size { display: grid; grid-template-columns: 110px minmax(40px, 1fr) 70px; align-items: center; gap: 8px; min-height: 34px; font-size: 12px; }
+.sl-size input { width: 100%; min-width: 0; accent-color: var(--primary); }
+.sl-size input[type=range] { padding: 0; background: transparent; border: none; }
+.sl-size label { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+.sl-size input[type=number] { color: var(--fg); padding: 3px 5px; font-variant-numeric: tabular-nums; }
+.sl-footer { border-top: 1px solid var(--border); padding: 10px 14px; justify-content: end; }
+.sl-preview {
+  align-items: center;
+  font-size: 12px;
+  border-left: 1px solid var(--border);
+  background: var(--hover);
+  padding-inline: 12px;
+}
+.sl-preview > * { width: min(256px, 100%); }
+.sl-preview h4 { font-weight: 500; }
+.sl-preview .tn-sidebar {
+  padding: 6px 8px 8px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--border);
+  height: auto;
+  gap: 1px;
+}
+.sl-folder { display: flex; align-items: center; gap: 8px; padding-inline: 10px; height: 32px; font-size: .875rem; font-weight: 500; }
+.sl-preview .tn-sidebar-thread { cursor: default; }
+.sl-preview .tn-sidebar-thread-content { pointer-events: auto; }
+.sl-preview [data-row-item] { cursor: grab; touch-action: none; }
+.sl-preview [data-row-item]:hover { outline: 1px solid var(--border); border-radius: 4px; background: var(--hover); }
+.sl-preview [data-row-item] > * { pointer-events: none; }
+.sl-preview .tn-sidebar-hover-button { display: inline-flex; align-items: center; justify-content: center; height: 20px; color: var(--muted); }
+.sl-preview .tn-sidebar-hover-button svg { width: var(--folder-action-size); height: var(--folder-action-size); }
+.sl-preview .sl-options button { padding-inline: 6px; font-size: 11px; }
+@container (width < 660px) {
+  .sl-grid { grid-template-columns: 1fr; }
+  .sl-preview { grid-row: 1; border-left: none; border-bottom: 1px solid var(--border); }
+}
+@container (width < 390px) {
+  .sl-controls { padding: 8px; }
+  .sl-slot, .sl-labels { grid-template-columns: minmax(0, 1fr) 75px 80px; }
+  .sl-labels span:first-child { grid-column: span 1; }
+  .sl-move { display: none; }
+  .sl-options button { padding-inline: 4px; }
+  .sl-size { grid-template-columns: 88px minmax(32px, 1fr) 65px; }
+}

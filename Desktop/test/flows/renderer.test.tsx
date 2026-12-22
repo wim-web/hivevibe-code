@@ -13,6 +13,7 @@ import { DesktopRoot } from "../../src/renderer";
 import { bundleHost, fixture, waitFor } from "./fixture";
 
 vi.mock("../../src/terminal/TerminalPane", () => ({ TerminalPane: () => null }));
+vi.mock(import("../../src/settings/FontPreviews"), async original => ({ ...await original(), TerminalFontPreview: () => <></> }));
 
 let host: Awaited<ReturnType<typeof bundleHost>>;
 let app: ReturnType<typeof fixture>;
@@ -103,6 +104,51 @@ test("a local preview shows its name and has no update action in the sidebar", a
   const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
   expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
 });
+
+test("applies the sidebar editor to the live thread list and restores it from device settings", async () => {
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  await act(async () => menu("appearance"));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await clickControl('#boring-sidebar [role="switch"]');
+  await act(async () => { await waitFor(() => expect(app.snapshot().deviceSettings?.groupThreadsByProject).toBe(true)); });
+  await clickControl('#boring-sidebar-multiline [role="switch"]');
+  await act(async () => { await waitFor(() => expect(app.snapshot().deviceSettings?.sidebarFolderRowsMultiline).toBe(true)); });
+
+  const row = () => container.querySelector<HTMLElement>(`[data-thread-row="${app.otherID}"]`)!;
+  const side = () => row().querySelector(".tn-sidebar-folder-strip")?.getAttribute("data-side");
+  const option = async (name: string) => {
+    const control = [...document.querySelectorAll<HTMLButtonElement>("#sidebar-row-layout button")]
+      .find(button => button.textContent === name);
+    if (!control) throw new Error("Missing layout option " + name);
+    await act(async () => control.click());
+  };
+  await option("One line");
+  await option("Hover actions");
+  await option("Left");
+  await clickControl('#sidebar-row-layout [aria-label="Move Menu up"]');
+  const display = document.querySelector<HTMLSelectElement>('#sidebar-row-layout [aria-label="Show Settle"]')!;
+  await act(async () => {
+    display.value = "hidden";
+    display.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(side()).toBe("right");
+  expect(row().querySelector(".tn-sidebar-settle")).not.toBeNull();
+  await option("Apply layout");
+  await act(async () => { await waitFor(() => expect(app.snapshot().deviceSettings?.sidebarRowLayout.actionSide).toBe("left")); });
+  const check = () => {
+    expect(side()).toBe("left");
+    expect(row().closest<HTMLElement>(".tn-sidebar")!.style.getPropertyValue("--folder-lines")).toBe("1");
+    expect([...row().querySelectorAll(".tn-sidebar-row-actions [data-row-item]")].map(el => el.getAttribute("data-row-item")))
+      .toEqual(["quote", "menu"]);
+    expect(row().querySelector(".tn-sidebar-settle")).toBeNull();
+  };
+  check();
+  await act(async () => root.render(null));
+  await app.stop();
+  app.start();
+  await act(async () => root.render(<DesktopRoot bridge={{ ...desktop, ...app.api }}/>));
+  check();
+}, 20_000);
 
 test("the open diff refreshes once when work ends and stays put while sending", async () => {
   await app.send("first");
