@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -57,7 +58,7 @@ async function requestTitle(
   const root = mkdtempSync(join(tmpdir(), "hvc-thread-title-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+    env: { PATH: "/usr/bin:/bin", HOME: root, HVC_PI_BINARY: fixturePi({ directory: root }).binary, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
   });
@@ -115,7 +116,7 @@ test("Pi asks only the selected model for a title and rejects credential-bearing
   assert.equal(body.model, "title-model");
   assert.equal(body.tools, undefined);
   assert.equal(body.messages.length, 2);
-  assert.equal(body.messages.find(({ role }) => role === "user")!.content, JSON.stringify(messages));
+  assert.deepEqual(body.messages.find(({ role }) => role === "user")!.content, [{ type: "text", text: JSON.stringify(messages) }]);
 });
 
 test("the native worker generates a title with an ephemeral, tool-free Codex call", { timeout: 15_000 }, async (t) => {

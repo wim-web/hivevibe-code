@@ -5,14 +5,13 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fixturePi } from "./fixtures/pi-cli.mjs";
 
 const serverDir = resolve(import.meta.dirname, "../Server");
-const sdk = "node_modules/@earendil-works/pi-coding-agent";
-const installed = JSON.parse(readFileSync(join(serverDir, sdk, "package.json"), "utf8")).version;
-assert.equal(installed, "1.10.0");
 const root = mkdtempSync(join(tmpdir(), "pi-queue-"));
+let pi;
 const cwd = join(root, "work");
 const sessionDir = join(root, "history");
 const threadID = randomUUID();
@@ -66,7 +65,8 @@ async function open(toolPermission) {
   child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
-      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      PATH: dirname(process.execPath) + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      HVC_PI_BINARY: pi.binary,
       HOME: root,
       TMPDIR: root,
       PI_CODING_AGENT_DIR: join(root, "config"),
@@ -126,6 +126,7 @@ function users() {
 }
 
 try {
+  pi = fixturePi({ directory: root });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   await open("supervised");

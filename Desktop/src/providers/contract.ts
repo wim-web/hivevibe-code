@@ -63,6 +63,7 @@ export const providerRequest = z.discriminatedUnion("type", [
   z.strictObject({type: z.literal("delegatedPermission"), threadID: id, permission: permissionMode}),
   z.strictObject({type: z.literal("saveKey"), provider: providerID, key: id}),
   z.strictObject({type: z.literal("removeKey"), provider: providerID}),
+  z.strictObject({type: z.literal("shareKey"), provider: providerID, shared: z.boolean()}),
   z.strictObject({type: z.literal("saveServerPassword"), provider: providerID, password: id}),
   z.strictObject({type: z.literal("removeServerPassword"), provider: providerID}),
   z.strictObject({type: z.literal("loginStart"), provider: providerID, method: z.enum(["browser", "code"]).optional()}),
@@ -101,6 +102,7 @@ export type AgentStatus = z.infer<typeof agentStatus>;
 export const catalogProvider = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), name: z.string(),
   oauth: z.object({name: z.string()}).optional(), apiKey: z.object({name: z.string(), keyOnly: z.boolean()}).optional(),
+  authProvider: z.string().min(1).max(4096).optional(),
   defaultModel: z.string().optional(), models: z.array(providerModel),
 });
 export type CatalogProvider = z.infer<typeof catalogProvider>;
@@ -122,6 +124,8 @@ export interface ProviderEntry {
   signedIn: boolean;
   serverPasswordSaved?: boolean;
   localKeySaved?: boolean;
+  keySaved?: boolean;
+  piKeyShare?: "available" | "shared" | "occupied";
   keyOnly?: boolean;
   defaultModel: string;
   profiles: ModelSettings[];
@@ -131,6 +135,7 @@ export interface ProviderList {
   entries: ProviderEntry[];
   addable: Array<{id: string; name: string; kind: AuthKind}>;
   checkedAt?: number;
+  piInstalled?: boolean;
   catalogUnavailable?: boolean;
   modelsConfigWarning?: boolean;
   agentUnavailable?: boolean;

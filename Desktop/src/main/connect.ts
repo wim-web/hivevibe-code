@@ -31,7 +31,7 @@ export function target(state: WorkspaceState, scope: Scope) {
   return { project, thread, side, model };
 }
 
-export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: ModelSettings, loginDirectory?: string) {
+export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: ModelSettings, loginDirectory?: string, keychainService?: string) {
   const clean: NodeJS.ProcessEnv = {};
   const native = model && agentFamily(model.provider);
   for (const [key, value] of Object.entries(env)) {
@@ -44,6 +44,8 @@ export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: 
     const config = join(root, "pi-config");
     mkdirSync(config, { recursive: true, mode: 0o700 });
     Object.assign(clean, { PI_CODING_AGENT_DIR: config, PI_OFFLINE: "1", PI_TELEMETRY: "0" });
+    if (env.HVC_PI_BINARY) clean.HVC_PI_BINARY = env.HVC_PI_BINARY;
+    if (keychainService) clean.HVC_KEYCHAIN_SERVICE = keychainService;
     if (loginDirectory) clean.HVC_PI_HOME = clean.HVC_LOGIN_DIR = loginDirectory;
   }
   return clean;
@@ -114,7 +116,8 @@ export async function sessionOptions(state: WorkspaceState, runtime: Runtime, sc
   };
   return {
     open,
-    env: workerEnvironment(runtime.env, store.root, config, launch?.loginDirectory),
+    credentialVersion: launch?.credentialVersion,
+    env: workerEnvironment(runtime.env, store.root, config, launch?.loginDirectory, launch?.keychainService),
     nodePath: runtime.nodePath, serverPath: runtime.serverPath,
     credential: runtime.providers.credential, secretDirectory: join(store.root, "secrets"),
     processCwd: imported && !existsSync(cwd) ? store.root : cwd,
@@ -163,7 +166,8 @@ export class Connections {
     await this.closing.get(id);
     const parentPermission = scope.sideChatID ? this.active.get(scope.threadID)?.open.toolPermission : undefined;
     const options = await sessionOptions(this.state, this.runtime, scope, parentPermission);
-    const { readableThreads: _readable, requireHistory: _history, contextWindows: _windows, ...key } = options.open;
+    const { readableThreads: _readable, requireHistory: _history, contextWindows: _windows, ...settings } = options.open;
+    const key = { ...settings, credentialVersion: options.credentialVersion };
     const previous = this.active.get(id);
     if (previous && (previous.session.turnID || isDeepStrictEqual(previous.key, key))) return previous.session;
     if (previous) await this.close(id);

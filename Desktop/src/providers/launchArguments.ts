@@ -59,7 +59,7 @@ export function tokenizeCliArgs(args?: string): ReadonlyArray<string> {
 const controlled = new Set([
   "--continue", "-c", "--export", "--fork", "--help", "-h", "--list-models", "--mode", "--no-session",
   "--print", "-p", "--resume", "-r", "--session", "--session-id", "--version", "-v",
-  "--provider", "--model", "--models", "--api-key", "--thinking", "--session-dir", "--name", "-n",
+  "--provider", "--model", "--models", "--api-key", "--thinking", "--agent-dir", "--session-dir", "--name", "-n",
 ]);
 const valueFlags = new Set([
   "--append-system-prompt", "--exclude-tools", "-xt", "--extension", "-e", "--prompt-template", "--skill",

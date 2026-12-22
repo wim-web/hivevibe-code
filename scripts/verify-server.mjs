@@ -2,21 +2,16 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fixturePi } from "./fixtures/pi-cli.mjs";
 
 const serverDir = resolve(import.meta.dirname, "../Server");
-const sdkPackage = "node_modules/@earendil-works/pi-coding-agent";
-const locked = JSON.parse(readFileSync(join(serverDir, "package-lock.json"), "utf8")).packages[sdkPackage].version;
-const manifest = join(serverDir, sdkPackage, "package.json");
-const install = "Install the pinned SDK with npm --prefix Server ci --ignore-scripts.";
-assert(existsSync(manifest), install);
-const installed = JSON.parse(readFileSync(manifest, "utf8")).version;
-assert.equal(installed, locked, install);
 const root = mkdtempSync(join(tmpdir(), "pi-server-"));
+let pi;
 const cwd = join(root, "work");
 const agentDir = join(root, "config");
 const sessionDir = join(root, "session");
@@ -95,7 +90,8 @@ async function open() {
   const child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
-      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      PATH: dirname(process.execPath) + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      HVC_PI_BINARY: pi.binary,
       HOME: root,
       TMPDIR: root,
       PI_CODING_AGENT_DIR: agentDir,
@@ -177,9 +173,10 @@ function transcript(messages) {
 }
 
 try {
+  pi = fixturePi({ directory: root });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  console.log(`Pi SDK ${installed}`);
+  console.log(`Pi CLI fixture ${pi.version}`);
 
   const first = await open();
   assert.deepEqual(first.messages, []);

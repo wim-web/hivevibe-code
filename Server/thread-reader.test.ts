@@ -10,9 +10,8 @@ import {
 } from "./thread-reader.ts";
 import type { SessionManager as PiSessionManager } from "@earendil-works/pi-coding-agent";
 
-const { parseSessionEntries, SessionManager } = await import("@earendil-works/pi-coding-agent");
+const { SessionManager } = await import("@earendil-works/pi-coding-agent");
 type AppendedMessage = Parameters<PiSessionManager["appendMessage"]>[0] & Record<string, unknown>;
-const pi = { parseSessionEntries, SessionManager };
 const text = (role: string, value: string) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now() }) as AppendedMessage;
 
 function savedThread(root: string, write: (manager: PiSessionManager) => void) {
@@ -36,7 +35,7 @@ test("read_thread reads only attached threads, across /clear, a page at a time",
     manager.appendMessage(text("user", "x".repeat(20_000)));
     manager.appendMessage({ ...text("assistant", "y".repeat(20_000)), stopReason: "stop" } as AppendedMessage);
   });
-  const reader = createThreadReader({ loadPi: () => pi, redact: (value) => value!.replaceAll("secret", "[removed]") as typeof value });
+  const reader = createThreadReader({ redact: (value) => value!.replaceAll("secret", "[removed]") as typeof value });
   const read = async (args: Record<string, unknown>) => JSON.parse((await reader.tool.call(args)).content[0].text);
 
   assert.deepEqual(await read({ threadId: thread.id }), { error: "The user has not attached a thread with this ID." });
@@ -69,7 +68,7 @@ test("an agent thread reads without the /compact the app sent while it sat idle,
     { id: "4", kind: "compaction", turn: "3", beforeTokens: 250_000, afterTokens: 30_000 },
     { id: "5", role: "user", text: "/compact" },
   ].map((record) => JSON.stringify(record)).join("\n") + "\n");
-  assert.deepEqual(savedThreadMessages(dir, pi), [
+  assert.deepEqual(savedThreadMessages(dir), [
     { role: "user", text: "Fix it" }, { role: "assistant", text: "Fixed" }, { role: "user", text: "/compact" },
   ]);
 });

@@ -198,6 +198,9 @@ export function ProvidersSettings({workspace, invoke, providerID, projectID, onO
         </Button>
       </header>
       {error && !adding && !addingAccount && <div className="provider-error" role="alert">{error}</div>}
+      {list?.piInstalled === false && <div className="provider-error" role="alert">{t(
+        "Pi CLI was not found. To use Pi models, install Pi 1.10.0 or newer on PATH and refresh providers.",
+        "Pi CLI が見つかりません。Pi のモデルを使うには Pi 1.10.0 以降をインストールし、PATH に追加してからプロバイダーを更新してください。")}</div>}
       {list?.modelsConfigWarning && <div className="provider-error" role="alert">{t(
         "Some Pi models could not be loaded. Check models.json and refresh providers.",
         "Pi の一部のモデルを読み込めませんでした。models.json を確認し、プロバイダーを更新してください。")}</div>}
@@ -369,6 +372,7 @@ function ProviderEditor({entry, workspace, invoke, apply, busy, changed, openAdd
   const [copyError, setCopyError] = useState<string>();
   const [copiedSignIn, setCopiedSignIn] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmShare, setConfirmShare] = useState(false);
   useEffect(() => {
     if (!copiedSignIn || entry.signedIn) return;
     const refresh = () => { void invoke({type: "refreshProviders"}).then(changed).catch(() => undefined); };
@@ -414,10 +418,10 @@ function ProviderEditor({entry, workspace, invoke, apply, busy, changed, openAdd
         </Button>}>
       {entry.kind === "piSignIn" || entry.kind === "apiKey" && !entry.keyOnly ? <>
         <LoginRow entry={entry} invoke={invoke} changed={changed}/>
-        {entry.kind === "apiKey" && entry.signedIn && <Row title={t("Saved credentials", "保存済みの認証情報")}>
+        {entry.kind === "apiKey" && (entry.keySaved ?? entry.signedIn) && <Row title={t("Saved credentials", "保存済みの認証情報")}>
           <Button type="button" variant="outline" size="sm" onClick={() => void apply({type: "removeKey", provider})}>{t("Clear credentials", "認証情報を消去")}</Button>
         </Row>}
-      </> : entry.kind === "apiKey" ? <SecretRow title={t("API key", "API キー")} saved={entry.signedIn}
+      </> : entry.kind === "apiKey" ? <SecretRow title={t("API key", "API キー")} saved={entry.keySaved ?? entry.signedIn}
         save={(key) => apply({type: "saveKey", provider, key})} remove={() => apply({type: "removeKey", provider})}/> :
         entry.signInCommand && <Row title={t("Sign-in command", "サインインコマンド")}
           detail={copyError ?? t("Run the copied command in Terminal to sign in to this account.", "コピーしたコマンドをターミナルで実行してサインインします。")}>
@@ -426,7 +430,40 @@ function ProviderEditor({entry, workspace, invoke, apply, busy, changed, openAdd
               .catch((error) => setCopyError(errorMessage(error)));
           }}>{t("Copy sign-in command", "サインインコマンドをコピー")}</Button>
         </Row>}
+      {entry.piKeyShare && <Row title={t("Share API key with Pi", "API キーを Pi と共有")}
+        detail={entry.piKeyShare === "shared" ? t(
+          "Pi and apps using the same Pi configuration can ask Keychain for this key.",
+          "Pi と同じ設定を使うアプリが、このキーへのアクセスをキーチェーンに要求できます。") : entry.piKeyShare === "occupied" ? t(
+          "Pi already has a credential for this provider.",
+          "Pi にはこのプロバイダーの認証情報がすでにあります。") : t(
+          "Use this Keychain key in the Pi CLI, Paseo and T3 Code.",
+          "このキーチェーンのキーを Pi CLI、Paseo、T3 Code で使えます。")}>
+        {entry.piKeyShare === "available" && <Button type="button" variant="outline" size="sm" disabled={busy}
+          onClick={() => setConfirmShare(true)}>{t("Share…", "共有…")}</Button>}
+        {entry.piKeyShare === "shared" && <Button type="button" variant="outline" size="sm" disabled={busy}
+          onClick={() => void apply({type: "shareKey", provider, shared: false})}>{t("Remove Pi reference", "Pi の参照を削除")}</Button>}
+      </Row>}
     </Group>}
+    {confirmShare && <Dialog open onOpenChange={open => { if (!open && !busy) setConfirmShare(false); }}>
+      <DialogPopup className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t("Share this API key with Pi?", "この API キーを Pi と共有しますか？")}</DialogTitle>
+          <DialogDescription>{t(
+            "The key stays in Keychain. Pi’s auth.json will point to the key using /usr/bin/security.",
+            "キーはキーチェーンに保存したまま、Pi の auth.json から /usr/bin/security で参照できるようにします。")}</DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <p className="text-sm">{t(
+            "macOS may prompt for access when Pi uses the key. If you choose Always Allow, any program running as you can use /usr/bin/security to read it.",
+            "Pi がキーを使うときに、macOS がアクセス許可を求める場合があります。「常に許可」を選ぶと、あなたの権限で実行されるどのプログラムも /usr/bin/security でこのキーを読み取れます。")}</p>
+        </DialogPanel>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmShare(false)}>{t("Cancel", "キャンセル")}</Button>
+          <Button type="button" disabled={busy} onClick={() => void apply({type: "shareKey", provider, shared: true})
+            .then(ok => { if (ok) setConfirmShare(false); })}>{t("Share API key", "API キーを共有")}</Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>}
     <Group title={t("Runtime", "ランタイム")}>
       {cli && text(t("Binary path", "実行ファイルのパス"), "binaryPath", t("Leave empty to discover the CLI on PATH.", "空欄の場合は PATH から CLI を探します。"))}
       {(entry.family === "codex" || entry.family === "claude") && text(t("Config directory", "設定ディレクトリ"), "homePath")}

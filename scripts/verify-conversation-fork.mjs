@@ -5,14 +5,14 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fixturePi } from "./fixtures/pi-cli.mjs";
 
 const serverDir = resolve(process.argv[2] ?? join(import.meta.dirname, "../Server"));
-const sdk = join(serverDir, "node_modules/@earendil-works/pi-coding-agent");
-assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.10.0");
-const { SessionManager } = await import(join(sdk, "dist/index.js"));
 const root = mkdtempSync(join(tmpdir(), "pi-conversation-fork-"));
+let pi;
+let SessionManager;
 const cwd = join(root, "checkout");
 const sessions = join(root, "sessions");
 const parentID = randomUUID().toUpperCase();
@@ -67,7 +67,8 @@ function open(threadID, forkMessageID, requireHistory = false) {
   child = spawn(process.execPath, [join(serverDir, "worker.ts")], {
     cwd,
     env: {
-      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      PATH: dirname(process.execPath) + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+      HVC_PI_BINARY: pi.binary,
       HOME: root,
       TMPDIR: root,
       PI_CODING_AGENT_DIR: join(root, "config"),
@@ -206,6 +207,8 @@ async function verifyInterruptedForks() {
 }
 
 try {
+  pi = fixturePi({ directory: root });
+  ({ SessionManager } = await import(join(pi.packageDir, "dist/index.js")));
   mkdirSync(cwd);
   mkdirSync(sessions);
   server.listen(0, "127.0.0.1");

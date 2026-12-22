@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -7,52 +8,30 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { applyExtensionFlags, piLaunchOptions } from "./launch-args.ts";
-import type { LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
-
-const { parseArgs } = await import("@earendil-works/pi-coding-agent");
+import { launchFlags } from "./launch-args.ts";
 
 function skill(dir: string, name: string) {
   mkdirSync(join(dir, name), { recursive: true });
   writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} skill\n---\nDo ${name}.\n`);
 }
 
-test("no Launch arguments leave Pi's defaults", () => {
-  assert.deepEqual(piLaunchOptions(undefined, "/work", parseArgs),
-    { projectTrustOverride: undefined, resources: {}, tools: {}, extensionFlags: new Map() });
-});
-
-test("Launch arguments become the options the pi command gives its session", () => {
-  const options = piLaunchOptions([
+test("Pi receives resource paths and extension flags as separate arguments", () => {
+  const args = [
     "--approve", "--skill", "skills/extra", "-e", "npm:pi-thing", "--prompt-template", "~/prompts",
     "--no-context-files", "--no-mcp", "--append-system-prompt", "Be brief.", "--tools", "read,grep",
     "-xt", "bash", "--plan", "--mode-name=fast",
-  ], "/work/repo", parseArgs);
-  assert.equal(options.projectTrustOverride, true);
-  assert.deepEqual(options.resources, {
-    additionalExtensionPaths: ["npm:pi-thing"],
-    additionalSkillPaths: ["/work/repo/skills/extra"],
-    additionalPromptTemplatePaths: [join(process.env.HOME!, "prompts")],
-    noContextFiles: true,
-    disabledBuiltinExtensions: ["mcp"],
-    appendSystemPrompt: ["Be brief."],
-  });
-  assert.deepEqual(options.tools, { tools: ["read", "grep"], excludeTools: ["bash"] });
-  assert.deepEqual([...options.extensionFlags], [["plan", true], ["mode-name", "fast"]]);
-  assert.equal(piLaunchOptions(["--no-approve", "-nbt"], "/work", parseArgs).projectTrustOverride, false);
-  assert.deepEqual(piLaunchOptions(["-nbt"], "/work", parseArgs).tools, { noTools: "builtin" });
-  assert.throws(() => piLaunchOptions(["-z"], "/work", parseArgs), /Pi launch arguments: Unknown option: -z/);
-  assert.throws(() => piLaunchOptions(["hello"], "/work", parseArgs), /positional prompts/);
+  ];
+  assert.deepEqual(launchFlags(args), { args, canDefer: false });
+  assert.deepEqual(launchFlags(undefined), { args: [], canDefer: true });
+  assert.equal(launchFlags(["--no-tools"]).canDefer, false);
+  assert.equal(launchFlags(["--exclude-tools", "tool_*"]).canDefer, false);
 });
 
-test("extension flags go to the extension that registered them", () => {
-  const runtime = { flagValues: new Map<string, boolean | string>() };
-  const extensions = { runtime, extensions: [{ flags: new Map([["plan", { type: "boolean" }], ["mode", { type: "string" }]]) }] } as LoadExtensionsResult;
-  applyExtensionFlags(extensions, new Map([["plan", "ignored"], ["mode", "fast"]]));
-  assert.deepEqual([...runtime.flagValues], [["plan", true], ["mode", "fast"]]);
-  assert.throws(() => applyExtensionFlags(extensions, new Map<string, boolean | string>([["mode", true]])), /"--mode" requires a value/);
-  assert.throws(() => applyExtensionFlags(extensions, new Map<string, boolean | string>([["nope", true], ["gone", "x"]])),
-    /Unknown options: --nope, --gone/);
+test("a Pi launch cannot override the worker's auth directory, mode or session", () => {
+  for (const flag of ["--agent-dir", "--mode", "--session", "--session-id", "--fork", "--model", "--api-key"]) {
+    assert.throws(() => launchFlags([flag, "other"]), /reserved/);
+    assert.throws(() => launchFlags([flag + "=other"]), /reserved/);
+  }
 });
 
 async function openCommands(t: TestContext, launchArgs?: string[]) {
@@ -70,7 +49,7 @@ async function openCommands(t: TestContext, launchArgs?: string[]) {
   const child = spawn(process.execPath, [join(import.meta.dirname, "worker.ts")], {
     cwd: repo,
     env: {
-      HOME: home, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: join(root, "config"), HVC_PI_HOME: piHome,
+      HOME: home, PATH: "/usr/bin:/bin", HVC_PI_BINARY: fixturePi({ directory: root }).binary, PI_CODING_AGENT_DIR: join(root, "config"), HVC_PI_HOME: piHome,
       PI_OFFLINE: "1", PI_TELEMETRY: "0",
     },
     stdio: ["pipe", "pipe", "inherit"],

@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -33,7 +34,7 @@ function start(t: TestContext, worker: string, config: object, runtime?: object,
   const root = mkdtempSync(join(tmpdir(), "hvc-guide-worker-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+    env: { PATH: "/usr/bin:/bin", HOME: root, HVC_PI_BINARY: fixturePi({ directory: root }).binary, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
   });
@@ -100,7 +101,7 @@ test("the Pi worker sends only bounded PR input to the selected text model and r
   const system = body.messages.find(({ role }) => role === "system")!;
   assert.match(system.content, /untrusted data/);
   assert.match(system.content, /Focus on compatibility/);
-  assert.equal(body.messages.find(({ role }) => role === "user")!.content, context);
+  assert.deepEqual(body.messages.find(({ role }) => role === "user")!.content, [{ type: "text", text: context }]);
 
   const rejected = start(t, "worker.ts", config, undefined, JSON.stringify({ patch: "+fixture-key" }));
   assert.deepEqual(await rejected.result(), {

@@ -5,7 +5,6 @@ import type { Redact } from "./agent-questions.ts";
 import { toolJSON } from "./mcp-server.ts";
 import type { McpTool } from "./mcp-server.ts";
 import { freshContextPrevious, freshContextType, sessionFileRecords } from "./thread-history.ts";
-import type { PiSdk } from "./thread-history.ts";
 
 export const readThreadTool = "read_thread";
 const pageCharacters = 24_000;
@@ -31,7 +30,6 @@ export interface PromptHandoffInput {
 }
 
 export interface ThreadReaderOptions {
-  loadPi: () => PiSdk | Promise<PiSdk>;
   redact: Redact;
 }
 
@@ -42,14 +40,14 @@ const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0
  * and on Pi has a history of each in its folder, and the one it ran on last holds the whole thread
  * (thread-history.ts): the agent's comes first, then what only Pi's has.
  */
-export function savedThreadMessages(sessionDir: string, pi: PiSdk): ThreadMessage[] {
+export function savedThreadMessages(sessionDir: string): ThreadMessage[] {
   if (!existsSync(sessionDir)) return [];
   // A thread on Codex, Claude or GitHub Copilot keeps HiveVibe Code's own history. A `/compact` T3 Code sent on its own while
   // the thread sat idle is not something anyone wrote, and the app shows it as a compaction.
   const agent = readAgentThread(sessionDir) ? readAgentMessages(sessionDir) : [];
   const files = readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl"));
   const known = new Set(agent.map(({ id }) => id));
-  const session = files.length === 1 ? sessionFileRecords(join(sessionDir, files[0]), pi) : [];
+  const session = files.length === 1 ? sessionFileRecords(join(sessionDir, files[0])) : [];
   return [...agent, ...session.filter((record) => !known.has(record.id!))].flatMap(({ role, text, idleCompaction }) =>
     (role === "user" || role === "assistant") && typeof text === "string" && text.trim() && !idleCompaction
       ? [{ role, text }] : []);
@@ -84,7 +82,7 @@ export function promptHandoff(value?: PromptHandoffInput | null) {
  * The read-only tool behind `@` thread mentions, an MCP tool of HiveVibe Code's server (mcp-server.ts). It reads only threads
  * the app named, from their saved history.
  */
-export function createThreadReader({ loadPi, redact }: ThreadReaderOptions) {
+export function createThreadReader({ redact }: ThreadReaderOptions) {
   const threads = new Map<string, { title: string; sessionDir: string }>();
 
   return {
@@ -118,7 +116,7 @@ export function createThreadReader({ loadPi, redact }: ThreadReaderOptions) {
         if (!thread) return toolJSON({ error: "The user has not attached a thread with this ID." });
         let messages: ThreadMessage[];
         try {
-          messages = savedThreadMessages(thread.sessionDir, await loadPi());
+          messages = savedThreadMessages(thread.sessionDir);
         } catch {
           return toolJSON({ error: "The thread's history could not be read." });
         }

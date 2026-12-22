@@ -1,16 +1,8 @@
 import { randomInt } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AuthEvent, AuthOperationOptions, AuthPrompt, Credential, CredentialStore, Provider } from "@earendil-works/pi-ai";
-import type * as PiModels from "@earendil-works/pi-ai/models";
-
-interface AuthFileBackend {
-  withLockAsync<T>(
-    fn: (current: string | undefined) => { result: T; next?: string } | Promise<{ result: T; next?: string }>,
-    options?: AuthOperationOptions
-  ): Promise<T>;
-}
+import { FileAuthStorageBackend } from "./pi-auth.ts";
 
 type PresentedPrompt = AuthPrompt & { options?: readonly { id: string; label: string }[]; placeholder?: string };
 
@@ -150,14 +142,7 @@ async function login({ provider: id, method, auth = "oauth" }: LoginCommand) {
   try {
     // Native sign-in uses the SDK's local browser callback even when launched from a shell with Pi settings.
     process.env.PI_OAUTH_CALLBACK_HOST = "127.0.0.1";
-    // Pi 1.6.1 keeps its file backend internal to the coding-agent package.
-    const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-    const [{ createModels }, { FileAuthStorageBackend }]: [
-      typeof PiModels, { FileAuthStorageBackend: new (path: string) => AuthFileBackend }
-    ] = await Promise.all([
-      import("@earendil-works/pi-ai/models"),
-      import(new URL("./core/auth-storage.js", sdk) as URL & string),
-    ]);
+    const { createModels } = await import("@earendil-works/pi-ai/models");
     const models = createModels({
       credentials: {
         async modify(id: string, update: () => Promise<Credential | undefined>, options?: AuthOperationOptions) {
@@ -167,11 +152,6 @@ async function login({ provider: id, method, auth = "oauth" }: LoginCommand) {
             throw new Error("Invalid OAuth credential");
           }
           try {
-            signal.throwIfAborted();
-            mkdirSync(loginDir, { recursive: true, mode: 0o700 });
-            // Create an empty file exclusively so simultaneous first-time sign-ins share the SDK's lock.
-            try { closeSync(openSync(authPath, "wx", 0o600)); }
-            catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
             return await new FileAuthStorageBackend(authPath).withLockAsync((current) => {
               const data = JSON.parse(current?.replace(/^\uFEFF/, "") || "{}");
               if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid auth store");
