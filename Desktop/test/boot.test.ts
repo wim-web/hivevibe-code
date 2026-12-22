@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Desktop, Notifications, Startup } from "../src/bridge";
 import { applyChanges } from "../src/changes";
@@ -20,13 +21,22 @@ const initial: Snapshot = {
 class WebContents extends EventEmitter {
   readonly mainFrame = {};
   readonly send = vi.fn();
-  getURL = () => appURL;
+  url = appURL;
+  getURL = () => this.url;
+  startDrag = vi.fn();
   setWindowOpenHandler = vi.fn();
 }
 
 class Window extends EventEmitter {
+  id = 0;
   readonly webContents = new WebContents();
-  readonly loadURL = vi.fn(async (_url: string) => {});
+  readonly loadURL = vi.fn(async (url: string) => { this.webContents.url = url; });
+  readonly setVisibleOnAllWorkspaces = vi.fn();
+  readonly setAlwaysOnTop = vi.fn();
+  readonly setBounds = vi.fn();
+  readonly hide = vi.fn();
+  readonly showInactive = vi.fn();
+  getContentBounds = () => ({ x: -1440, y: 0, width: 1440, height: 900 });
   readonly show = vi.fn();
   private destroyed = false;
   readonly destroy = vi.fn(() => { this.destroyed = true; this.emit("closed"); });
@@ -46,6 +56,7 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   const windows: Window[] = [];
   const createWindow = vi.fn((_options: { x?: number; y?: number; width: number; height: number }) => {
     windows.push(new Window());
+    windows.at(-1)!.id = windows.length;
     return windows.at(-1)!;
   });
   const buildFromTemplate = vi.fn((_template: MenuItemConstructorOptions[]) => ({}));
@@ -61,10 +72,23 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   const releasePreview = vi.fn();
   const clipboard = { writeText: vi.fn(), write: vi.fn() };
   class ClipboardItem { constructor(readonly items: Record<string, Blob | string>) {} }
+  const register = vi.fn((_key: string, _callback: () => void) => true);
+  const display = { id: 541, bounds: windowBounds(), scaleFactor: 2, workArea: windowBounds() };
+  function windowBounds() { return { x: -1440, y: 0, width: 1440, height: 900 }; }
+  const crop = vi.fn(() => ({
+    toPNG: () => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    getSize: () => ({ width: 320, height: 200 }), resize: () => ({ toDataURL: () => "data:image/png;base64,image" }),
+  }));
+  const getSources = vi.fn(async () => [{ display_id: "541",
+    thumbnail: { crop, isEmpty: () => false, getSize: () => ({ width: 2880, height: 1800 }) } }]);
   vi.doMock("electron", () => ({
+    globalShortcut: { register, unregister: vi.fn() },
+    desktopCapturer: { getSources }, systemPreferences: { getMediaAccessStatus: () => "granted" },
+    dialog: { showMessageBox: vi.fn() },
     app, ipcMain, clipboard, ClipboardItem, BrowserWindow: class { constructor(options: Parameters<typeof createWindow>[0]) { return createWindow(options); } },
     Menu: { buildFromTemplate, setApplicationMenu: vi.fn() },
-    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1512, height: 920 } }) },
+    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1512, height: 920 } }),
+      getCursorScreenPoint: () => ({ x: -30, y: 50 }), getDisplayNearestPoint: () => display, getAllDisplays: () => [display] },
     protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
     session: { defaultSession: Object.assign(new EventEmitter(), {
       setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
@@ -129,6 +153,7 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   return {
     app, addFolder, browser, closeView, createWindow, dispose, invoke, ipcMain, releasePreview, releaseEditors, sender, clipboard, window, windows,
     loadStore, keyringVault, events,
+    register, crop, getSources, senderOf,
     publish: (patch: Partial<Omit<Snapshot, "revision">>) => state!.publish(patch),
     copy: (...args: Parameters<HostOptions["copy"]>) => options!.copy(...args),
     emit: (...args: Parameters<HostOptions["emit"]>) => options!.emit(...args),
@@ -227,6 +252,7 @@ test("preload requires active user input to follow a file link", async () => {
   vi.stubGlobal("process", Object.assign(Object.create(process), { isMainFrame: true }));
   const userActivation = { isActive: false };
   vi.stubGlobal("navigator", { userActivation });
+  vi.stubGlobal("window", new EventTarget());
 
   await import("../src/preload");
   expect(expose).toHaveBeenCalledExactlyOnceWith("hvc", expect.anything());
@@ -351,4 +377,91 @@ test("quitting waits until every window has saved, and one failure keeps them al
   expect(app.dispose).toHaveBeenCalledOnce();
   expect(app.window.destroy).toHaveBeenCalledOnce();
   expect(window.destroy).toHaveBeenCalledOnce();
+});
+
+test("captures only on confirmation and routes to the named window even if focus moves", async () => {
+  const { two, workspace } = twoThreads();
+  const f = await boot({ workspace });
+  await f.load();
+  f.ready();
+  const other = (await f.openWindow())!.window;
+  await f.invoke("workspace", { threadID: two.id }, other);
+  expect(f.register).toHaveBeenCalledWith("Control+Shift+S", expect.any(Function));
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  expect(overlay.loadURL).toHaveBeenCalledWith(appURL + "#capture");
+  expect(() => f.invoke("capture-load")).toThrow();
+  await expect(f.load(f.senderOf(overlay))).rejects.toThrow("cannot issue desktop commands");
+  const destination = { windowID: other.id, threadID: two.id };
+  expect(f.invoke("capture-load", undefined, overlay)).toMatchObject({
+    choices: [{ ...destination, title: "Two", project: "second" }, { windowID: 1 }],
+  });
+  f.window.emit("focus");
+  const area = { x: 8, y: 10, width: 160, height: 100 };
+  await expect(f.invoke("capture-take", { area: { ...area, x: -1 } }, overlay)).rejects.toThrow();
+  expect(f.getSources).not.toHaveBeenCalled();
+  await f.invoke("capture-take", { area, destination }, overlay);
+  expect(overlay.hide).toHaveBeenCalledBefore(f.getSources);
+  expect(f.crop).toHaveBeenCalledWith({ x: 16, y: 20, width: 320, height: 200 });
+  expect(f.events("image", other)).toMatchObject([{ threadID: two.id }]);
+  expect(f.events("image")).toHaveLength(0);
+  expect(overlay.destroy).toHaveBeenCalledOnce();
+});
+
+test("capture only gives the overlay a draggable PNG, never a workspace bridge or a default thread", async () => {
+  const f = await boot({ workspace: twoThreads().workspace });
+  await f.load();
+  f.ready();
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  const area = { x: 10, y: 20, width: 200, height: 90 };
+  try {
+    expect(await f.invoke("capture-take", { area }, overlay)).toContain("data:image/png");
+    f.ipcMain.emit("tn:capture-drag", f.sender);
+    expect(f.window.webContents.startDrag).not.toHaveBeenCalled();
+    f.ipcMain.emit("tn:capture-drag", f.senderOf(overlay));
+    expect(overlay.webContents.startDrag).toHaveBeenCalledWith({ file: expect.stringMatching(/\.png$/), icon: expect.anything() });
+    expect(f.events("image")).toHaveLength(0);
+    f.ipcMain.emit("tn:capture-dropped", f.sender, overlay.webContents.startDrag.mock.calls[0]![0].file);
+    expect(overlay.destroy).toHaveBeenCalledOnce();
+  } finally {
+    f.window.close();
+    f.finishClose(f.window, true);
+  }
+});
+
+test("Dock images arriving before workspace readiness ask for a destination", async () => {
+  const f = await boot();
+  const preventDefault = vi.fn();
+  f.app.emit("open-file", { preventDefault }, fileURLToPath(new URL("../../Remote/public/icon-180.png", import.meta.url)));
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(f.events("image")).toHaveLength(0);
+  await f.load();
+  f.ready();
+  await vi.waitFor(() => expect(f.events("image")).toHaveLength(1));
+  const image = f.events("image")[0]!;
+  expect(image.name).toBe("icon-180.png");
+  expect(image.threadID).toBeUndefined();
+  expect(image.bytes[0]).toBe(137);
+});
+
+test("switching the chosen window to a different thread leaves a thumbnail instead of attaching elsewhere", async () => {
+  const { one, two, workspace } = twoThreads();
+  const f = await boot({ workspace });
+  await f.load();
+  f.ready();
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  f.invoke("capture-load", undefined, overlay);
+  await f.invoke("workspace", { threadID: two.id });
+  try {
+    const result = await f.invoke("capture-take", {
+      area: { x: 8, y: 8, width: 100, height: 100 }, destination: { windowID: f.window.id, threadID: one.id },
+    }, overlay);
+    expect(result).toContain("data:image/png");
+    expect(f.events("image")).toHaveLength(0);
+  } finally {
+    f.window.close();
+    f.finishClose(f.window, true);
+  }
 });

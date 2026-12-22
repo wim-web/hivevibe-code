@@ -44,6 +44,7 @@ export type Changes = Omit<Partial<Snapshot>, "threads" | "revision"> & {
 };
 export type MenuCommand = "settings" | "about" | "appearance" | "welcome" | "openClipboard" | "close" | "shutdown" | "addProject" | "reload";
 export interface Notifications {
+  image: import("./capture/model").IncomingImage;
   update: UpdateState;
   changes: Changes;
   terminal: TerminalEvent;

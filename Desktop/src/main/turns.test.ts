@@ -858,3 +858,21 @@ test("an interrupted checkout offers recovery when no failure was previously sav
   expect(selected(state.store.load()).thread?.worktreeLaunch?.failure).toBe(state.thread(threadID).error);
   expect(state.thread(threadID).error).toBeTruthy();
 });
+
+test("images are appended to the latest draft and a locked destination cannot redirect them", async () => {
+  await using f = setup();
+  const { state, turns, projectID, threadID } = f;
+  const command = createCommands(state, turns, {} as SystemActions);
+  const target = newThread(state, projectID, { select: false, prompt: "original" });
+  const image = { id: newID(), name: "screenshot.png", payload: { mimeType: "image/png" as const, data: "iVBORw0KGgo=" } };
+  const attach = () => command({ action: "attachImages", threadID: target, images: [image] });
+  state.editThread(target, draft => { draft.composerSubmission = { id: newID() }; });
+  await expect(attach()).rejects.toThrow();
+  expect(selected(state.workspace()).thread?.id).toBe(threadID);
+  expect(locate(state.workspace(), target).thread.composerAttachments).toBeUndefined();
+  state.editThread(target, draft => { delete draft.composerSubmission; });
+  const pending = attach();
+  state.editThread(target, draft => { draft.composerText = "still editing"; });
+  await pending;
+  expect(selected(state.workspace()).thread).toMatchObject({ id: target, composerText: "still editing", composerAttachments: [image] });
+});

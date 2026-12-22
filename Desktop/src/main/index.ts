@@ -28,6 +28,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { appIdentity, validBuild, type Build } from "../update/release";
 import { errorText, type WindowView } from "./state";
 import { Updater } from "../update/updater";
+import { CaptureHost, dockImage } from "../capture/host";
+import { visibleTargets } from "../capture/model";
 
 const home = homedir();
 const resources = app.isPackaged ? process.resourcesPath : resolve(__dirname, "../..");
@@ -45,6 +47,7 @@ const updater = release && !options.custom ? new Updater(release, resolve(resour
 const preview = new Previews();
 const pendingURLs: string[] = options.url ? [options.url] : [];
 const pendingProjects: string[] = options.project ? [options.project] : [];
+const pendingImages: string[] = [];
 const workspaceKey = createHash("sha256").update(options.root).digest("hex");
 const linkedVault = keyringVault(linkedVaultService, app.isPackaged);
 
@@ -68,6 +71,23 @@ let browser: BrowserService | undefined;
 let opening: Promise<Failure | undefined> | undefined;
 let closing = false;
 let quitting = false;
+
+const capture = new CaptureHost({
+  language: () => t("en", "ja"),
+  choices: () => windows.flatMap(target => {
+    const snapshot = target.ready && !target.closing && snapshotOf(target);
+    return snapshot ? visibleTargets(snapshot, target.window.id) : [];
+  }),
+  deliver({ windowID, threadID }, image) {
+    const target = windows.find(entry => entry.window.id === windowID);
+    const snapshot = target && snapshotOf(target);
+    if (!target?.ready || target.closing || !snapshot || closing ||
+        !visibleTargets(snapshot, windowID).some(item => item.threadID === threadID)) return false;
+    target.window.show();
+    send(target, "image", image);
+    return true;
+  },
+});
 
 app.setName(name);
 app.setPath("userData", join(app.getPath("appData"), options.custom ? name + "-" + workspaceKey : name));
@@ -114,6 +134,7 @@ function buildMenu() {
     ] },
     { label: t("File", "ファイル"), submenu: [
       { label: t("New Window", "新しいウィンドウ"), accelerator: "Ctrl+Cmd+N", click: openWindow },
+      { label: capture.menuLabel, click: capture.start },
       { label: t("Add Project…", "プロジェクトを追加…"), accelerator: "CmdOrCtrl+O", click: menuAction("addProject") },
       item(t("Close", "閉じる"), "close"),
     ] },
@@ -265,6 +286,16 @@ function receiveURL(url: string) {
   windows[0].window.show();
 }
 
+function receiveImage(path: string) {
+  const target = windows[0];
+  if (!target?.ready || !host) { pendingImages.push(path); return; }
+  target.window.show();
+  void dockImage(path).then(image => {
+    capture.dropped(path);
+    if (!target.window.isDestroyed() && !target.closing) send(target, "image", image);
+  }).catch(error => host?.state.publish({ error: errorText(error) }));
+}
+
 function installIPC() {
   ipcMain.handle("tn:load", async (event, value: unknown) => {
     const target = requireSender(event);
@@ -279,6 +310,10 @@ function installIPC() {
     if (updater) send(target, "update", updater.state);
     publishState(target);
     if (host) for (const url of pendingURLs.splice(0)) receiveURL(url);
+    if (host) for (const path of pendingImages.splice(0)) receiveImage(path);
+  });
+  ipcMain.on("tn:capture-dropped", (event, path) => {
+    if (senderOf(event) && typeof path === "string") capture.dropped(path);
   });
   ipcMain.handle("tn:update", async (event, value) => {
     requireSender(event);
@@ -394,6 +429,7 @@ function releasePreviews({ previews }: AppWindow) {
 async function shutDown() {
   if (closing) return;
   closing = true;
+  capture.dispose();
   browser?.dispose();
   await host?.dispose();
   try { await updater?.close(); }
@@ -482,6 +518,11 @@ async function run() {
     windows[0]?.window.show();
   });
   app.on("open-url", (event, url) => { event.preventDefault(); receiveURL(url); });
+  app.on("open-file", (event, path) => {
+    if (!/\.(?:png|jpe?g)$/i.test(path)) return;
+    event.preventDefault();
+    receiveImage(path);
+  });
   app.on("before-quit", event => {
     if (closing || !windows.length) return;
     event.preventDefault();
@@ -497,6 +538,7 @@ async function run() {
     !!contents && isApp(contents) && allowLocalFonts(permission, contents.getURL(), details));
   session.defaultSession.on("will-download", event => event.preventDefault());
   installIPC();
+  capture.install();
   buildMenu();
   createWindow();
   updater?.start();

@@ -22,6 +22,9 @@ try {
   const output = join(root, "release");
   const app = await archives(output, {fingerprint, args: ["--p12-file", certificate, "--p12-password-file", password]}, build);
   const archive = join(output, asset);
+  const documents = execFileSync("/usr/bin/plutil", ["-extract", "CFBundleDocumentTypes", "json", "-o", "-",
+    join(app, "Contents", "Info.plist")], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(documents)[0].LSItemContentTypes, ["public.png", "public.jpeg"]);
   assert.deepEqual(readdirSync(output).filter(name => name.endsWith(".zip")), [asset]);
   assert.deepEqual(await verifyBundle(app, build.version, fingerprint), build);
   await assert.rejects(verifyBundle(app, build.version));

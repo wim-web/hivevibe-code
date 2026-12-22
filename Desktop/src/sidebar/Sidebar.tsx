@@ -356,9 +356,9 @@ export function Sidebar(props: SidebarProps) {
     if (selected(latest.current.workspace).thread?.id !== threadID) await invoke({ action: "select", threadID });
   }
   function dropOnRail(event: DragEvent) {
-    if (!filesIn(event.dataTransfer)) return;
+    if (!filesIn(event.dataTransfer) || !directoriesIn(event.dataTransfer)) return;
     event.preventDefault();
-    if (!onProjectDrop || !directoriesIn(event.dataTransfer) || blocked) return;
+    if (!onProjectDrop || blocked) return;
     const files = Array.from(event.dataTransfer.files);
     clearDrag();
     if (files.length) run(() => onProjectDrop(files));

@@ -1,12 +1,13 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { Desktop, DesktopCommands, Notifications } from "./bridge";
+import type { CaptureBridge } from "./capture/model";
 
 function invoke<K extends keyof DesktopCommands>(name: K) {
   return (...args: Parameters<DesktopCommands[K]>): ReturnType<DesktopCommands[K]> =>
     ipcRenderer.invoke("tn:" + name, ...args) as ReturnType<DesktopCommands[K]>;
 }
 
-const available = new Set<keyof Notifications>(["update", "changes", "terminal", "browser", "keys", "link", "menu"]);
+const available = new Set<keyof Notifications>(["update", "changes", "terminal", "browser", "keys", "link", "menu", "image"]);
 const bridge: Desktop = {
   linkScheme: process.argv.includes("--hvc-release") ? "hvc" : "hvc-preview",
   load: invoke("load"),
@@ -49,4 +50,20 @@ const bridge: Desktop = {
   finishClose: success => ipcRenderer.send("tn:finish-close", success === true),
 };
 
-if (process.isMainFrame) contextBridge.exposeInMainWorld("hvc", bridge);
+if (process.isMainFrame && process.argv.includes("--hvc-capture")) {
+  contextBridge.exposeInMainWorld("hvcCapture", {
+    load: () => ipcRenderer.invoke("tn:capture-load"),
+    take: (area, destination) => ipcRenderer.invoke("tn:capture-take", { area, destination }),
+    drag: () => ipcRenderer.send("tn:capture-drag"),
+    close: () => ipcRenderer.send("tn:capture-close"),
+  } satisfies CaptureBridge);
+} else if (process.isMainFrame) {
+  contextBridge.exposeInMainWorld("hvc", bridge);
+  window.addEventListener("drop", event => {
+    const paths = Array.from(event.dataTransfer?.files ?? []).filter(file => file.type === "image/png")
+      .map(file => webUtils.getPathForFile(file));
+    if (paths.length) setTimeout(() => {
+      if (event.defaultPrevented) for (const path of paths) ipcRenderer.send("tn:capture-dropped", path);
+    }, 0);
+  }, true);
+}
