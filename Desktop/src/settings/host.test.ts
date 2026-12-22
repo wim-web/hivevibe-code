@@ -53,6 +53,16 @@ test("device preferences merge role updates, persist privately and reload indepe
   expect(workspace).not.toHaveProperty("language");
 });
 
+test("the sidebar device icon defaults to a laptop, persists locally and resets", async () => {
+  const settings = host();
+  expect(settings.device().sidebarDeviceIcon).toBe("laptop");
+  await settings.invoke({ action: "device", patch: { sidebarDeviceIcon: "house" } });
+  expect(host().device().sidebarDeviceIcon).toBe("house");
+  expect(settingsRequest.safeParse({ action: "device", patch: { sidebarDeviceIcon: "other" } }).success).toBe(false);
+  await settings.invoke({ action: "resetDefaults" });
+  expect(host().device().sidebarDeviceIcon).toBe("laptop");
+});
+
 test("invalid requests stay outside persisted state and an explicit settings reset can be retried", async () => {
   const resetRemote = vi.fn();
   const settings = host({ resetRemote });

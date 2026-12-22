@@ -7,7 +7,8 @@ import { ChevronDown } from "lucide-react";
 import { t } from "../i18n";
 import type { ProviderInvoke, ProviderLimit } from "../providers/contract";
 import { setSidebarLimitProvider, sidebarLimitProviders } from "../providers/sidebarLimits";
-import { defaultDeviceSettings, themeIDs, type DeviceSettings, type SettingsRequest, type ThemeID } from "./contract";
+import { deviceIcons } from "../sidebar/deviceIcons";
+import { defaultDeviceSettings, sidebarDeviceIcons, themeIDs, type DeviceSettings, type SettingsRequest, type ThemeID } from "./contract";
 import { palettes } from "./palettes";
 import { themeColors } from "../ui/colors";
 import { cn } from "../ui/cn";
@@ -153,8 +154,8 @@ function SidebarLimits({ device, save, invoke }: { device: DeviceSettings; save:
   </Row>;
 }
 
-export function Appearance({ device, save, providerInvoke, anchor, stage = "release" }: {
-  anchor?: string;
+export function Appearance({ device, save, providerInvoke, anchor, machineName, stage = "release" }: {
+  anchor?: string; machineName?: string;
   device: DeviceSettings; save: Save; providerInvoke?: ProviderInvoke; stage?: "release" | "dev";
 }) {
   const hidden = device.threadDetailsHiddenItems;
@@ -214,6 +215,23 @@ export function Appearance({ device, save, providerInvoke, anchor, stage = "rele
         <Toggle label={t("Two-line folder rows", "フォルダの行を2行にする")} value={device.sidebarFolderRowsMultiline}
           onChange={sidebarFolderRowsMultiline => void save({ sidebarFolderRowsMultiline })}/>
       </Row>}
+      {device.groupThreadsByProject && device.sidebarFolderRowsMultiline &&
+        <Row title={t("Sidebar device icon", "サイドバーの端末アイコン")} id="sidebar-device-icon"
+          description={machineName ?? t("This Mac", "このMac")}
+          reset={device.sidebarDeviceIcon !== defaultDeviceSettings.sidebarDeviceIcon
+            ? () => void save({ sidebarDeviceIcon: defaultDeviceSettings.sidebarDeviceIcon }) : undefined}>
+          <div role="group" aria-label={t("Sidebar device icon", "サイドバーの端末アイコン")}
+            className="flex flex-wrap gap-0.5 rounded-lg bg-muted p-1">
+            {sidebarDeviceIcons.map(icon => {
+              const [Glyph, en, ja] = deviceIcons[icon];
+              const active = device.sidebarDeviceIcon === icon;
+              return <Button key={icon} size={Glyph ? "icon" : "sm"} variant={active ? "outline" : "ghost-muted"}
+                aria-pressed={active} aria-label={t(en, ja)} title={t(en, ja)} onClick={() => void save({ sidebarDeviceIcon: icon })}>
+                {Glyph ? <Glyph aria-hidden/> : t(en, ja)}
+              </Button>;
+            })}
+          </div>
+        </Row>}
       <Row title={t("Environment identification", "環境の識別")} id="environment-identification"
         description={t("Show Dev or Nightly artwork in the sidebar header.", "サイドバーの上部に開発版またはナイトリー版のアートワークを表示します。")}
         reset={device.environmentIdentification !== "artwork" ? () => void save({ environmentIdentification: "artwork" }) : undefined}>

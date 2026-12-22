@@ -184,6 +184,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     ...((props.keybindingSearch ?? []).map(({ command, title, keywords }) =>
       ({ page: "keybindings" as const, title, keywords, anchor: command }))),
   ].filter(row => available(row.page)).filter(row => !row.anchor || !(row.anchor === "boring-sidebar-multiline" && !device.groupThreadsByProject)
+    && !(row.anchor === "sidebar-device-icon" && !(device.groupThreadsByProject && device.sidebarFolderRowsMultiline))
     && !(["prompt-font", "terminal-font"].includes(row.anchor) && !device.typography.separate)
     && !(row.anchor === "worktree-base" && !newThreadsUseWorktree(workspace, project))
     && !(row.anchor === "project-permissions" && !providerInvoke));
@@ -242,7 +243,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
     if (slots?.[page] != null) return slots[page];
     switch (page) {
       case "general": return <General device={device} snapshot={snapshot} setDevice={setDevice} setWorkspace={setWorkspace}/>;
-      case "appearance": return <Appearance anchor={anchor} device={device} save={setDevice} providerInvoke={providerInvoke} stage={props.stage}/>;
+      case "appearance": return <Appearance anchor={anchor} device={device} save={setDevice} providerInvoke={providerInvoke}
+        machineName={props.machineName} stage={props.stage}/>;
       case "chat": return <Chat device={device} set={setDevice}/>;
       case "diffs": return <Diffs device={device} set={setDevice}/>;
       case "threads": return projectID && !project ? <p>{t("This project is no longer available.", "このプロジェクトは利用できなくなりました。")}</p>

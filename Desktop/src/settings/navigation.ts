@@ -60,6 +60,7 @@ const rows: readonly (readonly [SettingsPage, string, string, string, string?])[
   ["appearance", "sidebar-limits", "Usage limits in sidebar", "サイドバーの利用上限"],
   ["appearance", "boring-sidebar", "Group sidebar by project", "サイドバーをプロジェクトごとにまとめる", "folders"],
   ["appearance", "boring-sidebar-multiline", "Two-line folder rows", "フォルダの行を2行にする"],
+  ["appearance", "sidebar-device-icon", "Sidebar device icon", "サイドバーの端末アイコン", "MacBook laptop computer マシン"],
   ["appearance", "environment-identification", "Environment identification", "環境の識別", "artwork Dev Nightly"],
   ["appearance", "separate-fonts", "Separate fonts", "フォントを個別に設定"],
   ["appearance", "interface-font", "Interface font", "インターフェイスのフォント", "typography size"],
