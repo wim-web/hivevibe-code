@@ -76,6 +76,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initial
   const container = useRef<HTMLDivElement>(null);
   const branchTrigger = useRef<HTMLButtonElement>(null);
   const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const previousSession = useRef({ busy, revision });
   const mode = choices?.workspaceMode ?? workspaceMode ?? "local";
   const newWorktree = mode === "newWorktree";
   const cow = newWorktree && Boolean(choices ? choices.cow : initialCow);
@@ -84,7 +85,7 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initial
   const base = choices?.selectedBase || choices?.defaultBase;
   const branch = newWorktree ? base && displayRef(base) : choices?.current;
   const available = choices?.isRepo === true;
-  const canChangeWorkspace = available && choices.canChangeWorkspace;
+  const canChangeWorkspace = available && !busy && choices.canChangeWorkspace;
   const canChooseBranch = available && !choices.checkoutUnavailable;
   const branchLabel = !branch ? t("Select ref", "ref を選択")
     : !newWorktree ? branch
@@ -105,6 +106,12 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initial
     setPicker((current) => current === next ? undefined : next);
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    // Opening a draft temporarily locks its workspace without completing a turn or changing the revision.
+    if (previousSession.current.busy && !busy && previousSession.current.revision === revision) refresh();
+    previousSession.current = { busy, revision };
+  }, [busy, revision, refresh]);
 
   useEffect(() => {
     if (!available || !receiveCommands) return;

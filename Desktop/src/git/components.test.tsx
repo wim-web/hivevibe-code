@@ -209,6 +209,32 @@ describe("Changes panel", () => {
 });
 
 describe("Branch picker and Git actions", () => {
+  it.each(["before", "after"])("unlocks the draft workspace when the first Git read finishes %s session startup", async order => {
+    const choices: GitBranchChoices = {
+      isRepo: true, revision, workspaceMode: "newWorktree", defaultBase: main.id, startFromRemote: true,
+      canChangeWorkspace: true, refs: [main], worktrees: [],
+    };
+    const opening = Promise.withResolvers<GitResponse>();
+    const finishOpeningRead = () => act(async () => opening.resolve({ action: "branches",
+      choices: { ...choices, canChangeWorkspace: false, blockedReason: "Wait for this turn to finish." } }));
+    const invoke = vi.fn<GitInvoke>(async request => {
+      if (request.action === "branches") return { action: "branches", choices };
+      if (request.action === "setWorkspace") return { action: "setWorkspace" };
+      throw new Error("Unexpected action");
+    }).mockReturnValueOnce(opening.promise);
+    await render(<GitWorkspacePicker threadID={threadID} invoke={invoke} busy />);
+    if (order === "before") {
+      await finishOpeningRead();
+      expect(button("Workspace").hasAttribute("disabled")).toBe(true);
+    }
+    await render(<GitWorkspacePicker threadID={threadID} invoke={invoke} />);
+    if (order === "after") await finishOpeningRead();
+    expect(button("Workspace").hasAttribute("disabled")).toBe(false);
+    await click(button("Workspace"));
+    await click(button("New worktree (CoW)"));
+    expect(invoke).toHaveBeenCalledWith({ action: "setWorkspace", threadID, choice: { kind: "newWorktree", cow: true } });
+  });
+
   it("switches a draft to a new worktree and picks its base by keyboard", async () => {
     let choices: GitBranchChoices = {
       isRepo: true, revision, workspaceMode: "local", canChangeWorkspace: true, current: "main",
