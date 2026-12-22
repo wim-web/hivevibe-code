@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -57,7 +58,8 @@ function fixture(t: TestContext) {
         PATH: "/usr/bin:/bin",
         HOME: root,
         TMPDIR: root,
-        PI_CODING_AGENT_DIR: agentDir,
+        HVC_PI_BINARY: fixturePi({ directory: root, preload: join(import.meta.dirname, "fixtures", "saved-login-upstream.ts"),
+          env: { HVC_OAUTH_FIXTURE_LOG: requests, HVC_OAUTH_FIXTURE_EFFORT_LOG: efforts } }).binary, PI_CODING_AGENT_DIR: agentDir,
         HVC_LOGIN_DIR: loginDir,
         HVC_OAUTH_FIXTURE_LOG: requests,
         HVC_OAUTH_FIXTURE_EFFORT_LOG: efforts,

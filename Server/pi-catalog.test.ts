@@ -6,12 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { piProviderConfig } from "./pi-provider-config.ts";
 
 interface CatalogProvider {
   id: string;
   name: string;
   oauth?: { name: string };
   apiKey?: { name: string; keyOnly: boolean };
+  authProvider?: string;
   defaultModel: string;
   models: { id: string; name: string; levels: string[]; images?: boolean }[];
 }
@@ -102,6 +104,9 @@ test("models.json adds Pi models and endpoint-specific providers without exposin
   assert(fireworks.models.some(m => m.name === "My GLM"));
   const gateway = result.providers.find(p => p.name === "Gateway (one.invalid)")!;
   assert(gateway.apiKey?.keyOnly);
+  assert.match(gateway.id, /^custom-[0-9a-f]{32}$/);
+  assert.equal(gateway.authProvider, "my.gateway");
+  assert.equal(fireworks.authProvider, undefined);
   assert.equal(gateway.defaultModel, "test-model");
   const changed = await read("two.invalid");
   assert(!changed.providers.some(p => p.id === gateway.id));
@@ -122,4 +127,32 @@ test("models.json errors leave built-ins available and do not echo the file", as
 
 test("The catalog refuses an unknown request", async (t) => {
   assert.deepEqual(await catalog(t, { type: "status" }), { type: "catalog", error: "invalid_request" });
+});
+
+test("The Pi CLI model snapshot contains only guarded model settings", async t => {
+  const root = mkdtempSync(join(tmpdir(), "pi-model-snapshot-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "models.json"), JSON.stringify({ providers: {
+    "my.gateway": {
+      baseUrl: "https://gateway.invalid", api: "openai-responses", authHeader: true,
+      apiKey: "!file-secret", headers: { Authorization: "file-secret" },
+      models: [{ id: "gateway-model", maxTokens: 8192, headers: { "X-Token": "file-secret" } }],
+      modelOverrides: { "gateway-model": { input: ["text", "image"], headers: { Authorization: "file-secret" } } },
+    },
+    redirected: {
+      baseUrl: "https://gateway.invalid/v1", api: "openai-responses",
+      models: [{ id: "other", baseUrl: "https://other.invalid" }],
+    },
+  } }));
+
+  const { customProviderIds, modelsConfig, providers, invalid } = await piProviderConfig(() => undefined, root);
+  assert.equal(invalid, true);
+  assert.deepEqual(Object.keys(modelsConfig), ["my.gateway"]);
+  assert(!JSON.stringify(modelsConfig).includes("file-secret"));
+  assert.equal(modelsConfig["my.gateway"].baseUrl, "https://gateway.invalid/");
+  assert.equal(modelsConfig["my.gateway"].authHeader, true);
+  const [configID] = customProviderIds.keys();
+  assert.equal(customProviderIds.get(configID), "my.gateway");
+  assert.deepEqual(providers.get(configID)!.getModels()[0].input, ["text", "image"]);
+  assert.equal(providers.get(configID)!.getModels()[0].maxTokens, 8192);
 });

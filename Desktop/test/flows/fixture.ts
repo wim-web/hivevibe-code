@@ -1,3 +1,4 @@
+import { fixturePi } from "../../../scripts/fixtures/pi-cli.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -71,6 +72,7 @@ export function fixture(bundle: HostBundle) {
   const draft = "下書きから続ける";
   const attachment = textAttachment("移行したメモ\nwith a second line\n");
   const env: NodeJS.ProcessEnv = {
+    HVC_PI_BINARY: fixturePi({ directory: root }).binary,
     HOME: home, TMPDIR: root, PATH: `${bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: join(home, ".config"),
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "file", GIT_TERMINAL_PROMPT: "0",
     CODEX_HOME: join(home, ".codex"), CODEX_FIXTURE_ACCOUNT: "apiKey", CODEX_FIXTURE_LOG: logPath,

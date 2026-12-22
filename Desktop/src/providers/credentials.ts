@@ -12,6 +12,7 @@ export { keychainService };
 export const serverPasswordAccount = (provider: string) => provider + ".server-password";
 
 export interface CredentialVault {
+  service?: string;
   exists(account: string): Promise<boolean>;
   get(account: string): Promise<string | undefined>;
   set(account: string, value: string): Promise<void>;
@@ -26,7 +27,7 @@ export function keyringVault(service = keychainService, packaged = false): Crede
   if (packaged) {
     const client = () => import("../keychain/client");
     return {
-      exists,
+      service, exists,
       async get(account) { return (await client()).requestKeychain({op: "get", service, account}); },
       async set(account, value) { await (await client()).requestKeychain({op: "set", service, account, value}); },
       async remove(account) { await (await client()).requestKeychain({op: "remove", service, account}); },
@@ -35,7 +36,7 @@ export function keyringVault(service = keychainService, packaged = false): Crede
   // Import on first access so discovery on accounts with CLI sign-ins never loads the Keychain backend.
   const entry = async (account: string) => new (await import("@napi-rs/keyring")).AsyncEntry(service, account);
   return {
-    exists,
+    service, exists,
     async get(account) { return (await entry(account)).getPassword(); },
     async set(account, value) { await (await entry(account)).setPassword(value); },
     async remove(account) { await (await entry(account)).deleteCredential(); },
@@ -65,7 +66,7 @@ export function piLoginDirectory(env: NodeJS.ProcessEnv): string {
 export async function readJSON(path: string, maximumSize = 12 * 1024 * 1024): Promise<unknown> {
   try {
     const info = await stat(path);
-    if (info.isFile() && info.size <= maximumSize) return JSON.parse(await readFile(path, "utf8"));
+    if (info.isFile() && info.size <= maximumSize) return JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
   } catch {}
 }
 
@@ -74,7 +75,7 @@ const loginDefaults = z.object({defaultProvider: z.string().optional(), defaultM
   defaultThinkingLevel: thinkingLevel.optional().catch(undefined)});
 const knownOrder = ["anthropic", "openai", "openai-codex", "github-copilot"];
 
-export async function savedLogins(directory: string, catalog: Map<string, CatalogProvider>): Promise<ModelSettings[]> {
+export async function savedPiAuth(directory: string, catalog: Map<string, CatalogProvider>) {
   const path = await canonicalPath(directory);
   const [rawAuth, rawDefaults] = await Promise.all([readJSON(join(path, "auth.json")), readJSON(join(path, "settings.json"))]);
   const auth = z.record(z.string(), z.unknown()).safeParse(rawAuth).data ?? {};
@@ -95,5 +96,5 @@ export async function savedLogins(directory: string, catalog: Map<string, Catalo
     if (preferred) profiles.unshift(profile);
     else profiles.push(profile);
   }
-  return profiles;
+  return {auth, profiles};
 }

@@ -37,7 +37,6 @@ import { createSecretRequests } from "./secret-requests.ts";
 import type { SecretResponse } from "./secret-requests.ts";
 import type { RunningMcpServer, ToolResponse } from "./mcp-server.ts";
 import { piSessionRecords } from "./thread-history.ts";
-import type { PiSdk } from "./thread-history.ts";
 import { createThreadReader, promptHandoff, quotedMessage, threadContextNote, withInlineContext } from "./thread-reader.ts";
 import type { PromptHandoffInput, ReadableThread } from "./thread-reader.ts";
 import { toolPermissions } from "./tool-approval.ts";
@@ -133,9 +132,6 @@ const adapters: Record<AgentKind, string> = {
 
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
-// Pi's SDK takes about a third of a second to load. Only read_thread and a thread that ran on Pi need it, so it loads
-// on the first read or when the thread's folder holds a Pi session.
-const loadPi = (): Promise<PiSdk> => import("@earendil-works/pi-coding-agent");
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const { emit, close: closeOutput, setResponseStreaming, resetReply } = createWorkerOutput(write, { keepsReplyAcrossHistory: true });
@@ -473,7 +469,7 @@ async function open(command: OpenCommand) {
   if (typeof sessionDir !== "string" || !sessionDir) throw new Error("The thread’s history folder is missing.");
   mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
   agentConfig = { provider: config.provider.toLowerCase(), model: config.model.trim() };
-  let foreign = await piSessionRecords(sessionDir, loadPi);
+  let foreign = piSessionRecords(sessionDir);
   const inheritedCutoff = sideChatSource?.cutoff;
   if (inheritedCutoff && foreign.length) {
     const cutoffIndex = foreign.findIndex(({ id }) => id === inheritedCutoff);
@@ -489,7 +485,7 @@ async function open(command: OpenCommand) {
   const saved = transcript.history();
   if (saved.length) emit({ type: "history", messages: saved });
 
-  threadReader = createThreadReader({ loadPi, redact });
+  threadReader = createThreadReader({ redact });
   threadReader.remember(command.readableThreads, saved);
   secrets = createSecretRequests({ threadID, currentTurn, emit, redact });
   questions = createAgentQuestions({ threadID, currentTurn, emit, redact, stopTurn: stopActive });

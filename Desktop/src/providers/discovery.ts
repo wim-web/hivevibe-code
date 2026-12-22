@@ -5,10 +5,11 @@ import { z } from "zod";
 import type { ModelSettings, Workspace } from "../domain";
 import { agentStatus, catalogProvider, cloudCatalog, limitRetryAt, nativeProviders, providerID, providerLimit, type AgentStatus, type CloudEnvironment,
   type AgentRuntime, type CatalogProvider, type ProviderEntry, type ProviderLimit, type ProviderList, type ProviderModel } from "./contract";
-import { readJSON, savedLogins, serverPasswordAccount, type CredentialVault } from "./credentials";
+import { readJSON, savedPiAuth, serverPasswordAccount, type CredentialVault } from "./credentials";
 import { accountName, agentFamily, authKind, defaultModelID, enabled, legacyPiProviders, localModel, modelSettings,
   normalizeLocalEndpoint, namedAccount, piCatalogID, providerName } from "./model";
 import type { ProviderTransport } from "./server";
+import { piKeyShareStatus } from "./piKeySharing";
 
 function isProvider(value: string): boolean {
   return providerID.safeParse(value).success && value !== "pi:openai";
@@ -67,7 +68,7 @@ const catalogProviders = z.array(z.unknown()).transform((entries) => entries.fla
   const parsed = catalogProvider.safeParse(entry).data;
   return parsed ? [parsed] : [];
 }));
-const catalogEvent = z.object({type: z.literal("catalog"), providers: catalogProviders.optional(), modelsConfigWarning: z.boolean().optional()});
+const catalogEvent = z.object({type: z.literal("catalog"), providers: catalogProviders.optional(), piInstalled: z.boolean().optional(), modelsConfigWarning: z.boolean().optional()});
 const catalogFile = z.object({providers: catalogProviders});
 const done = z.object({type: z.literal("done")});
 const isDone = (event: unknown) => done.safeParse(event).success;
@@ -113,6 +114,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
   let local: {endpoint: string; models: ProviderModel[]} | undefined;
   let checkedAt: number | undefined;
   let agentCheckedAt: number | undefined;
+  let piInstalled: boolean | undefined;
   let catalogUnavailable = false;
   let modelsConfigWarning: boolean | undefined;
   let agentUnavailable = false;
@@ -137,9 +139,10 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
     try {
       const [event] = await transport.request("pi-catalog.ts", piEnv, {type: "catalog"},
         (event) => catalogEvent.safeParse(event).success);
-      const {providers: entries, modelsConfigWarning: warning} = catalogEvent.parse(event);
+      const {providers: entries, modelsConfigWarning: warning, piInstalled: installed} = catalogEvent.parse(event);
       if (!entries?.length) throw new Error("Pi model catalog is unavailable.");
       useCatalog(entries);
+      piInstalled = installed;
       modelsConfigWarning = warning;
       catalogUnavailable = false;
       const temp = `${catalogPath}.${randomUUID()}.tmp`;
@@ -205,14 +208,18 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
     return refreshTask;
   }
 
-  async function profiles() {
+  async function piAuth() {
     await catalogLoaded;
-    return savedLogins(loginDirectory, catalog);
+    return savedPiAuth(loginDirectory, catalog);
+  }
+
+  async function profiles() {
+    return (await piAuth()).profiles;
   }
 
   async function list(): Promise<ProviderList> {
     const revision = ++listRevision;
-    const logins = await profiles();
+    const {auth, profiles: logins} = await piAuth();
     const ws = workspace();
     const ids = [...agentProviders(ws), ...piProviders(ws, logins)];
     const addable: ProviderList["addable"] = [];
@@ -234,19 +241,21 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
       const saved = logins.filter(({provider}) => provider === id);
       const on = enabled(ws, id);
       const exists = (account: string) => vault.exists(account).catch(() => false);
-      const signedIn = kind === "apiKey" ? await exists(id) : kind === "piSignIn" ? saved.length > 0
+      const keySaved = kind === "apiKey" ? await exists(id) : undefined;
+      const signedIn = kind === "apiKey" ? keySaved === true : kind === "piSignIn" ? saved.length > 0
         : kind === "agentCLI" ? status?.auth === "authenticated" : true;
       const model = status?.models.find(({isDefault}) => isDefault)?.id ?? status?.models[0]?.id ?? defaultModelID(id, route);
       const providerProfiles = kind === "piSignIn" ? saved : [id === "local" ? localModel(ws, model) : modelSettings(id, model)];
       const endpoint = id === "local" ? localModel(ws, model).endpoint : undefined;
       return {
         id, family, kind, name: preferences.displayName ?? providerName(id, route), preferences, enabled: on,
-        status: !on ? "disabled" : kind !== "agentCLI" ? (signedIn ? "ready" : "warning")
+        status: !on ? "disabled" : kind !== "agentCLI" ? (piInstalled === false ? "error" : signedIn ? "ready" : "warning")
           : status == null ? (agentUnavailable ? "error" : "checking") : !status.installed ? "error"
           : status.auth === "unauthenticated" || status.error && !signedIn ? "warning" : "ready",
         signedIn, authLabel: status?.authLabel, error: status?.error,
         version: status?.version, executablePath: status?.executablePath,
         keyOnly: kind === "apiKey" ? (route?.apiKey?.keyOnly ?? true) : undefined,
+        keySaved, piKeyShare: kind === "apiKey" ? piKeyShareStatus(id, route, vault.service, keySaved === true, auth) : undefined,
         serverPasswordSaved: id === "opencode" && preferences.serverUrl ? await exists(serverPasswordAccount(id)) : undefined,
         localKeySaved: endpoint ? await exists("local:" + endpoint) : undefined,
         signInCommand: signInCommand(id, status, preferences.homePath),
@@ -255,7 +264,7 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
       };
     }));
     const result = {entries, addable: addable.sort((a, b) => a.name.localeCompare(b.name)), checkedAt,
-      catalogUnavailable, modelsConfigWarning, agentUnavailable};
+      catalogUnavailable, modelsConfigWarning, agentUnavailable, piInstalled};
     if (revision === listRevision) lastList = result;
     return result;
   }

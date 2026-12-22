@@ -1,7 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentRecord, AgentWidget, SentAttachment } from "./agent-transcript.ts";
+import type { AgentRecord, SentAttachment } from "./agent-transcript.ts";
 import { agentProviderKind } from "./agent-provider.ts";
+import { parseSessionEntries, SessionManager } from "./pi-session.ts";
+import type { PiBranchEntry, PiEntry, PiMessage, PiMessageEntry } from "./pi-session.ts";
+
+export type { PiAttachment, PiEntry, PiMessage } from "./pi-session.ts";
 import { piWidget } from "./visualize-tools.ts";
 
 // A started thread may move between an agent's own program and Pi, as it moves between agents. Each side keeps the
@@ -15,77 +19,9 @@ import { piWidget } from "./visualize-tools.ts";
 // So the side the thread runs on holds the whole thread, for the transcript, forks and read_thread. The model learns
 // what its own session has not seen from a context handoff ahead of the next message (context-handoff.ts).
 
-export interface PiAttachment {
-  storedFile?: SentAttachment["storedFile"];
-  id: string;
-  name?: string;
-  mimeType?: string;
-  textData?: string;
-  messageQuote?: SentAttachment["messageQuote"];
-}
-
-export interface PiBlock {
-  type?: string;
-  text?: string;
-  data?: string;
-  mimeType?: string;
-}
-
-export interface PiMessage {
-  role?: string;
-  content?: string | PiBlock[];
-  stopReason?: string;
-  provider?: string;
-  model?: string;
-  toolName?: string;
-  isError?: boolean;
-  workspaceInput?: { text?: string; attachments?: PiAttachment[] };
-  workspaceModel?: { provider?: unknown; model?: unknown };
-  workspaceHandoff?: { none?: boolean; fromProvider?: unknown; fromModel?: unknown };
-  workspaceAutomationTaskID?: string;
-  workspaceQueuedID?: string;
-  workspaceSubmissionID?: string;
-}
-
-export interface PiMessageEntry {
-  type: "message";
-  id?: string;
-  timestamp?: string;
-  message: PiMessage;
-}
-
-export interface PiCustomEntry {
-  type: "custom";
-  id?: string;
-  timestamp?: string;
-  customType?: string;
-  data?: unknown;
-}
-
-export interface PiOtherEntry {
-  type: "session" | "thinking_level_change" | "model_change" | "usage" | "compaction" | "branch_summary" |
-    "custom_message" | "context_edit" | "label" | "session_info";
-  id?: string;
-  timestamp?: string;
-}
-
-export type PiEntry = PiMessageEntry | PiCustomEntry | PiOtherEntry;
-
 interface PiCustomData {
   previousLeaf?: string;
   records?: AgentRecord[];
-}
-
-export interface PiSessionManager {
-  getBranch(fromId?: string): PiEntry[];
-  getEntry(id: string): unknown;
-}
-
-export interface PiSdk {
-  parseSessionEntries(content: string): PiEntry[];
-  SessionManager: {
-    inMemory(cwd?: string, options?: unknown, entries?: PiEntry[]): PiSessionManager;
-  };
 }
 
 export interface PiImage {
@@ -162,20 +98,21 @@ export function piSentImages(message: PiMessage) {
   }));
 }
 
-/**
- * A Pi session's entries as the app shows them: the current branch, and before each /clear the conversation it left.
- * `manager` is a SessionManager.
- */
-export function visibleSessionEntries(manager: PiSessionManager) {
-  const segments: PiEntry[][] = [];
+/** The current branch and the conversation before each /clear, from oldest to newest. */
+export function visibleSessionEntries(manager: Pick<SessionManager, "getBranch">) {
+  const segments: PiBranchEntry[][] = [];
+  const roots = new Set<string>();
   let branch = manager.getBranch();
-  for (let guard = 0; guard < 1000 && branch.length; guard += 1) {
-    segments.unshift(branch);
-    const previous = freshContextPrevious(branch[0]);
-    if (!previous || !manager.getEntry(previous)) break;
+  while (branch.length) {
+    const root = branch[0];
+    if (roots.has(root.id)) throw new Error("The conversation history has an invalid branch.");
+    roots.add(root.id);
+    segments.push(branch);
+    const previous = freshContextPrevious(root);
+    if (!previous) break;
     branch = manager.getBranch(previous);
   }
-  return segments.flat();
+  return segments.reverse().flat();
 }
 
 /** The text read_thread and a handoff give for a Pi message: what the user wrote, and a mark for each image. */
@@ -282,21 +219,17 @@ export function piRecords(entries: PiEntry[]) {
   return records;
 }
 
-/**
- * The Pi session in a thread's folder as records, or none when the folder has no session. `loadPi` loads Pi's SDK,
- * which only a folder with a session needs.
- */
-export async function piSessionRecords(sessionDir: string, loadPi: () => PiSdk | Promise<PiSdk>) {
+/** The Pi session in a thread's folder as records, or none when the folder has no session. */
+export function piSessionRecords(sessionDir: string) {
   if (!existsSync(sessionDir)) return [];
   const files = readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl"));
   if (!files.length) return [];
   if (files.length > 1) throw new Error("This conversation has more than one history file.");
-  const { parseSessionEntries, SessionManager } = await loadPi();
-  return sessionFileRecords(join(sessionDir, files[0]), { parseSessionEntries, SessionManager });
+  return sessionFileRecords(join(sessionDir, files[0]));
 }
 
 /** The records of one Pi session file. A file without a session's header holds nothing to show. */
-export function sessionFileRecords(file: string, { parseSessionEntries, SessionManager }: PiSdk) {
+export function sessionFileRecords(file: string) {
   const entries = parseSessionEntries(readFileSync(file, "utf8"));
   if (entries[0]?.type !== "session") return [];
   return piRecords(visibleSessionEntries(SessionManager.inMemory(undefined, undefined, entries)));

@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -146,7 +147,7 @@ async function openWorker(
     env: {
       HOME: directory,
       PATH: "/usr/bin:/bin",
-      PI_CODING_AGENT_DIR: agentDir,
+      HVC_PI_BINARY: fixturePi({ directory: directory }).binary, PI_CODING_AGENT_DIR: agentDir,
       PI_OFFLINE: "1",
       PI_TELEMETRY: "0",
       SHELL: "/bin/sh",

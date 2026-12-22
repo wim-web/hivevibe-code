@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fixturePi } from "./fixtures/pi-cli.mjs";
 import { serverTestFiles } from "./fixtures/server-files.mjs";
 
 const usage = `Usage: node scripts/verify-headless.mjs
@@ -32,11 +33,6 @@ async function verify() {
   assert.equal(process.platform, "darwin", "Desktop tests require macOS.");
   const workspace = resolve(import.meta.dirname, "..");
   const serverDir = join(workspace, "Server");
-  const sdk = "node_modules/@earendil-works/pi-coding-agent";
-  const manifest = join(serverDir, sdk, "package.json");
-  const locked = JSON.parse(readFileSync(join(serverDir, "package-lock.json"), "utf8")).packages[sdk].version;
-  assert(existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).version === locked,
-    "Install the pinned Pi SDK with npm --prefix Server ci --ignore-scripts --omit=optional --omit=peer from the repository root.");
   const remote = join(workspace, "Remote");
   const desktop = join(workspace, "Desktop");
   assert(existsSync(join(desktop, "node_modules/electron/package.json")),
@@ -48,7 +44,7 @@ async function verify() {
     "Install the pinned Remote dependencies with npm --prefix Remote ci --ignore-scripts from the repository root.");
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-headless-")));
   const environment = {
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: dirname(process.execPath) + ":/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: root,
     PI_CODING_AGENT_DIR: join(root, "pi-agent"),
     TMPDIR: root,
@@ -88,14 +84,16 @@ async function verify() {
     }
     // Node runs Server's .ts files by stripping their types, so only this step checks them. It uses Desktop's compiler.
     await run("Server: TypeScript", process.execPath, ["Desktop/node_modules/typescript/bin/tsc", "-p", "Server/tsconfig.json"]);
+    const pi = fixturePi({ directory: root });
     const [tap] = await run("Pi logins, tool approvals and questions", process.execPath,
-      ["--test", "--test-reporter=tap", ...serverTestFiles(serverDir).map(name => `Server/${name}`)]);
+      ["--test", "--test-reporter=tap", ...serverTestFiles(serverDir).map(name => `Server/${name}`)],
+      { env: { ...environment, HVC_PI_BINARY: pi.binary } });
     assert.match(tap, /^# pass [1-9]\d*$/m, "The Node test runner reported no passes.");
     assert.match(tap, /^# skipped 0$/m, "The Node test runner must report zero skips.");
     assert.match(tap, /^# todo 0$/m, "The Node test runner must report zero pending tests.");
 
     // The remote access page and its server: types, then the build, then the tests, which run the built page.
-    const remoteTool = { cwd: remote, env: { ...environment, NO_COLOR: "1", PATH: `${dirname(process.execPath)}:${environment.PATH}` } };
+    const remoteTool = { cwd: remote, env: { ...environment, NO_COLOR: "1" } };
     await run("Remote access: TypeScript", process.execPath, ["node_modules/typescript/bin/tsc", "--noEmit"], remoteTool);
     await run("Remote access: build", process.execPath, ["node_modules/vite/bin/vite.js", "build"], remoteTool);
     const [remoteTests] = await run("Remote access: tests", process.execPath,

@@ -9,9 +9,8 @@ import { agentHistoryType, freshContextType, piSessionRecords } from "./thread-h
 import { piShowWidget } from "./visualize-tools.ts";
 import type { SessionManager as PiSessionManager } from "@earendil-works/pi-coding-agent";
 
-const { parseSessionEntries, SessionManager } = await import("@earendil-works/pi-coding-agent");
+const { SessionManager } = await import("@earendil-works/pi-coding-agent");
 type AppendedMessage = Parameters<PiSessionManager["appendMessage"]>[0] & Record<string, unknown>;
-const loadPi = async () => ({ parseSessionEntries, SessionManager });
 const text = (role: string, value: string, fields: Record<string, unknown> = {}) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now(), ...fields }) as AppendedMessage;
 const toolResult = (toolName: string, value: unknown) => text("toolResult", JSON.stringify(value), { toolName, isError: false });
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
@@ -57,7 +56,7 @@ test("Pi's saved session reads as the records an agent's history keeps", async (
   } as AppendedMessage);
   const cut = manager.appendMessage(text("assistant", "Half", { stopReason: "aborted" }));
 
-  const records = (await piSessionRecords(root, loadPi)).map(({ at, ...record }) => {
+  const records = (piSessionRecords(root)).map(({ at, ...record }) => {
     assert.equal(typeof at === "number" || at === undefined, true);
     return record;
   });
@@ -99,7 +98,7 @@ test("an agent's history takes in Pi's session once, and its session is owed wha
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const sessionDir = join(root, randomUUID());
   mkdirSync(sessionDir);
-  assert.deepEqual(await piSessionRecords(sessionDir, () => assert.fail("A folder without a session loads no SDK.")), []);
+  assert.deepEqual(piSessionRecords(sessionDir), []);
 
   // The thread starts on the agent.
   let transcript = openAgentTranscript(sessionDir, { agent: "codex" });
@@ -113,18 +112,18 @@ test("an agent's history takes in Pi's session once, and its session is owed wha
   const asked = manager.appendMessage({ ...text("user", "two"), workspaceModel: { provider: "local", model: "m" } } as AppendedMessage);
   const answered = manager.appendMessage(text("assistant", "second", { stopReason: "stop" }));
 
-  transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: await piSessionRecords(sessionDir, loadPi) });
+  transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: piSessionRecords(sessionDir) });
   assert.deepEqual(transcript.records().map(({ id }) => id), [sent.id, reply.id, asked, answered]);
   assert.deepEqual(transcript.catchUp, { after: reply.id });
   assert.equal(transcript.session, "s1");
   // Opening again adds nothing, and the handoff stays owed until it goes out.
-  transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: await piSessionRecords(sessionDir, loadPi) });
+  transcript = openAgentTranscript(sessionDir, { agent: "codex", foreign: piSessionRecords(sessionDir) });
   assert.equal(transcript.records().length, 4);
   assert.deepEqual(readAgentThread(sessionDir)!.catchUp, { after: reply.id });
   transcript.settleCatchUp();
 
   // Another agent has no session for the thread: it is owed all of it, and the first agent keeps what it saw.
-  transcript = openAgentTranscript(sessionDir, { agent: "claude", foreign: await piSessionRecords(sessionDir, loadPi) });
+  transcript = openAgentTranscript(sessionDir, { agent: "claude", foreign: piSessionRecords(sessionDir) });
   assert.deepEqual(readAgentThread(sessionDir), {
     agent: "claude", session: undefined, others: { codex: { session: "s1", seen: answered } },
     catchUp: { after: undefined, from: "codex" },

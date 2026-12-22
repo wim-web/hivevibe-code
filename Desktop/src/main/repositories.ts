@@ -168,7 +168,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       config, runtime: launch.runtime,
       options: {
         cwd, nodePath: runtime.nodePath, serverPath: runtime.serverPath, signal,
-        env: workerEnvironment(runtime.env, state.store.root, config, launch.loginDirectory),
+        env: workerEnvironment(runtime.env, state.store.root, config, launch.loginDirectory, launch.keychainService),
         credential: runtime.providers.credential,
       },
     };

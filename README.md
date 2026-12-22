@@ -30,6 +30,26 @@ HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエー�
 
 ショートカットを別のアプリが使用中なら、**ファイル → 範囲を撮影…** から開始できます。初回に macOS が画面収録の許可を求めた場合は、システム設定の「プライバシーとセキュリティ」で許可してください。
 
+## Pi を使う
+
+Pi 経由のモデル（ローカルモデルを含む）を使うには、Mac に [Pi CLI](https://pi.dev/) 1.10.0 以降をインストールします。すでにターミナルや Paseo、T3 Code で使っている場合は、同じ `pi` が PATH にあれば使えます。npm で検証済みの版を入れる場合は Node.js 22.19 以降が必要です。
+
+```sh
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
+```
+
+インストール後は **設定 → プロバイダー → 更新** を押します。Pi CLI がなくても保存済みの会話を読めます。Codex、Claude Code、GitHub Copilot、OpenCode を直接使う場合も Pi CLI は不要です。
+
+### API キーを他の Pi クライアントと共有する
+
+1. **設定 → プロバイダー** で、Pi の API キーを使うプロバイダーを選び、キーをキーチェーンに保存します。
+2. **API キーを Pi と共有 → 共有…** を選び、アクセスに関する説明を確認します。単一の API キーを使うプロバイダーが対象です。
+3. Pi が初めてキーを読むとき、macOS がアクセス許可を求める場合があります。「常に許可」を選ぶと、同じユーザー権限の別のプログラムも `/usr/bin/security` を通してそのキーを取得できるようになります。
+
+共有は任意です。共有したキーはキーチェーンに残り、Pi の `auth.json` には [取得コマンド](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md#load-an-api-key-from-a-command) だけが入ります。既存の OAuth ログインや別の認証情報は上書きしません。**Pi の参照を削除** で共有を解除できます。すでに起動中の Pi が持つキャッシュや macOS 側のアクセス許可は別に残ります。
+
+Pi の設定場所は通常 `~/.pi/agent` です。`PI_CODING_AGENT_DIR` で変更できます。HiveVibe Code は Pi の設定、スキル、拡張、対応する `models.json` のモデル定義を読み込みます。キーの送信先を保護するため、独自の認証コマンドやヘッダー、組み込みプロバイダーの接続先変更は取り込みません。会話はワークスペースの `sessions` 以下に Pi 形式で保存し、分岐しても元の会話を残します。別アプリの履歴一覧には自動で追加されません。
+
 ## 開発者向け
 
 <details>
@@ -60,6 +80,8 @@ npm --prefix Desktop run package:mac
 プレビュー版は `dist/HiveVibe Code Preview.app`（バンドル ID は `com.hivevibe.code.preview`）に作成され、データは `~/.hvc-preview` に保存されます。初回ビルド時に `~/Library/Application Support/HiveVibe Code Signing/` に生成される秘密鍵は共有しないでください。
 
 ### ヘッドレス検証
+
+テストでは開発用依存関係の Pi CLI を一時ディレクトリから呼び出します。配布版には `pi-coding-agent` を含めません。モデル一覧とログインには `pi-ai`、ツール連携には `pi-mcp` を使用します。
 
 依存パッケージのインストール後、アプリを起動せずに[PR と同じ検証](.github/workflows/verify.yml)を実行できます。
 

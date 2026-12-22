@@ -27,6 +27,8 @@ try {
   assert.deepEqual(JSON.parse(documents)[0].LSItemContentTypes, ["public.png", "public.jpeg"]);
   assert.deepEqual(readdirSync(output).filter(name => name.endsWith(".zip")), [asset]);
   assert.deepEqual(await verifyBundle(app, build.version, fingerprint), build);
+  assert(!existsSync(join(app, "Contents/Resources/Server/node_modules/@earendil-works/pi-coding-agent")),
+    "The released app must use an external Pi CLI.");
   await assert.rejects(verifyBundle(app, build.version));
   await assert.rejects(verifyBundle(app, "2020.01.01-1111111", fingerprint));
   console.log("PASS release metadata, P12 signing, reject wrong signer and wrong version");

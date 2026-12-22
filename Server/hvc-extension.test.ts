@@ -3,9 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createHvcExtension, expandSkillChips, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
-import type { WorkerEvent } from "./worker-output.ts";
+import { expandSkillChips, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
 
 test("/compact parses like T3 Code's Pi command", () => {
   assert.deepEqual(parseCompactCommand("/compact"), {});
@@ -16,15 +14,13 @@ test("/compact parses like T3 Code's Pi command", () => {
 });
 
 test("the command list follows Pi's get_commands with /compact first", () => {
-  const commands = sessionCommands({
-    extensionRunner: { getRegisteredCommands: () => [
-      { invocationName: "deploy", description: "Deploy the app" }, { invocationName: "compact", description: "dup" },
-    ] },
-    promptTemplates: [{ name: "review", description: "Review the diff" }],
-    resourceLoader: { getSkills: () => ({ skills: [
-      { name: "pdf", description: "Read PDFs", sourceInfo: { scope: "user" } },
-    ] }) },
-  } as unknown as Parameters<typeof sessionCommands>[0]);
+  const { commands, skills } = sessionCommands([
+    { name: "deploy", source: "extension", description: "Deploy the app" },
+    { name: "compact", source: "extension", description: "dup" },
+    { name: "review", source: "prompt", description: "Review the diff" },
+    { name: "skill:pdf", source: "skill", description: "Read PDFs", sourceInfo: { scope: "user", path: "/pdf/SKILL.md" } },
+  ]);
+  assert.deepEqual(skills, [{ name: "pdf", filePath: "/pdf/SKILL.md" }]);
   assert.deepEqual(commands, [
     { name: "compact", description: "Summarize the conversation and reduce context usage", source: "builtin" },
     { name: "deploy", description: "Deploy the app", source: "extension" },
@@ -47,17 +43,4 @@ test("$skill chips append each skill once, like T3 Code", async (t) => {
     `References are relative to ${root}.\n\nUse pdftotext.\n</skill>`);
   assert.equal((await expandSkillChips("/skill:pdf with $pdf", skills)).text, "/skill:pdf with $pdf");
   assert.deepEqual((await expandSkillChips("$gone", skills)).failed, [skills[1]]);
-});
-
-test("the HiveVibe Code extension reports an untrusted folder once", async () => {
-  const handlers: Record<string, (...args: unknown[]) => unknown> = {};
-  const events: WorkerEvent[] = [];
-  createHvcExtension({ emit: (event) => events.push(event), skills: () => [] })({
-    on: (name: string, handler: (...args: unknown[]) => unknown) => { handlers[name] = handler; },
-  } as ExtensionAPI);
-  const ctx = { isProjectTrusted: () => false, cwd: "/repo" };
-  handlers.before_agent_start!({}, ctx);
-  handlers.before_agent_start!({}, ctx);
-  assert.deepEqual(events, [{ type: "notice", level: "warning", code: "projectUntrusted", text: "/repo" }]);
-  assert.equal(await handlers.input!({ text: "plain" }), undefined);
 });

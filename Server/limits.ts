@@ -12,6 +12,7 @@ import {
 } from "./limit-windows.ts";
 import { type LimitsFailure, getJSON, LimitsError, limitsFailure } from "./limits-request.ts";
 import type { OAuthCredential, Provider } from "@earendil-works/pi-ai";
+import { FileAuthStorageBackend } from "./pi-auth.ts";
 
 interface LimitsRead {
   plan?: string;
@@ -26,10 +27,6 @@ interface ProviderEntry {
 type ProviderLimits = { provider: string } & (LimitsRead | LimitsFailure);
 
 type AuthFile = Record<string, Partial<OAuthCredential> | null | undefined>;
-
-interface AuthStore {
-  withLockAsync<T>(fn: (contents: string | undefined) => Promise<{ result: T; next?: string }>): Promise<T>;
-}
 
 type SavedRead =
   | { id: string; entry: ProviderEntry; credential: OAuthCredential; result?: undefined }
@@ -106,7 +103,7 @@ function parse(contents: string | undefined): AuthFile {
   return data;
 }
 
-async function savedCredential(id: string, entry: ProviderEntry, store: AuthStore, signal: AbortSignal) {
+async function savedCredential(id: string, entry: ProviderEntry, store: FileAuthStorageBackend, signal: AbortSignal) {
   return store.withLockAsync(async (contents) => {
     let data: AuthFile;
     try { data = parse(contents); }
@@ -127,7 +124,7 @@ function failure(provider: string, error: unknown) {
   return { provider, ...limitsFailure(error) };
 }
 
-async function readAll(requested: string[], store: AuthStore, signal: AbortSignal) {
+async function readAll(requested: string[], store: FileAuthStorageBackend, signal: AbortSignal) {
   // Take each saved sign-in in turn: the file lock is not reentrant within one process.
   const credentials: SavedRead[] = [];
   for (const id of requested) {
@@ -168,10 +165,6 @@ async function main() {
     for (const provider of requested) emit({ type: "limits", provider, error: "signed_out" });
     emit({ type: "done" });
   } else {
-    // Pi 1.6.1 keeps its file backend internal to the coding-agent package.
-    const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-    const { FileAuthStorageBackend }: { FileAuthStorageBackend: new (path: string) => AuthStore } =
-      await import(new URL("./core/auth-storage.js", sdk).href);
     const store = new FileAuthStorageBackend(authPath);
     for (const result of await readAll(requested, store, signal)) emit({ type: "limits", ...result });
     emit({ type: "done" });

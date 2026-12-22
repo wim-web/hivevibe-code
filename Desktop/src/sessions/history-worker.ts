@@ -12,14 +12,14 @@ type HistoryModule = {
   agentHistory(records: Row[]): unknown[];
   sentAttachment(records: Row[], type: AttachmentKind, messageID: string, attachmentID: string): unknown;
 };
+type PiManager = { getBranch(): Row[] };
+type PiSessionModule = {
+  parseSessionEntries(text: string): Row[];
+  SessionManager: { inMemory(cwd: undefined, options: undefined, entries: Row[]): PiManager };
+};
 type PiHistoryModule = {
   piRecords(entries: Row[]): Row[];
   visibleSessionEntries(manager: PiManager): Row[];
-};
-type PiManager = { getBranch(): Row[] };
-type PiSDK = {
-  parseSessionEntries(text: string): unknown[];
-  SessionManager: { inMemory(cwd: undefined, options: undefined, entries: Row[]): PiManager };
 };
 
 const object = (value: unknown): value is Row => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -65,20 +65,6 @@ function readRecords(text: string | undefined): Row[] {
   }) ?? [];
 }
 
-// A parent is either null or an entry Pi appended earlier. Checking it here also prevents a malformed file from
-// making the SDK's branch traversal loop on a cycle.
-function checkedPiEntries(entries: Row[]): Row[] {
-  const seen = new Set<string>();
-  for (const entry of entries.slice(1)) {
-    if ((typeof entry.parentId === "string" && !seen.has(entry.parentId)) ||
-        (typeof entry.id === "string" && seen.has(entry.id))) {
-      throw new Error("The conversation history has an invalid branch.");
-    }
-    if (typeof entry.id === "string") seen.add(entry.id);
-  }
-  return entries;
-}
-
 function importedMessages(entries: Row[]): unknown[] {
   return entries.flatMap((entry) => {
     const message = entry.message;
@@ -120,13 +106,13 @@ async function read(request: HistoryRequest): Promise<HistoryResult> {
   let records = native;
   let imported: unknown[] | undefined;
   if (files.pi) {
-    const sdk: PiSDK = await import(moduleAt(serverPath, "node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js"));
-    const entries = sdk.parseSessionEntries(files.pi).filter(object);
+    const { parseSessionEntries, SessionManager }: PiSessionModule = await import(moduleAt(serverPath, "pi-session.ts"));
+    const entries = parseSessionEntries(files.pi);
     if (entries[0]?.type === "session") {
       if (typeof entries[0].id !== "string" || entries[0].id.toLowerCase() !== basename(sessionDir).toLowerCase()) {
         throw new Error("Conversation history does not match its ID.");
       }
-      const manager = sdk.SessionManager.inMemory(undefined, undefined, checkedPiEntries(entries));
+      const manager = SessionManager.inMemory(undefined, undefined, entries);
       if (options.imported) {
         if (request.kind === "attachment") return;
         imported = importedMessages(manager.getBranch());

@@ -1,7 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { WorkerEvent } from "./worker-output.ts";
-import type { AgentSession, ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
 
 export interface SlashCommand {
   name: string;
@@ -10,7 +8,7 @@ export interface SlashCommand {
   scope?: string;
 }
 
-export type SkillRef = Pick<Skill, "name" | "filePath">;
+export interface SkillRef { name: string; filePath: string }
 
 /** T3 Code's PI_COMPACT_SLASH_COMMAND: Pi's RPC command list leaves out its TUI builtins, so the app adds /compact. */
 export const compactCommand: SlashCommand = {
@@ -31,21 +29,22 @@ export function parseCompactCommand(text: unknown) {
   return customInstructions ? { customInstructions } : {};
 }
 
-/** Pi RPC's get_commands: extension commands, prompt templates, then skills. */
-export function sessionCommands(
-  session: Pick<AgentSession, "extensionRunner" | "promptTemplates" | "resourceLoader">
-) {
-  const text = (value: unknown) => typeof value === "string" ? value : undefined;
-  return [
-    compactCommand,
-    ...session.extensionRunner.getRegisteredCommands()
-      .filter(({ invocationName }) => invocationName !== compactCommand.name)
-      .map(({ invocationName, description }) => ({ name: invocationName, description: text(description), source: "extension" as const })),
-    ...session.promptTemplates.map(({ name, description }) => ({ name, description: text(description), source: "prompt" as const })),
-    ...session.resourceLoader.getSkills().skills.map(({ name, description, sourceInfo }) => ({
-      name: `skill:${name}`, description: text(description), source: "skill" as const, scope: text(sourceInfo?.scope),
-    })),
-  ].filter(({ name }) => typeof name === "string" && name.length > 0);
+interface RpcCommand extends SlashCommand {
+  sourceInfo?: { path?: string; scope?: string };
+}
+
+/** Pi reports extension, prompt and skill commands, but omits its TUI builtins. */
+export function sessionCommands(raw: RpcCommand[]) {
+  const commands: SlashCommand[] = [compactCommand];
+  const skills: SkillRef[] = [];
+  for (const { name, description, source, sourceInfo } of raw) {
+    if (!name || name === "compact") continue;
+    commands.push({ name, description, source, ...(sourceInfo?.scope && {scope: sourceInfo.scope}) });
+    if (source === "skill" && sourceInfo?.path) {
+      skills.push({ name: name.replace(/^skill:/, ""), filePath: sourceInfo.path });
+    }
+  }
+  return { commands, skills };
 }
 
 function stripFrontmatter(text: string) {
@@ -80,31 +79,4 @@ export async function expandSkillChips<T>(
     }
   }
   return { text: blocks.length ? text + "\n\n" + blocks.join("\n\n") : text, failed };
-}
-
-/**
- * The extension HiveVibe Code loads with the user's own: it expands skill chips and, like T3 Code, says on a session's
- * first turn when Pi skipped the folder's project resources because the folder is not trusted. `--no-approve` in the
- * Launch arguments turns them off on purpose, so it stays quiet then.
- */
-export function createHvcExtension(
-  { emit, skills, quietUntrusted = false }:
-    { emit: (event: WorkerEvent) => void; skills: () => readonly SkillRef[]; quietUntrusted?: boolean }
-) {
-  return (pi: ExtensionAPI) => {
-    let trustChecked = false;
-    pi.on("before_agent_start", (_event, ctx) => {
-      if (trustChecked) return;
-      trustChecked = true;
-      if (!ctx.isProjectTrusted() && !quietUntrusted) emit({ type: "notice", level: "warning", code: "projectUntrusted", text: ctx.cwd });
-    });
-    pi.on("input", async (event) => {
-      const { text, failed } = await expandSkillChips(event.text, skills());
-      for (const skill of failed) {
-        emit({ type: "notice", level: "error", code: "skillUnreadable", text: skill.filePath });
-      }
-      if (text === event.text) return;
-      return { action: "transform", text, images: event.images };
-    });
-  };
 }

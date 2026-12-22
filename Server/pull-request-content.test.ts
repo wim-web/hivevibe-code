@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -50,7 +51,7 @@ function start(t: TestContext, worker: string, config: object, runtime?: object,
   const root = mkdtempSync(join(tmpdir(), "hvc-pr-content-"));
   const child = spawn(process.execPath, [join(import.meta.dirname, worker)], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin", HOME: root, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+    env: { PATH: "/usr/bin:/bin", HOME: root, HVC_PI_BINARY: fixturePi({ directory: root }).binary, PI_CODING_AGENT_DIR: root, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
     stdio: ["pipe", "pipe", "pipe"],
     timeout: 10_000,
   });
@@ -115,7 +116,7 @@ test("the Pi worker asks the text model for the title and body and refuses a ran
   assert.equal(body.model, "pr-model");
   assert.equal(body.tools, undefined);
   assert.match(body.messages.find(({ role }) => role === "system")!.content, /source control change request content/);
-  assert.match(body.messages.find(({ role }) => role === "user")!.content, /Head branch: feature\/login/);
+  assert.match(JSON.stringify(body.messages.find(({ role }) => role === "user")!.content), /Head branch: feature\/login/);
 
   const rejected = start(t, "worker.ts", config, undefined, { ...range, diffPatch: "+fixture-key" });
   assert.deepEqual(await rejected.result(), {

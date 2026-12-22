@@ -1,3 +1,4 @@
+import { fixturePi } from "../../../scripts/fixtures/pi-cli.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -77,6 +78,7 @@ test("a phone forks a saved reply without opening the new thread on the Mac or m
   await using f = setup();
   const { state, turns, threadID, projectID, runtime } = f;
   runtime.serverPath = join(import.meta.dirname, "../../../Server");
+  runtime.env.HVC_PI_BINARY = fixturePi({ directory: state.store.root }).binary;
   state.editThread(threadID, thread => {
     thread.isDraft = false;
     thread.composerText = "still writing";

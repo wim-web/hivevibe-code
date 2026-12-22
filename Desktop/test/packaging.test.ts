@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { appIdentity } from "../src/update/release";
 
+const piSdk = "@earendil-works/pi-coding-agent";
+const piSdkPath = "Server/node_modules/" + piSdk;
 let repository: string;
 
 function write(path: string, value: string | object = "fixture") {
@@ -43,10 +45,20 @@ beforeEach(() => {
     [nativePath]: { version: "1.0.0", os: [process.platform], cpu: [process.arch] },
     [foreignPath]: { version: "1.0.0", os: [`!${process.platform}`] },
   };
-  const serverPackages = { "node_modules/pi": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } } };
+  const serverDependencies = {
+    "@earendil-works/pi-ai": "1.0.0",
+    "@earendil-works/pi-mcp": "1.0.0",
+    "proper-lockfile": "1.0.0",
+  };
+  const serverPackages = {
+    "node_modules/@earendil-works/pi-ai": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } },
+    "node_modules/@earendil-works/pi-mcp": { version: "1.0.0" },
+    "node_modules/proper-lockfile": { version: "1.0.0" },
+    ["node_modules/" + piSdk]: { version: "1.0.0", dev: true },
+  };
   write("Desktop/package.json", { version: "3.2.1", scripts: { test: "excluded" }, devDependencies: { vitest: "excluded" } });
   write("Desktop/package-lock.json", { packages: desktopPackages });
-  write("Server/package.json", { dependencies: { pi: "1.0.0" } });
+  write("Server/package.json", { dependencies: serverDependencies, devDependencies: { [piSdk]: "1.0.0" } });
   write("Server/package-lock.json", { packages: serverPackages });
   for (const [path, pinned] of Object.entries(desktopPackages)) dependency("Desktop", path, pinned);
   for (const [path, pinned] of Object.entries(serverPackages)) dependency("Server", path, pinned);
@@ -89,23 +101,28 @@ test("stages the compiled application and pinned runtime dependencies", () => {
     "app/dist/ui/assets/index.js", "app/node_modules/koffi/node_modules/nested/package.json",
     "app/node_modules/@napi-rs/native-optional/package.json",
     `app/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
-    "Server/worker.ts", "Server/provider.ts", "Server/package-lock.json", "Server/node_modules/pi/package.json",
+    "Server/worker.ts", "Server/provider.ts", "Server/package-lock.json",
+    "Server/node_modules/@earendil-works/pi-ai/package.json", "Server/node_modules/@earendil-works/pi-mcp/package.json",
+    "Server/node_modules/proper-lockfile/package.json",
     "Remote/server/server.js", "Remote/client/assets/index.js",
   ]) expect(existsSync(join(resources, path)), path).toBe(true);
   for (const path of [
     "app/node_modules/bundled-ui", "app/node_modules/@napi-rs/other-platform",
     "app/node_modules/node-pty/prebuilds/different-platform", "app/node_modules/koffi/tests", "app/node_modules/koffi/module.test.js",
-    "Server/provider.test.ts", "Server/node_modules/unused-agent", "Remote/node_modules",
+    "Server/provider.test.ts", "Server/node_modules/unused-agent", piSdkPath, "Remote/node_modules",
   ]) expect(existsSync(join(resources, path)), path).toBe(false);
   expect(existsSync(join(contents, "Helpers/node"))).toBe(false);
 });
 
-test("keeps the release name and version in the packaged manifest", () => {
+test("stages the release from a production dependency install", () => {
+  rmSync(join(repository, piSdkPath), { recursive: true });
   stage(true);
-  const manifest = join(repository, "Test.app/Contents/Resources/app/package.json");
+  const resources = join(repository, "Test.app/Contents/Resources");
+  const manifest = join(resources, "app/package.json");
   expect(JSON.parse(readFileSync(manifest, "utf8"))).toMatchObject({
     name: "hivevibe-code", productName: "HiveVibe Code", version: "2026.12.16-aaaaaaa",
   });
+  expect(existsSync(join(resources, piSdkPath))).toBe(false);
 });
 
 test("rejects dependencies whose installed versions differ from the lock", () => {

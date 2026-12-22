@@ -1,4 +1,5 @@
 import { credentialSecret } from "../sessions/transport";
+import { t } from "../i18n";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -16,6 +17,7 @@ import { providerLogin, validateKey } from "./login";
 import { agentFamily, authKind, canChooseCodexDestination, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
   normalizeLocalEndpoint, offeredChoices, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
 import { serverTransport } from "./server";
+import { writePiKeyShare } from "./piKeySharing";
 import { retainThreadModels } from "./retainThreadModels";
 import { savedUsage } from "./usage";
 
@@ -60,6 +62,7 @@ export function createProviderHost(options: ProviderHostOptions) {
   const keyring = options.vault ?? keyringVault();
   const cache = new Map<string, {expires: number; value: Promise<string | undefined>}>();
   const vault: CredentialVault = {
+    service: keyring.service,
     exists: account => keyring.exists(account),
     get(account) {
       const cached = cache.get(account);
@@ -74,6 +77,22 @@ export function createProviderHost(options: ProviderHostOptions) {
   };
   const transport = serverTransport(nodePath, server, home, env);
   const discovery = createDiscovery({workspace, root, loginDirectory, vault, transport, fetch: options.fetch ?? fetch});
+
+  const credentialVersions = new Map<string, number>();
+  let credentialUpdate = Promise.resolve();
+  function editCredentials(update: () => Promise<void>) {
+    const next = credentialUpdate.then(update);
+    credentialUpdate = next.catch(() => {});
+    return next;
+  }
+
+  async function unshareKey(provider: string) {
+    if (!vault.service || authKind(provider) !== "apiKey") return;
+    const entry = (await discovery.list()).entries.find(entry => entry.id === provider);
+    if (entry?.piKeyShare === "shared") {
+      await writePiKeyShare(transport, loginDirectory, provider, discovery.catalogFor(provider), vault.service, false);
+    }
+  }
 
   async function withSavedLogin(model: ModelSettings): Promise<ModelSettings> {
     if (authKind(model.provider) !== "piSignIn") return model;
@@ -100,11 +119,18 @@ export function createProviderHost(options: ProviderHostOptions) {
     throw missingProvider();
   }
 
-  async function runtime(model: ModelSettings) {
+  async function runtime(model: ModelSettings): Promise<{
+    runtime?: Awaited<ReturnType<typeof agentRuntime>>;
+    launchArgs?: string[];
+    loginDirectory: string;
+    keychainService?: string;
+    credentialVersion?: number;
+  }> {
     const loginPath = await canonicalPath(loginDirectory);
     if (agentFamily(model.provider)) return {runtime: await agentRuntime(workspace(), model.provider, vault), loginDirectory: loginPath};
     const launchArgs = piLaunchArguments(workspace().providers?.[model.provider]?.launchArgs);
-    return {launchArgs: launchArgs.length ? launchArgs : undefined, loginDirectory: loginPath};
+    return {launchArgs: launchArgs.length ? launchArgs : undefined, loginDirectory: loginPath,
+      keychainService: vault.service, credentialVersion: credentialVersions.get(model.provider)};
   }
 
   async function credential(model: ModelSettings, read: boolean) {
@@ -347,7 +373,10 @@ export function createProviderHost(options: ProviderHostOptions) {
               thread.modelSelection?.provider === provider || thread.historyModel?.provider === provider)))) {
             throw new Error("This account is in use. Turn it off to hide it from new threads.");
           }
-          if (authKind(provider) === "apiKey") await vault.remove(provider);
+          if (authKind(provider) === "apiKey") await editCredentials(async () => {
+            await unshareKey(provider);
+            await vault.remove(provider);
+          });
           const logins = await discovery.profiles();
           edit((workspace) => {
             if (!family) workspace.piProviders = piProviders(workspace, logins).filter((id) => id !== provider);
@@ -550,8 +579,32 @@ export function createProviderHost(options: ProviderHostOptions) {
           const keyAccount = request.provider === "local"
             ? account({...localModel(workspace(), ""), endpoint: normalizeLocalEndpoint(localModel(workspace(), "").endpoint)})
             : request.provider;
-          if (request.type === "saveKey") await vault.set(keyAccount, validateKey(request.key));
-          else await vault.remove(keyAccount);
+          await editCredentials(async () => {
+            if (request.type === "saveKey") await vault.set(keyAccount, validateKey(request.key));
+            else {
+              await unshareKey(request.provider);
+              await vault.remove(keyAccount);
+            }
+            credentialVersions.set(request.provider, (credentialVersions.get(request.provider) ?? 0) + 1);
+          });
+          return {type: "ok"};
+        }
+        case "shareKey": {
+          const {provider, shared} = request;
+          await ensureListed(provider);
+          if (authKind(provider) !== "apiKey") throw missingProvider();
+          await editCredentials(async () => {
+            if (!shared) return unshareKey(provider);
+            const route = discovery.catalogFor(provider);
+            if (!vault.service || !route?.apiKey?.keyOnly) throw missingProvider();
+            const stored = await keyring.get(provider).catch(() => undefined);
+            if (!stored || stored.startsWith("{") || !/^[!-~]{8,}$/.test(stored)) {
+              throw new Error(t("Save a single API key in Keychain before sharing it.", "共有する前に API キーを 1 つキーチェーンに保存してください。"));
+            }
+            await writePiKeyShare(transport, loginDirectory, provider, route, vault.service, true);
+          });
+          // Pi caches a command's result for the life of its process.
+          credentialVersions.set(provider, (credentialVersions.get(provider) ?? 0) + 1);
           return {type: "ok"};
         }
         case "saveServerPassword":

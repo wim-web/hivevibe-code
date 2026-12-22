@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -16,8 +17,7 @@ import { savedThreadMessages } from "./thread-reader.ts";
 // A started thread moves between an agent's program and Pi (thread-history.ts): agent-worker.ts runs a stand-in
 // agent, and worker.ts runs Pi against a local model that answers with the user's own words.
 
-const { parseSessionEntries, SessionManager } = await import("@earendil-works/pi-coding-agent");
-const pi = { parseSessionEntries, SessionManager };
+const { parseSessionEntries } = await import("@earendil-works/pi-coding-agent");
 const model = "switch-fixture";
 
 /** A local OpenAI-compatible model. It keeps each request's messages and answers "pi: " and the user's words. */
@@ -81,7 +81,7 @@ function startWorker(t: TestContext, home: string, script: string) {
   const child = spawn(process.execPath, [join(import.meta.dirname, script)], {
     cwd: home,
     env: {
-      HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: join(home, "pi"), PI_OFFLINE: "1",
+      HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin", HVC_PI_BINARY: fixturePi({ directory: home }).binary, PI_CODING_AGENT_DIR: join(home, "pi"), PI_OFFLINE: "1",
       PI_TELEMETRY: "0", HVC_TEST_AGENT_ADAPTER: join(import.meta.dirname, "fixtures/fake-agent.ts"),
     },
     stdio: ["pipe", "pipe", "ignore"],
@@ -255,7 +255,7 @@ test("a thread moves from an agent to Pi and back, and each side is handed what 
 
   // read_thread reads the whole thread whichever side ran last, and each side keeps the other's part once.
   await chat.close();
-  assert.deepEqual(savedThreadMessages(chat.sessionDir, pi).map(({ text }) => text.split(" | ").at(-1)!.split("User message:\n").at(-1)),
+  assert.deepEqual(savedThreadMessages(chat.sessionDir).map(({ text }) => text.split(" | ").at(-1)!.split("User message:\n").at(-1)),
     ["one", "one", "two", "pi: two", "three", "pi: three", "four", "four", "five", "pi: five"]);
   const sessionFile = readdirSync(chat.sessionDir).find((name) => name.endsWith(".jsonl"));
   const session = parseSessionEntries(readFileSync(join(chat.sessionDir, sessionFile!), "utf8")) as HistoryEntry[];

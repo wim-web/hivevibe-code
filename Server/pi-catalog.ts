@@ -1,9 +1,10 @@
-// Lists the providers the bundled Pi can use, so Settings › Providers offers every one of them without a list kept in
+// Lists Pi providers and their models, so Settings › Providers offers every one of them without a list kept in
 // the app. A single-use helper: it takes one `catalog` request on stdin, writes one `catalog` line, then exits.
+import { findAgent } from "./agent-exec.ts";
 import { createInterface } from "node:readline";
 import type { ApiKeyAuth } from "@earendil-works/pi-ai";
 import { piProviderConfig } from "./pi-provider-config.ts";
-import { offeredThinkingLevels } from "./pi-models.ts";
+import { defaultModelPerProvider, offeredThinkingLevels } from "./pi-models.ts";
 
 // Pi's API-key entries mostly ask for one secret. Those keep the app's key field; the others (Amazon Bedrock,
 // Google Vertex, Cloudflare and so on) run Pi's own questions in login.ts.
@@ -35,12 +36,9 @@ async function asksOnlyForKey(apiKey: ApiKeyAuth) {
 
 async function piCatalog() {
   const { builtinProviders } = await import("@earendil-works/pi-ai/providers/all");
-  // Pi 1.6.1 keeps the model it starts each provider on inside the coding-agent package.
-  const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { defaultModelPerProvider }: { defaultModelPerProvider: Record<string, string | undefined> } =
-    await import(new URL("./core/model-resolver.js", sdk) as URL & string);
-  const all = new Map(builtinProviders().map(provider => [provider.id, provider]));
-  const configured = await piProviderConfig(id => all.get(id));
+  const builtin = new Map(builtinProviders().map(provider => [provider.id, provider]));
+  const configured = await piProviderConfig(id => builtin.get(id));
+  const all: typeof configured.providers = new Map(builtin);
   for (const [id, provider] of configured.providers) all.set(id, provider);
   const providers = await Promise.all([...all.values()].map(async (provider) => {
     const { oauth, apiKey } = provider.auth ?? {};
@@ -57,13 +55,19 @@ async function piCatalog() {
     return {
       id: provider.id,
       name: provider.name || provider.id,
+      authProvider: configured.customProviderIds.get(provider.id),
       oauth: oauth?.login ? { name: oauth.name || provider.name } : undefined,
       apiKey: apiKey?.login ? { name: apiKey.name || provider.name, keyOnly: await asksOnlyForKey(apiKey) } : undefined,
       defaultModel: models.some(({ id }) => id === defaultModel) ? defaultModel : models[0]?.id,
       models,
     };
   }));
-  return { providers, modelsConfigWarning: configured.invalid };
+  let piInstalled = false;
+  try {
+    findAgent("pi", { label: "Pi CLI", binaryPath: process.env.HVC_PI_BINARY });
+    piInstalled = true;
+  } catch { /* The catalog and existing histories still work without Pi. */ }
+  return { providers, piInstalled, modelsConfigWarning: configured.invalid };
 }
 
 async function main() {

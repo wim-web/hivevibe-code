@@ -1,3 +1,4 @@
+import { fixturePi } from "../../../scripts/fixtures/pi-cli.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -27,6 +28,7 @@ afterEach(async () => {
 
 function environment() {
   return {
+    HVC_PI_BINARY: fixturePi({ directory: root }).binary,
     HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin",
     PI_CODING_AGENT_DIR: join(root, "pi"), HVC_PI_HOME: join(root, "pi-home"),
     PI_OFFLINE: "1", PI_TELEMETRY: "0",

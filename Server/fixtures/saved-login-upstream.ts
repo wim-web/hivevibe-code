@@ -57,13 +57,15 @@ function anthropicReply() {
 }
 
 function install() {
-  (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
+  // Pi installs undici's globals at CLI startup. Keep this fixture hermetic
+  // across that install and reject every host the stub does not recognize.
+  Object.defineProperty(globalThis, "WebSocket", { get: () => undefined, set() {} });
   const log = process.env.HVC_OAUTH_FIXTURE_LOG;
   function record(name: string) {
     if (log) appendFileSync(log, name + "\n");
   }
   const loopback = globalThis.fetch;
-  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+  const stub = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     // The worker's own HiveVibe Code MCP server.
     if (url.hostname === "127.0.0.1") return loopback(input, init);
@@ -133,6 +135,7 @@ function install() {
     record("unexpected fetch");
     throw new Error("Unexpected fetch in the saved Pi login fixture.");
   };
+  Object.defineProperty(globalThis, "fetch", { get: () => stub, set() {} });
 }
 
-if (process.argv[1] && basename(process.argv[1]) === "worker.ts") install();
+if (process.argv[1] && ["worker.ts", "cli.js"].includes(basename(process.argv[1]))) install();

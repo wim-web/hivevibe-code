@@ -74,6 +74,23 @@ async function input(element: HTMLInputElement, value: string) {
   });
 }
 
+it("requires confirmation before sharing a Keychain key with Pi", async () => {
+  setLanguage("en");
+  const provider = "openai";
+  const piEntry: ProviderEntry = {
+    ...entry, id: provider, family: undefined, kind: "apiKey", name: "OpenAI API key",
+    keyOnly: true, keySaved: true, piKeyShare: "available",
+  };
+  const invoke = vi.fn<ProviderInvoke>(async request => request.type === "providers"
+    ? {type: "providers", list: {...providers, entries: [piEntry]}} : {type: "ok"});
+  await render(<ProvidersSettings workspace={fixtureWorkspace} invoke={invoke} providerID={provider}/>);
+  await click(button("Share…"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("any program running as you");
+  expect(invoke.mock.calls.some(([request]) => request.type === "shareKey")).toBe(false);
+  await click(button("Share API key"));
+  expect(invoke).toHaveBeenCalledWith({type: "shareKey", provider, shared: true});
+});
+
 it("searches, chooses and stars models and changes the current model's effort", async () => {
   const invoke = vi.fn<ProviderInvoke>(async (request) => request.type === "providers"
     ? {type: "providers", list: providers} : {type: "ok"});

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../domain";
 import type { ProviderRequest } from "./contract";
@@ -24,7 +25,7 @@ const catalog = [
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function fixture() {
+async function fixture(service?: string) {
   const root = await mkdtemp(join(tmpdir(), "hvc-provider-test-"));
   cleanups.push(() => rm(root, {recursive: true, force: true}));
   const server = join(root, "server");
@@ -49,7 +50,7 @@ async function fixture() {
     Response.json({data: [{id: "llama-fixture"}]}));
   const host = createProviderHost({
     root, nodePath: process.execPath, server, env: {HOME: root, PATH: "/bin:/usr/bin"}, loginDirectory,
-    workspace: () => workspace, edit: (change) => change(workspace), vault: {exists, get, set, remove},
+    workspace: () => workspace, edit: (change) => change(workspace), vault: {service, exists, get, set, remove},
     openExternal, fetch: getLocal as typeof fetch,
   });
   cleanups.push(() => host.close());
@@ -106,6 +107,7 @@ async function fixture() {
       });
     `),
   ]);
+  if (service) await symlink(fileURLToPath(new URL("../../../Server/pi-key-share.ts", import.meta.url)), join(server, "pi-key-share.ts"));
   return {root, server, workspace, host, saved, exists, get, openExternal, getLocal, loginDirectory};
 }
 
@@ -284,6 +286,53 @@ describe("provider host", () => {
     expect(saved.get("local:http://127.0.0.1:3000/v1")).toBe("fixture-local-pass");
     expect(await host.resolveModel({provider: "local", model: "does-not-exist"}).catch((error) => error.message)).toMatch(/no longer available/);
     expect(workspace.providers?.local?.endpoint).toBe("http://127.0.0.1:3000/v1");
+  });
+
+  it("shares only a selected plain Keychain key and keeps existing Pi credentials", async () => {
+    const service = "dev.hivevibe.code.model-key." + "a".repeat(64);
+    const {host, saved, get, loginDirectory} = await fixture(service);
+    const authPath = join(loginDirectory, "auth.json");
+    const config = {
+      "openai-codex": {type: "oauth", accountId: "fixture-account", access: "fixture-token"},
+      "other": {type: "extension", data: "keep-this"},
+    };
+    const readAuth = async () => JSON.parse(await readFile(authPath, "utf8"));
+    await writeFile(authPath, JSON.stringify(config));
+    await host.refresh();
+    expect(await host.invoke({type: "addProvider", provider: "openai"})).toMatchObject({type: "ok"});
+    const query = async () => (await host.list()).entries.find(entry => entry.id === "openai");
+    const share = (shared: boolean) => host.invoke({type: "shareKey", provider: "openai", shared});
+    const key = "fixture-api-key";
+    expect(await host.invoke({type: "saveKey", provider: "openai", key})).toEqual({type: "ok"});
+    expect(await readAuth()).toEqual(config);
+    expect(await query()).toMatchObject({piKeyShare: "available", keySaved: true});
+    expect(get).not.toHaveBeenCalled();
+
+    expect(await share(true)).toEqual({type: "ok"});
+    const command = `!/usr/bin/security find-generic-password -s ${service} -a openai -w`;
+    expect(await readAuth()).toEqual({...config, openai: {type: "api_key", key: command}});
+    expect(await query()).toMatchObject({piKeyShare: "shared"});
+    expect(await share(true)).toEqual({type: "ok"});
+    expect(await share(false)).toEqual({type: "ok"});
+    expect(await readAuth()).toEqual(config);
+    expect(saved.get("openai")).toBe(key);
+
+    const occupied = {...config, openai: {type: "oauth", access: "existing-oauth", extra: true}};
+    await writeFile(authPath, JSON.stringify(occupied));
+    expect(await query()).toMatchObject({piKeyShare: "occupied"});
+    expect(await share(true)).toMatchObject({type: "error"});
+    expect(await share(false)).toEqual({type: "ok"});
+    expect(await readAuth()).toEqual(occupied);
+
+    await writeFile(authPath, JSON.stringify(config));
+    saved.set("openai", JSON.stringify({key, env: {TEST_TOKEN: "data"}}));
+    expect(await share(true)).toMatchObject({type: "error"});
+    expect(await readAuth()).toEqual(config);
+    saved.set("openai", key);
+    expect(await share(true)).toEqual({type: "ok"});
+    expect(await host.invoke({type: "removeKey", provider: "openai"})).toEqual({type: "ok"});
+    expect(await readAuth()).toEqual(config);
+    expect(saved.has("openai")).toBe(false);
   });
 
   it("starts new drafts on a changed default and keeps started threads on their history account", async () => {

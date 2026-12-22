@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
-import type {
-  ApiKeyCredential, AssistantMessage, AuthOperationOptions, Credential, CredentialInfo, CredentialStore, ImageContent,
-  OAuthCredential, ThinkingLevel, UserMessage
-} from "@earendil-works/pi-ai";
-import type {
-  AgentSession, ExtensionAPI, ExtensionUIContext, ModelRuntime as ModelRuntimeType, ResourceLoader,
-  SessionManager as SessionManagerType, SettingsManager as SettingsManagerType, ToolDefinition
-} from "@earendil-works/pi-coding-agent";
+import type { Api, ApiKeyCredential, Model, OAuthCredential } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { connectPi } from "./pi-client.ts";
+import { launchFlags } from "./launch-args.ts";
+import { cliModel, preparePiLaunch, type PiConfig, type CliModel } from "./pi-launch.ts";
+import { parseSessionEntries, SessionManager } from "./pi-session.ts";
+import { FileAuthStorageBackend } from "./pi-auth.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -16,7 +15,6 @@ import { createAgentQuestions } from "./agent-questions.ts";
 import type { AnswerReply, QuestionScope } from "./agent-questions.ts";
 import { agentHistory, readAgentRecords, sentAttachment } from "./agent-transcript.ts";
 import { chatInstructions } from "./chat-instructions.ts";
-import { hasOtherAgentProjectSkills, withOtherAgentSkills } from "./agent-skills.ts";
 import { commitPrompt, formatCommitMessage } from "./commit-message.ts";
 import { isSlashCommand, recoveryContext } from "./context-handoff.ts";
 import { prepareRewind, rewindBoundary, rewoundRecord } from "./conversation-rewind.ts";
@@ -25,7 +23,6 @@ import { reviewGuidePrompt, reviewGuideReply } from "./review-guide.ts";
 import { formatPullRequestContent, pullRequestContentPrompt } from "./pull-request-content.ts";
 import { threadTitlePrompt, threadTitleReply } from "./thread-title.ts";
 import { createExtensionUI } from "./extension-ui.ts";
-import { applyExtensionFlags, piLaunchOptions, piToolSearchAllowed } from "./launch-args.ts";
 import { connectMcpTools } from "./mcp-bridge.ts";
 import { startThreadMcpServers } from "./thread-mcp-servers.ts";
 import { copyWidgets, createVisualizeTools, piWidget } from "./visualize-tools.ts";
@@ -39,11 +36,10 @@ import {
   piReplyStatus as forkReplyStatus, piSentImages as sentImageBlocks, visibleSessionEntries,
 } from "./thread-history.ts";
 import { createThreadReader, promptHandoff, quotedMessage, threadContextNote, withInlineContext } from "./thread-reader.ts";
-import { createHvcExtension, parseCompactCommand, sessionCommands } from "./hvc-extension.ts";
-import { fileChangeTools, installToolApproval, toolPermissions } from "./tool-approval.ts";
+import { parseCompactCommand } from "./hvc-extension.ts";
+import { createToolApprovals, toolPermissions } from "./tool-approval.ts";
 import { createWorkerOutput } from "./worker-output.ts";
 import { createPiActivity, piActivityLabel } from "./pi-activity.ts";
-import { piProviderConfig } from "./pi-provider-config.ts";
 import { offeredThinkingLevels } from "./pi-models.ts";
 import type { PiAttachment, PiEntry, PiMessage } from "./thread-history.ts";
 import type { AgentHistoryMessage, AgentRecord } from "./agent-transcript.ts";
@@ -54,7 +50,6 @@ import type { AutomationContext } from "./automation-tools.ts";
 import type { PullRequestContentInput } from "./pull-request-content.ts";
 import type { CommitMessageStyle } from "./commit-message.ts";
 import type { WorkerEvent } from "./worker-output.ts";
-import type { PiLaunchOptions } from "./launch-args.ts";
 
 // A session entry as the worker reads it: Pi's saved entries carry the fields the app adds to its messages.
 type SessionNode = PiEntry & { parentId?: string | null; message?: PiMessage; data?: unknown };
@@ -62,23 +57,7 @@ interface HistoryMessage extends Omit<AgentHistoryMessage, "id"> {
   id?: string;
 }
 
-type Manager = {
-  getBranch(fromId?: string): SessionNode[];
-  getEntry(id: string): SessionNode | undefined;
-  getEntries(): SessionNode[];
-} & SessionManagerType;
-type ModelRuntimeInstance = ModelRuntimeType;
-
-interface PiConfig {
-  provider: string;
-  model: string;
-  contextWindow: number;
-  thinkingLevel?: ThinkingLevel;
-  piLoginProfile?: string;
-  endpoint?: string;
-  localImages?: boolean;
-  localTools?: boolean;
-}
+type Manager = SessionManager;
 
 interface Route {
   provider: string;
@@ -127,19 +106,7 @@ interface ActiveRun {
   steering?: Promise<void>;
 }
 
-interface PreparedImage {
-  name: string;
-  decoded: Buffer;
-  mimeType: string;
-}
-
 interface PreparedInput {
-  prompt: string;
-  images: PreparedImage[];
-  input: SentInput | undefined;
-}
-
-interface PreparedImages {
   prompt: string;
   images: { type: "image"; mimeType: string; data: string }[];
   input: SentInput | undefined;
@@ -200,13 +167,6 @@ interface PromptParts {
   examples?: string;
 }
 
-interface AuthBackend {
-  withLockAsync<T>(
-    fn: (current: string | undefined) => Promise<{ result: T; next?: string }>,
-    options?: AuthOperationOptions
-  ): Promise<T>;
-}
-
 interface StoredLogin {
   type?: string;
   access?: unknown;
@@ -218,26 +178,6 @@ interface StoredLogin {
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 
-// Pi's own code and extensions (its MCP support, for one) look the Pi folder up themselves. Point them at the
-// user's, as the pi command does; the app controls which model settings and credentials reach the runtime.
-if (process.env.HVC_PI_HOME) process.env.PI_CODING_AGENT_DIR = process.env.HVC_PI_HOME;
-
-const {
-  createAgentSession,
-  createExtensionRuntime,
-  createToolSearchExtension,
-  DefaultResourceLoader,
-  formatDimensionNote,
-  hasTrustRequiringProjectResources,
-  loadSkillsFromDir,
-  ModelRuntime,
-  parseArgs,
-  parseSessionEntries,
-  ProjectTrustStore,
-  resizeImage,
-  SessionManager,
-  SettingsManager,
-} = await import("@earendil-works/pi-coding-agent");
 // Pi's `DEFAULT_THINKING_LEVEL`, for a thread that has not chosen an effort. Pi moves it to the nearest level the model offers.
 const defaultThinkingLevel = "medium";
 // T3 Code's `DEFAULT_TEXT_GENERATION_REASONING_EFFORT`: commit messages run cheaper than conversations.
@@ -255,27 +195,17 @@ const pendingCredentials = new Map<string, {
   timeout: NodeJS.Timeout;
 }>();
 const redacted = "[API key removed]";
-// HiveVibe Code's routes for Pi: "pi:<id>" is a Pi provider's saved sign-in, "pi-key:<id>" its API key in the Keychain
-// ("openai" and "anthropic" from before every Pi provider could be added), and "local" a loopback endpoint.
-const piProviderID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-function loginProviderFor(route: unknown) {
-  const id = typeof route === "string" && route.startsWith("pi:") ? route.slice(3) : undefined;
-  return id && piProviderID.test(id) ? id : undefined;
-}
-function apiKeyProviderFor(route: unknown) {
-  if (route === "openai" || route === "anthropic") return route;
-  const id = typeof route === "string" && route.startsWith("pi-key:") ? route.slice(7) : undefined;
-  return id && piProviderID.test(id) ? id : undefined;
-}
-function piProviderFor(route: string) {
-  return loginProviderFor(route) ?? apiKeyProviderFor(route) ?? route;
-}
 const savedLoginError = "Your saved sign-in is unavailable. Sign in again in Settings › Providers.";
 const oauthSecrets = new Set<string>();
 let nextRequest = 0;
 let turnCredential: Omit<ApiKeyCredential, "type"> | undefined;
-let savedLogin: Awaited<ReturnType<typeof savedLoginStore>> | undefined;
-let session!: AgentSession;
+let savedLogin: (() => Promise<boolean>) | undefined;
+let session: ReturnType<typeof connectPi>;
+let selection: CliModel;
+let sessionModel: Model<Api>;
+let autoCompaction = true;
+let disposeLaunch: (() => void) | undefined;
+let launchSession: (() => Promise<void>) | undefined;
 let manager!: Manager;
 // The Pi account and model the thread is open on, which each message it sends keeps.
 let route: Route | undefined;
@@ -284,7 +214,7 @@ let ready = false;
 let initializing = false;
 let connected = true;
 let active: ActiveRun | undefined;
-let approvals: ReturnType<typeof installToolApproval> | undefined;
+let approvals: ReturnType<typeof createToolApprovals> | undefined;
 let questions: ReturnType<typeof createAgentQuestions> | undefined;
 let secrets: ReturnType<typeof createSecretRequests> | undefined;
 let extensionUI: ReturnType<typeof createExtensionUI> | undefined;
@@ -295,7 +225,6 @@ let automations: ReturnType<typeof createAutomationTools> | undefined;
 let mcpServers: RunningMcpServer[] = [];
 let mcpClients: Awaited<ReturnType<typeof connectMcpTools>>[] = [];
 let textRequest: AbortController | undefined;
-const steeredMessages = new WeakMap<object, Receipt>();
 const validID = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id);
 const directMcpTools = new Set(["mcp__hvc_threads__read_thread", "mcp__hvc_secrets__request_secret"]);
 let attachmentDirectory: string | undefined;
@@ -335,23 +264,6 @@ function redactValue(value: unknown): unknown {
       (value as { type?: unknown }).type === "image" && key === "data" ? [key, item] : [redact(key), redactValue(item)]));
   }
   return value;
-}
-
-function guardModelStream(runtime: ModelRuntimeInstance) {
-  const stream = runtime.streamSimple.bind(runtime);
-  runtime.streamSimple = (...args) => {
-    const incoming = stream(...args);
-    return {
-      async *[Symbol.asyncIterator]() {
-        for await (const event of incoming) {
-          yield event.type === "done" || event.type === "error" ? redactValue(event) : event;
-        }
-      },
-      async result() {
-        return redactValue(await incoming.result());
-      },
-    } as unknown as ReturnType<typeof stream>;
-  };
 }
 
 function sentTextFile(attachment?: Pick<PiAttachment, "mimeType" | "textData">) {
@@ -416,7 +328,7 @@ function receivedHistory(
   if (command.freshContext === true || isSlashCommand(text)) return;
   const history = owedHistory();
   if (!history) return;
-  const window = session.model?.contextWindow;
+  const window = sessionModel?.contextWindow;
   const context = recoveryContext({
     threadID: manager.getSessionId(), records: history.records, after: history.after, userText: text,
     attachments: prepared.input?.attachments,
@@ -444,12 +356,14 @@ function sentHandoff({ workspaceModel: to, workspaceHandoff: from }: PiMessage) 
   };
 }
 
-function startFreshContext() {
+async function startFreshContext() {
   const previousLeaf = manager.getLeafId();
   if (!previousLeaf) return;
+  await session.close();
+  manager.reload();
   manager.resetLeaf();
   manager.appendCustomEntry(freshContextType, { previousLeaf });
-  session.agent.state.messages = manager.buildSessionContext().messages;
+  await launchSession!();
   contextReporter.usage(undefined);
 }
 
@@ -518,6 +432,7 @@ function savedBranchPrefix(sourceFile: string, sourceID: string, cutoff: string)
   const prefix: SessionNode[] = [];
   const visited = new Set<string | undefined>();
   for (let id: string | null | undefined = cutoff; id !== null;) {
+    if (!id) throw new Error();
     const entry = byID.get(id);
     if (!entry || visited.has(id)) throw new Error();
     visited.add(id);
@@ -614,7 +529,7 @@ function preparePiRewind(messageID: string) {
 }
 
 function supportsImages() {
-  return session.model?.input.includes("image") === true;
+  return sessionModel?.input.includes("image") === true;
 }
 
 function prepareInput(text: unknown, attachments: InputAttachment[] = []): PreparedInput {
@@ -667,11 +582,11 @@ function prepareInput(text: unknown, attachments: InputAttachment[] = []): Prepa
       (mimeType === "image/jpeg" && decoded.subarray(0, 3).toString("hex") === "ffd8ff")
     ) {
       if (!supportsImages()) throw new Error("This model does not support image input.");
-      const limits = session.model?.inputLimits?.images;
+      const limits = sessionModel?.inputLimits?.images;
       if (limits?.maxPerMessage && images.length >= limits.maxPerMessage) {
         throw new Error(`This model accepts up to ${limits.maxPerMessage} images per message.`);
       }
-      images.push({ name: safeName, decoded, mimeType });
+      images.push({ type: "image" as const, data, mimeType });
     } else {
       throw new Error("Choose a PNG, JPEG, or UTF-8 text file.");
     }
@@ -683,41 +598,6 @@ function prepareInput(text: unknown, attachments: InputAttachment[] = []): Prepa
     images,
     input: metadata.length ? { text: redact(text), attachments: metadata } : undefined,
   };
-}
-
-async function prepareImages(prepared: PreparedInput): Promise<PreparedImages> {
-  const images: PreparedImages["images"] = [];
-  const parts: (string | undefined)[] = [prepared.prompt];
-  for (const { name, decoded, mimeType } of prepared.images) {
-    const resized = await resizeImage(decoded, mimeType, session.model?.inputLimits?.images?.resize);
-    if (!resized) throw new Error(`Could not prepare image ${JSON.stringify(name)}.`);
-    images.push({ type: "image", mimeType: resized.mimeType, data: resized.data });
-    parts.push(formatDimensionNote(resized));
-  }
-  return { ...prepared, images, prompt: parts.filter(Boolean).join("\n\n") };
-}
-
-function localModel(runtime: ModelRuntimeInstance, config: PiConfig) {
-  const url = new URL(config.endpoint!);
-  if (!["http:", "https:"].includes(url.protocol) ||
-      !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
-      url.username || url.password || url.search || url.hash) {
-    throw new Error("Enter a loopback URL such as http://127.0.0.1:11434/v1.");
-  }
-  runtime.registerProvider("local", {
-    api: "openai-completions",
-    baseUrl: url.href.replace(/\/$/, ""),
-    models: [{
-      id: config.model,
-      name: config.model,
-      input: config.localImages === true ? ["text", "image"] : ["text"],
-      reasoning: false,
-      contextWindow: config.contextWindow,
-      maxTokens: Math.min(2048, config.contextWindow - 4096),
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      compat: { maxTokensField: "max_tokens", supportsStore: false },
-    }],
-  });
 }
 
 function hasForkHistory(manager: Manager, cutoffID: string) {
@@ -736,14 +616,10 @@ function hasForkHistory(manager: Manager, cutoffID: string) {
   return false;
 }
 
-async function savedLoginStore(provider: string, profile: string | undefined) {
+function savedLoginStore(provider: string, profile: string | undefined) {
   const loginDir = process.env.HVC_LOGIN_DIR;
   const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
-  // The pinned SDK does not export its file backend through the package entry point.
-  const sdk = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { FileAuthStorageBackend }: { FileAuthStorageBackend: new (path: string) => AuthBackend } =
-    await import(new URL("./core/auth-storage.js", sdk).href);
-  const backend = (authPath && new FileAuthStorageBackend(authPath)) as AuthBackend;
+  const backend = authPath ? new FileAuthStorageBackend(authPath) : undefined;
   function parse(contents: string | undefined): Record<string, StoredLogin | undefined> {
     try {
       const data = JSON.parse(contents?.replace(/^\uFEFF/, "") || "{}");
@@ -763,34 +639,20 @@ async function savedLoginStore(provider: string, profile: string | undefined) {
     oauthSecrets.add(current.refresh);
     return current as OAuthCredential;
   }
-  return {
-    provider,
-    async read(id: string, options?: AuthOperationOptions): Promise<OAuthCredential | undefined> {
-      if (id !== provider || !authPath || !existsSync(authPath)) return;
-      return backend.withLockAsync(async (contents) => ({ result: matchingLogin(parse(contents)[id]) }), options);
-    },
-    async list(options?: AuthOperationOptions): Promise<CredentialInfo[]> {
-      return await this.read(provider, options) ? [{ providerId: provider, type: "oauth" }] : [];
-    },
-    async modify(
-      id: string,
-      refresh: (current: Credential | undefined) => Promise<Credential | undefined>,
-      options?: AuthOperationOptions
-    ): Promise<Credential | undefined> {
-      if (id !== provider || !authPath || !existsSync(authPath)) return;
-      return backend.withLockAsync(async (contents) => {
-        const data = parse(contents);
-        const current = matchingLogin(data[id]);
-        if (!current) return { result: undefined };
-        // OAuth errors can contain the token response body.
-        const updated = await refresh(current).catch(() => { throw new Error(savedLoginError); });
-        if (updated === undefined) return { result: current };
-        const next = matchingLogin(updated);
-        if (!next) throw new Error(savedLoginError);
-        return { result: next, next: JSON.stringify({ ...data, [id]: next }, null, 2) };
-      }, options);
-    },
-    async delete() { throw new Error("Sign out of the saved login in Pi."); },
+  return async () => {
+    if (!backend || !authPath || !existsSync(authPath)) return false;
+    return backend.withLockAsync(async contents => {
+      const data = parse(contents);
+      const current = matchingLogin(data[provider]);
+      const oauth = selection.provider?.auth.oauth;
+      if (!current || !oauth) return { result: false };
+      if (current.expires > Date.now() + 300_000) return { result: true };
+      // Resolve and verify the account before committing a rotated token.
+      const refreshed = await oauth.refresh(current, AbortSignal.timeout(60_000)).catch(() => undefined);
+      const next = refreshed && matchingLogin(refreshed);
+      if (!next) return { result: false };
+      return { result: true, next: JSON.stringify({ ...data, [provider]: next }, null, 2) };
+    });
   };
 }
 
@@ -808,63 +670,26 @@ function storedCredential(value: unknown): Omit<ApiKeyCredential, "type"> | unde
   } catch {}
 }
 
-async function prepareCredential() {
-  if (savedLogin) return Boolean(await savedLogin.read(savedLogin.provider));
+async function readCredential() {
+  if (savedLogin) return savedLogin();
+  if (selection.shared) return true;
   turnCredential = storedCredential(await requestCredential("read"));
-  return Boolean(turnCredential);
+  return !!turnCredential;
 }
 
-async function modelRuntime(config: PiConfig) {
-  const loginProvider = loginProviderFor(config.provider);
-  if ((!loginProvider && !apiKeyProviderFor(config.provider) && config.provider !== "local") ||
-      typeof config.model !== "string" || !config.model.trim() ||
-      !Number.isInteger(config.contextWindow) || config.contextWindow < 8192) {
-    throw new Error("Choose a provider and enter a model ID in Settings.");
-  }
-  const credentials: CredentialStore = {
-    async read(provider) {
-      // Pi also calls read while registering providers. Only an explicit request
-      // should load the key, and it must be the same one we use for redaction.
-      if (provider !== piProviderFor(config.provider) || !turnCredential) return undefined;
-      return { type: "api_key", ...turnCredential };
-    },
-    async list() {
-      return await requestCredential("exists") ? [{ providerId: piProviderFor(config.provider), type: "api_key" }] : [];
-    },
-    async modify() { throw new Error("Credential updates belong to the macOS app"); },
-    async delete() { throw new Error("Credential removal belongs to the macOS app"); },
-  };
-  if (loginProvider) savedLogin = await savedLoginStore(loginProvider, config.piLoginProfile);
-  const runtime = await ModelRuntime.create({
-    credentials: savedLogin ?? credentials,
-    modelsPath: null,
-    allowModelNetwork: false,
-    refreshOnCreate: false,
-  });
-  if (config.provider !== "local") {
-    const configured = await piProviderConfig(id => runtime.getProvider(id));
-    const provider = configured.providers.get(piProviderFor(config.provider));
-    if (provider) runtime.registerNativeProvider(provider);
-    else if (config.provider.startsWith("pi-key:custom-") && !runtime.getProvider(piProviderFor(config.provider))) {
-      throw new Error("The Pi provider was removed or its endpoint changed. Check models.json and add the provider again in Settings.");
-    }
-  }
-  if (loginProvider) {
-    const provider = runtime.getProvider(loginProvider);
-    if (!provider?.auth?.oauth) throw new Error("This Pi provider has no sign-in.");
-    runtime.registerNativeProvider({ ...provider, auth: { oauth: provider.auth.oauth } });
-  } else if (config.provider !== "local" && !runtime.getProvider(piProviderFor(config.provider))?.auth?.apiKey) {
-    throw new Error("This Pi provider has no API key entry.");
-  }
-  if (config.provider === "local") localModel(runtime, config);
-  guardModelStream(runtime);
-  return runtime;
+async function sendCredential() {
+  if (savedLogin) await session.send({ type: "redactions", secrets: [...oauthSecrets] });
+  else if (turnCredential) await session.send({ type: "credential", ...turnCredential });
 }
 
-function configuredModel(runtime: ModelRuntimeInstance, config: PiConfig) {
-  const model = runtime.getModel(piProviderFor(config.provider), config.model);
-  if (!model) throw new Error("This model is unavailable. Check Pi’s models.json and refresh Providers in Settings.");
-  return model;
+async function setup(config: PiConfig) {
+  selection = await cliModel(config);
+  if (selection.login) savedLogin = savedLoginStore(selection.name, config.piLoginProfile);
+}
+
+async function stopSession() {
+  try { await session?.close(); }
+  finally { disposeLaunch?.(); disposeLaunch = undefined; }
 }
 
 async function generateTextResponse(command: TextCommand) {
@@ -873,9 +698,8 @@ async function generateTextResponse(command: TextCommand) {
   const pullRequest = command.type === "generatePullRequestContent";
   const title = command.type === "generateThreadTitle";
   textRequest = new AbortController();
-  const runtime = await modelRuntime(config);
-  const model = configuredModel(runtime, config);
-  if (!await prepareCredential()) throw new Error(savedLogin ? savedLoginError : "Save an API key for this model in Settings.");
+  await setup(config);
+  if (!await readCredential()) throw new Error(savedLogin ? savedLoginError : "Save an API key for this model in Settings.");
   const prompt: PromptParts = title ? threadTitlePrompt(command, redact)
     : guide ? reviewGuidePrompt(command) : pullRequest ? pullRequestContentPrompt(command) : commitPrompt(command);
   if (pullRequest) {
@@ -893,15 +717,22 @@ async function generateTextResponse(command: TextCommand) {
         : "The commit writing instructions or examples contain the configured API key.");
     }
   }
-  const reply = await runtime.completeSimple(model, {
-    systemPrompt: prompt.systemPrompt,
-    messages: [{ role: "user", content: prompt.content, timestamp: Date.now() }],
-  }, {
-    apiKey: turnCredential?.key,
-    reasoning: config.thinkingLevel ?? (guide ? "medium" : defaultCommitThinkingLevel),
-    maxTokens: guide ? Math.min(8_192, model.maxTokens) : pullRequest ? Math.min(4_096, model.maxTokens) : 512,
-    signal: AbortSignal.any([textRequest.signal, AbortSignal.timeout(guide || pullRequest ? 180_000 : 60_000)]),
+  const generation = { ...config, thinkingLevel: config.thinkingLevel ?? (guide ? "medium" as const : defaultCommitThinkingLevel) };
+  const cwd = command.cwd || process.cwd();
+  const launch = preparePiLaunch(cwd, generation, selection, [], undefined, prompt.systemPrompt);
+  disposeLaunch = launch.remove;
+  session = connectPi({
+    cwd, args: launch.args, env: launch.env, tools: [],
+    initialization: { ...launch.initialization, permission: "supervised", chatInstructions: "" },
+    emit() {}, onSessionEvent() {}, onExit() {}, approve: async () => false,
   });
+  await session.initialize(selection.name, config.model, generation.thinkingLevel);
+  await sendCredential();
+  const deadline = AbortSignal.any([textRequest.signal, AbortSignal.timeout(guide || pullRequest ? 180_000 : 60_000)]);
+  deadline.addEventListener("abort", () => session.abort(), { once: true });
+  const { assistant: reply } = await session.prompt(prompt.content, []);
+  if (!reply) throw new Error("Pi returned no answer.");
+  await stopSession();
   if (guide) {
     if (reply.stopReason !== "stop") {
       throw new Error(reply.errorMessage || "Review guide generation did not finish. Try again.");
@@ -933,7 +764,7 @@ async function open(command: OpenCommand) {
   const { cwd, sessionDir, threadID, config, toolPermission, forkMessageID, sideChatSource } = command;
   if (!validID(threadID)) throw new Error("This conversation has an invalid ID.");
   if (!toolPermissions.includes(toolPermission)) throw new Error("This thread has unknown permissions.");
-  const launch = piLaunchOptions(command.launchArgs, cwd, parseArgs);
+  const launch = launchFlags(command.launchArgs);
   const requireHistory = command.requireHistory || forkMessageID || !config;
   const missingHistory = !config ? "The imported Pi transcript is missing."
     : sideChatSource ? "The side chat history is missing."
@@ -972,20 +803,19 @@ async function open(command: OpenCommand) {
     return;
   }
 
-  const runtime = await modelRuntime(config);
+  await setup(config);
   // The open thread's route; the app has every Pi provider's models from pi-catalog.ts.
-  const routes = config.provider === "local" ? [] : [[config.provider, piProviderFor(config.provider)]];
+  const routes = config.provider === "local" ? [] : [config.provider];
   emit({
     type: "modelCatalog",
-    models: Object.fromEntries(routes.map(([route, provider]) => [
-      route, Object.fromEntries(runtime.getModels(provider).map(({ id, name }) => [id, name])),
+    models: Object.fromEntries(routes.map(route => [
+      route, Object.fromEntries(selection.models.map(({ id, name }) => [id, name])),
     ])),
     // The effort levels each model offers, so the pickers list only those.
-    thinkingLevels: Object.fromEntries(routes.map(([route, provider]) => [
-      route, Object.fromEntries(runtime.getModels(provider).map((model) => [model.id, offeredThinkingLevels(model)])),
+    thinkingLevels: Object.fromEntries(routes.map(route => [
+      route, Object.fromEntries(selection.models.map((model) => [model.id, offeredThinkingLevels(model)])),
     ])),
   });
-  const model = configuredModel(runtime, config);
   inheritedCutoff = sideChatSource?.cutoff;
   if (inheritedCutoff && !historyFile) {
     try {
@@ -999,9 +829,14 @@ async function open(command: OpenCommand) {
       throw new Error("Could not branch from the parent’s saved history.");
     }
   }
-  manager = historyFile
-    ? SessionManager.open(historyFile, sessionDir, cwd)
-    : SessionManager.create(cwd, sessionDir, { id: threadID });
+  try {
+    manager = historyFile
+      ? SessionManager.open(historyFile, sessionDir, cwd)
+      : SessionManager.create(cwd, sessionDir, { id: threadID });
+  } catch (error) {
+    if (forkMessageID) throw new Error("The fork history is incomplete.");
+    throw error;
+  }
   if (manager.getSessionId() !== threadID) throw new Error("Conversation history does not match its ID.");
   route = { provider: config.provider, model: config.model };
   takeAgentHistory(agentRecords);
@@ -1020,32 +855,14 @@ async function open(command: OpenCommand) {
   // The saved history shows while HiveVibe Code's tools, Pi's resources and the agent session start; `ready` follows.
   const saved = history();
   if (saved.length) emit({ type: "history", messages: saved });
-  const appendMessage = manager.appendMessage.bind(manager);
-  manager.appendMessage = (message) => {
-    const safeMessage = redactValue<typeof message & PiMessage>(message);
-    if (message.role === "user") {
-      const receipt = steeredMessages.get(message) ?? active?.receipt;
-      if (receipt) {
-        safeMessage.workspaceQueuedID = receipt.queuedID;
-        safeMessage.workspaceSubmissionID = receipt.submissionID;
-        if (receipt.automationTaskID) safeMessage.workspaceAutomationTaskID = receipt.automationTaskID;
-        if (receipt.model) safeMessage.workspaceModel = receipt.model;
-        if (receipt.handoff) safeMessage.workspaceHandoff = receipt.handoff;
-        safeMessage.workspaceInput = redactValue(receipt.input);
-        if (active?.receipt === receipt) active.receipt = undefined;
-      }
-    }
-    return appendMessage(safeMessage);
-  };
-
-  // The question tool is an SDK tool with no filesystem or shell operations.
+  // The question tool has no filesystem or shell operations.
   // Only local models with tools explicitly enabled can ask through this bridge.
   if (config.provider === "local" && config.localTools === true) {
     questions = createAgentQuestions({ threadID, currentTurn, emit, redact, stopTurn: stopActive });
   }
   const noTools = config.provider === "local" && !config.localTools;
   if (!noTools) {
-    threadReader = createThreadReader({ loadPi: () => ({ parseSessionEntries, SessionManager }), redact });
+    threadReader = createThreadReader({ redact });
     threadReader.remember(command.readableThreads, saved);
     // A secret card hands the agent a file for its commands.
     secrets = createSecretRequests({ threadID, currentTurn, emit, redact });
@@ -1069,63 +886,28 @@ async function open(command: OpenCommand) {
     }
   }
   extensionUI = createExtensionUI({ threadID, currentTurn, emit, redact });
-  const { settingsManager, resourceLoader } = await piResources(cwd, launch);
-  const mcpTools = mcpClients.flatMap(({ tools }) => tools);
-  const toolOptions = noTools ? { tools: [] } : launch.tools;
-  const extensionHasSearch = resourceLoader.getExtensions().extensions.some(({ tools }) => tools.has("tool_search"));
-  // Keep HiveVibe Code tools directly selectable when search is off or belongs to a user extension.
-  const canDefer = piToolSearchAllowed(toolOptions) && !extensionHasSearch;
   const customTools = [
     ...(questions ? [questions.tool] : []),
-    ...mcpTools.map((tool) =>
-      !canDefer || directMcpTools.has(tool.name) ? tool : { ...tool, exposure: "deferred" }),
+    ...mcpClients.flatMap(({ tools }) => tools.map(tool =>
+      !launch.canDefer || directMcpTools.has(tool.name) ? tool : { ...tool, exposure: "deferred" })),
   ] as ToolDefinition[];
-  const deferred = new Set(customTools.filter(({ exposure }) => exposure === "deferred").map(({ name }) => name));
-  if (deferred.size > 0) addHvcToolSearch(customTools, deferred);
-  const result = await createAgentSession({
-    cwd,
-    agentDir: piHome(),
-    model,
-    thinkingLevel: config.thinkingLevel ?? defaultThinkingLevel,
-    modelRuntime: runtime,
-    ...toolOptions,
-    customTools,
-    settingsManager,
-    sessionManager: manager,
-    resourceLoader,
+  const toolCatalog = mcpClients.map(({ server, tools, instructions }) => ({
+    server, instructions, names: tools.map(tool => tool.name),
+  }));
+  approvals = createToolApprovals(threadID, currentTurn, (request, args) => {
+    emit({ type: "activity", text: redact(piActivityLabel(request.tool, args)) });
+    emit({ type: "toolApproval", ...request, details: JSON.stringify(redactValue(args), null, 2) });
   });
-  if (!connected) {
-    result.session.dispose();
-    return;
-  }
-  session = result.session;
-  await session.bindExtensions({
-    uiContext: extensionUI.uiContext as unknown as ExtensionUIContext,
-    mode: "rpc",
-    onError: () => {},
-  });
-  if (!connected) return;
-  if (toolPermission !== "fullAccess") {
-    approvals = installToolApproval(session.agent, {
-      threadID,
-      currentTurn,
-      exemptTools: [
-        ...customTools.map(({ name }) => name),
-        ...(toolPermission === "autoAcceptEdits" ? fileChangeTools : []),
-      ],
-      requestApproval: (request, args) => {
-        // The row beside the approval card names the call alone, as the card asks about it.
-        emit({ type: "activity", text: redact(piActivityLabel(request.tool, args)) });
-        emit({ type: "toolApproval", ...request, details: JSON.stringify(redactValue(args), null, 2) });
-      },
-    });
-  }
+  manager.syncWorkingDirectory();
+  const file = manager.getSessionFile()!;
+  const runtime = preparePiLaunch(cwd, config, selection, launch.args, file);
+  disposeLaunch = runtime.remove;
   const activity = createPiActivity();
-  session.subscribe((event) => {
+  const onSessionEvent: Parameters<typeof connectPi>[0]["onSessionEvent"] = event => {
     if (active) {
       if (event.type === "agent_start") {
         active.started = true;
-        if (active.cancelled) void session.abort().catch(() => {});
+        if (active.cancelled) session.abort();
         else setInputMode("steer");
       }
       if (event.type === "agent_end" || event.type === "compaction_end") setInputMode("waiting");
@@ -1134,10 +916,13 @@ async function open(command: OpenCommand) {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       emit({ type: "partial", text: redact(messageText(event.message)) });
     }
-    if (event.type === "message_end") setImmediate(() => emit({ type: "history", messages: history() }));
+    if (event.type === "message_end") {
+      manager.reload();
+      emit({ type: "history", messages: history() });
+    }
     // T3 Code's Pi context window: the streamed reply's usage as it grows, and each finished compaction with the count
     // it left. The reading at the end of a turn follows in prompt().
-    const live = piLiveContextUsage(event, session);
+    const live = piLiveContextUsage(event, { model: sessionModel });
     if (live) contextReporter.usage(live);
     const compaction = piCompaction(event);
     if (compaction) {
@@ -1146,115 +931,43 @@ async function open(command: OpenCommand) {
     }
     const label = activity.label(event);
     if (label) emit({ type: "activity", text: redact(label) });
-  });
-  ready = true;
-  emit({ type: "ready", messages: history(), supportsImages: supportsImages(), commands: sessionCommands(session) });
-  // The session as it opens, such as a fork's copy of its parent up to the fork point. An empty one has no reading.
-  const opened = piContextUsage(session, { minimum: 1 });
-  if (opened) contextReporter.usage(opened);
-}
-
-/** Pi's reading when a turn ends, as T3 Code's Pi adapter reads get_session_stats then. */
-function reportTurnContextUsage() {
-  const usage = session && piContextUsage(session, { fallbackUsedTokens: turnCompactionTokens });
-  if (usage) contextReporter.usage(usage);
-}
-
-// The user's Pi folder, where Pi keeps its extensions, skills, prompt templates, settings and folder trust.
-// Models and credentials come from modelRuntime.
-function piHome() {
-  return process.env.HVC_PI_HOME || undefined;
-}
-
-function addHvcToolSearch(customTools: ToolDefinition[], deferred: Set<string>) {
-  createToolSearchExtension()({
-    getActiveTools: () => session.getActiveToolNames(),
-    getAllTools: () => session.getAllTools(),
-    setActiveTools: (names) => session.setActiveToolsByName(names),
-    registerTool(definition: ToolDefinition) {
-      customTools.push({
-        ...definition,
-        defaultActive: true,
-        prepareLoadout({ registered }) {
-          const visible = new Set(registered.filter(({ name }) => deferred.has(name)).map(({ name }) => name));
-          const catalog = mcpClients.flatMap(({ server, instructions, tools }) => {
-            const prefix = `mcp__${server}__`;
-            const names = tools.filter(({ name }) => visible.has(name)).map(({ name }) => name.slice(prefix.length));
-            if (!names.length) return [];
-            const usage = names.length === tools.length && instructions ? instructions + " " : "";
-            return [`${usage}${prefix}: ${names.join(", ")}`];
-          });
-          if (!catalog.length) return;
-          return { descriptions: { [definition.name]:
-            `${definition.description}\n\nSearch for HiveVibe Code tools by name.\n${catalog.join("\n")}` } };
-        },
-      });
-    },
-  } as ExtensionAPI);
-}
-
-// Like the pi command: --approve or --no-approve decides first, a folder without project resources is trusted, and
-// one with them needs a decision saved by Pi's /trust. Without a terminal to ask, an undecided folder stays
-// untrusted, as in T3 Code. Claude Code's and Codex's project skill folders count as project resources too.
-function projectTrusted(cwd: string, home: string, override: boolean | undefined) {
-  if (override !== undefined) return override;
-  const saved = new ProjectTrustStore(home).get(cwd);
-  if (saved !== null) return saved;
-  if (!hasTrustRequiringProjectResources(cwd) && !hasOtherAgentProjectSkills(cwd)) return true;
-  return SettingsManager.create(cwd, home, { projectTrusted: false }).getDefaultProjectTrust() === "always";
-}
-
-async function piResources(
-  cwd: string, launch: PiLaunchOptions
-): Promise<{ settingsManager: SettingsManagerType; resourceLoader: ResourceLoader }> {
-  // The app retries failed turns itself and sends images at the size the user chose.
-  const overrides: Parameters<typeof SettingsManager.inMemory>[0] = {
-    retry: { enabled: false, provider: { maxRetries: 0 } },
-    cacheWarming: "off",
-    images: { autoResize: false },
   };
-  const home = piHome();
-  if (!home) {
-    return {
-      settingsManager: SettingsManager.inMemory(overrides),
-      resourceLoader: {
-        getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-        getSkills: () => ({ skills: [], diagnostics: [] }),
-        getPrompts: () => ({ prompts: [], diagnostics: [] }),
-        getThemes: () => ({ themes: [], diagnostics: [] }),
-        getAgentsFiles: () => ({ agentsFiles: [] }),
-        getSystemPrompt: () => undefined,
-        getSystemPromptSource: () => undefined,
-        getAppendSystemPrompt: () => [chatInstructions],
-        getAppendSystemPromptSources: () => [],
-        extendResources: () => {},
-        reload: async () => {},
+  launchSession = async () => {
+    session = connectPi({
+      cwd, args: runtime.args, env: runtime.env, tools: customTools, ui: extensionUI?.uiContext,
+      initialization: {
+        ...runtime.initialization, permission: toolPermission, chatInstructions, toolCatalog,
       },
-    };
-  }
-  const settingsManager = SettingsManager.create(cwd, home, {
-    projectTrusted: projectTrusted(cwd, home, launch.projectTrustOverride),
-  });
-  settingsManager.applyOverrides(overrides);
-  const resourceLoader: ResourceLoader = new DefaultResourceLoader({
-    cwd,
-    agentDir: home,
-    settingsManager,
-    packageCommandOutput: "capture",
-    ...launch.resources,
-    // The skills the user made for Claude Code and Codex, beside Pi's own, unless --no-skills turns discovery off.
-    skillsOverride: (result) => launch.resources.noSkills ? result : withOtherAgentSkills(result, {
-      cwd, projectTrusted: settingsManager.isProjectTrusted(), loadSkillsFromDir,
-    }),
-    // After the --append-system-prompt launch arguments or Pi's APPEND_SYSTEM.md, what HiveVibe Code adds.
-    appendSystemPromptOverride: (base) => [...base, chatInstructions],
-    extensionFactories: [createHvcExtension({
-      emit, skills: () => resourceLoader.getSkills().skills, quietUntrusted: launch.projectTrustOverride === false,
-    })],
-  });
-  await resourceLoader.reload();
-  applyExtensionFlags(resourceLoader.getExtensions(), launch.extensionFlags);
-  return { settingsManager, resourceLoader };
+      emit, onSessionEvent,
+      approve: (name, args) => approvals!.ask(name, args),
+      onExit(error) {
+        if (connected) {
+          emit({ type: "fatal", error: redact(error.message) });
+          input.close();
+        }
+      },
+    });
+    const opened = await session.initialize(selection.name, config.model, config.thinkingLevel ?? defaultThinkingLevel, file);
+    const expected = selection.selected;
+    if (expected && (opened.model.baseUrl !== expected.baseUrl || opened.model.api !== expected.api)) {
+      throw new Error("Pi changed the selected model’s endpoint. Check models.json and refresh Providers in Settings.");
+    }
+    sessionModel = opened.model;
+    autoCompaction = opened.autoCompactionEnabled;
+    manager.reload();
+    if (!ready) {
+      ready = true;
+      emit({ type: "ready", messages: history(), supportsImages: supportsImages(), commands: opened.commands });
+      await reportTurnContextUsage(1);
+    }
+  };
+  await launchSession();
+}
+
+async function reportTurnContextUsage(minimum = 0) {
+  const stats = await session.request({ type: "get_session_stats" }).catch(() => undefined);
+  const usage = piContextUsage({ getContextUsage: () => stats?.contextUsage }, { minimum, fallbackUsedTokens: turnCompactionTokens });
+  if (usage) contextReporter.usage(usage);
 }
 
 async function prompt(command: PromptCommand) {
@@ -1269,42 +982,43 @@ async function prompt(command: PromptCommand) {
   turnCompactionTokens = undefined;
   let error: string | undefined;
   let handled = false;
-  const restoreCompaction = skipCompaction === true && session.autoCompactionEnabled;
+  const restoreCompaction = skipCompaction === true && autoCompaction;
   const compact = attachments?.length ? null : parseCompactCommand(text);
   if (compact) {
     try {
-      const authorized = await prepareCredential();
+      const authorized = await readCredential();
       if (run.cancelled) return;
       if (!authorized) {
         error = savedLogin ? savedLoginError : "Save an API key for this provider in Settings.";
         return;
       }
+      await sendCredential();
       setInputMode("compacting");
-      await session.compact(compact.customInstructions);
+      await session.request({ type: "compact", customInstructions: compact.customInstructions }, 0);
       handled = true;
       emit({ type: "notice", level: "info", code: "compacted" });
     } catch (compactError) {
       if (!run.cancelled) error = redact((compactError as Error | undefined)?.message ?? "") || "Pi could not compact the conversation.";
     } finally {
+      manager.reload();
+      await reportTurnContextUsage();
       active = undefined;
-      reportTurnContextUsage();
       emit({ type: "finished", turnID, messages: history(), error, handled });
       turnCredential = undefined;
     }
     return;
   }
   try {
-    const authorized = await prepareCredential();
+    const authorized = await readCredential();
     if (run.cancelled) {
       return;
     } else if (!authorized) {
       error = savedLogin ? savedLoginError : "Save an API key for this provider in Settings.";
     }
-    let prepared: PreparedInput | PreparedImages | undefined;
+    let prepared: PreparedInput | undefined;
     if (!error) {
       try {
-        const input = prepareInput(text, attachments);
-        prepared = input.images.length ? await prepareImages(input) : input;
+        prepared = prepareInput(text, attachments);
       } catch (inputError) {
         error = (inputError as Error).message;
       }
@@ -1319,6 +1033,9 @@ async function prompt(command: PromptCommand) {
       }
     }
     if (prepared && !run.cancelled) {
+      if (command.freshContext === true) await startFreshContext();
+      await sendCredential();
+      if (run.cancelled) return;
       if (sideChatContext && typeof sideChatContext === "string" && sideChatContext.length <= 8000) {
         prepared.prompt = redact(sideChatContext) + "\n\n" + prepared.prompt;
         prepared.input ??= { text: redact(text) };
@@ -1351,22 +1068,16 @@ async function prompt(command: PromptCommand) {
           prepared.input ??= { text: redact(text) };
         }
       }
-      if (command.freshContext === true) startFreshContext();
       // Pi may expand the text (skills, prompt templates); the transcript shows what the user wrote.
       prepared.input ??= { text: redact(text) };
       run.receipt = {
         queuedID, submissionID, automationTaskID, input: prepared.input, model: route,
         ...(received && { handoff: received.note }),
       };
-      if (restoreCompaction) session.setAutoCompactionEnabled(false);
-      await session.prompt(prepared.prompt, {
-        images: prepared.images as ImageContent[],
-        preflightResult: (disposition) => {
-          if (disposition === "handled") handled = true;
-          if (restoreCompaction) session.setAutoCompactionEnabled(true);
-        },
-      });
-      const assistant = session.messages.findLast((message): message is AssistantMessage => message.role === "assistant");
+      if (restoreCompaction) await session.request({ type: "set_auto_compaction", enabled: false });
+      const result = await session.prompt(prepared.prompt, prepared.images, run.receipt);
+      handled = result.handled;
+      const assistant = result.assistant;
       if (assistant?.stopReason === "error") {
         error = redact(assistant.errorMessage) || "The model request failed.";
       }
@@ -1374,9 +1085,8 @@ async function prompt(command: PromptCommand) {
   } catch {
     error = savedLogin ? savedLoginError : "Pi could not complete the request. Check the provider, model, and Keychain access.";
   } finally {
-    if (restoreCompaction) session.setAutoCompactionEnabled(true);
-    session.clearQueue();
-    active = undefined;
+    if (restoreCompaction) await session.request({ type: "set_auto_compaction", enabled: true }).catch(() => {});
+    await session.request({ type: "clear_queue" }).catch(() => {});
     questions?.cancel();
     secrets?.cancel();
     pullRequests?.cancelAll();
@@ -1384,7 +1094,9 @@ async function prompt(command: PromptCommand) {
     automations?.cancelAll();
     approvals?.cancel();
     extensionUI?.cancel();
-    reportTurnContextUsage();
+    manager.reload();
+    await reportTurnContextUsage();
+    active = undefined;
     emit({ type: "finished", turnID, messages: history(), error, handled });
     turnCredential = undefined;
   }
@@ -1401,38 +1113,23 @@ function handleQueuedInput({ type, turnID, queuedID, text, attachments }: Worker
   const reject = (error?: string) => emit({ type: "queueRejected", turnID, queuedID, error });
   if (active?.id !== turnID || active.cancelled) return reject();
   if (type === "skipCompaction") {
-    if (active.mode !== "compacting" || !session.isCompacting) return reject();
-    session.abortCompaction();
+    if (active.mode !== "compacting") return reject();
+    session.abort();
     setInputMode("waiting");
     emit({ type: "compactionSkipped", turnID, queuedID });
     return;
   }
-  if (active.mode !== "steer" || !session.agent.state.isStreaming) return reject();
+  if (active.mode !== "steer") return reject();
   const run = active;
   let prepared: PreparedInput;
   try { prepared = prepareInput(text, attachments); }
   catch (error) { return reject((error as Error).message); }
-  const deliver = ({ prompt, images, input }: PreparedInput | PreparedImages) => {
-    if (active !== run || run.cancelled || run.mode !== "steer" || !session.agent.state.isStreaming) return reject();
-    const content: UserMessage["content"] = prompt
-      ? [{ type: "text", text: prompt }, ...(images as ImageContent[])] : (images as ImageContent[]);
-    const message: UserMessage = { role: "user", content, timestamp: Date.now() };
-    steeredMessages.set(message, { queuedID, input });
-    session.agent.steer(message);
-    // Pi can hold this input until the current tool finishes. Only history confirms it was consumed.
+  const pending = (run.steering ?? Promise.resolve()).then(async () => {
+    if (active !== run || run.cancelled || run.mode !== "steer") return reject();
+    const accepted = await session.steer(prepared.prompt, prepared.images, { queuedID, input: prepared.input });
+    if (!accepted) return reject();
     emit({ type: "steerAccepted", turnID, queuedID });
-  };
-  if (!run.steering && !prepared.images.length) {
-    deliver(prepared);
-    return;
-  }
-  const pending = (run.steering ?? Promise.resolve())
-    .then((): PreparedInput | PreparedImages | Promise<PreparedImages> | undefined =>
-      run === active && !run.cancelled && run.mode === "steer"
-      ? (prepared.images.length ? prepareImages(prepared) : prepared) : undefined)
-    .then((input) => input ? deliver(input) : reject())
-    .catch((error) => reject(error.message))
-    .finally(() => { if (run.steering === pending) run.steering = undefined; });
+  }).catch(() => reject()).finally(() => { if (run.steering === pending) run.steering = undefined; });
   run.steering = pending;
 }
 
@@ -1449,7 +1146,7 @@ function currentTurn() {
 
 function cancelActive() {
   if (active) active.cancelled = true;
-  session?.clearQueue();
+  void session?.request({ type: "clear_queue" }).catch(() => {});
   questions?.cancel();
   secrets?.cancel();
   pullRequests?.cancelAll();
@@ -1461,8 +1158,7 @@ function cancelActive() {
 
 function stopActive() {
   cancelActive();
-  if (session?.isCompacting) session.abortCompaction();
-  void session?.abort().catch(() => {});
+  session?.abort();
 }
 
 input.on("line", (line) => {
@@ -1488,13 +1184,13 @@ input.on("line", (line) => {
       input.close();
     });
   } else if (command.type === "prompt") {
-    void prompt(command);
+    void prompt(command).catch(() => { emit({ type: "fatal", error: "Could not update the conversation." }); input.close(); });
   } else if (command.type === "fork") {
     forkConversation(command);
   } else if (command.type === "prepareRewind") {
     prepareRewind(command, {
       emit, threadID: manager?.getSessionId(), sessionDir: manager?.getSessionDir(),
-      idle: ready && !active && !session.isCompacting && !session.agent.state.isStreaming,
+      idle: ready && !active,
       prepare: preparePiRewind,
     });
   } else if (command.type === "readSentImage" || command.type === "readSentFile") {
@@ -1531,5 +1227,5 @@ input.on("close", () => {
     pending.reject(new Error("Host disconnected"));
   }
   pendingCredentials.clear();
-  if (session) void session.abort().catch(() => {}).finally(() => session.dispose());
+  void stopSession();
 });
