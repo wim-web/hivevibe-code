@@ -209,7 +209,6 @@ test("efforts, Claude's home and launch arguments become SDK options", async (t)
   });
   await turnOf(session, "hi");
   const { options } = sdk.queries[0];
-  // An effort Claude Code does not know is not sent, so Claude Code runs the model at its own.
   assert.equal(options.effort, undefined);
   assert.equal(options.env.CLAUDE_CONFIG_DIR, join(home, ".claude_personal"));
   assert.equal(options.permissionMode, "acceptEdits");
@@ -1411,7 +1410,6 @@ test("status reads the account and models from a Claude Code that is never given
   const runtime = { env: { HOME: home, PATH: "/usr/bin:/bin" } };
   type EffortLevels = NonNullable<NonNullable<ClaudeInit["models"]>[number]["supportedEffortLevels"]>;
   const efforts: EffortLevels = ["low", "medium", "high", "xhigh", "max"];
-  // As Claude Code 2.1.354 reports them: "opus" and "sonnet" run the 5.6 models, and the default is Opus 5.5.
   const reported: NonNullable<ClaudeInit["models"]> = [
     { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true,
       supportedEffortLevels: efforts, supportsFastMode: true },
@@ -1421,7 +1419,6 @@ test("status reads the account and models from a Claude Code that is never given
       supportedEffortLevels: efforts, supportsFastMode: true },
     { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet 5.6", supportsEffort: true,
       supportedEffortLevels: efforts },
-    // A model reported again under its own id is listed once.
     { value: "claude-opus-5-6", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6 again" },
     { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5",
       overflow: true, supportsThinkingOff: true },
@@ -1438,8 +1435,6 @@ test("status reads the account and models from a Claude Code that is never given
   assert.equal(ready.supportsLimits, true);
   assert.equal(ready.email, "ada@example.com");
   assert.equal(ready.error, undefined);
-  // The models are the ones Claude Code reports, each under the model id it runs, with the options it says the model
-  // takes; Claude Code's default is marked.
   const ultracode = { id: "ultracode", label: "Ultracode", type: "boolean" };
   assert.deepEqual(ready.models, [
     { id: "claude-opus-5-6", name: "Opus 5.6", efforts, options: [ultracode] },
@@ -1448,7 +1443,7 @@ test("status reads the account and models from a Claude Code that is never given
     { id: "claude-sonnet-5-6", name: "Sonnet 5.6", efforts, options: [ultracode] },
     { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", isLegacy: true,
       options: [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }] },
-    { id: "claude-next-1", name: "Next 1", efforts: ["low", "max"], options: [ultracode] },
+    { id: "claude-next-1", name: "Next 1", efforts: ["low", "max"] },
   ]);
   assertPublishedStatus("claude", {
     binaryPath: program.path,
@@ -1486,9 +1481,7 @@ test("status reads the account and models from a Claude Code that is never given
   assert.match(builtin.error!, /claude auth login/);
   assert.ok(builtin.error!.includes(resolve("relative")));
 
-  // A Claude Code that reports no models lists none.
   assert.deepEqual(out.models, []);
-  // Without a default, the first model is the one a new thread starts on.
   const undecided = fakeClaudeSdk({ init: { account, models: reported.slice(1) } });
   assert.deepEqual((await status({ runtime }, { ...seams, query: undecided.query })).models
     .filter(({ isDefault }) => isDefault).map(({ id }) => id), ["claude-opus-5-6"]);
@@ -1694,16 +1687,13 @@ test("result errors, activity labels and models read like T3 Code's", () => {
     "Claude API rate limit reached. Try again later.");
   assert.equal(activityLabel("Grep", { pattern: "TODO" }), "TODO");
   assert.equal(activityLabel("Bash", { command: "x".repeat(300) }).length, 200);
-  // The app keeps no models of its own: without Claude Code's there are none.
   assert.deepEqual(modelList(), []);
 });
 
 test("the chosen options become the model id, effort and settings Claude Code takes, as in T3 Code", async (t) => {
-  // The app chose the effort and options from those the model's status listed, so they go to Claude Code as they are.
   assert.deepEqual(compileClaudeSelection({ model: "claude-opus-5-5", effort: "xhigh",
     modelOptions: { fastMode: true, ultracode: true, contextWindow: "1m", thinking: false } }),
   { model: "claude-opus-5-5", effort: "xhigh", settings: { alwaysThinkingEnabled: false, fastMode: true, ultracode: true } });
-  // Without a chosen effort Claude Code runs the model at its own; Fast Mode stays off unless chosen.
   assert.deepEqual(compileClaudeSelection({ model: "claude-opus-4-6", modelOptions: {} }),
     { model: "claude-opus-4-6", settings: { fastMode: false } });
   assert.deepEqual(compileClaudeSelection({ model: "claude-next-1", effort: "ultra", modelOptions: { fastMode: "yes" } }),
@@ -1738,8 +1728,6 @@ test("the context window follows the root model call's usage, Claude Code's wind
           // A subagent's calls fill its own context, not the thread's.
           { type: "assistant", parent_tool_use_id: "task-1", user_message_uuid: message.uuid,
             message: { id: "sub", model: "claude-haiku-4-5", content: [], usage: usage(900_000, 0, 1) } },
-          // Claude Code's reading at the start wins over the window a result reports for the thread's model, as
-          // T3 Code's catalog window does in its claudeContextWindow.
           result(message.uuid, { modelUsage: {
             "claude-opus-5-5": { contextWindow: 200_000 }, "claude-haiku-4-5": { contextWindow: 100_000 },
           } }),
@@ -1774,8 +1762,6 @@ test("the context window follows the root model call's usage, Claude Code's wind
     host, runtime: { env: { HOME: folder(t), PATH: "/usr/bin:/bin", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "150000" } },
   });
   await turnOf(session, "first");
-  // Claude Code read the window when it started, so the bar and the tick show while the first turn runs. A result that
-  // reports a new window reads the usage again, as T3 Code does.
   assert.deepEqual(host.usages, [
     { usedTokens: 82_011, maxTokens: 1_000_000, autoCompactThreshold: 117_000 },
     { usedTokens: 82_310, maxTokens: 1_000_000, autoCompactThreshold: 117_000 },
@@ -1798,7 +1784,6 @@ test("the context window follows the root model call's usage, Claude Code's wind
 
 test("Claude's window is the one Claude Code reads when it starts, else the one reported for the model it sends", async (t) => {
   const usage = { input_tokens: 40_000, output_tokens: 10 };
-  // Claude Code's own reading for the model it was started with; it has none for claude-next-1.
   const windows: Record<string, number> = { "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 200_000 };
   const sdk = fakeClaudeSdk({
     contextUsage: (record) => ({ rawMaxTokens: windows[record.options.model!] }),
@@ -1825,17 +1810,14 @@ test("Claude's window is the one Claude Code reads when it starts, else the one 
   };
   const used = 40_010;
   const at = (maxTokens: number | undefined) => ({ usedTokens: used, maxTokens, autoCompactThreshold: undefined });
-  // Claude Code's reading counts from the first usage, and a result's window for the same model does not replace it.
   assert.deepEqual(await readings({ model: "claude-opus-4-6" }), [at(1_000_000), at(1_000_000)]);
   assert.deepEqual(await readings({ model: "claude-sonnet-4-6" }), [at(200_000), at(200_000)]);
   assert.deepEqual((await readings({ model: "claude-sonnet-4-6", contextWindows: { "claude-sonnet-4-6": 1_000_000 } }))[0],
     at(200_000), "Claude Code's reading wins over the window an earlier thread reported.");
-  // Without a reading there is no window until a result reports one for the id it sends, then it is kept.
   assert.deepEqual(await readings({ model: "claude-next-1" }), [at(undefined), at(256_000), at(256_000)]);
   // One an earlier thread reported (the app's contextWindows) counts from the first reading.
   assert.deepEqual((await readings({ model: "claude-next-1", contextWindows: { "claude-next-1": 256_000 } }))[0], at(256_000));
   assert.deepEqual((await readings({ model: "claude-next-1", contextWindows: { "claude-other": 256_000 } }))[0], at(undefined));
-  // Each Claude Code is asked once, when it starts.
   assert.deepEqual(sdk.queries.map(({ contextReads }) => contextReads), sdk.queries.map(() => 1));
 });
 

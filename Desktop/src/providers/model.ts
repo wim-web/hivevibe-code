@@ -82,10 +82,6 @@ export function modelSettings(provider: string, model: string): ModelSettings {
   return {provider, model, endpoint: localEndpoint, contextWindow: 8192};
 }
 
-/**
- * The settings with only the effort and the option values the model's descriptor offers. A choice carried over from
- * another model, or one the model no longer offers, is left out, so the model starts with its own.
- */
 export function offeredChoices(model: ModelSettings, descriptor: ProviderModel): ModelSettings {
   const levels = descriptor.efforts ?? descriptor.levels ?? [];
   const options = Object.entries(model.options ?? {}).filter(([id, value]) => {

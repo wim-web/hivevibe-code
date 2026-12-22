@@ -57,7 +57,6 @@ export interface FakeClaudeSdkOptions {
   init?: ClaudeInit | ((record: FakeQuery) => ClaudeInit | Promise<ClaudeInit>);
   settings?: ClaudeSettings;
   onPrompt?: (record: FakeQuery, message: ClaudeUserMessage) => unknown;
-  // Claude Code's own reading of the context, for getContextUsage; without it the query has no getContextUsage.
   contextUsage?: (record: FakeQuery) => { rawMaxTokens?: number } | Promise<{ rawMaxTokens?: number }>;
 }
 
@@ -149,7 +148,6 @@ export async function status({ runtime, cwd }: { runtime: AgentRuntime & { env: 
   });
 }
 
-/** Exercise the real Claude adapter through agent-worker with a shell that outlives several replies. */
 export async function open(options: AgentOpenOptions) {
   const claude = await import("../claude-agent.ts");
   const sdk = fakeClaudeSdk({

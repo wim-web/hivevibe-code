@@ -146,8 +146,6 @@ export function createProviderHost(options: ProviderHostOptions) {
     return {...(first.profiles[0] ?? modelSettings(first.id, modelID)), model: modelID};
   }
 
-  // Claude's thread and text settings keep only what the model's last status check offered, since Claude Code is sent
-  // what the app chose as it is. A model the check did not list keeps its choices.
   function offeredByClaude(model: ModelSettings): ModelSettings {
     if (agentFamily(model.provider) !== "claude") return model;
     const descriptor = discovery.cachedModels(model.provider)?.find(({id}) => id === model.model);

@@ -447,17 +447,19 @@ export class Turns {
   private resume(id: string, requested?: QueuedMessage) {
     if (this.closed || this.editing.has(id)) return false;
     const state = this.state.thread(id);
-    const running = this.running.has(id);
-    if (running && (state.inputMode !== "background" || state.phase !== "running" || state.queueDelivery ||
-        state.agentQuestions?.length || state.toolApprovals?.length)) return false;
+    const startNewTurn = !this.running.has(id);
+    const canSendInBackground = state.inputMode === "background" && state.phase === "running" &&
+      !state.queueDelivery && !state.agentQuestions?.length && !state.toolApprovals?.length;
+    if (!startNewTurn && !canSendInBackground) return false;
     // A phone send can start its own turn without releasing earlier messages paused by Stop.
     const next = state.queuePaused === false ? this.state.writable(id).thread.queuedMessages?.[0] : requested;
     if (!next) return false;
-    if (running) {
-      // Claude is still listening for task notifications. Send one prompt on that connection per finished reply.
+    if (startNewTurn) {
+      this.launchQueued(id, next);
+    } else {
       if (next.freshContext) return false;
       this.deliverNow(id, next);
-    } else this.launchQueued(id, next);
+    }
     return true;
   }
 

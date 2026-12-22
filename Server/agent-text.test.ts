@@ -161,11 +161,9 @@ process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: "
   await write("claude-opus-4-6", "low", { fastMode: true, contextWindow: "1m" });
   await write("claude-opus-5-5", "off", { fastMode: false, ultracode: true });
   const [fast, plain] = calls().map(({ args }) => args);
-  // The model and the effort go as chosen; an option Claude Code does not take, such as the old Context Window, is not sent.
   assert.equal(fast[fast.indexOf("--model") + 1], "claude-opus-4-6");
   assert.equal(fast[fast.indexOf("--effort") + 1], "low");
   assert.deepEqual(JSON.parse(fast[fast.indexOf("--settings") + 1]), { fastMode: true });
-  // An effort Claude Code does not know is not sent, so Claude Code runs the model at its own.
   assert.equal(plain.includes("--effort"), false);
   assert.deepEqual(JSON.parse(plain[plain.indexOf("--settings") + 1]), { ultracode: true });
 });
