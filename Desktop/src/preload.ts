@@ -42,6 +42,10 @@ const bridge: Desktop = {
     return ipcRenderer.invoke("tn:attach", file.name, path || new Uint8Array(await file.arrayBuffer()));
   },
   droppedPaths: files => files.map(file => webUtils.getPathForFile(file)).filter(Boolean),
+  async startCapture() {
+    if (!navigator.userActivation?.isActive) throw new Error("Click the camera button to start a capture.");
+    await ipcRenderer.invoke("tn:capture-start");
+  },
   ready: () => ipcRenderer.send("tn:ready"),
   showContextMenu: request => ipcRenderer.invoke("tn:context-menu", request),
   preview: html => ipcRenderer.invoke("tn:preview", html),

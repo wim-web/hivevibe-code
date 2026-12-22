@@ -312,6 +312,10 @@ function installIPC() {
     if (host) for (const url of pendingURLs.splice(0)) receiveURL(url);
     if (host) for (const path of pendingImages.splice(0)) receiveImage(path);
   });
+  ipcMain.handle("tn:capture-start", event => {
+    const target = requireSender(event);
+    if (target.ready && !target.closing && !closing) capture.start();
+  });
   ipcMain.on("tn:capture-dropped", (event, path) => {
     if (senderOf(event) && typeof path === "string") capture.dropped(path);
   });

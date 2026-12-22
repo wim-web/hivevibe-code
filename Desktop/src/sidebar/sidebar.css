@@ -557,9 +557,9 @@ button.tn-sidebar-outline:hover { background: var(--hover); color: var(--fg); }
 }
 .tn-sidebar-accounts { flex-shrink: 0; }
 .tn-sidebar-accounts:not(:empty) { padding: 4px 8px 0; border-top: 1px solid var(--sidebar-border); }
-.tn-sidebar-undo { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: .69em; white-space: nowrap; }
+.tn-sidebar-undo { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: .69em; }
 .tn-sidebar-undo button, .tn-sidebar-error button { background: transparent; border: 0; }
-.tn-sidebar-undo button { padding: 0; min-height: 0; text-decoration: underline; color: var(--fg); font-size: inherit; }
+.tn-sidebar-undo button { flex-shrink: 0; padding: 0; min-height: 0; text-decoration: underline; color: var(--fg); font-size: inherit; }
 .tn-sidebar-error {
   display: flex;
   align-items: flex-start;

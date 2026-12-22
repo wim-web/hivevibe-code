@@ -245,7 +245,7 @@ test("routes a second launch project to the running workspace only when the root
   expect(app.addFolder).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/fixture/project");
 });
 
-test("preload requires active user input to follow a file link", async () => {
+test("preload requires active user input to follow a file link or start a capture", async () => {
   const invoke = vi.fn(async (_channel: string, _payload: unknown) => ({ kind: "ok" }));
   const expose = vi.fn<(_key: string, _bridge: Desktop) => void>();
   vi.doMock("electron", () => ({ contextBridge: { exposeInMainWorld: expose }, ipcRenderer: { invoke }, webUtils: {} }));
@@ -260,6 +260,7 @@ test("preload requires active user input to follow a file link", async () => {
   const request = { action: "followLink", threadID: "fixture", path: "/fixture/document.txt", external: true } as const;
 
   await expect(bridge.files(request)).rejects.toThrow("Click a file link to open it.");
+  await expect(bridge.startCapture()).rejects.toThrow("Click the camera button");
   expect(invoke).not.toHaveBeenCalled();
   const tree = { action: "tree", threadID: "fixture" } as const;
   await bridge.files(tree);
@@ -267,6 +268,8 @@ test("preload requires active user input to follow a file link", async () => {
   userActivation.isActive = true;
   await expect(bridge.files(request)).resolves.toEqual({ kind: "ok" });
   expect(invoke).toHaveBeenLastCalledWith("tn:files", request);
+  await bridge.startCapture();
+  expect(invoke).toHaveBeenLastCalledWith("tn:capture-start");
 });
 
 test("a submitted thread copies a plain link and the native thread reference in the same clipboard write", async () => {
@@ -412,8 +415,11 @@ test("capture only gives the overlay a draggable PNG, never a workspace bridge o
   const f = await boot({ workspace: twoThreads().workspace });
   await f.load();
   f.ready();
-  f.register.mock.calls[0]![1]();
+  await f.invoke("capture-start");
   const overlay = f.windows.at(-1)!;
+  expect(overlay.loadURL).toHaveBeenCalledWith(appURL + "#capture");
+  expect(f.getSources).not.toHaveBeenCalled();
+  expect(() => f.invoke("capture-start", undefined, overlay)).toThrow("cannot issue desktop commands");
   const area = { x: 10, y: 20, width: 200, height: 90 };
   try {
     expect(await f.invoke("capture-take", { area }, overlay)).toContain("data:image/png");

@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, ChartNoAxesColumn, Check, ChevronDown, Copy,
+import { AlarmClock, Archive, ArrowLeft, ArrowRight, ArrowUpDown, Camera, ChartNoAxesColumn, Check, ChevronDown, Copy,
   CornerLeftUp, Ellipsis, FolderPlus, Layers, ListFilter, PanelLeftClose, Pencil, Pin, PinOff, Plus, RotateCcw,
   Settings, SquarePen, Timer, Trash2, Ungroup, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
@@ -44,6 +44,7 @@ export interface SidebarProps {
   openLinkedItems: (threadID: string) => void;
   commandPalette: (mode?: "newThread" | "scratch") => void;
   toggleSidebar: () => void;
+  startCapture?: () => void;
   platform?: string;
   accountRings?: ReactNode;
   settingsInvoke?: SettingsInvoke;
@@ -681,6 +682,8 @@ export function Sidebar(props: SidebarProps) {
         </Button> : <>
           <IconButton side="top" label={t("Settings", "設定")} data-testid="model-settings" onClick={() => openSettings()}><Settings /></IconButton>
           <IconButton side="top" label={t("Usage", "使用状況")} data-testid="sidebar-usage" onClick={() => openSettings("usage")}><ChartNoAxesColumn /></IconButton>
+          {props.startCapture && <IconButton side="top" label={t("Capture region", "範囲を撮影")} data-testid="sidebar-capture"
+            disabled={blocked} onClick={props.startCapture}><Camera /></IconButton>}
           <span className="tn-sidebar-space" />
         </>}
       {undoCount > 0 && <span className="tn-sidebar-undo" aria-live="polite" data-testid="snooze-undo-notice">

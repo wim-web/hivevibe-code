@@ -549,6 +549,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         <div className="tn-left" style={{ width: left.width }}>
           <Sidebar appName={startup.name} snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
+            startCapture={() => void bridge.startCapture().catch(report)}
             openLinkedItems={actions.linkedItems} openPullRequest={actions.openPullRequest}
             update={update && raw.update && <SidebarUpdateButton state={update} invoke={runUpdate}
               openExternal={url => { void raw.workspace({ action: "external", url }).catch(report); }} />}

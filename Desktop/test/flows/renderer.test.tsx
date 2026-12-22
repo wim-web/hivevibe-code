@@ -53,7 +53,7 @@ beforeEach(async () => {
       ? { type: "state", state: { threadID: request.threadID, revision: 0, tabs: [] } }
       : request.type === "servers" ? { type: "servers", servers: [] } : { type: "ok" },
     preview: vi.fn(), releasePreview: vi.fn(), droppedPaths: vi.fn(),
-    ready: vi.fn(), finishClose: vi.fn(),
+    ready: vi.fn(), finishClose: vi.fn(), startCapture: vi.fn(async () => {}),
     on(channel, callback) {
       const listener = (e: Event) => callback((e as CustomEvent).detail);
       events.addEventListener(channel, listener);
@@ -103,7 +103,9 @@ test("a local preview shows its name and has no update action in the sidebar", a
   expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
   const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
-  expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
+  expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage", "Capture region"]);
+  await clickControl('[data-testid="sidebar-capture"]');
+  expect(desktop.startCapture).toHaveBeenCalledOnce();
 });
 
 test("the open diff refreshes once when work ends and stays put while sending", async () => {

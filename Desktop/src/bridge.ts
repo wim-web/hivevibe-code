@@ -60,6 +60,7 @@ export type Desktop = DesktopCommands & {
   on: <K extends keyof Notifications>(channel: K, callback: (event: Notifications[K]) => void) => () => void;
   storeAttachment?: (file: File) => Promise<import("../../Server/attachment-reference").StoredFile>;
   droppedPaths: (files: File[]) => string[];
+  startCapture: () => Promise<void>;
   ready: () => void;
   preview: (html: string) => Promise<string>;
   releasePreview: (url: string) => void;
