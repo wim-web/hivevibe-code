@@ -9,14 +9,15 @@ import type { Readable, Writable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { query as sdkQuery, resolveSettings as sdkResolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  AccountInfo, CanUseTool, ModelInfo, Options, PermissionResult, ResolvedSettings, ResolveSettingsOptions, SDKUserMessage,
+  AccountInfo, CanUseTool, Options, PermissionResult, ResolvedSettings, ResolveSettingsOptions, SDKUserMessage,
   SpawnedProcess, SpawnOptions, UserDialogRequest, UserDialogResult
 } from "@anthropic-ai/claude-agent-sdk";
 import { AgentError, claudeEnvironment, findAgent, launchArguments, programVersion } from "./agent-exec.ts";
 import { deniedAccessHelp, exitDetail, minutes, retryBudgetMs } from "./agent-failure.ts";
 import { withChatInstructions } from "./chat-instructions.ts";
 import { readClaudeCredential } from "./claude-credentials.ts";
-import { claudeCatalogContextWindow, claudeModelID, compileClaudeSelection, modelList } from "./claude-models.ts";
+import { claudeModelAliases, compileClaudeSelection, modelList } from "./claude-models.ts";
+import type { ReportedModel } from "./claude-models.ts";
 import { discoverClaudeSkills, planClaudeSkillDispatch, userInvocableSkills } from "./claude-skills.ts";
 import { tokenCount } from "./context-usage.ts";
 import { claudeWindows } from "./limit-windows.ts";
@@ -177,7 +178,7 @@ interface UserBlock {
 }
 
 export interface ClaudeInit {
-  models?: Partial<ModelInfo>[];
+  models?: ReportedModel[];
   account?: AccountInfo;
 }
 
@@ -186,6 +187,7 @@ type McpServer = { type: "http"; url: string; headers?: Record<string, string>; 
 /** The part of the SDK's `Query` this adapter drives. */
 export interface ClaudeQuery extends AsyncIterable<ClaudeMessage> {
   initializationResult(): Promise<ClaudeInit>;
+  getContextUsage?(options?: { detail?: "summary" | "full" }): Promise<{ rawMaxTokens?: number }>;
   setMcpServers(servers: Record<string, McpServer>): Promise<unknown>;
   interrupt(): Promise<unknown>;
   stopTask(taskId: string): Promise<void>;
@@ -619,17 +621,23 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
   };
   const requestBudget = overrides.retryBudgetMs ?? retryBudgetMs;
   // How full the context is, as T3 Code's ClaudeAdapterV2 reads it: the root model call's usage while it streams, the
-  // count Claude reports after compacting, and the model's window: the catalog's (claudeContextWindow), else the one a
-  // result's modelUsage reported for the model this thread sends, here or in an earlier thread (`contextWindows`).
-  const catalogWindow = claudeCatalogContextWindow({ model, modelOptions });
+  // count Claude reports after compacting, and the model's window: the one Claude Code read for the model when it
+  // started (in place of T3 Code's catalog), else the one a result's modelUsage reported for the model this thread
+  // sends, here or in an earlier thread (`contextWindows`).
+  let startWindow: number | undefined;
   const context: { stream: StreamUsage | undefined; compacted: number | undefined; windows: Map<string, number> } =
     { stream: undefined, compacted: undefined, windows: new Map(Object.entries(options.contextWindows ?? {})) };
   let autoCompactWindow: number | undefined;
   // How long the thread sat idle when the user chose Compact and continue at Claude's resume prompt: the compaction
   // that follows reads as T3 Code's "Context compacted after {age} idle".
   let resumedIdleAge: string | undefined;
+  // Claude Code's aliases ("sonnet") and the models they run, from the models it reported when it started.
+  let aliases = new Map<string, string>();
   // Claude's own subagents (its Agent tool), each a child thread in hvc, as T3 Code's ClaudeAdapterV2 tracks them.
-  const subagents = createClaudeSubagents(host, { parentModel: model, resolveModel: claudeModelID, activityLabel: activityLabel as ClaudeSubagentsOptions["activityLabel"] });
+  const subagents = createClaudeSubagents(host, {
+    parentModel: model, resolveModel: (name) => aliases.get(name) ?? name,
+    activityLabel: activityLabel as ClaudeSubagentsOptions["activityLabel"],
+  });
   // Its background shells and monitors, which the app shows while they run.
   const outputRoot = claudeTaskOutputRoot(env, cwd);
   const backgroundTasks = claudeBackgroundTasks((tasks) => host.backgroundTasks?.(tasks), {
@@ -865,8 +873,10 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
   async function ready(handle: QueryHandle, signal?: AbortSignal) {
     // A Claude Code that exits while starting fails at once instead of at the start-up deadline.
     const exited = handle.done.then(() => Promise.reject(handle.error ?? new Error("Claude Code exited.")));
-    await within(Promise.race([handle.query.initializationResult(), exited]), bootTimeout, signal,
+    const init = await within(Promise.race([handle.query.initializationResult(), exited]), bootTimeout, signal,
       "Claude Code did not start in time.");
+    if (Array.isArray(init?.models)) aliases = claudeModelAliases(init.models);
+    readWindow(handle);
     if (!mcp?.length) return;
     const servers = Object.fromEntries(mcp.map(({ name, type, url, headers }) =>
       [name, { type: type ?? "http", url, headers, timeout: mcpToolTimeout }]));
@@ -989,21 +999,43 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       reportContext(0);
     } else if (message.type === "result") {
       let windowChanged = false;
+      // Claude Code's reading at the start wins over a result's window for the thread's model.
       for (const [model, entry] of Object.entries(message.modelUsage ?? {})) {
-        const window = tokenCount(entry?.contextWindow);
-        if (!window || context.windows.get(model) === window) continue;
-        context.windows.set(model, window);
-        host.contextWindow?.(model, window);
-        windowChanged = true;
+        if (model === selection.model && startWindow) continue;
+        if (learnWindow(model, tokenCount(entry?.contextWindow))) windowChanged = true;
       }
       const usage = context.stream?.usage ?? context.compacted;
       if (windowChanged && usage != null) reportContext(usage, context.stream?.requestedAt);
     }
   }
 
-  /** The window of the model this thread runs on: the catalog's, else the one reported for the model id it sends. */
+  /** The window of the model this thread runs on: Claude Code's reading, else the one reported for the id it sends. */
   function contextWindow() {
-    return catalogWindow ?? context.windows.get(selection.model);
+    return startWindow ?? context.windows.get(selection.model);
+  }
+
+  /** A model's window as Claude Code reported it, kept for this thread and the app's later ones. */
+  function learnWindow(model: string, window: number | undefined) {
+    if (!window || context.windows.get(model) === window) return false;
+    context.windows.set(model, window);
+    host.contextWindow?.(model, window);
+    return true;
+  }
+
+  /**
+   * Asks the Claude Code that just started for the window of the model this thread sends: its own reading from local
+   * estimates, which calls no API. The usage read so far is read again with it.
+   */
+  function readWindow(handle: QueryHandle) {
+    handle.query.getContextUsage?.({ detail: "summary" }).then((reading) => {
+      const window = tokenCount(reading?.rawMaxTokens);
+      if (!window) return;
+      const before = contextWindow();
+      startWindow = window;
+      learnWindow(selection.model, window);
+      const usage = context.stream?.usage ?? context.compacted;
+      if (before !== window && usage != null) reportContext(usage, context.stream?.requestedAt);
+    }, () => {});
   }
 
   // A count stands for itself (after compacting); a usage counts the whole input and the output of the model call,
@@ -1474,14 +1506,14 @@ export async function status(
   try {
     program = locate(runtime, cwd, overrides);
   } catch (error) {
-    return { installed: false, auth: "unknown", models: modelList(), error: (error as Error).message };
+    return { installed: false, auth: "unknown", models: [], error: (error as Error).message };
   }
   const env = claudeEnvironment(runtime, program.folders);
   const executablePath = program.path;
   const version = (overrides.programVersion ?? programVersion)(executablePath, { env });
   if (!version) {
     return {
-      installed: true, executablePath, auth: "unknown", models: modelList(),
+      installed: true, executablePath, auth: "unknown", models: [],
       error: "Claude Agent CLI is installed but failed to run.",
     };
   }
@@ -1491,14 +1523,14 @@ export async function status(
     info = await probe(sdk, { path: program.path, runtime, env, cwd }, timeout);
   } catch (error) {
     return {
-      installed: true, version, executablePath, auth: "unknown", models: modelList(version),
+      installed: true, version, executablePath, auth: "unknown", models: [],
       error: (error as ErrorLike | undefined)?.code === "timeout"
         ? `Timed out after ${probeTimeout / 1000}s while checking Claude account status.`
         : "Claude Agent CLI failed while checking account status.",
     };
   }
   const { init, customEndpoint } = info;
-  const models = modelList(version, init.models);
+  const models = modelList(init.models);
   const account = init.account ?? {};
   if (!customEndpoint && authStatus(account) === "unauthenticated") {
     return {

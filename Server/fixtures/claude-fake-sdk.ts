@@ -45,6 +45,7 @@ export interface FakeQuery {
   mcp: McpServers | undefined;
   interrupts: number;
   stoppedTasks: string[];
+  contextReads: number;
   closed: boolean;
   emit(...messages: FakeMessage[]): void;
   fail(error: Error): void;
@@ -56,11 +57,13 @@ export interface FakeClaudeSdkOptions {
   init?: ClaudeInit | ((record: FakeQuery) => ClaudeInit | Promise<ClaudeInit>);
   settings?: ClaudeSettings;
   onPrompt?: (record: FakeQuery, message: ClaudeUserMessage) => unknown;
+  // Claude Code's own reading of the context, for getContextUsage; without it the query has no getContextUsage.
+  contextUsage?: (record: FakeQuery) => { rawMaxTokens?: number } | Promise<{ rawMaxTokens?: number }>;
 }
 
 export type FakeClaudeSdk = Pick<ClaudeSdk, "query" | "resolveSettings"> & { queries: FakeQuery[] };
 
-export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt }: FakeClaudeSdkOptions = {}): FakeClaudeSdk {
+export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt, contextUsage }: FakeClaudeSdkOptions = {}): FakeClaudeSdk {
   const queries: FakeQuery[] = [];
 
   function query({ prompt, options }: Parameters<ClaudeSdk["query"]>[0]): ClaudeQuery {
@@ -73,6 +76,7 @@ export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt }: FakeClaude
       mcp: undefined,
       interrupts: 0,
       stoppedTasks: [] as string[],
+      contextReads: 0,
       closed: false,
       emit(...messages: FakeMessage[]) {
         outbox.push(...messages);
@@ -113,6 +117,12 @@ export function fakeClaudeSdk({ init = {}, settings = {}, onPrompt }: FakeClaude
     })();
     return Object.assign(messages, {
       initializationResult: async () => (typeof init === "function" ? init(record) : init),
+      ...(contextUsage && {
+        getContextUsage: async () => {
+          record.contextReads += 1;
+          return contextUsage(record);
+        },
+      }),
       setMcpServers: async (servers: McpServers) => {
         record.mcp = servers;
         return { added: Object.keys(servers), removed: [], errors: {} };

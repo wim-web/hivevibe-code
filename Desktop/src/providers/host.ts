@@ -14,7 +14,7 @@ import { agentProviders, agentRuntime, createDiscovery, defaultProviders, piProv
 import { piLaunchArguments } from "./launchArguments";
 import { providerLogin, validateKey } from "./login";
 import { agentFamily, authKind, canChooseCodexDestination, enabled, enabledByDefault, localModel, modelSettings, namedAccount,
-  normalizeLocalEndpoint, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
+  normalizeLocalEndpoint, offeredChoices, offeredPermissions, orderedModels, permissions, providerModelRows } from "./model";
 import { serverTransport } from "./server";
 import { savedUsage } from "./usage";
 
@@ -130,6 +130,10 @@ export function createProviderHost(options: ProviderHostOptions) {
   }
 
   async function selectableModel(model: ModelSettings, retain = false): Promise<ModelSettings> {
+    return offeredByClaude(await selectedModel(model, retain));
+  }
+
+  async function selectedModel(model: ModelSettings, retain: boolean): Promise<ModelSettings> {
     if (retain) return model.piLoginProfile ? model : withSavedLogin(model);
     if (enabled(workspace(), model.provider)) return withSavedLogin(model);
     const list = await discovery.list();
@@ -140,6 +144,14 @@ export function createProviderHost(options: ProviderHostOptions) {
     const modelID = candidates.find((id) => id && !first.preferences.hiddenModels?.includes(id)) || first.defaultModel;
     if (!modelID) return withSavedLogin(model);
     return {...(first.profiles[0] ?? modelSettings(first.id, modelID)), model: modelID};
+  }
+
+  // Claude's thread and text settings keep only what the model's last status check offered, since Claude Code is sent
+  // what the app chose as it is. A model the check did not list keeps its choices.
+  function offeredByClaude(model: ModelSettings): ModelSettings {
+    if (agentFamily(model.provider) !== "claude") return model;
+    const descriptor = discovery.cachedModels(model.provider)?.find(({id}) => id === model.model);
+    return descriptor ? offeredChoices(model, descriptor) : model;
   }
 
   async function resolveModel(choice: ModelChoice, current?: ModelSettings): Promise<ModelSettings> {

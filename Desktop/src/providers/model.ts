@@ -82,6 +82,24 @@ export function modelSettings(provider: string, model: string): ModelSettings {
   return {provider, model, endpoint: localEndpoint, contextWindow: 8192};
 }
 
+/**
+ * The settings with only the effort and the option values the model's descriptor offers. A choice carried over from
+ * another model, or one the model no longer offers, is left out, so the model starts with its own.
+ */
+export function offeredChoices(model: ModelSettings, descriptor: ProviderModel): ModelSettings {
+  const levels = descriptor.efforts ?? descriptor.levels ?? [];
+  const options = Object.entries(model.options ?? {}).filter(([id, value]) => {
+    const option = descriptor.options?.find((candidate) => candidate.id === id);
+    return option?.type === "boolean" ? typeof value === "boolean"
+      : option?.type === "select" && option.options.some((candidate) => candidate.id === value);
+  });
+  return {
+    ...model,
+    thinkingLevel: model.thinkingLevel && levels.includes(model.thinkingLevel) ? model.thinkingLevel : undefined,
+    options: options.length ? Object.fromEntries(options) : undefined,
+  };
+}
+
 // Adapted from T3 Code v0.1.12 apps/web/src/components/chat/modelPickerKeys.ts.
 export function modelKey(account: string, model: string): string {
   return `model:${account.length}:${account}${model}`;

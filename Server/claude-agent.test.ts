@@ -12,7 +12,7 @@ import type {
 import { AgentError } from "./agent-exec.ts";
 import { agentMessagesFile, agentThreadFile, openAgentTranscript } from "./agent-transcript.ts";
 import { chatInstructions } from "./chat-instructions.ts";
-import { compileClaudeSelection } from "./claude-models.ts";
+import { claudeModelAliases, compileClaudeSelection } from "./claude-models.ts";
 import {
   activityLabel, claudeAutoCompactThreshold, claudeAutoCompactWindow, claudeBackgroundTasks, claudeContextTokens,
   claudeLocalSettingsDirectory, claudePromptCacheTtlMs, claudeTaskOutputRoot, forkClaudeSession, isCompactionCommand,
@@ -209,8 +209,8 @@ test("efforts, Claude's home and launch arguments become SDK options", async (t)
   });
   await turnOf(session, "hi");
   const { options } = sdk.queries[0];
-  // An effort the model does not list runs at the model's default, as in T3 Code.
-  assert.equal(options.effort, "medium");
+  // An effort Claude Code does not know is not sent, so Claude Code runs the model at its own.
+  assert.equal(options.effort, undefined);
   assert.equal(options.env.CLAUDE_CONFIG_DIR, join(home, ".claude_personal"));
   assert.equal(options.permissionMode, "acceptEdits");
   assert.deepEqual(options.extraArgs, { chrome: null, "max-budget-usd": "3" });
@@ -736,6 +736,31 @@ test("Stop can interrupt Claude after its foreground reply while a shell is stil
   assert.deepEqual(await pending, { text: "Waiting for the build." });
   assert.equal(sdk.queries[0].interrupts, 1);
   assert.equal(sdk.queries[0].closed, true);
+});
+
+test("a subagent's model alias reads as the model Claude Code reported for it when it started", async (t) => {
+  const sdk = fakeClaudeSdk({
+    init: { models: [{ value: "default", resolvedModel: "claude-opus-5-5" }, { value: "sonnet", resolvedModel: "claude-sonnet-5-6" }] },
+    onPrompt: (record, message) => {
+      const uuid = message.uuid;
+      record.emit(
+        toolUse(uuid, ["Agent", { description: "Explore", prompt: "Map the repo", model: "sonnet" }]),
+        { type: "system", subtype: "task_started", task_id: "task-1", tool_use_id: "tool_0", description: "Explore",
+          prompt: "Map the repo", task_type: "local_agent", uuid: "s1", session_id: "s" },
+        ...reply(uuid, "Parent reply"),
+        result(uuid, { result: "Parent reply" }),
+      );
+    },
+  });
+  const host = fakeHost();
+  host.states = [];
+  host.subagent = (state) => host.states.push(state);
+  host.subagentMessage = () => {};
+  host.subagentActivity = () => {};
+  const { session } = await openClaude(t, sdk, { host });
+  await turnOf(session, "delegate");
+  assert.equal(host.states[0]?.model, "claude-sonnet-5-6");
+  await session.close();
 });
 
 test("Claude's subagents become child threads with their own frames, and Stop on one stops its task", async (t) => {
@@ -1358,10 +1383,21 @@ test("status reads the account and models from a Claude Code that is never given
   const home = folder(t);
   const runtime = { env: { HOME: home, PATH: "/usr/bin:/bin" } };
   type EffortLevels = NonNullable<NonNullable<ClaudeInit["models"]>[number]["supportedEffortLevels"]>;
+  const efforts: EffortLevels = ["low", "medium", "high", "xhigh", "max"];
+  // As Claude Code 2.1.354 reports them: "opus" and "sonnet" run the 5.6 models, and the default is Opus 5.5.
   const reported: NonNullable<ClaudeInit["models"]> = [
-    { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)" },
-    { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true,
-      supportedEffortLevels: ["low"] },
+    { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true,
+      supportedEffortLevels: efforts, supportsFastMode: true },
+    { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6", supportsEffort: true,
+      supportedEffortLevels: efforts, supportsThinkingOff: false },
+    { value: "claude-opus-5-5", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true,
+      supportedEffortLevels: efforts, supportsFastMode: true },
+    { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet 5.6", supportsEffort: true,
+      supportedEffortLevels: efforts },
+    // A model reported again under its own id is listed once.
+    { value: "claude-opus-5-6", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6 again" },
+    { value: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5",
+      overflow: true, supportsThinkingOff: true },
     { value: "claude-next-1", displayName: "Next 1", supportsEffort: true, supportedEffortLevels: ["low", "max", "ultra"] as EffortLevels },
   ];
   const account = { email: "ada@example.com", subscriptionType: "max", tokenSource: "claude.ai" };
@@ -1375,22 +1411,18 @@ test("status reads the account and models from a Claude Code that is never given
   assert.equal(ready.supportsLimits, true);
   assert.equal(ready.email, "ada@example.com");
   assert.equal(ready.error, undefined);
-  assert.deepEqual(ready.models[0],
-    { id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "medium", isDefault: true, options: [
-        { id: "ultracode", label: "Ultracode", type: "boolean" },
-        { id: "fastMode", label: "Fast Mode", type: "boolean" },
-      ] });
-  assert.deepEqual(ready.models.find(({ id }) => id === "claude-sonnet-4-6")!.options, [{
-    id: "contextWindow", label: "Context Window", type: "select",
-    options: [{ id: "200k", label: "200k" }, { id: "1m", label: "1M" }], currentValue: "200k",
-  }]);
-  assert.deepEqual(ready.models.find(({ id }) => id === "claude-haiku-4-5"), {
-    id: "claude-haiku-4-5", name: "Claude Haiku 4.5", isLegacy: true,
-    options: [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }],
-  });
-  assert.deepEqual(ready.models.at(-1), { id: "claude-next-1", name: "Next 1", efforts: ["low", "max"] });
-  assert.equal(ready.models.filter(({ isDefault }) => isDefault).length, 1);
+  // The models are the ones Claude Code reports, each under the model id it runs, with the options it says the model
+  // takes; Claude Code's default is marked.
+  const ultracode = { id: "ultracode", label: "Ultracode", type: "boolean" };
+  assert.deepEqual(ready.models, [
+    { id: "claude-opus-5-6", name: "Opus 5.6", efforts, options: [ultracode] },
+    { id: "claude-opus-5-5", name: "Opus 5.5", efforts, isDefault: true,
+      options: [ultracode, { id: "fastMode", label: "Fast Mode", type: "boolean" }] },
+    { id: "claude-sonnet-5-6", name: "Sonnet 5.6", efforts, options: [ultracode] },
+    { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", isLegacy: true,
+      options: [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }] },
+    { id: "claude-next-1", name: "Next 1", efforts: ["low", "max"], options: [ultracode] },
+  ]);
   assertPublishedStatus("claude", {
     binaryPath: program.path,
     env: {
@@ -1427,10 +1459,12 @@ test("status reads the account and models from a Claude Code that is never given
   assert.match(builtin.error!, /claude auth login/);
   assert.ok(builtin.error!.includes(resolve("relative")));
 
-  const older = await status({ runtime }, { ...seams, query: signedOut.query, programVersion: () => "2.1.290" });
-  assert.equal(older.models.some(({ id }) => id === "claude-fable-5-2"), false);
-  assert.equal(older.models.some(({ id }) => id === "claude-haiku-5-5"), false);
-  assert.equal(older.models.some(({ id }) => id === "claude-opus-5-5"), true);
+  // A Claude Code that reports no models lists none.
+  assert.deepEqual(out.models, []);
+  // Without a default, the first model is the one a new thread starts on.
+  const undecided = fakeClaudeSdk({ init: { account, models: reported.slice(1) } });
+  assert.deepEqual((await status({ runtime }, { ...seams, query: undecided.query })).models
+    .filter(({ isDefault }) => isDefault).map(({ id }) => id), ["claude-opus-5-6"]);
 
   const missing = await status({ runtime }, {
     ...seams, findAgent: () => { throw new AgentError("not_installed", "Claude Agent CLI was not found."); },
@@ -1633,25 +1667,24 @@ test("result errors, activity labels and models read like T3 Code's", () => {
     "Claude API rate limit reached. Try again later.");
   assert.equal(activityLabel("Grep", { pattern: "TODO" }), "TODO");
   assert.equal(activityLabel("Bash", { command: "x".repeat(300) }).length, 200);
-  assert.equal(modelList().filter(({ isLegacy }) => !isLegacy).map(({ id }) => id).join(),
-    "claude-opus-5-5,claude-sonnet-5-5,claude-fable-5-2,claude-haiku-5-5");
+  // The app keeps no models of its own: without Claude Code's there are none.
+  assert.deepEqual(modelList(), []);
 });
 
 test("the chosen options become the model id, effort and settings Claude Code takes, as in T3 Code", async (t) => {
+  // The app chose the effort and options from those the model's status listed, so they go to Claude Code as they are.
   assert.deepEqual(compileClaudeSelection({ model: "claude-opus-5-5", effort: "xhigh",
     modelOptions: { fastMode: true, ultracode: true, contextWindow: "1m", thinking: false } }),
-  { model: "claude-opus-5-5", effort: "xhigh", settings: { fastMode: true, ultracode: true } });
-  // The 1M context window is a model suffix; efforts some models take as another level are sent as that level.
-  assert.deepEqual(compileClaudeSelection({ model: "claude-opus-4-6", effort: "max", modelOptions: {} }),
-    { model: "claude-opus-4-6[1m]", effort: "max", settings: { fastMode: false } });
-  assert.deepEqual(compileClaudeSelection({ model: "sonnet-4.6", effort: "max", modelOptions: { contextWindow: "1m" } }),
-    { model: "claude-sonnet-4-6[1m]", effort: "high", settings: {} });
-  assert.equal(compileClaudeSelection({ model: "claude-opus-4-7", effort: "xhigh" }).effort, "max");
-  assert.deepEqual(compileClaudeSelection({ model: "claude-haiku-4-5", effort: "high", modelOptions: { thinking: false } }),
-    { model: "claude-haiku-4-5", settings: { alwaysThinkingEnabled: false } });
-  // A model outside the catalog keeps its own effort and gets no settings.
-  assert.deepEqual(compileClaudeSelection({ model: "claude-next-1", effort: "low", modelOptions: { fastMode: true } }),
-    { model: "claude-next-1", effort: "low", settings: {} });
+  { model: "claude-opus-5-5", effort: "xhigh", settings: { alwaysThinkingEnabled: false, fastMode: true, ultracode: true } });
+  // Without a chosen effort Claude Code runs the model at its own; Fast Mode stays off unless chosen.
+  assert.deepEqual(compileClaudeSelection({ model: "claude-opus-4-6", modelOptions: {} }),
+    { model: "claude-opus-4-6", settings: { fastMode: false } });
+  assert.deepEqual(compileClaudeSelection({ model: "claude-next-1", effort: "ultra", modelOptions: { fastMode: "yes" } }),
+    { model: "claude-next-1", settings: { fastMode: false } });
+  assert.deepEqual(claudeModelAliases([
+    { value: "default", resolvedModel: "claude-opus-5-5" }, { value: "sonnet", resolvedModel: "claude-sonnet-5-6" },
+    { value: "claude-opus-5-5", resolvedModel: "claude-opus-5-5" }, { value: "haiku" },
+  ]), new Map([["sonnet", "claude-sonnet-5-6"]]));
 
   const sdk = fakeClaudeSdk({ onPrompt: echoWords });
   const { session } = await openClaude(t, sdk, { model: "claude-opus-4-6", modelOptions: { fastMode: true, contextWindow: "200k" } });
@@ -1661,10 +1694,11 @@ test("the chosen options become the model id, effort and settings Claude Code ta
   await session.close();
 });
 
-test("the context window follows the root model call's usage, the catalog's window and compaction, as in T3 Code", async (t) => {
+test("the context window follows the root model call's usage, Claude Code's window and compaction, as in T3 Code", async (t) => {
   const usage = (input: number, cached: number, output: number) => ({ input_tokens: input, cache_creation_input_tokens: 2_000,
     cache_read_input_tokens: cached, output_tokens: output });
   const sdk = fakeClaudeSdk({
+    contextUsage: () => ({ rawMaxTokens: 1_000_000 }),
     onPrompt: (record, message) => {
       const echo = { parent_tool_use_id: null, user_message_uuid: message.uuid };
       const id = `msg_${record.prompts.length}`;
@@ -1677,7 +1711,8 @@ test("the context window follows the root model call's usage, the catalog's wind
           // A subagent's calls fill its own context, not the thread's.
           { type: "assistant", parent_tool_use_id: "task-1", user_message_uuid: message.uuid,
             message: { id: "sub", model: "claude-haiku-4-5", content: [], usage: usage(900_000, 0, 1) } },
-          // The catalog's window wins over the one a result reports, as T3 Code's claudeContextWindow reads it.
+          // Claude Code's reading at the start wins over the window a result reports for the thread's model, as
+          // T3 Code's catalog window does in its claudeContextWindow.
           result(message.uuid, { modelUsage: {
             "claude-opus-5-5": { contextWindow: 200_000 }, "claude-haiku-4-5": { contextWindow: 100_000 },
           } }),
@@ -1712,14 +1747,15 @@ test("the context window follows the root model call's usage, the catalog's wind
     host, runtime: { env: { HOME: folder(t), PATH: "/usr/bin:/bin", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "150000" } },
   });
   await turnOf(session, "first");
-  // The window is known from the first reading, so the bar and the tick show while the first turn runs. A result that
+  // Claude Code read the window when it started, so the bar and the tick show while the first turn runs. A result that
   // reports a new window reads the usage again, as T3 Code does.
   assert.deepEqual(host.usages, [
     { usedTokens: 82_011, maxTokens: 1_000_000, autoCompactThreshold: 117_000 },
     { usedTokens: 82_310, maxTokens: 1_000_000, autoCompactThreshold: 117_000 },
     { usedTokens: 82_310, maxTokens: 1_000_000, autoCompactThreshold: 117_000 },
   ]);
-  assert.deepEqual(host.windows, [["claude-opus-5-5", 200_000], ["claude-haiku-4-5", 100_000]]);
+  assert.deepEqual(host.windows, [["claude-opus-5-5", 1_000_000], ["claude-haiku-4-5", 100_000]]);
+  assert.equal(sdk.queries[0].contextReads, 1);
   host.usages.length = 0;
   await turnOf(session, "second");
   assert.deepEqual(host.usages, [
@@ -1733,9 +1769,12 @@ test("the context window follows the root model call's usage, the catalog's wind
   await session.close();
 });
 
-test("Claude's window comes from the catalog's 200k/1M choice, else from the window reported for the model it sends", async (t) => {
+test("Claude's window is the one Claude Code reads when it starts, else the one reported for the model it sends", async (t) => {
   const usage = { input_tokens: 40_000, output_tokens: 10 };
+  // Claude Code's own reading for the model it was started with; it has none for claude-next-1.
+  const windows: Record<string, number> = { "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 200_000 };
   const sdk = fakeClaudeSdk({
+    contextUsage: (record) => ({ rawMaxTokens: windows[record.options.model!] }),
     onPrompt: (record, message) => {
       const echo = { parent_tool_use_id: null, user_message_uuid: message.uuid };
       const model = record.options.model;
@@ -1746,7 +1785,7 @@ test("Claude's window comes from the catalog's 200k/1M choice, else from the win
       );
     },
   });
-  const firstReading = async (options: OpenClaudeOptions) => {
+  const readings = async (options: OpenClaudeOptions) => {
     const host = fakeHost();
     host.usages = [];
     host.contextUsage = (value) => host.usages.push(value);
@@ -1758,27 +1797,19 @@ test("Claude's window comes from the catalog's 200k/1M choice, else from the win
     return host.usages;
   };
   const used = 40_010;
-  assert.deepEqual((await firstReading({ model: "claude-opus-4-6" }))[0],
-    { usedTokens: used, maxTokens: 1_000_000, autoCompactThreshold: undefined }, "Opus 4.6 runs at 1M by default.");
-  assert.deepEqual((await firstReading({ model: "claude-opus-4-6", modelOptions: { contextWindow: "200k" } }))[0],
-    { usedTokens: used, maxTokens: 200_000, autoCompactThreshold: undefined });
-  assert.deepEqual((await firstReading({ model: "claude-sonnet-4-6" }))[0],
-    { usedTokens: used, maxTokens: 200_000, autoCompactThreshold: undefined }, "Sonnet 4.6 runs at 200k by default.");
-  assert.deepEqual((await firstReading({ model: "claude-sonnet-4-6", modelOptions: { contextWindow: "1m" } }))[0],
-    { usedTokens: used, maxTokens: 1_000_000, autoCompactThreshold: undefined });
-  assert.deepEqual((await firstReading({ model: "claude-haiku-4-5" }))[0],
-    { usedTokens: used, maxTokens: 200_000, autoCompactThreshold: undefined });
-  // A model outside the catalog has no window until a result reports one for the id it sends, then keeps it.
-  assert.deepEqual(await firstReading({ model: "claude-next-1" }), [
-    { usedTokens: used, maxTokens: undefined, autoCompactThreshold: undefined },
-    { usedTokens: used, maxTokens: 256_000, autoCompactThreshold: undefined },
-    { usedTokens: used, maxTokens: 256_000, autoCompactThreshold: undefined },
-  ]);
+  const at = (maxTokens: number | undefined) => ({ usedTokens: used, maxTokens, autoCompactThreshold: undefined });
+  // Claude Code's reading counts from the first usage, and a result's window for the same model does not replace it.
+  assert.deepEqual(await readings({ model: "claude-opus-4-6" }), [at(1_000_000), at(1_000_000)]);
+  assert.deepEqual(await readings({ model: "claude-sonnet-4-6" }), [at(200_000), at(200_000)]);
+  assert.deepEqual((await readings({ model: "claude-sonnet-4-6", contextWindows: { "claude-sonnet-4-6": 1_000_000 } }))[0],
+    at(200_000), "Claude Code's reading wins over the window an earlier thread reported.");
+  // Without a reading there is no window until a result reports one for the id it sends, then it is kept.
+  assert.deepEqual(await readings({ model: "claude-next-1" }), [at(undefined), at(256_000), at(256_000)]);
   // One an earlier thread reported (the app's contextWindows) counts from the first reading.
-  assert.deepEqual((await firstReading({ model: "claude-next-1", contextWindows: { "claude-next-1": 256_000 } }))[0],
-    { usedTokens: used, maxTokens: 256_000, autoCompactThreshold: undefined });
-  assert.deepEqual((await firstReading({ model: "claude-next-1", contextWindows: { "claude-other": 256_000 } }))[0],
-    { usedTokens: used, maxTokens: undefined, autoCompactThreshold: undefined });
+  assert.deepEqual((await readings({ model: "claude-next-1", contextWindows: { "claude-next-1": 256_000 } }))[0], at(256_000));
+  assert.deepEqual((await readings({ model: "claude-next-1", contextWindows: { "claude-other": 256_000 } }))[0], at(undefined));
+  // Each Claude Code is asked once, when it starts.
+  assert.deepEqual(sdk.queries.map(({ contextReads }) => contextReads), sdk.queries.map(() => 1));
 });
 
 test("the auto-compact tick shows only for a configured window below the model's, as T3 Code's claudeAutoCompactThreshold", async (t) => {
@@ -1788,7 +1819,9 @@ test("the auto-compact tick shows only for a configured window below the model's
   assert.equal(claudeAutoCompactThreshold(300_000, 200_000), undefined);
   assert.equal(claudeAutoCompactThreshold(undefined, 200_000), undefined, "Claude Code decides alone.");
 
+  const windows: Record<string, number> = { "claude-opus-5-5": 1_000_000, "claude-sonnet-4-6": 200_000 };
   const sdk = fakeClaudeSdk({
+    contextUsage: (record) => ({ rawMaxTokens: windows[record.options.model!] }),
     onPrompt: (record, message) => {
       record.emit(
         { type: "assistant", message: { id: "m", model: record.options.model, content: [{ type: "text", text: "a" }],
@@ -1809,7 +1842,7 @@ test("the auto-compact tick shows only for a configured window below the model's
   // The instance's Auto-compact after goes to Claude Code and sets the tick.
   assert.deepEqual(await reading({ model: "claude-sonnet-4-6", runtime: { autoCompactWindow: "150000" } }), {
     usage: { usedTokens: 5_001, maxTokens: 200_000, autoCompactThreshold: 117_000 },
-    settings: { autoCompactWindow: 150_000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "150000" } },
+    settings: { fastMode: false, autoCompactWindow: 150_000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "150000" } },
   });
   // At or above the model's window there is no tick, though Claude Code still gets the setting.
   assert.deepEqual((await reading({ model: "claude-sonnet-4-6", runtime: { autoCompactWindow: "200000" } })).usage,
@@ -1820,7 +1853,7 @@ test("the auto-compact tick shows only for a configured window below the model's
   assert.deepEqual(await reading({ model: "claude-opus-5-5" }),
     { usage: { usedTokens: 5_001, maxTokens: 1_000_000, autoCompactThreshold: undefined }, settings: { fastMode: false } });
   assert.deepEqual(await reading({ model: "claude-sonnet-4-6", runtime: { autoCompactWindow: "99999" } }),
-    { usage: { usedTokens: 5_001, maxTokens: 200_000, autoCompactThreshold: undefined }, settings: undefined });
+    { usage: { usedTokens: 5_001, maxTokens: 200_000, autoCompactThreshold: undefined }, settings: { fastMode: false } });
 });
 
 test("Claude's context counts its last model iteration and its auto-compact window from settings, as in T3 Code", (t) => {

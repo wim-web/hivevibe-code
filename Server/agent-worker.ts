@@ -65,7 +65,7 @@ import type { WorkerEvent } from "./worker-output.ts";
 //                       threads" resolved against the default (onReturn, beforeCacheExpires or off), and serverUrl and
 //                       serverPassword are OpenCode's server to attach to instead of starting one
 //   options.contextWindows  { [model]: tokens }: the windows this agent reported for models earlier in the app's run,
-//                       which Claude reads for a model outside its catalog until it reports one again
+//                       which Claude reads until the Claude Code it starts reports the window of its model
 //   options.host        { saveSession(id), approve({ tool, details, title? }) → Promise<boolean>,
 //                         ask(questions, signal) → Promise<{ status, answers? }>, notice(level, text),
 //                         contextUsage({ usedTokens, maxTokens?, autoCompactThreshold?, promptCacheTtlMs?,
