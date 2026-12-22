@@ -128,6 +128,8 @@ export interface TurnInput {
   images?: TurnImage[];
   mentions?: Mentions;
   onText(reply: string): void;
+  /** Commit a completed reply while the agent stays connected for background work. */
+  onBackground?(reply: string, cursor?: string): void;
   onActivity(label: string): void;
   signal: AbortSignal;
 }

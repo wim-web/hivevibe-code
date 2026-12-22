@@ -128,7 +128,7 @@ export class Session {
   }
 
   steer(input: QueuedInput): boolean {
-    return this.#queueInput("steer", "steer", input);
+    return this.#queueInput("steer", this.inputMode === "background" ? "background" : "steer", input);
   }
 
   skipCompaction(input: QueuedInput): boolean {

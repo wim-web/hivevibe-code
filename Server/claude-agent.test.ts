@@ -1294,6 +1294,33 @@ test("a steer joins the running turn, which lasts until Claude has answered it",
   await session.close();
 });
 
+test("ordinary Claude steers keep streamed text before each prompt without losing later deltas", { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers<void>();
+  const continued = Promise.withResolvers<void>();
+  const parts = reply(undefined, "First part.");
+  const sdk = fakeClaudeSdk({
+    onPrompt(record, message) {
+      if (record.prompts.length === 1) record.emit(...parts.slice(0, 3));
+      else if (record.prompts.length === 2) record.emit(...parts.slice(3), ...reply(message.uuid, "Second."));
+      else record.emit(result(record.prompts[1].uuid, { result: "Second." }), ...reply(message.uuid, "Done."), result(message.uuid));
+    },
+  });
+  const { session } = await openClaude(t, sdk);
+  t.after(() => session.close());
+  const before: string[] = [];
+  const onAccepted = (text: string) => { before.push(text); return true; };
+  const pending = turnOf(session, "go", { onText(text) {
+    started.resolve();
+    if (text.endsWith("Second.")) continued.resolve();
+  } });
+  await started.promise;
+  assert.equal(await session.steer({ text: "one", onAccepted }), true);
+  await continued.promise;
+  assert.equal(await session.steer({ text: "two", onAccepted }), true);
+  assert.deepEqual(before, ["First ", "part.\n\nSecond."]);
+  assert.deepEqual(await pending, { text: "Done." });
+});
+
 test("an explicit interruption preempts Claude's tool and waits for the new answer", { timeout: 5000 }, async (t) => {
   const started = Promise.withResolvers<void>();
   const sdk = fakeClaudeSdk({

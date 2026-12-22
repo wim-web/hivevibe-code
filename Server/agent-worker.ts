@@ -90,10 +90,11 @@ import type { WorkerEvent } from "./worker-output.ts";
 //   skills?             the agent's skills for the folder: [{ name, path?, description?, shortDescription?, scope?,
 //                       enabled?, userInvocable? }], for the composer's `$` and `/` menus
 //   commands?           the agent's own slash commands: [{ name, description?, builtin? }], for the `/` menu
-//   turn({ text, images, mentions, onText, onActivity, signal }) → Promise<{ text, progress?, error?, cursor? }>
+//   turn({ text, images, mentions, onText, onBackground, onActivity, signal }) → Promise<{ text, progress?, error?, cursor? }>
 //                       images are [{ mimeType, data (base64) }]; mentions is { from, to }, the part of `text` the
 //                       user typed, where `$name` names a skill; onText(reply so far); onActivity(short label).
-//                       Resolves when the turn ends, also after `signal` aborts; `text` is the reply to save.
+//                       onBackground(reply, cursor) saves a complete answer while the agent waits for background work.
+//                       Resolves when the turn ends, also after `signal` aborts; `text` is the remaining reply to save.
 //                       `cursor` is the agent's own mark for the turn in its session, which fork() reads: Claude's
 //                       last message id, Codex's turn id, the id of OpenCode's prompt
 //   fork?({ session, cursor?, latest, next? }) → Promise<boolean>   before the first turn of a thread that is a fork,
@@ -103,7 +104,7 @@ import type { WorkerEvent } from "./worker-output.ts";
 //                       when HiveVibe Code's history has it. False, or a rejection, when the agent cannot cut the session
 //                       there; the thread then starts a new session, which the worker gives the thread's history
 //   steer?({ text, images, mentions, interrupt, onAccepted }) → Promise<boolean>   adds input to the running turn; false when
-//                       the agent refused it. Codex and Claude (on interruption) call onAccepted(precedingText)
+//                       the agent refused it. Codex and Claude call onAccepted(precedingText)
 //                       before streaming the rest of the turn. A true callback result means the worker recorded the steer.
 //   compacts?(text) → boolean   whether the message is the agent's own compaction command, whose turn only compacts:
 //                       the turn reads as compacting, takes no steer, and Skip compaction stops it
@@ -306,7 +307,7 @@ type WorkerCommand =
 /** The turn in progress. */
 interface ActiveTurn {
   id: string;
-  mode: "waiting" | "steer" | "compacting";
+  mode: "waiting" | "steer" | "background" | "compacting";
   cancelled: boolean;
   controller: AbortController;
   reply: string;
@@ -984,6 +985,16 @@ async function prompt(command: PromptCommand) {
         run.reply = value;
         emit({ type: "partial", text: value });
       },
+      onBackground: (reply, cursor) => {
+        if (active !== run || run.cancelled) return;
+        if (reply.trim()) {
+          transcript.append({ role: "assistant", text: reply, provider: agentConfig.provider, session: transcript.session, cursor });
+        }
+        run.reply = "";
+        resetReply();
+        emit({ type: "history", messages: transcript.history() });
+        setInputMode("background");
+      },
       onActivity: (label) => {
         if (active === run && typeof label === "string" && label) emit({ type: "activity", text: label });
       },
@@ -1043,7 +1054,7 @@ function steer({ turnID, queuedID, text, attachments, interrupt }: SteerCommand)
   if (!validID(turnID) || !validID(queuedID)) return;
   const reject = (error?: string) => emit({ type: "queueRejected", turnID, queuedID, error });
   const run = active;
-  if (!run || run.id !== turnID || run.cancelled || run.mode !== "steer" || !agent!.steer) return reject();
+  if (!run || run.id !== turnID || run.cancelled || (run.mode !== "steer" && run.mode !== "background") || !agent!.steer) return reject();
   let prepared;
   try { prepared = prepareInput(text, attachments); }
   catch (error) { return reject((error as Error).message); }
@@ -1056,7 +1067,12 @@ function steer({ turnID, queuedID, text, attachments, interrupt }: SteerCommand)
       run.reply = "";
       resetReply();
     }
-    transcript.append({ role: "user", text, queuedID, attachments: prepared.attachments });
+    const following = run.mode === "background";
+    const user = transcript.append({ role: "user", text, queuedID, attachments: prepared.attachments, ...(following && agentConfig) });
+    if (following) {
+      run.userRecord = user.id;
+      setInputMode("steer");
+    }
     emit({ type: "history", messages: transcript.history() });
     recorded = true;
     return true;

@@ -67,6 +67,13 @@ input.on("line", (line) => {
       scope = { threadID, turnID, requestID: randomUUID() };
       if (text === "crash") return process.exit(9);
       if (text === "compact-wait" || text === "reject-steer") return;
+      if (text === "serve") {
+        emit({ type: "activity", text: "starting server" });
+        messages.push({ id: randomUUID(), role: "assistant", text: "Server started." });
+        emit({ type: "history", messages });
+        emit({ type: "inputMode", turnID, mode: "background" });
+        return;
+      }
       if (text === "reading") {
         emit({ type: "contextWindow", model: command.text, tokens: 100000 });
         emit({ type: "contextUsage", usage: { usedTokens: 2410, maxTokens: 100000 } });
@@ -154,6 +161,13 @@ input.on("line", (line) => {
       }
       messages = [...messages, { id: randomUUID(), role: "user", text: command.text, queuedID: command.queuedID }];
       emit({ type: "history", messages });
+      if (active.text === "serve") {
+        emit({ type: "inputMode", turnID: active.turnID, mode: "steer" });
+        if (command.text === "stop") return finish("Server stopped.");
+        messages.push({ id: randomUUID(), role: "assistant", text: "reply " + command.text });
+        emit({ type: "history", messages });
+        emit({ type: "inputMode", turnID: active.turnID, mode: "background" });
+      }
       break;
     case "cancel":
       if (command.turnID === active?.turnID && active.text !== "ignore stop") {

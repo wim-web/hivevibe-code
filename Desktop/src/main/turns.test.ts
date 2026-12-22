@@ -381,6 +381,26 @@ function phoneCommands({ state, turns }: ReturnType<typeof setup>) {
   }, {});
 }
 
+test("background work lets the next queued prompt and new messages run in order", async () => {
+  await using f = setup();
+  const { state, threadID, turns } = f;
+  const send = (text: string) => turns.chat({ threadID, action: "send", mode: "send", text, attachments: [] });
+  await send("serve");
+  await turns.chat({ threadID, action: "send", mode: "queue", text: "port?", attachments: [] });
+  await vi.waitFor(() => expect(state.thread(threadID).messages.at(-1)?.text).toBe("reply port?"));
+  expect(state.thread(threadID).inputMode).toBe("background");
+  expect(state.thread(threadID).activity).toBeUndefined();
+  await send("status?");
+  await vi.waitFor(() => expect(state.thread(threadID).messages.at(-1)?.text).toBe("reply status?"));
+  await send("stop");
+  await turns.whenStopped(threadID);
+  expect(state.thread(threadID).messages.map(m => m.text)).toEqual([
+    "serve", "Server started.", "port?", "reply port?", "status?", "reply status?", "stop", "Server stopped.",
+  ]);
+  expect(locate(state.store.load(), threadID).thread.queuedMessages ?? []).toHaveLength(0);
+  expect(state.thread(threadID).phase).toBe("idle");
+});
+
 test("a phone can interrupt the displayed turn with new or queued input without touching the Mac draft", async () => {
   await using f = setup();
   const { state, turns, threadID } = f;

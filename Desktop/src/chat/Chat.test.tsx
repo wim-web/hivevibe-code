@@ -90,6 +90,18 @@ describe("background work in chat", () => {
   const task = { id: "build", kind: "command", label: "Build", command: "npm run build",
     outputFile: "/private/build.output" } as const;
 
+  it("sends a normal message once only background work remains", async () => {
+    const state: ThreadState = { phase: "running", inputMode: "background", backgroundTasks: [task],
+      messages: [{ id: "a", role: "assistant", text: "Build started." }] };
+    await render({ state, followUp: "queue", onStopBackgroundWork: vi.fn() });
+    expect(container.textContent).toContain("Running in the background");
+    expect(container.textContent).not.toContain("Thinking");
+    expect(button("Stop background work")).toBeDefined();
+    await input(prompt(), "How long?");
+    await click(button("Send message"));
+    expect(calls("send")).toMatchObject([{ text: "How long?", mode: "send" }]);
+  });
+
   it("shows details and stops just the background work while the turn continues", async () => {
     const onStopBackgroundWork = vi.fn();
     const onReadBackgroundOutput = vi.fn(async () => ({ type: "output" as const, text: "Compiling..." }));
