@@ -67,7 +67,7 @@ function ScopedChoice<T extends string>({ id, title, setting, project, choices, 
 }
 
 function modelLabel(model: ModelSettings) {
-  return providerName(model.provider) + " · " + model.model;
+  return [providerName(model.provider), model.model, model.thinkingLevel].filter(Boolean).join(" · ");
 }
 
 function NewThreads({ workspace, project, save, providerInvoke }: Props) {
@@ -85,9 +85,10 @@ function NewThreads({ workspace, project, save, providerInvoke }: Props) {
     } catch (problem) { setError(String(problem)); }
   };
   return <>
-    <ThreadSection title={t("New threads", "新規スレッド")} overridable>
+    <ThreadSection title={project ? t("New threads", "新規スレッド") : t("New thread defaults", "新規スレッドの既定値")} overridable>
       <ThreadSettingRow id="default-model" title={t("Model", "モデル")} setting="modelOverride"
-        description={t("The default provider and model for new conversations.", "新しい会話で使う既定のプロバイダーとモデルです。")}
+        description={priority === "lastPicked" ? t("New threads prefer the last model you picked.", "新規スレッドでは、最後に選択したモデルが優先されます。")
+          : t("New threads prefer the project's model.", "新規スレッドでは、プロジェクトのモデルが優先されます。")}
         defaultLabel={modelLabel(workspace.model)} overrideLabel={p => p.modelOverride && modelLabel(p.modelOverride)}
         inherit={() => void inheritModel()} disabled={!providerInvoke}>
         {providerInvoke ? <ModelPicker workspace={workspace} model={model} invoke={providerInvoke}
@@ -97,8 +98,8 @@ function NewThreads({ workspace, project, save, providerInvoke }: Props) {
       <ScopedChoice id="new-threads" title={t("New thread mode", "新規スレッドのモード")} project={project}
         setting="threadEnvMode" base={workspaceEnvironment(workspace)} override={projectEnvironment}
         choices={[["local", local], ["worktree", t("New worktree", "新規ワークツリー")], ["cow", t("New worktree (CoW)", "新規ワークツリー（CoW）")]]}
-        description={t("Choose where new threads start. A CoW worktree shares ignored files such as node_modules and .env with the project folder.",
-          "新規スレッドを開始する環境を選びます。CoW では、node_modules や .env など Git の管理外のファイルもプロジェクトのフォルダと共有します。")}
+        description={t("CoW shares ignored files such as node_modules and .env with the project folder.",
+          "CoW では、node_modules や .env など Git の管理外のファイルもプロジェクトと共有します。")}
         reset={workspace.defaultThreadEnvMode ? () => void set({ defaultThreadEnvMode: null }) : undefined}
         change={value => project ? void save({ action: "project", projectID: project.id, patch: { threadEnvMode: value } })
           : void set({ defaultThreadEnvMode: value })}/>
@@ -159,14 +160,14 @@ function Permissions({ workspace, project, providerInvoke, providerID }: Props) 
   }
   if (!providerInvoke) return null;
   return <ThreadSection id="project-permissions" overridable title={project
-    ? t("Project permissions", "プロジェクトの権限") : t("Provider base permissions", "プロバイダーの基本権限")}>
+    ? t("Project permissions", "プロジェクトの権限") : t("Default permissions", "権限の既定値")}>
     {entries?.map(entry => {
       const provider = entry.id;
       const base = basePermission(provider, workspace.providers?.[provider]);
       return <ScopedChoice key={provider} id={"permission-" + provider} project={project} title={accountName(entry)}
         setting={{ provider, basePermission: base }} base={base} override={p => p.toolPermissions?.[provider]}
         choices={offeredPermissions(provider).map(value => [value, permissionLabel(value)] as const)}
-        description={permissionSummary(base)} autoFocus={providerID === provider} disabled={busy}
+        description={permissionSummary(project?.toolPermissions?.[provider] ?? base)} autoFocus={providerID === provider} disabled={busy}
         change={permission => void change(provider, permission)}/>;
     })}
     {!error && !entries?.length && <p className="px-4 py-3 text-sm text-muted-foreground">{entries
@@ -180,7 +181,7 @@ function Replies({ workspace, project, save, providerInvoke }: Props) {
   const defaults = workspace.threadTitles ?? defaultThreadTitles;
   const set = (patch: WorkspacePatch) => save({ action: "workspace", patch });
   return <>
-    <ThreadSection title={t("Replies", "応答の表示")} overridable>
+    <ThreadSection title={project ? t("Replies", "応答の表示") : t("Reply defaults", "応答の既定値")} overridable>
       <ScopedChoice title={t("Response streaming", "応答のストリーミング")} id="response-streaming"
         project={project} setting="responseStreamingMode" base={workspace.responseStreamingMode ?? "paragraph"} override={p => p.responseStreamingMode}
         choices={[["paragraph", t("Paragraph by paragraph", "段落ごとに表示")], ["turn", t("Whole turn", "応答をまとめて表示")]]}
@@ -210,11 +211,9 @@ function Replies({ workspace, project, save, providerInvoke }: Props) {
 }
 
 export function ThreadsSettings(props: Props) {
-  const { anchor, projects, project, choose, invoke, providerID } = props;
+  const { anchor, projects, project, choose, invoke } = props;
   const tab = tabFor(anchor);
-  const initial = tab === "permissions" ? "permission-" + (providerID ?? "codex") : tab === "reply" ? "response-streaming"
-    : anchor === "default-model" || anchor === "worktree-base" ? anchor : "new-threads";
-  return <ThreadControls key={anchor ?? tab} initial={initial} projects={projects} project={project} choose={choose} invoke={invoke}>
+  return <ThreadControls key={anchor ?? tab} projects={projects} project={project} choose={choose} invoke={invoke}>
     {tab === "start" && <NewThreads {...props}/>}
     {tab === "permissions" && <>
       {!anchor?.startsWith("approvals-") && <Permissions {...props}/>}
