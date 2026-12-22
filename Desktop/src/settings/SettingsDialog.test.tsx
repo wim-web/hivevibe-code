@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceInvoke } from "../commands";
 import type { Snapshot } from "../domain";
-import type { ProviderInvoke } from "../providers/contract";
+import type { ProviderEntry, ProviderInvoke } from "../providers/contract";
 import { setLanguage } from "../i18n";
 import { defaultDeviceSettings, type SettingsInvoke, type SettingsPage } from "./contract";
 import { SettingsDialog } from "./SettingsDialog";
@@ -482,6 +482,65 @@ function mockProvider(): ProviderInvoke {
     }] },
   } : { type: "ok" });
 }
+
+function writerProviders() {
+  const codex: ProviderEntry = {
+    id: "codex", name: "Codex", kind: "agentCLI", enabled: true, signedIn: true, status: "ready",
+    preferences: { hiddenModels: ["hidden"] }, profiles: [baseline.workspace.model], defaultModel: "fixture",
+    models: [{ id: "fixture", name: "Fixture", efforts: ["low", "high"], defaultEffort: "high" },
+      { id: "hidden", name: "Hidden" }],
+  };
+  const copilot: ProviderEntry = { ...codex, id: "copilot", name: "GitHub Copilot", profiles: [], defaultModel: "auto",
+    models: [{ id: "auto", name: "Auto" }] };
+  return vi.fn<ProviderInvoke>(async request => request.type === "providers"
+    ? { type: "providers", list: { addable: [], checkedAt: 1, entries: [copilot, codex] } } : { type: "ok" });
+}
+
+test("the title model opens the shared picker directly and saves only the chosen writer", async () => {
+  const provider = writerProviders();
+  const { invoke } = install({ ...baseline, workspace: { ...baseline.workspace,
+    model: { ...baseline.workspace.model, provider: "copilot", model: "auto" },
+    favoriteModels: [{ account: "copilot", model: "auto" }],
+  } }, "threads", undefined, "thread-title-model", provider);
+  await act(async () => button("Choose model, Thread model").click());
+  expect(input("Search models")).toBeTruthy();
+  expect(container.querySelector('.provider-rail [aria-label="GitHub Copilot"]')).toBeNull();
+  const choices = container.querySelectorAll<HTMLButtonElement>('.provider-model-option');
+  expect(choices).toHaveLength(1);
+  expect(choices[0]!.title).toBe("fixture");
+  expect(choices[0]!.getAttribute("aria-selected")).toBe("false");
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => choices[0]!.click());
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "workspace", patch: { threadTitles: { model: baseline.workspace.model } } });
+  expect(provider).not.toHaveBeenCalledWith(expect.objectContaining({ type: "chooseModel" }));
+});
+
+test("the title picker can reset reasoning independently or go back to the thread model", async () => {
+  const model = { ...baseline.workspace.model, thinkingLevel: "high" as const };
+  const { invoke } = install({ ...baseline, workspace: { ...baseline.workspace, threadTitles: { enabled: true, interval: 3, model } } },
+    "threads", undefined, "thread-title-model", writerProviders());
+  await act(async () => {});
+  await act(async () => button("Choose model, Codex Fixture High").click());
+  await act(async () => button("Low").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { threadTitles: { model: { ...model, thinkingLevel: "low" } } } });
+  await act(async () => button("Default effort").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { threadTitles: { model: baseline.workspace.model } } });
+  await act(async () => button("Use default").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { threadTitles: { model: null } } });
+});
+
+test("commit and guide settings use the same picker and keep their overrides separate", async () => {
+  const { invoke } = install({ ...baseline, workspace: { ...baseline.workspace,
+    pullRequestGuide: { isEnabled: true, instructions: "", model: baseline.workspace.model },
+  } }, "source-control", undefined, undefined, writerProviders());
+  await act(async () => {});
+  expect(container.querySelectorAll(".provider-model-chip")).toHaveLength(2);
+  await act(async () => button("Reset Review guide model to default").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { pullRequestGuide: { model: null } } });
+  await act(async () => button("Choose model, Thread model").click());
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="option"][title="fixture"]')!.click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "workspace", patch: { commitWriting: { writerModel: baseline.workspace.model } } });
+});
 
 test("permissions use the provider host for automatic saving and confirm clearing overrides for just that provider", async () => {
   const provider = mockProvider();

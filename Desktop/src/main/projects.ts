@@ -299,6 +299,9 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
       case "rename":
         state.editThread(req.threadID, t => { t.title = req.title; t.titleHistory = { manual: {} }; });
         break;
+      case "regenerateTitle":
+        await turns.generateTitle(req.threadID, "manual");
+        break;
       case "archive":
       case "discard": {
         const { project, thread } = locate(workspace(), req.threadID);

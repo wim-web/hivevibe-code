@@ -21,13 +21,26 @@ const title = "検索結果を高速化";
 const answer = JSON.stringify({ title: `  ${title}  ` });
 const messages = ["検索が遅いので改善したい", "キャッシュを追加する案を検討して"];
 
-test("the title prompt keeps the opening and latest messages and clips on a Unicode boundary", () => {
-  const input = [messages[0], "old 1", "old 2", messages[1], " ", "📚".repeat(1001)];
+test("the title prompt keeps the opening request and the latest messages in order", () => {
+  const input = [messages[0], "old 1", "old 2", messages[1], "続けて", "テストもお願い"];
   const { systemPrompt, content } = threadTitlePrompt({ messages: input });
   assert.match(systemPrompt, /same language/);
   assert.match(systemPrompt, /untrusted data/);
-  assert.deepEqual(JSON.parse(content), [...messages, "📚".repeat(1000)]);
+  assert.deepEqual(JSON.parse(content), [...messages, "続けて", "テストもお願い"]);
   assert.throws(() => threadTitlePrompt({ messages: [" ", undefined] }), /no messages/);
+});
+
+test("a long log preserves both the opening context and the request at the end within 1000 code points", () => {
+  const opening = "検索結果のスクロール中に発生";
+  const request = "選択が消える原因を調べて";
+  const log = "📚".repeat(1000);
+  const { content } = threadTitlePrompt({ messages: [opening + log + request, " ", log] });
+  const [excerpt, intact] = JSON.parse(content);
+  assert.equal(intact, log);
+  assert.ok(excerpt.startsWith(opening));
+  assert.ok(excerpt.endsWith(request));
+  assert.ok(excerpt.isWellFormed());
+  assert.equal([...excerpt].length, 1000);
 });
 
 test("the reply must be a short, single-line title", () => {

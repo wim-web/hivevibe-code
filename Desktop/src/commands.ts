@@ -19,6 +19,7 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("arrangePanes"), panes: panesSchema.optional(), threadID }),
   z.strictObject({ action: z.literal("home") }),
   z.strictObject({ action: z.literal("rename"), threadID, title: name }),
+  z.strictObject({ action: z.literal("regenerateTitle"), threadID }),
   z.strictObject({ action: z.literal("archive"), threadID, archived: z.boolean() }),
   z.strictObject({ action: z.literal("discard"), threadID }),
   z.strictObject({ action: z.literal("convert"), threadID }),

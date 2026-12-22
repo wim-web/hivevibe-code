@@ -121,6 +121,38 @@ describe("thread header", () => {
     expect(onSurface).toHaveBeenCalledWith("files");
   });
 
+  it("regenerates from the button next to the title, reports failures and reflects pending work", async () => {
+    const state: ThreadState = { ...idle, messages: [{ id: "q", role: "user", text: "Investigate the API" }] };
+    const data = fixture(thread, state);
+    const label = "Regenerate thread title";
+    await render(<ThreadHeader {...data} />);
+    expect(button("Thread actions for Design follow-up").nextElementSibling).toBe(button(label));
+    expect(button(label).textContent).toContain(label);
+    data.workspaceInvoke.mockRejectedValueOnce(new Error("Model unavailable"));
+    await click(label);
+    expect(data.workspaceInvoke).toHaveBeenCalledExactlyOnceWith({ action: "regenerateTitle", threadID: thread.id });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Model unavailable");
+    expect(container.querySelector(".tn-thread-title-trigger")?.getAttribute("aria-expanded")).toBe("false");
+    await render(<ThreadHeader {...fixture(thread, { ...state, titleGeneration: { messageID: "q" } })} />);
+    expect(button(label).disabled).toBe(true);
+    expect(button(label).getAttribute("aria-busy")).toBe("true");
+    expect(button(label).textContent).toContain("Regenerating…");
+    expect(button(label).querySelector('[role="status"]')).not.toBeNull();
+    await render(<ThreadHeader {...data} />);
+    expect(button(label).disabled).toBe(false);
+    await chooseAction("Rename thread");
+    expect(container.querySelector(`[aria-label="${label}"]`)).toBeNull();
+  });
+
+  it("has no regeneration action on drafts or read-only threads and waits for user text", async () => {
+    for (const active of [{ ...thread, isDraft: true }, child, { ...thread, archived: true }, { ...thread, location: { codexCloud: {} } }]) {
+      await render(<ThreadHeader {...fixture(active)} />);
+      expect(container.querySelector('[aria-label="Regenerate thread title"]')).toBeNull();
+    }
+    await render(<ThreadHeader {...fixture()} />);
+    expect(button("Regenerate thread title").disabled).toBe(true);
+  });
+
   it("cancels inline rename, respects composition, and retries a failed rename", async () => {
     const data = fixture();
     await render(<ThreadHeader {...data} />);
