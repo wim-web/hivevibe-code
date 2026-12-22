@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Workspace } from "../domain";
 import { createThread } from "../threads";
-import { defaultDeviceSettings, defaultSnoozeOptions, settingsRequest, type DeviceSettings } from "./contract";
+import { defaultDeviceSettings, defaultSnoozeOptions, settingsRequest, type DeviceSettings, type ProjectOverride } from "./contract";
 import { changedSettings } from "./defaults";
 import { createSettingsHost } from "./host";
 
@@ -236,6 +236,63 @@ test("selected folders inherit subsequent defaults and undo restores only their 
   await expect(settings.invoke({ action: "undoProjectOverrides", undoID: undoID! })).rejects.toThrow("no longer");
 });
 
+test("a fixed worktree stays fixed when the default changes, and using the default restores inheritance", async () => {
+  const settings = host();
+  workspace.projects.push({ ...workspace.projects[0]!, id: id.slice(0, -1) + "0", conversations: [] });
+  const location = (index: number) => createThread(workspace, workspace.projects[index]!).location;
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "worktree" } });
+  await settings.invoke({ action: "setProjectOverrides", projectIDs: [id], override: { setting: "threadEnvMode", value: "worktree" } });
+  expect(workspace.projects.map(p => p.threadEnvMode)).toEqual(["worktree", undefined]);
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "local" } });
+  expect(location(0)).toHaveProperty("newWorktree");
+  expect(location(1)).toBeUndefined();
+  await settings.invoke({ action: "clearProjectOverrides", setting: "threadEnvMode", projectIDs: [id] });
+  expect(location(0)).toBeUndefined();
+  await settings.invoke({ action: "workspace", patch: { defaultThreadEnvMode: "cow" } });
+  expect(location(0)).toHaveProperty("newWorktree.cow", true);
+});
+
+test("setting a batch and undoing it preserves mixed overrides, CoW and inheritance", async () => {
+  const settings = host();
+  workspace.projects.push({ ...workspace.projects[0]!, id: id.slice(0, -1) + "0", threadEnvMode: "worktree", threadEnvCow: true });
+  const projectIDs = workspace.projects.map(p => p.id);
+  const { undoID } = await settings.invoke({ action: "setProjectOverrides", projectIDs, override: { setting: "threadEnvMode", value: "worktree" } });
+  expect(workspace.defaultThreadEnvMode).toBeUndefined();
+  expect(workspace.projects.every(p => p.threadEnvMode === "worktree" && !p.threadEnvCow)).toBe(true);
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects[0]).not.toHaveProperty("threadEnvMode");
+  expect(workspace.projects[1]).toMatchObject({ threadEnvMode: "worktree", threadEnvCow: true });
+
+  const batch = await settings.invoke({ action: "setProjectOverrides", projectIDs, override: { setting: "threadEnvMode", value: "cow" } });
+  expect(workspace.projects[0]).toMatchObject({ threadEnvMode: "worktree", threadEnvCow: true });
+  await settings.invoke({ action: "project", projectID: projectIDs[1]!, patch: { threadEnvMode: "worktree" } });
+  await expect(settings.invoke({ action: "undoProjectOverrides", undoID: batch.undoID! })).rejects.toThrow("changed");
+  expect(workspace.projects[0]!.threadEnvCow).toBe(true);
+});
+
+test("batch values are typed and preserve explicit false and provider-specific settings", async () => {
+  const settings = host();
+  const request = { action: "setProjectOverrides" as const, projectIDs: [id] };
+  const set = (override: ProjectOverride) => settings.invoke({ ...request, override });
+  for (const override of [{ setting: "threadEnvMode", value: "turn" }, { setting: "newWorktreesStartFromRemote", value: "false" },
+    { setting: "responseStreamingMode", value: "local" }, { setting: "title", value: "worktree" }]) {
+    expect(settingsRequest.safeParse({ ...request, override }).success).toBe(false);
+  }
+  workspace.projects[0]!.toolPermissions = { claude: "supervised" };
+  await set({ setting: "newWorktreesStartFromRemote", value: false });
+  await set({ setting: "responseStreamingMode", value: "turn" });
+  await expect(set({ setting: { provider: "opencode", basePermission: "fullAccess" }, value: "auto" })).rejects.toThrow("unavailable");
+  await expect(set({ setting: { provider: "codex", basePermission: "fullAccess" }, value: "supervised" })).rejects.toThrow("base permission");
+  const { undoID } = await set({ setting: { provider: "codex", basePermission: "auto" }, value: "auto" });
+  expect(workspace.projects[0]!.toolPermissions).toEqual({ claude: "supervised", codex: "auto" });
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects[0]!.toolPermissions).toEqual({ claude: "supervised" });
+  expect(workspace.projects[0]).toMatchObject({ newWorktreesStartFromRemote: false, responseStreamingMode: "turn" });
+  expect(workspace.providers).toBeUndefined();
+  expect(workspace.responseStreamingMode).toBeUndefined();
+  expect(workspace.newWorktreesStartFromRemote).toBeUndefined();
+});
+
 test("a batch never touches unavailable projects, unrelated fields or newer overrides", async () => {
   const edit = vi.fn((change: (ws: Workspace) => void) => change(workspace));
   const settings = host({ edit });
@@ -299,4 +356,19 @@ test("applying the workspace model preserves busy threads and started conversati
   expect(updated.conversations.find(c => c.id === started.id)).toMatchObject({ historyModel: other });
   await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
   expect(workspace.projects[0]!.modelOverride).toEqual(other);
+});
+
+test("pinning a model keeps existing conversations on their account and can be undone", async () => {
+  const original = workspace.model;
+  const started = createThread(workspace, workspace.projects[0]!);
+  started.isDraft = false;
+  const settings = host();
+  const model = { ...original, provider: "claude", model: "other", thinkingLevel: "high" as const };
+  const { undoID } = await settings.invoke({ action: "setProjectOverrides", projectIDs: [id],
+    override: { setting: "modelOverride", value: model } });
+  expect(workspace.model).toEqual(original);
+  expect(workspace.projects[0]!.modelOverride).toEqual(model);
+  expect(workspace.projects[0]!.conversations[0]!.historyModel).toEqual(original);
+  await settings.invoke({ action: "undoProjectOverrides", undoID: undoID! });
+  expect(workspace.projects[0]).not.toHaveProperty("modelOverride");
 });

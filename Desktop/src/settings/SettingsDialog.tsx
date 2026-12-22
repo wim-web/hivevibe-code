@@ -288,9 +288,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
         <ScrollArea className="settings-scroll" viewportRef={detail} focusRing={false} observeContent>
           <div className="settings-detail" data-page={page}>
             {error && <p className="settings-error" role="alert">{error}</p>}
-            {page === "threads" && <ThreadTabs anchor={anchor} go={id => onPage("threads", id)}/>}
-            {showScope && <SettingsScopeSentence projects={projects} projectID={projectID} machine={props.machineName} threads={page === "threads"}
+            {showScope && <SettingsScopeSentence projects={projects} projectID={projectID} machine={props.machineName}
               choose={id => { setError(""); chooseProject(id); }} />}
+            {page === "threads" && <ThreadTabs anchor={anchor} go={id => onPage("threads", id)}/>}
             {renderPage()}
           </div>
         </ScrollArea>
