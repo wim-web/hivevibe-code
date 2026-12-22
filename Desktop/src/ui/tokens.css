@@ -165,6 +165,11 @@
   --diff-deletion: var(--destructive);
   --diff-addition-foreground: light-dark(var(--color-emerald-700), var(--color-emerald-400));
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
+  /* GitHub's own pull request state colors, the same in every app theme. Remote/src/page.css repeats them. */
+  --pr-open: light-dark(#1a7f37, #3fb950);
+  --pr-merged: light-dark(#8250df, #ab7df8);
+  --pr-closed: light-dark(#d1242f, #f85149);
+  --pr-draft: light-dark(#59636e, #9198a1);
   --diff-modified-icon: color-mix(in srgb, var(--info-foreground) 50%, var(--muted-foreground));
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);

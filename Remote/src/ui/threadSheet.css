@@ -19,10 +19,13 @@
   border-radius: 18px;
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.pr-open, .check-passed { color: var(--success); }
-.pr-closed, .check-failed { color: var(--failed); }
-.pr-merged { color: var(--merged); }
-.pr-unknown, .pr-draft { color: var(--muted); }
+.pr-open { color: var(--pr-open); }
+.pr-merged { color: var(--pr-merged); }
+.pr-closed { color: var(--pr-closed); }
+.pr-draft { color: var(--pr-draft); }
+.pr-unknown { color: var(--muted); }
+.check-passed { color: var(--success); }
+.check-failed { color: var(--failed); }
 .check-pending { color: var(--warning); }
 .linked-pull {
   display: block;

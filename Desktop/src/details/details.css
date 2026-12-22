@@ -234,9 +234,10 @@
 .tn-thread-details .git-actions .git-action-split { width: 100%; }
 .tn-thread-details .git-actions .git-action-primary { flex: 1; }
 
-.tn-thread-linked-icon[data-state="open"] { color: var(--green); }
-.tn-thread-linked-icon[data-state="closed"] { color: var(--danger); }
-.tn-thread-linked-icon[data-state="merged"] { color: var(--accent); }
+.tn-thread-linked-icon[data-state="open"] { color: var(--pr-open); }
+.tn-thread-linked-icon[data-state="merged"] { color: var(--pr-merged); }
+.tn-thread-linked-icon[data-state="closed"] { color: var(--pr-closed); }
+.tn-thread-linked-icon[data-state="draft"] { color: var(--pr-draft); }
 .tn-thread-details .tn-thread-detail-more { color: var(--muted); }
 .tn-thread-detail-more[aria-expanded="true"] > svg { transform: rotate(180deg); }
 

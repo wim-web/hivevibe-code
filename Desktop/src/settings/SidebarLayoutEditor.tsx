@@ -83,7 +83,7 @@ function Preview({ layout, device, hover, setHover, draggingRow }: {
             icons={{
               status: state(i === 0 ? status : i === 1 ? "working" : "read"),
               provider: <ProviderMark provider={i === 1 ? "claude" : "codex"}/>,
-              device: Machine && <Machine/>, pr: !i && <GitPullRequestArrow className="text-green-600"/>,
+              device: Machine && <Machine/>, pr: !i && <GitPullRequestArrow className="text-[var(--pr-open)]"/>,
               terminal: i === 1 && <Terminal/>, subagents: i === 1 && <Bot/>,
               issue: i === 2 && <CircleDot/>, origin: i === 2 && <CornerLeftUp/>, family: i === 2 && <span className="tn-sidebar-family-count">2</span>,
             }}

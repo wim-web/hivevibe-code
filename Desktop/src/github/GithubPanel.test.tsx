@@ -181,6 +181,31 @@ it("copies a linked URL from the row menu without making a GitHub request", asyn
   expect(invoke.mock.calls.map(([request]) => request.op)).toEqual(["links"]);
 });
 
+it("marks an item linked elsewhere, and offers to link it only while it is not", async () => {
+  const invoke = requestStub();
+  const respond = invoke.getMockImplementation()!;
+  let linked = true;
+  invoke.mockImplementation(async (request) => {
+    if (request.op === "link") linked = true;
+    if (request.op === "links" && !linked) return {type: "links", links: {pullRequests: [], issues: []}};
+    return respond(request);
+  });
+  const mark = () => parent.querySelector('[role="note"][aria-label="Linked to thread"]');
+  const button = () => parent.querySelector('[aria-label="Link to thread"]');
+  const location = {ref: pr, tab: "summary" as const};
+  await render(invoke, {location, trackingRevision: 1});
+  expect(mark()).toBeTruthy();
+  expect(button()).toBeNull();
+
+  linked = false;
+  await render(invoke, {location, trackingRevision: 2});
+  expect(mark()).toBeNull();
+  await clickLabel("Link to thread");
+  expect(invoke).toHaveBeenCalledWith({op: "link", scope: {threadId: "test"}, kind: "pullRequest", target: pr.url});
+  expect(mark()).toBeTruthy();
+  expect(button()).toBeNull();
+});
+
 it("opens a checks deep link from the selected Summary tab", async () => {
   const invoke = requestStub();
   await render(invoke, {location: {ref: pr, tab: "checks"}});
@@ -378,7 +403,7 @@ it("keeps the warning about future pushes in the auto-merge dialog", async () =>
 it("shows why a blocked pull request cannot be merged instead of a merge button", async () => {
   const invoke = requestStub({ merge: false, mergeBlock: "review" });
   await render(invoke, { location: { ref: pr, tab: "summary" } });
-  expect(parent.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Approval required");
+  expect(parent.querySelector('[role="note"][aria-label="Approval required"]')).toBeTruthy();
   expect(parent.querySelector('[aria-label="Squash and merge"]')).toBeNull();
   await clickLabel("More pull request actions");
   expect([...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent)).not.toContain("Bypass rules and merge");
@@ -387,7 +412,7 @@ it("shows why a blocked pull request cannot be merged instead of a merge button"
 it("confirms an admin bypass merge in a dialog before sending it", async () => {
   const invoke = requestStub({ merge: false, adminMerge: true, mergeBlock: "review" });
   await render(invoke, { location: { ref: pr, tab: "summary" } });
-  expect(parent.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Approval required");
+  expect(parent.querySelector('[role="note"][aria-label="Approval required"]')).toBeTruthy();
   await clickLabel("More pull request actions");
   await clickMenu("menuitem", "Bypass rules and merge");
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Merges even if the reviews and checks");

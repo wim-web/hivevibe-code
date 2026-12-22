@@ -33,7 +33,7 @@ import {
 } from "./ui";
 
 type ItemDetailProps = {
-  live?: GithubDetail; location: GithubLocation; scope: GithubScope; threadScope?: GithubScope;
+  live?: GithubDetail; location: GithubLocation; scope: GithubScope; threadScope?: GithubScope; trackingRevision?: number;
   invoke: GithubInvoke; revision: number; refresh: () => void; showGuide?: boolean; visible: boolean;
   nav: GithubNavigation; onAsk?: (prompt: string) => void;
 };
@@ -42,7 +42,9 @@ type DetailProps = {
   detail: GithubDetail; overview?: GithubOverview; scope: GithubScope; invoke: GithubInvoke; refresh: () => void; nav: GithubNavigation;
 };
 
-export function ItemDetail({ live, location, scope, threadScope, invoke, revision: currentRevision, refresh, showGuide, nav, onAsk, visible }: ItemDetailProps) {
+export function ItemDetail({
+  live, location, scope, threadScope, trackingRevision, invoke, revision: currentRevision, refresh, showGuide, nav, onAsk, visible,
+}: ItemDetailProps) {
   const pr = location.ref.kind === "pullRequest";
   const target = location.ref.url;
   const activeRevision = useRef(currentRevision);
@@ -55,7 +57,7 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
   const [opened, setOpened] = useState<ReadonlySet<DetailTab>>(() => new Set([destination]));
   const [commentOpen, setCommentOpen] = useState(false);
   const [ready, setReady] = useState<GithubDetail>();
-  const [linkState, setLinkState] = useState<string>();
+  const [linked, setLinked] = useState(false);
   const select = (tab: DetailTab) => {
     setChecksOpen(false);
     setTab(tab);
@@ -74,6 +76,11 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
     useResource(key, () => githubResult(invoke, { op: "activity", scope, kind: location.ref.kind, target }, "activity")), revision,
     async (cursor) => (await githubResult(invoke, { op: "activity", scope, kind: location.ref.kind, target, cursor }, "activity")).activity,
   );
+  const links = useResource(threadScope && visible ? JSON.stringify([scopeKey(threadScope), revision, trackingRevision]) : undefined,
+    () => githubResult(invoke, { op: "links", scope: threadScope! }, "links")).value?.links;
+  useEffect(() => {
+    if (links) setLinked([...links.pullRequests, ...links.issues].some((item) => item.reference === target));
+  }, [links, target]);
   const [newestFirst, setNewestFirst] = useStored("hvc:github:timeline-newest-first", true, (value) => value !== false);
   const order = <Button size="xs" variant="ghost-muted" className="-mr-1.5 shrink-0" title={t("Timeline order", "タイムラインの表示順")}
     onClick={() => setNewestFirst(!newestFirst)}>
@@ -119,8 +126,8 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
   const linkItem = () => {
     if (!threadScope) return;
     void link.run(async () => {
-      const result = await githubResult(invoke, { op: "link", scope: threadScope, kind: detail.ref.kind, target }, "updated");
-      setLinkState(result.alreadyLinked ? t("Already linked", "リンク済み") : t("Linked", "リンクしました"));
+      await githubResult(invoke, { op: "link", scope: threadScope, kind: detail.ref.kind, target }, "updated");
+      setLinked(true);
     });
   };
 
@@ -139,9 +146,10 @@ export function ItemDetail({ live, location, scope, threadScope, invoke, revisio
         <GithubIconButton aria-label={t("Open on GitHub", "GitHub で開く")} onClick={() => void nav.openExternal(target)}>
           <ArrowUpRight className="size-3.5"/>
         </GithubIconButton>
-        {threadScope && <GithubIconButton aria-label={t("Link to thread", "スレッドにリンク")} title={linkState} disabled={link.busy} onClick={linkItem}>
-          {linkState ? <Check className="size-3.5"/> : <Link2 className="size-3.5"/>}
-        </GithubIconButton>}
+        {threadScope && (linked ? <LinkedNote/>
+          : <GithubIconButton aria-label={t("Link to thread", "スレッドにリンク")} disabled={link.busy} onClick={linkItem}>
+            <Link2 className="size-3.5"/>
+          </GithubIconButton>)}
         {pr && overview && <PullActions {...props} overview={overview} merge={merge} visible={visible} />}
       </div>
       <div className="col-span-2 mt-1 min-w-0 px-4 pb-3">
@@ -443,6 +451,17 @@ function InlineMergeButton({ label, disabled, merging, onMerge }: {
       </span>
     </TooltipTrigger>
     <TooltipPopup>{title}</TooltipPopup>
+  </Tooltip>;
+}
+
+function LinkedNote() {
+  const label = t("Linked to thread", "スレッドにリンク済み");
+  return <Tooltip>
+    <TooltipTrigger render={<span tabIndex={0} role="note" aria-label={label}
+      className="inline-flex size-6 items-center justify-center text-muted-foreground"/>}>
+      <Check aria-hidden className="size-3.5"/>
+    </TooltipTrigger>
+    <TooltipPopup>{label}</TooltipPopup>
   </Tooltip>;
 }
 
