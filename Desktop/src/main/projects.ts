@@ -269,6 +269,21 @@ export function createCommands(state: WorkspaceState, turns: Turns, system: Syst
           openThread(w, project, thread);
         });
         break;
+      case "attachImages": {
+        state.writable(req.threadID);
+        await turns.validateMessage(req.threadID, "", req.images);
+        const { thread } = state.writable(req.threadID);
+        if (thread.composerSubmission || thread.worktreeLaunch || snapshot().threads[thread.id]?.supportsImages === false) {
+          throw new Error(t("This thread cannot receive images right now.", "現在このスレッドには画像を添付できません。"));
+        }
+        const next = appendAttachments(thread.composerAttachments ?? [], req.images);
+        edit(w => {
+          const target = locate(w, req.threadID);
+          target.thread.composerAttachments = next;
+          openThread(w, target.project, target.thread);
+        });
+        break;
+      }
       case "arrangePanes": {
         const shown = paneThreads(req.panes);
         if (req.panes && !shown.includes(req.threadID) || [req.threadID, ...shown].some(id => !findOpen(workspace(), id))) {

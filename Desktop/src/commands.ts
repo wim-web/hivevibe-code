@@ -13,6 +13,9 @@ export const workspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("new"), projectID: projectID.nullable(), prompt: z.string().max(8000).optional(),
     fromDraft: z.strictObject({ projectID, threadID }).optional() }),
   z.strictObject({ action: z.literal("select"), threadID }),
+  z.strictObject({ action: z.literal("attachImages"), threadID,
+    images: z.array(chatAttachmentSchema.refine(file => file.payload?.mimeType.startsWith("image/") &&
+      !file.messageQuote && !file.sideChatReference)).min(1).max(maxAttachmentCount) }),
   z.strictObject({ action: z.literal("arrangePanes"), panes: panesSchema.optional(), threadID }),
   z.strictObject({ action: z.literal("home") }),
   z.strictObject({ action: z.literal("rename"), threadID, title: name }),

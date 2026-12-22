@@ -1,0 +1,30 @@
+html.hvc-capture, html.hvc-capture body { background: transparent; }
+.hvc-capture { color-scheme: light dark; --cap-line: color-mix(in srgb, var(--fg) 14%, transparent); }
+.cap-stage { position: fixed; inset: 0; cursor: crosshair; user-select: none; touch-action: none; color: var(--fg); font: 13px var(--sans); }
+.cap-stage:has(.cap-hint) { background: #0002; }
+.cap-hint, .cap-size { display: flex; align-items: center; gap: 10px; position: absolute; left: 50%; transform: translateX(-50%); border-radius: 8px; padding: 8px 12px; color: white; background: #18181be6; pointer-events: none; white-space: nowrap; }
+.cap-hint { top: 55px; }
+.cap-hint kbd { color: #ddd; font-size: 11px; border: 1px solid #fff4; padding: 2px 4px; border-radius: 4px; }
+.cap-size { padding: 4px 7px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.cap-region { position: absolute; cursor: move; outline: 1px solid white; box-shadow: 0 0 0 200vmax #0005; background: #00000001; }
+.cap-grip { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; width: 16px; height: 16px; }
+.cap-grip::after { content: ""; border-radius: 3px; width: 8px; height: 8px; background: white; box-shadow: 0 0 0 1px #0005; }
+.cap-toolbar, .cap-menu, .cap-thumbnail { position: absolute; background: var(--overlay); border: 1px solid var(--cap-line); box-shadow: 0 4px 22px #0003; padding: 5px; border-radius: 13px; cursor: default; }
+.cap-toolbar { width: min(478px, calc(100vw - 16px)); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cap-toolbar button { height: 36px; white-space: nowrap; }
+.cap-toolbar button svg { flex: none; }
+.cap-toolbar button.cap-destination { flex: 1; justify-content: space-between; text-align: left; height: 43px; }
+.cap-destination[aria-expanded=true], .cap-menu [aria-selected=true] { background: var(--active); }
+.cap-toolbar span, .cap-toolbar small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.cap-toolbar small { font-size: 11px; color: var(--muted); }
+.cap-toolbar [role=alert] { flex-basis: 100%; color: var(--danger); padding: 6px; line-height: 1.5; }
+.cap-menu { display: flex; flex-direction: column; width: min(404px, 100%); left: 0; }
+.cap-menu label { display: flex; align-items: center; gap: 5px; padding: 3px 8px; color: var(--muted); border-bottom: 1px solid var(--cap-line); }
+.cap-menu label input { flex: 1; border: 0; outline: none; color: var(--fg); background: transparent; }
+.cap-menu [role=listbox] { overflow: auto; }
+.cap-menu [role=option] { width: 100%; justify-content: space-between; gap: 12px; }
+.cap-menu small { max-width: 48%; flex: none; }
+.cap-menu p { margin: 9px; color: var(--muted); }
+.cap-thumbnail { inset: 7px; display: grid; place-items: center; overflow: hidden; }
+.cap-thumbnail img { cursor: grab; user-select: none; width: 100%; height: 100%; object-fit: contain; min-height: 0; border-radius: 8px; }
+.cap-thumbnail button.icon { position: absolute; right: 6px; top: 6px; width: 23px; height: 23px; border-radius: 50%; background: #151515d9; color: white; }

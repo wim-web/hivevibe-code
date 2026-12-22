@@ -546,7 +546,10 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
           const current = activeDraft().text;
           const end = current.length;
           insertText((current && !/\s$/.test(current) ? " " : "") + serializeFileMention(path) + " ", { start: end, end });
-        } else void importFiles(files);
+        } else {
+          field.current?.focus({ preventScroll: true });
+          void importFiles(files);
+        }
       }}>
       {dropping === "quote" && quoteDrop && <div className="tn-chat-quote-drop"><Quote size={15} aria-hidden="true" />{t("Drop here to quote", "ここに落として引用")}</div>}
       {trigger && <Suggestions anchor={field.current} id={listbox} menu={menu} items={items} index={activeIndex}

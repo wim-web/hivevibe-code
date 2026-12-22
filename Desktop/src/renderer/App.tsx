@@ -8,6 +8,7 @@ import { PanelLeftOpen, X } from "lucide-react";
 import type { Desktop, MenuCommand, Startup } from "../bridge";
 import { Button } from "../ui/button";
 import { ChatDialog } from "../chat/ChatDialog";
+import { ImageInbox, useImageInbox } from "../capture/ImageInbox";
 import { MessageQuotes } from "../chat/MessageQuote";
 import { dispatchChatShortcut } from "../chat/shortcuts";
 import { flushComposerEdits } from "../chat/useDraft";
@@ -105,6 +106,8 @@ export function App({ bridge: raw, startup, device }: Props) {
   const finishing = useRef(false);
   const [menu, setMenu] = useState(false);
   const conversation = useRef<HTMLElement>(null);
+  const inbox = useImageInbox(raw);
+  const [focusDraft, setFocusDraft] = useState<string>();
   const panels = usePanels(threadID);
   const left = usePaneWidth("sidebarWidth", 256, 254, Math.max(256, viewport.width - 640));
   const workspaceWidth = viewport.width - (sidebar ? left.width + 1 : 0);
@@ -114,7 +117,16 @@ export function App({ bridge: raw, startup, device }: Props) {
   const maximized = !!(panels.maximized && showRight && !overlay);
   const chatWidth = workspaceWidth - (showRight && !overlay ? right.width : 0);
   const [installing, setInstalling] = useState(false);
-  const blocked = !!(installing || closingTerminal || quitError || adding || link.review || link.error || settings || palette || welcome);
+  const blocked = !!(installing || closingTerminal || quitError || adding || link.review || link.error || settings || palette || welcome || inbox.batch);
+  useEffect(() => {
+    if (!focusDraft || focusDraft !== threadID || blocked) return;
+    if (maximized || (overlay && showRight)) {
+      setMenu(false); panels.hide();
+      return;
+    }
+    conversation.current?.querySelector<HTMLElement>("[data-composer-surface] [role=textbox]")?.focus({ preventScroll: true });
+    setFocusDraft(undefined);
+  }, [focusDraft, threadID, blocked, maximized, overlay, showRight, panels]);
   const report = useCallback((reason: unknown) => {
     setError(actionError(reason));
   }, []);
@@ -143,7 +155,7 @@ export function App({ bridge: raw, startup, device }: Props) {
     ...raw,
     async workspace(request) {
       if (["home", "new", "select", "arrangePanes", "archive", "discard", "project", "mergeBack", "closeSide", "deleteSide", "convert",
-        "quoteMessages", "quoteThread", "removeQuotes"].includes(request.action)) {
+        "quoteMessages", "quoteThread", "removeQuotes", "attachImages"].includes(request.action)) {
         await flushComposerEdits();
       }
       if (["archive", "discard", "project"].includes(request.action) || (request.action === "new" && request.fromDraft)) await flushFileEdits();
@@ -524,11 +536,20 @@ export function App({ bridge: raw, startup, device }: Props) {
     <WordWrapDefault value={device.wordWrap}>
     <MessageQuotes workspace={snapshot.workspace} invoke={bridge.workspace} openThread={actions.openThread} report={report}
       previousID={visits.entries[visits.at - 1]}>
-    <div className="tn-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome}>
+    <div className="tn-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome} {...inbox.handlers}>
+      {inbox.over && <div className="pointer-events-none fixed inset-1 z-50 grid place-items-center rounded-xl border-2 border-dashed border-(--link) bg-background/85">
+        <span className="text-sm font-medium">{t("Drop to choose a thread", "ドロップして添付先を選択")}</span>
+      </div>}
+      {inbox.batch && <ImageInbox key={inbox.batch.id} batch={inbox.batch} snapshot={snapshot} bridge={bridge}
+        dismiss={inbox.dismiss} attached={id => {
+          setSettings(undefined); setPalette(undefined); setWelcome(false); setTasksPage(undefined); setDetails(undefined);
+          setEntered({ id, composer: true }); setFocusDraft(id);
+        }} />}
       {sidebar && !welcome && <>
         <div className="tn-left" style={{ width: left.width }}>
           <Sidebar appName={startup.name} snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
+            startCapture={() => void bridge.startCapture().catch(report)}
             openLinkedItems={actions.linkedItems} openPullRequest={actions.openPullRequest}
             update={update && raw.update && <SidebarUpdateButton state={update} invoke={runUpdate}
               openExternal={url => { void raw.workspace({ action: "external", url }).catch(report); }} />}

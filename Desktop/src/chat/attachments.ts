@@ -5,7 +5,7 @@ import {
   maxAttachmentBytes, maxAttachmentCount, maxImageAttachmentBytes, maxTextAttachmentBytes,
 } from "./contract";
 
-const maxSourceBytes = 50 * 1024 * 1024;
+export const maxSourceBytes = 50 * 1024 * 1024;
 const maxImageEdge = 2_000;
 export const pastedTextThreshold = 32 * 1024;
 
@@ -75,7 +75,7 @@ function readBytes(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
-function imageMime(bytes: Uint8Array) {
+export function imageMime(bytes: Uint8Array) {
   if ([137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)) return "image/png";
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
 }

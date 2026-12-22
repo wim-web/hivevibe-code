@@ -21,6 +21,7 @@ let root: Root;
 let container: HTMLDivElement;
 let desktop: Desktop;
 let menu: (action: Notifications["menu"]) => void;
+let image: (data: Notifications["image"]) => void;
 let update: (state: Notifications["update"]) => void;
 let ready: Extract<Startup, { status: "ready" }>;
 
@@ -44,6 +45,7 @@ beforeEach(async () => {
   await waitFor(() => expect(app.snapshot().threads[app.threadID]?.sessionReady).toBe(true));
   const events = new EventTarget();
   menu = action => events.dispatchEvent(new CustomEvent("menu", { detail: action }));
+  image = detail => events.dispatchEvent(new CustomEvent("image", { detail }));
   update = detail => events.dispatchEvent(new CustomEvent("update", { detail }));
   ready = { status: "ready", machine: "Mac", name: "HiveVibe Code", version: "test", editors: [], snapshot: app.snapshot() };
   desktop = {
@@ -52,7 +54,7 @@ beforeEach(async () => {
       ? { type: "state", state: { threadID: request.threadID, revision: 0, tabs: [] } }
       : request.type === "servers" ? { type: "servers", servers: [] } : { type: "ok" },
     preview: vi.fn(), releasePreview: vi.fn(), droppedPaths: vi.fn(),
-    ready: vi.fn(), finishClose: vi.fn(),
+    ready: vi.fn(), finishClose: vi.fn(), startCapture: vi.fn(async () => {}),
     on(channel, callback) {
       const listener = (e: Event) => callback((e as CustomEvent).detail);
       events.addEventListener(channel, listener);
@@ -102,7 +104,9 @@ test("a local preview shows its name and has no update action in the sidebar", a
   expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
   const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
-  expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage"]);
+  expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage", "Capture region"]);
+  await clickControl('[data-testid="sidebar-capture"]');
+  expect(desktop.startCapture).toHaveBeenCalledOnce();
 });
 
 test("applies the sidebar editor to the live thread list and restores it from device settings", async () => {
@@ -615,4 +619,80 @@ describe("splitting the window by dragging", () => {
     expect(Object.keys(layout())).toHaveLength(2);
     expect(composer.classList.contains("is-dropping")).toBe(false);
   }, 20_000);
+});
+
+describe("attaching screenshots", () => {
+  const png = { name: "Graph.png", bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) };
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find(el => el.textContent?.includes(text))!;
+  beforeEach(async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 64, height: 48, close() {} }));
+    await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  });
+
+  test("a confirmed capture merges with an edited draft, focuses it and does not send", async () => {
+    await act(async () => {
+      const editor = composer().editor!;
+      const { doc, tr } = editor.state;
+      editor.view.dispatch(tr.insertText("keep this", editorPosition(doc, 0), editorPosition(doc, app.draft.length)));
+      composer().blur();
+      image({ ...png, threadID: app.threadID });
+    });
+    await waitFor(async () => {
+      await act(async () => {});
+      expect(app.thread().composerAttachments?.map(file => file.name)).toEqual([app.attachment.name, png.name]);
+    });
+    expect(draftText(composer())).toBe("keep this");
+    expect(document.activeElement === composer()).toBe(true);
+    expect(app.messages()).toHaveLength(0);
+    expect(dialog()).toBeNull();
+  });
+
+  test("window and Dock drops wait for a choice, support cancel and attach to the requested thread", async () => {
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", type: "image/png" }],
+      files: [new File([png.bytes], png.name, { type: "image/png" })] } });
+    await act(async () => { container.querySelector(".tn-layout")!.dispatchEvent(drop); });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(button("Attach").disabled).toBe(true);
+    await act(async () => button("Cancel").click());
+    expect(dialog()).toBeNull();
+    await act(async () => image(png));
+    await act(async () => button("Saved history").click());
+    expect(app.thread().composerAttachments).toHaveLength(1);
+    await waitFor(async () => {
+      await act(async () => {});
+      expect(button("Attach").disabled).toBe(false);
+    });
+    await act(async () => button("Attach").click());
+    expect(dialog()).toBeNull();
+    await waitFor(async () => {
+      await act(async () => {});
+      expect(app.snapshot().workspace.projects[0]?.selectedConversation).toBe(app.otherID);
+      expect(app.thread(app.otherID).composerAttachments).toMatchObject([{ name: png.name }]);
+      expect(document.activeElement === composer()).toBe(true);
+    });
+  });
+
+  test("a direct drop over a thread supersedes the window drop hint and bypasses the picker", async () => {
+    const row = container.querySelector(`[data-thread-row="${app.otherID}"]`)!;
+    const transfer = { types: ["Files"], items: [{ kind: "file", type: "image/png" }],
+      files: [new File([png.bytes], png.name, { type: "image/png" })] };
+    async function drag(target: Element, type: string) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: transfer });
+      await act(async () => { target.dispatchEvent(event); });
+    }
+    await drag(container.querySelector(".tn-layout")!, "dragover");
+    expect(container.textContent).toContain("Drop to choose a thread");
+    await drag(row, "dragover");
+    expect(container.textContent).not.toContain("Drop to choose a thread");
+    await drag(row, "drop");
+    await waitFor(async () => {
+      await act(async () => {});
+      expect(app.thread(app.otherID).composerAttachments).toMatchObject([{ name: png.name }]);
+    });
+    expect(dialog()).toBeNull();
+  });
 });

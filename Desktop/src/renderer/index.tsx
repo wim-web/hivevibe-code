@@ -91,3 +91,9 @@ export function DesktopRoot({ bridge }: { bridge: Desktop }) {
 
 const root = document.getElementById("root");
 if (root && window.hvc) createRoot(root).render(<DesktopRoot bridge={window.hvc} />);
+
+if (root && window.hvcCapture) {
+  const bridge = window.hvcCapture;
+  document.documentElement.classList.add("hvc-capture");
+  void import("../capture/Overlay").then(({ Overlay }) => createRoot(root).render(<Overlay bridge={bridge} />));
+}

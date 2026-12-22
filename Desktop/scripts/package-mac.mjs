@@ -85,6 +85,10 @@ function setBundleIdentity(contents, version, { name: appName, bundleID }, relea
   command("/usr/bin/plutil", ["-replace", "CFBundleURLTypes", "-json", JSON.stringify([{
     CFBundleURLName: `${bundleID}.thread-link`, CFBundleTypeRole: "Viewer", CFBundleURLSchemes: [scheme],
   }]), plist]);
+  command("/usr/bin/plutil", ["-replace", "CFBundleDocumentTypes", "-json", JSON.stringify([{
+    CFBundleTypeName: "Image attachment", CFBundleTypeRole: "Viewer", LSHandlerRank: "Alternate",
+    LSItemContentTypes: ["public.png", "public.jpeg"],
+  }]), plist]);
   command("/usr/bin/plutil", ["-remove", "ElectronAsarIntegrity", plist]);
   if (release) {
     command("/usr/bin/plutil", ["-insert", "HVCCommit", "-string", release.commit, plist]);
