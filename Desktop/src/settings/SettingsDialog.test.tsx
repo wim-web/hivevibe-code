@@ -82,6 +82,16 @@ test("a user searches for the terminal preference and changes it through setting
   expect(invoke).toHaveBeenCalledWith({ action: "device", patch: { confirmTerminalClose: false } });
 });
 
+test("chooses or hides the local device icon in two-line project folders", async () => {
+  const deviceSettings = { ...defaultDeviceSettings, groupThreadsByProject: true, sidebarFolderRowsMultiline: true };
+  const { invoke } = install({ ...baseline, deviceSettings }, "appearance");
+  expect(button("Laptop").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => button("Star").click());
+  expect(invoke).toHaveBeenCalledWith({ action: "device", patch: { sidebarDeviceIcon: "star" } });
+  await act(async () => button("None").click());
+  expect(invoke).toHaveBeenLastCalledWith({ action: "device", patch: { sidebarDeviceIcon: "none" } });
+});
+
 test("Escape clears a settings query before closing and arrows move between categories without switching", async () => {
   const {onClose} = install();
   const search = input("Search settings");

@@ -22,6 +22,8 @@ const typography = z.strictObject({
 });
 export type TypographySettings = z.infer<typeof typography>;
 
+export const sidebarDeviceIcons = ["laptop", "monitor", "house", "server", "star", "none"] as const;
+
 export const deviceSettingsSchema = z.strictObject({
   colorScheme: z.enum(["system", "light", "dark"]),
   chatWidth: z.enum(["comfortable", "wide", "full"]),
@@ -40,6 +42,7 @@ export const deviceSettingsSchema = z.strictObject({
   ignoreWhitespace: z.boolean(),
   groupThreadsByProject: z.boolean(),
   sidebarFolderRowsMultiline: z.boolean(),
+  sidebarDeviceIcon: z.enum(sidebarDeviceIcons),
   sidebarLimits: preferenceText,
   threadDetailsHiddenItems: preferenceText,
   preferredEditor: preferenceText,
@@ -56,7 +59,7 @@ export const defaultDeviceSettings: DeviceSettings = {
   },
   sendShortcut: "enter", followUpBehavior: "steer", sideThreadOpenTarget: "panel", confirmTerminalClose: true,
   pullRequestLinksOpenInApp: true, wordWrap: true, ignoreWhitespace: true,
-  groupThreadsByProject: false, sidebarFolderRowsMultiline: false,
+  groupThreadsByProject: false, sidebarFolderRowsMultiline: false, sidebarDeviceIcon: "laptop",
   sidebarLimits: "", threadDetailsHiddenItems: "", preferredEditor: "", browserSearch: defaultBrowserSearch,
 };
 

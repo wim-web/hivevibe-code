@@ -717,6 +717,131 @@ it("renders localized controls, draft state, and priority badges", async () => {
   expect(element("[data-testid='settled-shelf']").textContent).toContain("対応済み");
 });
 
+describe("two-line project rows", () => {
+  function setup() {
+    const snapshot = fixture();
+    const device = snapshot.deviceSettings!;
+    device.groupThreadsByProject = true;
+    device.sidebarFolderRowsMultiline = true;
+    const project = snapshot.workspace.projects[0]!;
+    const parent = project.conversations[0]!;
+    const props = { ...attributes(snapshot), hostLabel: "MacBook Pro", openTerminal: vi.fn(), openPullRequest: vi.fn() };
+    return { snapshot, device, project, parent, props };
+  }
+  const row = () => element(`[data-thread-row="${a}"]`);
+  const icons = () => element(`[data-thread-row="${a}"] .tn-sidebar-folder-icons`);
+
+  it("reserves the rightmost status slot across read, working, completed and snooze states", async () => {
+    const { snapshot, parent, props } = setup();
+    parent.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/482", title: "Review" }];
+    const check = async (badge?: string) => {
+      await render(<Sidebar {...props} />);
+      const slot = element(".tn-sidebar-folder-status");
+      expect(icons().lastElementChild).toBe(slot);
+      expect(icons().querySelector("[data-pr-state] + .tn-sidebar-device + .tn-sidebar-provider + .tn-sidebar-folder-status")).toBe(slot);
+      expect(slot.querySelector("[data-status]")?.getAttribute("data-status")).toBe(badge);
+      if (!badge) expect(slot.childElementCount).toBe(0);
+    };
+    await check();
+    snapshot.threads[a] = { messages: [], phase: "running" };
+    await check("working");
+    snapshot.threads[a].phase = "idle";
+    parent.unseenTurnEnd = "done";
+    await check("done");
+    delete parent.unseenTurnEnd;
+    snapshot.terminalJobs = { [a]: 1 };
+    await check();
+    parent.snoozedUntil = clock - 1;
+    await check("woke");
+    snapshot.threads[a].phase = "running";
+    await check("working");
+    expect(icons().querySelectorAll(".tn-sidebar-woke")).toHaveLength(1);
+  });
+
+  it("keeps the whole title and icon-only markers, with labels and link targets on focus", async () => {
+    const { parent, props } = setup();
+    const url = "https://github.com/example/repo/pull/482";
+    parent.title = "プルリクエストのレビュー待ち通知をまとめる";
+    parent.linkedPullRequests = [{ reference: url, title: "Notifications",
+      snapshot: { title: "Notifications", readAt: clock, state: "open", checks: "failed" } }];
+    parent.linkedIssues = [{ reference: "https://github.com/example/repo/issues/469", title: "Review" }];
+    parent.unseenTurnEnd = "done";
+    await render(<Sidebar {...props} />);
+    expect(row().textContent).toBe(parent.title);
+    expect(row().querySelector(".tn-sidebar-thread-title")?.classList.contains("tn-sidebar-ellipsis")).toBe(false);
+    expect(icons().querySelector(".tn-sidebar-device .lucide-laptop")).toBeTruthy();
+    expect(icons().querySelector(".tn-sidebar-provider")?.getAttribute("aria-label")).toBe("Codex");
+    expect(icons().querySelector("[data-status=done]")?.getAttribute("aria-label")).toBe("Done");
+    const pr = testID(`thread-row-pull-request-${a}`);
+    expect(pr.getAttribute("aria-label")).toContain("PR #482");
+    expect(pr.dataset.check).toBe("failed");
+    await act(async () => testID(`thread-${a}`).focus());
+    const hover = element(".tn-sidebar-hover-card-content");
+    for (const text of [parent.title, "Done", "MacBook Pro", "Codex · stub", "PR #482", "Checks failing", "Issue #469"]) {
+      expect(hover.textContent).toContain(text);
+    }
+    await useClick(pr);
+    expect(props.openPullRequest).toHaveBeenCalledWith(a, url);
+    await useClick(testID(`thread-row-issues-${a}`));
+    expect(props.openLinkedItems).toHaveBeenCalledWith(a);
+  });
+
+  it("applies the local icon only to this Mac's two-line rows", async () => {
+    const { parent, props, device } = setup();
+    device.sidebarDeviceIcon = "star";
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector(".tn-sidebar-device .lucide-star")).toBeTruthy();
+    expect(element(`[data-thread-row="${pin}"]`).textContent).toContain("MacBook Pro");
+    device.sidebarDeviceIcon = "none";
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector(".tn-sidebar-device")).toBeNull();
+    parent.location = { codexCloud: {} };
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector(".tn-sidebar-device .lucide-cloud")).toBeTruthy();
+    device.sidebarFolderRowsMultiline = false;
+    await render(<Sidebar {...props} />);
+    expect(row().querySelector(".tn-sidebar-folder-lines")).toBeNull();
+    expect(row().querySelector(".tn-sidebar-thread-line")).toBeTruthy();
+  });
+
+  it("shows work that outlives a turn without duplicating the working or waiting badge", async () => {
+    const { snapshot, project, props } = setup();
+    const child = id(70);
+    project.conversations.push(thread(child, "Search", { providerSubagent: { parentThreadID: a, nativeID: "native", status: "running" } }));
+    snapshot.threads[child] = { phase: "running", messages: [] };
+    snapshot.threads[a] = { phase: "running", messages: [], backgroundTasks: [
+      { kind: "monitor", label: "Tests", id: "watch", outputFile: undefined },
+    ] };
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector("[data-status=working]")).toBeTruthy();
+    expect(icons().querySelector(".tn-sidebar-subagents, .tn-sidebar-background")).toBeNull();
+    await act(async () => testID(`thread-${a}`).focus());
+    const hover = element(".tn-sidebar-hover-card-content");
+    expect(hover.textContent).toContain("1 running subagent");
+    expect(hover.textContent).toContain("1 running background task");
+    snapshot.threads[a].toolApprovals = [{ type: "toolApproval", threadID: a, turnID: "turn", requestID: "id", tool: "bash", details: "Run" }];
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector("[data-status=approval]")).toBeTruthy();
+    expect(icons().querySelector(".tn-sidebar-subagents")).toBeTruthy();
+    expect(icons().querySelector(".tn-sidebar-background")).toBeTruthy();
+    snapshot.threads[a].toolApprovals = [];
+    snapshot.threads[a].phase = "idle";
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector("[data-status]")).toBeNull();
+    expect(icons().querySelector(".tn-sidebar-subagents")).toBeTruthy();
+    expect(icons().textContent).toBe("");
+    snapshot.threads = { ...snapshot.threads, [child]: { phase: "idle", messages: [] } };
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelector(".tn-sidebar-subagents")).toBeNull();
+    expect(icons().querySelector(".tn-sidebar-background")).toBeTruthy();
+    snapshot.terminalJobs = { [a]: 2 };
+    await render(<Sidebar {...props} />);
+    expect(icons().querySelectorAll(".lucide-terminal")).toHaveLength(1);
+    await useClick(button("2 running terminals"));
+    expect(props.openTerminal).toHaveBeenCalledWith(a);
+  });
+});
+
 describe("sidebar state projection", () => {
   it("uses the latest open pull request, aggregates check severity, and retains expired snooze marks", () => {
     const snapshot = fixture();
