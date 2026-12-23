@@ -105,7 +105,8 @@ export const chatRequest = z.discriminatedUnion("action", [
     decision: z.enum(["approve", "decline"]),
   }),
   z.strictObject({ action: z.literal("question"), ...scope, requestID: id, turnID: id, reply: questionReplySchema }),
-  z.strictObject({ action: z.literal("fork"), ...scope, messageID: id }),
+  /** `local` keeps the fork in its source's folder. Left out, the fork starts where the project's new threads do. */
+  z.strictObject({ action: z.literal("fork"), ...scope, messageID: id, workspace: z.enum(["local", "worktree", "cow"]).optional() }),
   z.strictObject({ action: z.literal("rewind"), ...scope, messageID: id, resend: z.boolean() }),
   z.strictObject({ action: z.literal("stash"), ...scope, ...content }).refine(withContent),
   z.strictObject({ action: z.literal("unstash"), ...scope, stashID: id }),

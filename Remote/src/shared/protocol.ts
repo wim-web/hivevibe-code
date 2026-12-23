@@ -227,10 +227,10 @@ export interface ModelPicker {
  */
 export type WorkspaceChoice = "local" | "worktree" | "cow" | "previous";
 
-/** The Mac draft's Workspace menu for a project. A project without a Git repository has one choice alone. */
+/** The Mac draft's Workspace menu for a project, or its fork button's for a thread. Without a Git repository there is one choice alone. */
 export interface WorkspacePicker {
   choices: { id: WorkspaceChoice; label: string; detail?: string }[];
-  /** Where New thread starts there. */
+  /** Where New thread, and a fork by default, starts there. */
   selected: WorkspaceChoice;
 }
 
@@ -477,7 +477,8 @@ export type PreviewRequest = { type: "preview"; threadID: string; messageID: str
  * What the page asks the app to do: in a thread, or to start one (`projectID` null for one without a project).
  * `model` asks for a thread's model picker, after `change` if there is one; `draftModel` for the picker of a thread
  * about to start, for the `choice` made so far. `permission` and `draftPermission` ask the same of a thread's
- * permissions, and `draftWorkspace` where a thread about to start in a project can run. `row` settles, pins or wakes
+ * permissions, `draftWorkspace` where a thread about to start in a project can run, and `forkWorkspace` where a fork
+ * of a thread can, whose `fork` starts where the project's new threads do if it names no `workspace`. `row` settles, pins or wakes
  * a thread from the list, and `arrange` changes its folder's groups or takes it out from under the thread it was
  * started from; `snoozeOptions` asks for its Snooze menu and `snooze` picks a preset in it. `suggestions`
  * asks what the composer's menu lists in a thread, and `draftSuggestions` in a thread about to start in `workspace`
@@ -487,7 +488,8 @@ export type AppRequest =
   | ImageRequest
   | PreviewRequest
   | ({ type: "push" } & PushUpdate)
-  | { type: "fork"; threadID: string; messageID: string; title: string }
+  | { type: "fork"; threadID: string; messageID: string; title: string; workspace?: Exclude<WorkspaceChoice, "previous"> }
+  | { type: "forkWorkspace"; threadID: string }
   | { type: "github"; threadID: string; request: RemoteGithub }
   | { type: "send"; threadID: string; text: string; attachments?: Upload[]; quotes?: QuoteRef[]; interruptTurnID?: string }
   | { type: "interruptQueued"; threadID: string; queuedID: string; interruptTurnID: string }

@@ -108,6 +108,17 @@ describe("the gate", () => {
     expect(await pending).toEqual({ ok: true, threadID: child });
     expect(await browser.call("forkThread", "POST", fork)).toEqual({ ok: true, threadID: child });
     expect(server.heard("fork")).toHaveLength(1);
+    await expect(browser.call("forkThread", "POST", { ...fork, workspace: "previous" })).rejects.toBeTruthy();
+    const asking = browser.call("forkWorkspace", "POST", { threadID });
+    await expect.poll(() => server.heard("forkWorkspace").length).toBe(1);
+    const workspace = { choices: [{ id: "local", label: "Same place" }, { id: "cow", label: "New worktree (CoW)" }], selected: "cow" } as const;
+    server.hub.handle({ type: "result", id: server.heard("forkWorkspace")[0]!.id, workspace: { ...workspace, choices: [...workspace.choices] } });
+    expect(await asking).toEqual({ ok: true, workspace });
+    const copying = browser.call("forkThread", "POST", { ...fork, key: crypto.randomUUID(), workspace: "cow" });
+    await expect.poll(() => server.heard("fork").length).toBe(2);
+    expect(server.heard("fork")[1]).toMatchObject({ threadID, workspace: "cow" });
+    server.hub.handle({ type: "result", id: server.heard("fork")[1]!.id, threadID: child });
+    expect(await copying).toEqual({ ok: true, threadID: child });
     const merging = browser.call("threadGithub", "POST", merge);
     await expect.poll(() => server.heard("github").length).toBe(1);
     const action = server.heard("github")[0]!;

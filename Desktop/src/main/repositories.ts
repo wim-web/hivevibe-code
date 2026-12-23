@@ -4,16 +4,17 @@ import { getSystemErrorMessage } from "node:util";
 import { createTracking } from "../tracking";
 import { effectiveModel, isCodexCloud, locate, newID, workingDirectory, worktreesStartFromRemote, type Conversation, type ModelSettings } from "../domain";
 import { createGitService, type GitContext } from "../git/service";
-import type { GitRepository } from "../git/repository";
-import { ignoredPaths, shareIgnoredFiles } from "../git/sharedFiles";
-import { discardPendingCheckout, prepareWorktree } from "../git/worktree";
+import type { PendingCheckout } from "../git/contract";
+import { GitRepository, localPrefix } from "../git/repository";
+import { hasUncommittedFiles, ignoredPaths, shareIgnoredFiles } from "../git/sharedFiles";
+import { defaultWorktreeBranch, discardPendingCheckout, prepareWorktree, recordBranchBase } from "../git/worktree";
 import { createCommentReceiptStore, createIssueReceiptStore } from "../github/receipts";
 import { GithubService } from "../github/service";
 import type { GithubScope } from "../github/contract";
 import { handlePullRequestTool } from "../github/agent";
 import { t } from "../i18n";
 import { generateSessionText, type SessionToolRequest } from "../sessions";
-import { workerEnvironment, type Runtime } from "./connect";
+import { workerEnvironment, type ForkCheckout, type Runtime } from "./connect";
 import { requireProject } from "./projects";
 import { errorText, type WorkspaceState } from "./state";
 import type { Turns } from "./turns";
@@ -51,17 +52,16 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
   }
 
   /** The worktree works without these files, so a problem with them only leaves a notice in the thread. */
-  async function share(id: string, repo: GitRepository, [project, worktree]: [string, string], signal: AbortSignal,
+  async function share(warn: (text: string) => void, repo: GitRepository, [project, worktree]: [string, string], signal: AbortSignal,
     onPaths: (paths: string[]) => void) {
-    const warn = (text: string) => turns.events.receive(id, { type: "notice", level: "warning", text }, "");
     try {
       const paths = await ignoredPaths(repo, project);
       onPaths(paths);
       const { failed, outdated } = await shareIgnoredFiles(repo, runtime.clonePath, project, worktree, paths, signal);
       if (outdated.length) {
         const names = outdated.join(", ");
-        warn(t(`The shared dependencies may not match this branch. Reinstall them if needed. Different from the project folder: ${names}`,
-          `共有した依存が、このブランチと合っていない可能性があります。必要に応じてインストールし直してください。プロジェクトのフォルダと違うファイル: ${names}`));
+        warn(t(`The shared dependencies may not match this branch. Reinstall them if needed. Different from the original folder: ${names}`,
+          `共有した依存が、このブランチと合っていない可能性があります。必要に応じてインストールし直してください。元のフォルダと違うファイル: ${names}`));
       }
       if (failed.some(({ errno }) => errno === constants.errno.EXDEV || errno === constants.errno.ENOTSUP)) {
         warn(t("Could not share the project’s ignored files. The worktree location must be on the same APFS volume as the project.",
@@ -95,7 +95,7 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       signal,
       onTarget: path => update(item => { item.targetPath = path; }),
       onPinned: checkout => update(item => { item.checkout = { ...checkout }; }),
-      onCreated: source.cow ? (repo, root, path) => share(id, repo, [root, path], signal,
+      onCreated: source.cow ? (repo, root, path) => share(text => turns.events.warn(id, text), repo, [root, path], signal,
         shared => update(item => { if (item.checkout) item.checkout.shared = shared; })) : undefined,
     });
     signal.throwIfAborted();
@@ -106,6 +106,48 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
         delete current.worktreeLaunch.failure;
       }
     });
+  }
+
+  /** A worktree for a fork of the thread, at the commit the thread's own folder is at. */
+  async function forkCheckout(sourceID: string, forkID: string, cow: boolean, signal: AbortSignal): Promise<ForkCheckout | undefined> {
+    const source = context(sourceID);
+    const repo = new GitRepository(source);
+    const folder = await repo.root();
+    const head = folder && await repo.commit("HEAD", folder);
+    if (!head) return;
+    const branch = defaultWorktreeBranch(forkID);
+    const target = { ...source, baseRef: head, worktreeBranch: branch, startFromRemote: false };
+    const notices: string[] = [];
+    let checkout: PendingCheckout | undefined;
+    const discard = async () => {
+      // The error that ended the fork says more than one from cleaning up after it.
+      if (checkout) await discardPendingCheckout(target, checkout).catch(() => {});
+    };
+    try {
+      const { location } = await prepareWorktree(target, { threadID: forkID, owner: forkID }, {
+        signal,
+        onPinned: pinned => { checkout = { ...pinned }; },
+        onCreated: cow ? (repo, _, path) => share(text => notices.push(text), repo, [folder, path], signal,
+          shared => { if (checkout) checkout.shared = shared; }) : undefined,
+      });
+      if (!location || !("worktree" in location)) return;
+      // The fork is compared with, and its pull request goes to, the branch its source's would.
+      const current = await repo.branch(folder);
+      if (current) {
+        const [ref, name, legacy] = await Promise.all(["t3-merge-base-ref", "t3-merge-base", "gh-merge-base"]
+          .map(key => repo.config(`branch.${current}.${key}`, folder)));
+        await recordBranchBase(repo, folder, branch, ref ?? name ?? legacy ?? localPrefix + current);
+      }
+      if (await hasUncommittedFiles(repo, folder)) {
+        notices.push(t("This worktree does not have the original thread’s uncommitted changes.",
+          "このワークツリーには、元のスレッドの未コミットの変更は入っていません。"));
+      }
+      signal.throwIfAborted();
+      return { location, notices, discard };
+    } catch (error) {
+      await discard();
+      throw error;
+    }
   }
 
   async function worktree(id: string, choice: "retry" | "cancel" | "workLocally") {
@@ -254,5 +296,5 @@ export function repositories(state: WorkspaceState, turns: Turns, runtime: Runti
       },
     });
   }
-  return { git, github, tracking, tool, generateTitle, prepare, worktree };
+  return { git, github, tracking, tool, generateTitle, prepare, forkCheckout, worktree };
 }

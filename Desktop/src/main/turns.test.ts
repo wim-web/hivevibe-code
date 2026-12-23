@@ -100,13 +100,31 @@ test("a phone forks a saved reply without opening the new thread on the Mac or m
     { id: "later", role: "user", text: "Later" },
   ] });
   const validate = vi.fn();
-  await expect(turns.forkRemote(threadID, "later", "Bad", validate)).rejects.toThrow("finished reply");
+  await expect(turns.forkRemote(threadID, "later", undefined, "Bad", validate)).rejects.toThrow("finished reply");
   const threadGroupID = newID();
   state.edit(w => {
     w.threadGroups = [{ id: threadGroupID, name: "Phone", folder: w.projects[0]!.id }];
     locate(w, threadID).thread.threadGroupID = threadGroupID;
   });
-  const child = await turns.forkRemote(threadID, "a", "Alternate", validate);
+  const discard = vi.fn(async () => {});
+  const location = { worktree: { path: join(state.store.root, "fork") } };
+  runtime.forkCheckout = vi.fn(async () => ({ location, notices: ["Left behind"], discard }));
+  const history = vi.spyOn(state.store, "forkHasHistory").mockReturnValueOnce(false);
+  await expect(turns.forkRemote(threadID, "a", "cow", "Lost", validate)).rejects.toThrow("history is missing");
+  expect(discard).toHaveBeenCalledOnce();
+  history.mockRestore();
+  const apart = await turns.forkRemote(threadID, "a", "cow", "Apart", validate);
+  expect(runtime.forkCheckout).toHaveBeenLastCalledWith(threadID, apart, true, expect.any(AbortSignal));
+  expect(locate(state.store.load(), apart).thread.location).toEqual(location);
+  expect(state.thread(apart).notices).toMatchObject([{ level: "warning", text: "Left behind" }]);
+  expect(discard).toHaveBeenCalledOnce();
+  // Without a commit to start from, a fork by default stays where it is and a chosen worktree is an error.
+  runtime.forkCheckout = vi.fn(async () => undefined);
+  await expect(turns.forkRemote(threadID, "a", "worktree", "Nowhere", validate)).rejects.toThrow("Git project");
+  state.edit(w => { w.defaultThreadEnvMode = "worktree"; });
+  const child = await turns.forkRemote(threadID, "a", undefined, "Alternate", validate);
+  expect(runtime.forkCheckout).toHaveBeenLastCalledWith(threadID, child, false, expect.any(AbortSignal));
+  expect(locate(state.store.load(), child).thread.location).toEqual(locate(state.workspace(), threadID).thread.location);
   const workspace = state.store.load();
   expect(selected(workspace).thread).toMatchObject({ id: threadID, composerText: "still writing" });
   expect(locate(workspace, child).thread).toMatchObject({ title: "Alternate", threadGroupID, forkOrigin: { threadID, messageID: "a" } });

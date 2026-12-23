@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { cloudSettings, locate, newID, now, type ChatMessage, type ComposerAttachment, type Conversation, type ModelSettings } from "../domain";
+import { cloudSettings, locate, newID, now, workingDirectory, type ChatMessage, type ComposerAttachment, type Conversation, type ModelSettings } from "../domain";
 import type { Scope } from "./connect";
 import { WorkspaceState } from "./state";
 import { agentFamily } from "../providers/model";
@@ -127,10 +127,10 @@ export function pendingTransfer(thread: Conversation, text: string, fresh?: bool
 }
 
 export function mergeBack(state: WorkspaceState, id: string) {
-  const { thread } = state.writable(id);
+  const { project, thread } = state.writable(id);
   const base = thread.forkOrigin;
   if (!base || state.busy(id)) throw new Error("Wait for a fork to finish before merging it back.");
-  const parent = state.writable(base.threadID).thread;
+  const { project: parentProject, thread: parent } = state.writable(base.threadID);
   if (state.busy(parent.id) || parent.queuedMessages?.length) throw new Error("Wait for the parent thread and its queue to finish.");
   if (parent.contextTransfers?.some(t => t.status === "pending" && t.sourceThreadID !== id)) {
     throw new Error("Use the pending merge before merging another fork.");
@@ -142,8 +142,11 @@ export function mergeBack(state: WorkspaceState, id: string) {
   const at = now();
   const messages = history.slice(start + 1, end + 1).filter(m => !m.widget).map(m => m.role + ": " + m.text);
   const excerpt = Buffer.from(messages.join("\n\n")).subarray(-15_500).toString("utf8");
+  const folder = workingDirectory(project, thread);
   const context = "Context handoff (merge_back / fork_delta_summary):\nFork " + id +
-    " since " + base.messageID + ". Read earlier context with read_thread if needed.\n\n" + excerpt;
+    " since " + base.messageID + ". Read earlier context with read_thread if needed.\n" +
+    (folder === workingDirectory(parentProject, parent) ? ""
+      : "The fork worked in its own checkout, " + folder + ". Its file changes are not in this thread's checkout.\n") + "\n" + excerpt;
   state.editThread(parent.id, current => {
     for (const old of current.contextTransfers ?? []) {
       if (old.sourceThreadID === id && old.status === "pending") {

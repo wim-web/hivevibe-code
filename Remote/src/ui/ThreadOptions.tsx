@@ -104,7 +104,25 @@ export function ContextStrip({ model, chooseModel, workspace, permission, choose
   );
 }
 
-/** The Mac draft's Workspace menu: the places a thread can start in, the chosen one checked. */
+/** The places a thread can run in, the chosen one checked. */
+export function WorkspaceChoices({ picker, chosen, pick, label, className, disabled }: {
+  picker: WorkspacePicker; chosen: WorkspaceChoice; pick: (choice: WorkspaceChoice) => void; label: string; className?: string; disabled?: boolean;
+}) {
+  return (
+    <div className={"sheet-list" + (className ? " " + className : "")} role="radiogroup" aria-label={label}>
+      {picker.choices.map((choice) => (
+        <button key={choice.id} type="button" className="option" role="radio" aria-checked={choice.id === chosen} disabled={disabled}
+          onClick={() => pick(choice.id)}>
+          <Icon name={workspaceIcons[choice.id]} size={16} />
+          <span className="option-name">{choice.label}{choice.detail ? <small>{choice.detail}</small> : null}</span>
+          {choice.id === chosen ? <span className="option-check"><Icon name="check" size={16} /></span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The Mac draft's Workspace menu. */
 export function WorkspaceSheet({ picker, chosen, pick, close, t }: {
   picker: WorkspacePicker; chosen: WorkspaceChoice; pick: (choice: WorkspaceChoice) => void; close: () => void; t: Text;
 }) {
@@ -112,15 +130,7 @@ export function WorkspaceSheet({ picker, chosen, pick, close, t }: {
   return (
     <Sheet label={label} close={close}>
       <h3 className="sheet-label">{label}</h3>
-      <div className="sheet-list" role="radiogroup" aria-label={label}>
-        {picker.choices.map((choice) => (
-          <button key={choice.id} type="button" className="option" role="radio" aria-checked={choice.id === chosen} onClick={() => pick(choice.id)}>
-            <Icon name={workspaceIcons[choice.id]} size={16} />
-            <span className="option-name">{choice.label}{choice.detail ? <small>{choice.detail}</small> : null}</span>
-            {choice.id === chosen ? <span className="option-check"><Icon name="check" size={16} /></span> : null}
-          </button>
-        ))}
-      </div>
+      <WorkspaceChoices picker={picker} chosen={chosen} pick={pick} label={label} />
     </Sheet>
   );
 }

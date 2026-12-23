@@ -2,6 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, PermissionChange, PermissionPicker,
   PickerOption, PickerProvider, PickerSpeed, RemoteArrangement, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
+import { forkPlaces } from "../chat/forkPlaces";
 import { foundItems, githubItems, slashItems, threadItems } from "../chat/suggestionItems";
 import { account, effectiveModel, isCodexCloud, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
   newThreadEnvironment, type ThreadState, type Workspace } from "../domain";
@@ -297,12 +298,22 @@ export class RemoteActions {
     return { choices, selected: newThreadEnvironment(latest, active) };
   }
 
+  private async forkWorkspace(threadID: string): Promise<WorkspacePicker> {
+    const entry = remoteThread(this.options.snapshot().workspace, threadID);
+    if (!entry) throw gone();
+    const places = forkPlaces();
+    const picker = entry.project.kind || isCodexCloud(entry.thread) ? undefined : await this.workspacePicker(entry.project.id);
+    return { choices: places.filter(({ id }) => id === "local" || picker?.choices.some((choice) => choice.id === id)),
+      selected: picker?.selected ?? "local" };
+  }
+
   async perform(request: RemoteWorkspaceAction): Promise<Outcome> {
     try {
       switch (request.type) {
         case "model": return { ok: true, picker: await this.threadModel(request.threadID, request.change) };
         case "draftModel": return { ok: true, picker: await this.draftModel(request.projectID, request.choice, request.change) };
         case "draftWorkspace": return { ok: true, workspace: await this.workspacePicker(request.projectID) };
+        case "forkWorkspace": return { ok: true, workspace: await this.forkWorkspace(request.threadID) };
         case "permission": return { ok: true, permission: await this.threadPermission(request.threadID, request.change) };
         case "draftPermission": return { ok: true, permission: await this.draftPermission(request.projectID, request.choice, request.change) };
         case "refreshLimits":

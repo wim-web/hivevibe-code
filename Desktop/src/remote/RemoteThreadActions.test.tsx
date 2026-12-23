@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Outcome, ThreadState } from "../../../Remote/src/shared/protocol";
-import { answerQuestion, changeQueuedMessage, fork, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
+import { answerQuestion, changeQueuedMessage, fork, forkWorkspace, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
 import { githubRef, type GithubOverview, type GithubPermissions } from "../github/contract";
@@ -340,6 +340,21 @@ test("a fork retries with the original key, then opens the returned thread", asy
   expect(fork.mock.calls[1]).toEqual(fork.mock.calls[0]);
   expect(fork).toHaveBeenCalledWith({ data: { threadID: "SOURCE", messageID: "cut", title: "Alternate", key: expect.any(String) } });
   expect(navigate).toHaveBeenCalledWith({ to: "/t/$threadId", params: { threadId: "CHILD" }, replace: true });
+});
+
+test("a fork sheet offers the Mac's places and forks into the chosen one", async () => {
+  const choices = [{ id: "local" as const, label: "Same place", detail: "Shares files" }, { id: "worktree" as const, label: "New worktree" },
+    { id: "cow" as const, label: "New worktree (CoW)" }];
+  forkWorkspace.mockResolvedValueOnce({ ok: true, workspace: { choices, selected: "worktree" } });
+  fork.mockResolvedValue({ ok: true, threadID: "CHILD" });
+  await click("Fork from this response");
+  const places = () => Array.from(container.querySelectorAll('[role="radio"]'), el => el.getAttribute("aria-checked"));
+  expect(places()).toEqual(["false", "true", "false"]);
+  expect(container.textContent).toContain("Uncommitted changes stay with it.");
+  await click("New worktree (CoW)");
+  expect(places()).toEqual(["false", "false", "true"]);
+  await click("Fork and open");
+  expect(fork).toHaveBeenCalledWith({ data: expect.objectContaining({ messageID: "cut", workspace: "cow" }) });
 });
 
 test("the phone reviews and confirms a merge against the exact revision displayed in Diff", async () => {

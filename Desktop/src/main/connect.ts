@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { account, cloudSettings, effectiveModel, locate, permission, workingDirectory, type ModelSettings, type ToolPermission } from "../domain";
+import { account, cloudSettings, effectiveModel, locate, permission, workingDirectory, type Conversation, type ModelSettings, type ToolPermission } from "../domain";
 import type { ProviderHost } from "../providers/host";
 import { agentFamily, enabled, normalizeLocalEndpoint } from "../providers/model";
 import { Session, type OpenSession, type SessionEvent, type SessionToolRequest, type ThreadContext } from "../sessions";
@@ -10,6 +10,13 @@ import { WorkspaceState } from "./state";
 
 export type Scope = { threadID: string; sideChatID?: string };
 export const scopeID = (scope: Scope) => scope.sideChatID ?? scope.threadID;
+/** The new worktree a fork starts in, before the fork is saved. */
+export interface ForkCheckout {
+  location: Conversation["location"];
+  /** What the fork's thread has to say about its files. */
+  notices: string[];
+  discard: () => Promise<void>;
+}
 export interface Runtime {
   nodePath: string;
   serverPath: string;
@@ -19,6 +26,8 @@ export interface Runtime {
   handleTool?: (request: SessionToolRequest, signal: AbortSignal,
     context: { model: ModelSettings; permission: ToolPermission }, onWritten: (action: () => void) => void) => Promise<unknown>;
   prepare?: (threadID: string, signal: AbortSignal) => Promise<void>;
+  /** Resolves with nothing where the source's folder has no commit to start a worktree from. */
+  forkCheckout?: (source: string, fork: string, cow: boolean, signal: AbortSignal) => Promise<ForkCheckout | undefined>;
   contextWindows?: (provider: string) => Record<string, number> | undefined;
   generateTitle?: (id: string, messages: string[]) => Promise<string>;
 }

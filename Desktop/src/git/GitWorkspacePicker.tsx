@@ -31,6 +31,8 @@ interface GitWorkspacePickerProps extends GitControlProps {
   panel?: boolean;
   receiveCommands?: boolean;
   onChange?(): void;
+  /** The thread's folder is a Git checkout. */
+  onRepository?(threadID: string): void;
 }
 
 type Picker = "branches" | "workspace" | "advanced" | "copy";
@@ -64,7 +66,7 @@ export function GitWorkspacePicker(props: GitWorkspacePickerProps) {
   return <PickerContent key={props.threadID} {...props} />;
 }
 
-function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initialCow, startFromRemote, busy = false, shortcuts = true, commandsOnly = false, panel = false, receiveCommands = true, onChange }: GitWorkspacePickerProps) {
+function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initialCow, startFromRemote, busy = false, shortcuts = true, commandsOnly = false, panel = false, receiveCommands = true, onChange, onRepository }: GitWorkspacePickerProps) {
   const { value: choices, error: readError, refresh } = useGitBranches({ threadID, invoke, revision });
   const [picker, setPicker] = useState<Picker>();
   const [query, setQuery] = useState("");
@@ -92,6 +94,10 @@ function PickerContent({ threadID, invoke, revision, workspaceMode, cow: initial
       : useRemote && !base?.startsWith("refs/remotes/")
         ? t(`From ${branch} (remote)`, `${branch} から（リモート）`)
         : t(`From ${branch}`, `${branch} から`);
+
+  useEffect(() => {
+    if (available) onRepository?.(threadID);
+  }, [available, threadID, onRepository]);
 
   const close = useCallback(() => {
     if (pending) return;

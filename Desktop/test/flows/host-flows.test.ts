@@ -1,6 +1,6 @@
 import { storeAttachment } from "../../src/main/attachments";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -790,6 +790,65 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     ]);
     expect(app.thread().worktreeLaunch).toBeUndefined();
   }, 30_000);
+
+  test("forks into a new worktree at the commit and with the ignored files of the thread it leaves", async () => {
+    const { threadID, projectPath } = app;
+    const commit = (cwd: string, message: string) => {
+      app.git(cwd, "add", ".");
+      app.git(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", message);
+      return app.git(cwd, "rev-parse", "HEAD");
+    };
+    const fork = async (owner: string, workspace?: "local" | "worktree" | "cow") => {
+      await app.chat({ action: "fork", messageID: app.messages(owner)[1]!.id, workspace }, owner);
+      const child = selection()!;
+      expect(child).not.toBe(owner);
+      await ready(child);
+      const { location } = app.thread(child);
+      return { child, path: location && "worktree" in location ? location.worktree.path : undefined };
+    };
+    const notices = (owner: string) => threadState(owner)?.notices?.map(({ text }) => text) ?? [];
+    await ready();
+    writeFileSync(join(projectPath, ".gitignore"), ".env\n");
+    const first = commit(projectPath, "Ignore settings");
+    writeFileSync(join(projectPath, ".env"), "FROM=project");
+    await app.send("shared context");
+    await waitFor(() => expect(texts()).toEqual(["shared context", "echo shared context"]));
+    await ready();
+
+    expect((await fork(threadID)).path).toBeUndefined();
+    await app.api.settings({ action: "workspace", patch: { defaultThreadEnvMode: "worktree" } });
+    expect((await fork(threadID, "local")).path).toBeUndefined();
+    const plain = await fork(threadID);
+    if (!plain.path) throw new Error("Expected a worktree");
+    expect(app.git(plain.path, "rev-parse", "HEAD")).toBe(first);
+    expect(existsSync(join(plain.path, ".env"))).toBe(false);
+    expect(notices(plain.child)).toEqual([]);
+    const branch = app.git(plain.path, "branch", "--show-current");
+    expect(app.git(projectPath, "config", `branch.${branch}.t3-merge-base`)).toBe("main");
+    await app.send("in the worktree", { owner: plain.child });
+    await waitFor(() => expect(texts(plain.child).slice(-2)).toEqual(["in the worktree", "echo in the worktree"]));
+    await ready(plain.child);
+    expect(app.wire("turn/start").at(-1)).toMatchObject({ cwd: plain.path });
+    expect(app.wire("thread/fork").at(-1)).toMatchObject({ cwd: plain.path });
+
+    writeFileSync(join(plain.path, "feature.txt"), "committed");
+    const second = commit(plain.path, "Feature");
+    writeFileSync(join(plain.path, "feature.txt"), "still editing");
+    writeFileSync(join(plain.path, ".env"), "FROM=worktree");
+    const copy = await fork(plain.child, "cow");
+    if (!copy.path) throw new Error("Expected a CoW worktree");
+    expect(app.git(copy.path, "rev-parse", "HEAD")).toBe(second);
+    expect(readFileSync(join(copy.path, "feature.txt"), "utf8")).toBe("committed");
+    expect(readFileSync(join(copy.path, ".env"), "utf8")).toBe("FROM=worktree");
+    expect(app.git(copy.path, "status", "--porcelain")).toBe("");
+    expect(notices(copy.child)).toEqual([expect.stringContaining("uncommitted")]);
+    // Its pull request goes to main too, not to the branch it was forked from.
+    expect(app.git(projectPath, "config", `branch.${app.git(copy.path, "branch", "--show-current")}.t3-merge-base`)).toBe("main");
+    expect(readFileSync(join(plain.path, "feature.txt"), "utf8")).toBe("still editing");
+
+    await app.api.workspace({ action: "mergeBack", threadID: plain.child });
+    await waitFor(() => expect(app.thread().contextTransfers?.[0]?.context ?? "").toContain(plain.path));
+  }, 60_000);
 
   test("keeps the choice when cancelling a failed worktree and can recover locally", async () => {
     const { threadID, projectPath, draft, attachment } = app;

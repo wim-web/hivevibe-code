@@ -175,14 +175,23 @@ export const createThread = createServerFn({ method: "POST" })
       attachments, ...(data.model ? { model: data.model } : {}), ...(data.workspace ? { workspace: data.workspace } : {}) })));
 
 export const forkThread = createServerFn({ method: "POST" })
-  .validator((data: { threadID: string; messageID: string; title: string; key: string }) => ({
+  .validator((data: { threadID: string; messageID: string; title: string; workspace?: WorkspaceChoice; key: string }) => ({
     threadID: thread(data.threadID), key: thread(data.key),
-    ...remoteFork.parse({ messageID: data.messageID, title: data.title }),
+    ...remoteFork.parse({ messageID: data.messageID, title: data.title, workspace: data.workspace }),
   }))
   .handler(({ data: { key, ...fork } }): Promise<Outcome> => {
     const { hub, device } = requestScope();
     if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
     return hub.once(device, "fork:" + key, { slow: true }, () => hub.request(device, { type: "fork", ...fork }, { patient: true }));
+  });
+
+/** Where a fork of the thread can run, and where it does by default. */
+export const forkWorkspace = createServerFn({ method: "POST" })
+  .validator((data: { threadID: string }) => ({ threadID: thread(data?.threadID) }))
+  .handler(({ data }): Promise<Outcome> => {
+    const { hub, device } = requestScope();
+    if (!device) return Promise.resolve({ ok: false, error: "unpaired" });
+    return hub.request(device, { type: "forkWorkspace", threadID: data.threadID });
   });
 
 export const threadGithub = createServerFn({ method: "POST" })

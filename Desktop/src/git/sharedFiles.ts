@@ -35,6 +35,12 @@ export async function ignoredPaths(repo: GitRepository, cwd: string): Promise<st
   return (await readFiles(repo, cwd)).ignored;
 }
 
+/** Whether the checkout has work that a worktree made from its commit goes without. */
+export async function hasUncommittedFiles(repo: GitRepository, cwd: string): Promise<boolean> {
+  const { changed, untracked } = await readFiles(repo, cwd);
+  return changed.length > 0 || untracked.length > 0;
+}
+
 /** Whether a pending worktree has anything besides its commit and the files shared with it. */
 export async function hasOtherFiles(repo: GitRepository, worktree: string, shared: readonly string[]): Promise<boolean> {
   const { changed, untracked, ignored } = await readFiles(repo, worktree);

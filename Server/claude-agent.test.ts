@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -1112,6 +1113,15 @@ test("Claude Code's SDK copies a session of the thread's folder and config folde
   const whole = await forkClaudeSession({ session, cwd, env });
   assert.deepEqual(copied(whole).map(([, text]) => text), ["one", "first", "two", "second"]);
   assert.equal(copied(session).length, 4);
+
+  // A fork in another worktree of the repository finds the session too.
+  const git = (...args: string[]) => execFileSync("/usr/bin/git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "first");
+  const worktree = join(root, "worktree");
+  git("worktree", "add", "-q", "--detach", worktree);
+  const apart = await forkClaudeSession({ session, cursor: ids[1], cwd: worktree, env });
+  assert.deepEqual(copied(apart).map(([, text]) => text), ["one", "first"]);
 
   // A session of another folder or config folder, and a message the session does not hold, are not copied.
   const failed = { code: "fork_failed", message: "Claude Code could not copy the conversation." };

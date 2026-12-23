@@ -106,6 +106,10 @@
 .question-option input { flex: none; margin: 0; width: 18px; height: 18px; accent-color: var(--primary); }
 .question-option small { margin-top: 2px; }
 .fork-excerpt { padding: 10px 12px; background: var(--quiet-fill); border-radius: 12px; -webkit-line-clamp: 3; }
+.thread-sheet-body > .sheet-label { padding: 0; font-size: 13px; font-weight: 400; }
+.fork-places { margin: 2px 0 10px; }
+.fork-places .option { min-height: 52px; padding: 6px 0; }
+.fork-places .option-name, .fork-places .option-name small { white-space: normal; }
 .github-sheet { height: min(90%, 900px); }
 .github-sheet .thread-sheet-body { flex: 1; }
 .github-head { display: flex; align-items: center; margin: -4px -8px 0 0; gap: 6px; }

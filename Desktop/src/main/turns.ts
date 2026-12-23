@@ -6,8 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import { cloudAttachmentError } from "../chat/attachments";
 import { attachmentPayloadSchema, chatRequest, maxDraftLength, type ChatRequest, type QuestionAnswer } from "../chat/contract";
 import {
-  effectiveModel, findOpen, interruptibleTurn, isCodexCloud, locate, newID, now, selected, type AgentQuestion, type ChatMessage, type ComposerAttachment,
-  type Conversation, type Project, type QueuedMessage, type ThreadState,
+  effectiveModel, findOpen, interruptibleTurn, isCodexCloud, locate, newID, newThreadEnvironment, now, selected, type AgentQuestion, type ChatMessage,
+  type ComposerAttachment, type Conversation, type Project, type QueuedMessage, type ThreadEnvironment, type ThreadState,
 } from "../domain";
 import {
   closeHistoryReader, readAttachment, readHistory, startsWithCompaction, sideChatContext, sideChatReference,
@@ -56,6 +56,7 @@ export class Turns {
   private readonly settled = new Map<string, PromiseWithResolvers<void>>();
   private readonly editing = new Map<string, { queuedID: string; view: WindowView }>();
   private readonly writes = new Map<string, Promise<unknown>>();
+  private readonly closing = new AbortController();
   private closed = false;
   private historyMutation = false;
 
@@ -338,7 +339,7 @@ export class Turns {
       }
       case "fork":
         if (sideChatID) throw new Error("Select a main thread to fork.");
-        await this.fork(threadID, request.messageID);
+        await this.fork(threadID, request.messageID, request.workspace);
         return;
       case "rewind":
         if (sideChatID) throw new Error("Select a main thread to edit.");
@@ -785,20 +786,50 @@ export class Turns {
     });
   }
 
-  forkRemote(id: string, messageID: string, title: string, validate: () => void) {
-    return this.serializeEdit(id, () => this.fork(id, messageID, { title, validate }));
+  forkRemote(id: string, messageID: string, workspace: ThreadEnvironment | undefined, title: string, validate: () => void) {
+    return this.serializeEdit(id, () => this.fork(id, messageID, workspace, { title, validate }));
   }
 
-  private async fork(id: string, messageID: string, remote?: { title: string; validate: () => void }) {
-    if (this.closed) throw new Error("The workspace is closing.");
-    if (this.historyMutation) throw new Error("Wait for the current history operation to finish.");
-    remote?.validate();
-    const { project, thread } = this.state.writable(id);
-    const reply = this.state.thread(id).messages.find(m => m.id === messageID);
-    if (reply?.role !== "assistant" || !reply.canFork || reply.incompleteReply || reply.widget || reply.isProgress) {
-      throw new Error("Choose a finished reply.");
-    }
+  private async fork(id: string, messageID: string, workspace?: ThreadEnvironment, remote?: { title: string; validate: () => void }) {
+    const source = () => {
+      if (this.closed) throw new Error("The workspace is closing.");
+      if (this.historyMutation) throw new Error("Wait for the current history operation to finish.");
+      remote?.validate();
+      const reply = this.state.thread(id).messages.find(m => m.id === messageID);
+      if (reply?.role !== "assistant" || !reply.canFork || reply.incompleteReply || reply.widget || reply.isProgress) {
+        throw new Error("Choose a finished reply.");
+      }
+      return this.state.writable(id);
+    };
     const threadID = newID();
+    const checkout = await this.forkCheckout(source(), threadID, workspace);
+    try {
+      await this.copyThread(source(), messageID, threadID, checkout?.location, remote);
+    } catch (error) {
+      // Once the fork is saved, the worktree is its own.
+      const saved = this.state.workspace().projects.some(project => project.conversations.some(thread => thread.id === threadID));
+      if (!saved) await checkout?.discard();
+      throw error;
+    }
+    for (const notice of checkout?.notices ?? []) this.events.warn(threadID, notice);
+    if (!remote) await this.open({ threadID });
+    return threadID;
+  }
+
+  /** The worktree the fork starts in, or nothing if it stays in the source's folder. */
+  private async forkCheckout({ project, thread }: { project: Project; thread: Conversation }, forkID: string, chosen?: ThreadEnvironment) {
+    const environment = isCodexCloud(thread) ? "local" : chosen ?? newThreadEnvironment(this.state.workspace(), project);
+    if (environment === "local") return;
+    const checkout = await this.runtime.forkCheckout?.(thread.id, forkID, environment === "cow", this.closing.signal);
+    if (!checkout && chosen) {
+      throw new Error(t("A new worktree needs a Git project with at least one commit.", "新しいワークツリーには、コミットのある Git プロジェクトが必要です。"));
+    }
+    return checkout;
+  }
+
+  private async copyThread({ project, thread }: { project: Project; thread: Conversation }, messageID: string, threadID: string,
+    location = thread.location, remote?: { title: string; validate: () => void }) {
+    const id = thread.id;
     const pending = { projectID: project.id, threadID };
     const store = this.state.store;
     this.historyMutation = true;
@@ -816,7 +847,7 @@ export class Turns {
         const targetProject = locate(w, id).project;
         const model = this.connections.model(id) ?? effectiveModel(w, project, thread);
         const fork: Conversation = {
-          id: threadID, title: remote?.title.trim() || thread.title + " fork", archived: false, location: thread.location, lastActiveAt: now(),
+          id: threadID, title: remote?.title.trim() || thread.title + " fork", archived: false, location, lastActiveAt: now(),
           historyModel: model, modelSelection: model, forkOrigin: { threadID: id, messageID, sourceContext: this.events.context.forkSource(id, messageID) },
           delegatedPermission: thread.delegatedPermission, threadGroupID: locate(w, id).thread.threadGroupID,
         };
@@ -827,8 +858,6 @@ export class Turns {
       this.historyMutation = false;
       store.recoverHistory(this.state.workspace());
     }
-    if (!remote) await this.open({ threadID });
-    return threadID;
   }
 
   private async rewind(id: string, messageID: string, resend: boolean) {
@@ -891,6 +920,7 @@ export class Turns {
 
   async close() {
     this.closed = true;
+    this.closing.abort(new Error("The workspace is closing."));
     this.events.context.dispose();
     for (const controller of this.running.values()) controller.abort();
     this.releaseEditors();
