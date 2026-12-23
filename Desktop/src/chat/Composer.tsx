@@ -420,6 +420,13 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     });
   }
 
+  function unsettle() {
+    setError("");
+    // The button goes away with the settled state.
+    field.current?.focus({ preventScroll: true });
+    void chat.onUnsettle?.().catch(failure => setError(errorText(failure)));
+  }
+
   const handleShortcut = useEffectEvent((event: Event) => {
     if (event.defaultPrevented || composition.current) return;
     const shortcut = (event as CustomEvent).detail;
@@ -516,6 +523,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     {answering && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
     {!answering && <ComposerSurface.Shell contextRow={draftLayout}>
       {selecting ? <QuoteBar threadID={thread.id} sideChatID={sideChatID} /> : !trigger && <ComposerStash entries={stashes} statuses={statuses} limits={chat.limits} anchor={field.current}
+        unsettle={chat.onUnsettle && unsettle}
         open={showStash} enabled={canStash} setOpen={setShowStash} restore={restoreStash}
         remove={stashID => void action(() => invoke({ action: "deleteStash", stashID }))} />}
       <ComposerSurface.Host>

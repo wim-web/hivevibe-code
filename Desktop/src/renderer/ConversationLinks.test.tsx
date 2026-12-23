@@ -289,3 +289,15 @@ test("background output and stop target the side chat that owns the command", as
   expect(workspace).toHaveBeenCalledWith({ action: "backgroundOutput", threadID: sideChatID, taskID: "build" });
   expect(chat).not.toHaveBeenCalled();
 });
+
+test("only a settled thread's own composer offers to un-settle it", async () => {
+  const button = () => container.querySelector<HTMLButtonElement>('[data-testid="settled-banner"] button');
+  await render("Done");
+  expect(button()).toBeNull();
+  const sideChatID = "33333333-4444-5555-6666-777788889999";
+  await render("Done", "", { sideChatID, thread: { shelf: "settled", sideChats: [{ id: sideChatID, title: "Side", draft: "" }] as Thread["sideChats"] } });
+  expect(button()).toBeNull();
+  const { workspace } = await render("Done", "", { thread: { shelf: "settled" } });
+  await act(async () => button()!.click());
+  expect(workspaceRequest.parse(workspace.mock.calls[0]?.[0])).toEqual({ action: "row", threadID: thread.id, operation: "unsettle" });
+});

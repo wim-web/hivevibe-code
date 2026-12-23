@@ -31,6 +31,8 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   permissionPicker?: ReactNode;
   workspacePicker?: ReactNode;
   limits?: ReactNode;
+  /** Set while the thread is settled. Makes it active again without sending a message. */
+  onUnsettle?: () => Promise<void>;
   managedShortcuts?: boolean;
   sendShortcut?: SendShortcut | "modEnter";
   followUp?: FollowUp;

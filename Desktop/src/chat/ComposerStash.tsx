@@ -1,9 +1,10 @@
 // Adapted from T3 Code v0.1.16 ComposerStashBadge.tsx and ComposerStashMenu.tsx (MIT).
-import { Bookmark, File, FileText } from "lucide-react";
+import { Bookmark, Check, File, FileText, RotateCcw } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { now, type Workspace } from "../domain";
 import { t } from "../i18n";
 import { relativeTime } from "../sidebar/model";
+import { Button } from "../ui/button";
 import { attachmentImage } from "./attachments";
 import { ComposerBanner as Banner } from "./ComposerBanner";
 import { ComposerCommandMenuLayer } from "./ComposerCommandMenuLayer";
@@ -12,6 +13,8 @@ type Entries = NonNullable<Workspace["stashedPrompts"]>;
 interface Props {
   entries: Entries;
   limits?: ReactNode;
+  /** Set while the thread is settled. */
+  unsettle?: () => void;
   anchor: HTMLElement | null;
   statuses: string[];
   open: boolean;
@@ -32,7 +35,7 @@ function snippet(entry: Entries[number]) {
 }
 
 export function ComposerStash(props: Props) {
-  const { entries, anchor, open, enabled, setOpen, statuses, limits } = props;
+  const { entries, anchor, open, enabled, setOpen, statuses, limits, unsettle } = props;
   const count = entries.length;
   const previous = useRef(count);
   const [pulse, setPulse] = useState(0);
@@ -42,12 +45,15 @@ export function ComposerStash(props: Props) {
     previous.current = count;
   }, [count, open, setOpen]);
   return <>
-    {(count > 0 || statuses.length > 0 || !!limits) && <Banner.Dock
-      className="grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)_auto] gap-0 has-data-[composer-limits-panel]:px-(--chat-composer-drawer-inset)">
-      {statuses.length > 0 && <Banner.Column className="col-start-1 row-start-1 me-1.5">
-        <Banner.Root density="comfortable"><span className="block truncate px-2 text-muted-foreground" title={statuses.join("\n")}>
-          {statuses.join(" · ")}
-        </span></Banner.Root>
+    {(count > 0 || statuses.length > 0 || !!limits || !!unsettle) && <Banner.Dock
+      className="grid grid-cols-[minmax(min-content,1fr)_minmax(0,max-content)_auto] gap-0 has-data-[composer-limits-panel]:px-(--chat-composer-drawer-inset)">
+      {(statuses.length > 0 || unsettle) && <Banner.Column className="col-start-1 row-start-1 me-1.5">
+        {statuses.length > 0 && <Banner.Attachment>
+          <Banner.Root density="comfortable"><span className="block truncate px-2 text-muted-foreground" title={statuses.join("\n")}>
+            {statuses.join(" · ")}
+          </span></Banner.Root>
+        </Banner.Attachment>}
+        {unsettle && <Banner.Attachment><SettledBanner unsettle={unsettle} /></Banner.Attachment>}
       </Banner.Column>}
       {limits}
       {count > 0 && <Banner.Root density="comfortable" width="content" data-composer-shoulder-tab className="tn-chat-stash col-start-3 row-start-1 ms-1.5">
@@ -65,6 +71,24 @@ export function ComposerStash(props: Props) {
     </Banner.Dock>}
     {open && <ComposerCommandMenuLayer anchor={anchor} canOverflowTop><StashDrawer {...props} /></ComposerCommandMenuLayer>}
   </>;
+}
+
+// The limits and stash tabs share the row, so the hint gives way first and the button keeps its width.
+function SettledBanner({ unsettle }: { unsettle: () => void }) {
+  const hint = t("Send a message to make it active again", "メッセージを送ると進行中に戻ります");
+  return <Banner.Root density="comfortable" width="content" className="w-full" data-testid="settled-banner">
+    <Banner.Row className="grid-cols-[var(--composer-banner-icon-column)_minmax(min-content,1fr)_auto]">
+      <Banner.Icon><Check /></Banner.Icon>
+      <Banner.Content>
+        <span className="flex-none whitespace-nowrap">{t("Settled", "対応済み")}</span>
+        <span className="w-0 flex-1 truncate text-muted-foreground @max-[36rem]/composer-surface:hidden" title={hint}>{hint}</span>
+      </Banner.Content>
+      <Banner.Actions>
+        <Button size="xs" variant="ghost" type="button" onPointerDown={event => event.preventDefault()} onClick={unsettle}>
+          <RotateCcw />{t("Un-settle", "対応済みを解除")}</Button>
+      </Banner.Actions>
+    </Banner.Row>
+  </Banner.Root>;
 }
 
 function StashDrawer({ entries, anchor, enabled, setOpen, restore, remove }: Props) {
