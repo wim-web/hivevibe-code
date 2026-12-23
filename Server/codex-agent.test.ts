@@ -510,6 +510,90 @@ test("the thread HiveVibe Code started the helper for reaches Codex's commands, 
   });
 });
 
+function chromeFixture(t: TestContext) {
+  const f = fixture(t, { CODEX_FIXTURE_DEVELOPER_INSTRUCTIONS: "Answer in Japanese." });
+  const home = join(f.home, "work account");
+  f.runtime.home = home;
+  const scripts = join(home, "plugins/cache/openai-bundled/chrome/latest/scripts");
+  mkdirSync(scripts, { recursive: true });
+  const client = join(scripts, "browser-client.mjs");
+  const config = {
+    plugins: { "chrome@openai-bundled": { enabled: true } },
+    mcp_servers: { node_repl: {
+      command: "/test/bin/node_repl", enabled: true, args: [],
+      env: { CODEX_HOME: home, BROWSER_USE_AVAILABLE_BACKENDS: "chrome,iab,mcpapps",
+        NODE_REPL_TRUSTED_SERVICES: JSON.stringify({ browser: "/test/browser-service.mjs" }) },
+    } },
+  };
+  f.runtime.env!.CODEX_FIXTURE_CONFIG = JSON.stringify(config);
+  return { f, client, config };
+}
+
+test("Chrome through the configured Node REPL loads on demand and selects just the requested extension profile", async t => {
+  const { f, client } = chromeFixture(t);
+  writeFileSync(client, `
+    let initialized = 0;
+    export function setupBrowserRuntime() {
+      if (++initialized > 1) throw new Error("duplicate setup");
+      return { browsers: {
+        list: async () => [
+          { type: "iab", family: "chrome", profileName: "codex", id: "internal" },
+          { type: "extension", family: "edge", profileName: "codex", id: "edge" },
+          { type: "extension", family: "chrome", profileName: "personal", id: "other" },
+          { type: "extension", family: "chrome", profileName: "codex", id: "work" },
+        ],
+        get: async id => {
+          if (id !== "work") throw new Error("wrong profile");
+          return { user: { openTabs: async () => [1, 2] } };
+        },
+      } };
+    }
+  `);
+  const { agent } = await session(t, f);
+  await agent.turn({ text: "Chrome の codex プロフィールのタブ数を確認して" });
+  const { config, developerInstructions } = f.requests("thread/start")[0].params;
+  assert.ok(developerInstructions.startsWith("Answer in Japanese."));
+  assert.match(developerInstructions, /node_repl.*hvcChrome/);
+  const { ["mcp_servers.node_repl.env.NODE_REPL_JS_BANNER"]: banner, ...rest } = config;
+  assert.deepEqual(rest, mcpConfig);
+  assert.equal(typeof banner, "string");
+  // Execute the same startup code the REPL receives, with an isolated global and a fixture plugin.
+  const connect: (name?: string) => Promise<{ user: { openTabs(): Promise<unknown[]> } }> =
+    new Function("globalThis", banner + "\nreturn globalThis.hvcChrome;")({});
+  await assert.rejects(connect(), /multiple/i);
+  await assert.rejects(connect("missing"), /profile/i);
+  const chrome = await connect("codex");
+  assert.equal((await chrome.user.openTabs()).length, 2);
+  const resumed = await session(t, f, { session: "thread-saved" });
+  assert.equal(resumed.agent.lostSession, false);
+  assert.deepEqual(f.requests("thread/resume")[0].params.config, config);
+});
+
+test("a desktop browser host, disabled external browsers or an existing REPL setup are left alone", async t => {
+  const { f, client, config } = chromeFixture(t);
+  writeFileSync(client, "throw new Error('must not load')");
+  const repl = config.mcp_servers.node_repl;
+  for (const env of [
+    { BROWSER_USE_ACCESS_PIPE_PATH: "/test/host" },
+    { CODEX_FIXTURE_REQUIREMENTS: JSON.stringify({ featureRequirements: { browser_use_external: false } }) },
+    { CODEX_FIXTURE_REQUIREMENTS: JSON.stringify({ allowBrowserAndComputerUse: false }) },
+    { CODEX_FIXTURE_REQUIREMENTS: JSON.stringify({ browserUse: { defaultOriginPolicy: { access: "deny" } } }) },
+    { CODEX_FIXTURE_CONFIG: JSON.stringify({ ...config, plugins: { "chrome@openai-bundled": { enabled: false } } }) },
+    ...[{ enabled: false }, { args: ["--require-browser-access"] }, { disabled_tools: ["js"] },
+      { env: { ...repl.env, CODEX_HOME: "/other/account" } },
+      { env: { ...repl.env, NODE_REPL_JS_BANNER: "custom" } },
+      { env: { ...repl.env, BROWSER_USE_AVAILABLE_BACKENDS: "iab" } },
+    ].map(changes => ({ CODEX_FIXTURE_CONFIG: JSON.stringify({ ...config, mcp_servers: { node_repl: { ...repl, ...changes } } }) })),
+  ]) {
+    const { agent } = await session(t, f, { runtime: { ...f.runtime, env: { ...f.runtime.env, ...env } } });
+    await agent.turn({ text: "ping" });
+    const params = f.requests("thread/start").at(-1).params;
+    assert.deepEqual(params.config, mcpConfig);
+    assert.doesNotMatch(params.developerInstructions, /hvcChrome/);
+    await agent.close();
+  }
+});
+
 test("delegated Plan mode reaches Codex's collaboration settings", async (t) => {
   const f = fixture(t);
   const { agent } = await session(t, f, { interactionMode: "plan", effort: "high" });

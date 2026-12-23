@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import { AgentError, agentEnvironment, expandHome, findAgent, launchArguments, programVersion } from "./agent-exec.ts";
 import { minutes, retryBudgetMs } from "./agent-failure.ts";
 import { withChatInstructions } from "./chat-instructions.ts";
@@ -47,9 +48,29 @@ interface ServiceTier {
   description?: string;
 }
 
+interface CodexRequirements {
+  allowedWebSearchModes?: unknown;
+  allowBrowserAndComputerUse?: boolean | null;
+  browserUse?: unknown;
+  featureRequirements?: { browser_use_external?: boolean } | null;
+}
+
+interface NodeReplConfig {
+  command?: string;
+  enabled?: boolean;
+  args?: string[];
+  env?: Record<string, string>;
+  environment_id?: string;
+  enabled_tools?: string[];
+  disabled_tools?: string[];
+}
+
 export interface CodexConfig {
   service_tier?: unknown;
-  features?: { api_key_cyber_access_programs?: unknown };
+  features?: { api_key_cyber_access_programs?: unknown; browser_use_external?: boolean };
+  plugins?: Record<string, { enabled?: boolean }>;
+  browser_use?: unknown;
+  mcp_servers?: { node_repl?: NodeReplConfig };
   daybreak?: unknown;
   model_reasoning_summary?: string;
   developer_instructions?: unknown;
@@ -108,6 +129,7 @@ interface LimitSlot {
 
 interface InitializeResult {
   userAgent?: string;
+  codexHome?: string;
 }
 
 interface ConnectOptions extends Pick<JsonRpcOptions, "onNotification" | "onRequest" | "onClose"> {
@@ -311,6 +333,10 @@ const clientInfo = { name: "hvc", title: "HiveVibe Code", version: "1.0.0" };
 const label = "Codex CLI";
 const subagentInstructions = "When your answer depends on a subagent that is still working, use wait_agent and " +
   "read its report before sending your final answer.";
+const chromeInstructions = "For Google Chrome extension tasks in HiveVibe Code, use node_repl js with " +
+  "const chrome = await hvcChrome(profileName) and nodeRepl.write(await chrome.documentation()). " +
+  "Pass the requested profile name, or omit it for a single connected profile. Follow the plugin's safety and " +
+  "confirmation guidance. If unavailable or denied, report it without switching profiles or using desktop controls.";
 const initializeTimeout = 30_000;
 // Session setup and turn start answer promptly; silence this long means a wedged app-server.
 const requestTimeout = 120_000;
@@ -335,6 +361,41 @@ const object = <T>(value: T): value is T & object =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 const list = <T = unknown>(value: unknown): T[] => Array.isArray(value) ? value : [];
+
+// The desktop app supplies cua_repl's access host. A standalone app-server can still have the Chrome
+// plugin's own browser client configured on node_repl (openai/codex#57641). Use only that existing service.
+function chromeBanner(config: CodexConfig, policy: CodexRequirements | null, home: string | undefined, env: NodeJS.ProcessEnv) {
+  // Leave managed browser sessions and site-specific restrictions to the desktop integration.
+  if (policy?.allowBrowserAndComputerUse === false || policy?.featureRequirements?.browser_use_external === false ||
+      policy?.browserUse != null || config.browser_use != null || config.features?.browser_use_external === false) return;
+  if (typeof home !== "string" || !isAbsolute(home) || config.plugins?.["chrome@openai-bundled"]?.enabled !== true) return;
+  const repl = config.mcp_servers?.node_repl;
+  if (typeof repl?.command !== "string" || basename(repl.command) !== "node_repl" || repl.enabled === false ||
+      (repl.environment_id && repl.environment_id !== "local") || repl.args?.length ||
+      (repl.enabled_tools && !repl.enabled_tools.includes("js")) || repl.disabled_tools?.includes("js")) return;
+  const vars = repl.env;
+  if (vars?.CODEX_HOME !== home || !text(vars.BROWSER_USE_AVAILABLE_BACKENDS)?.split(",").includes("chrome") ||
+      vars.NODE_REPL_JS_BANNER != null || env.NODE_REPL_JS_BANNER != null ||
+      vars.BROWSER_USE_ACCESS_PIPE_PATH || env.BROWSER_USE_ACCESS_PIPE_PATH) return;
+  try {
+    if (!text(JSON.parse(vars.NODE_REPL_TRUSTED_SERVICES)?.browser)) return;
+  } catch { return; }
+  const client = join(home, "plugins/cache/openai-bundled/chrome/latest/scripts/browser-client.mjs");
+  if (!existsSync(client)) return;
+  // The REPL evaluates its banner in a separate scope. Only the lazy entry point is shared with js calls.
+  return `globalThis.hvcChrome = (() => {
+    let runtime;
+    return async (profileName) => {
+      runtime ??= import(${JSON.stringify(pathToFileURL(client).href)}).then(m => m.setupBrowserRuntime());
+      const { browsers } = await runtime;
+      const matches = (await browsers.list()).filter(b => b.type === "extension" && b.family === "chrome" &&
+        (profileName === undefined || b.profileName === profileName));
+      if (matches.length > 1) throw new Error("Multiple Chrome profiles match. Ask which profile to use.");
+      if (!matches[0]?.id) throw new Error("No matching Chrome extension profile is connected.");
+      return browsers.get(matches[0].id);
+    };
+  })();`;
+}
 
 /** Codex's codexErrorInfo as its name: "serverOverloaded", or the key of the object that carries its details. */
 function errorCode(info: unknown) {
@@ -1401,7 +1462,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     }
   }
 
-  const { rpc } = await connect({ runtime, cwd, onNotification, onRequest, onClose });
+  const { rpc, env, initialized } = await connect({ runtime, cwd, onNotification, onRequest, onClose });
   let summary = "auto";
   let supportsImages = true;
   let skills: AgentSkill[] = [];
@@ -1410,7 +1471,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     const [config, requirements, models, skillList] = await Promise.all([
       rpc.call<{ config?: CodexConfig } | undefined>("config/read", { cwd, includeLayers: false }, { timeoutMs: 10_000 })
         .catch(() => undefined),
-      rpc.call<{ requirements?: { allowedWebSearchModes?: unknown } } | undefined>("configRequirements/read", undefined,
+      rpc.call<{ requirements: CodexRequirements | null } | undefined>("configRequirements/read", undefined,
         { timeoutMs: 10_000 }).catch(() => undefined),
       listModels(rpc, 10_000).catch(() => []),
       // The composer's `$` and `/` menus list these, as T3 Code lists Codex's skills for a folder.
@@ -1444,12 +1505,15 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         (!Array.isArray(allowedSearch) || allowedSearch.includes("live"))) {
       threadConfig.web_search = "live";
     }
+    const chrome = userConfig && requirements && chromeBanner(userConfig, requirements.requirements, initialized.codexHome, env);
+    if (chrome) threadConfig["mcp_servers.node_repl.env.NODE_REPL_JS_BANNER"] = chrome;
     // A thread's developer instructions take the place of the user's developer_instructions, so HiveVibe Code's addition goes
     // after theirs. When Codex could not read the user's config, the thread goes without it rather than drop theirs.
     threadParams = {
       cwd, model, config: threadConfig,
       ...(userConfig && {
-        developerInstructions: withChatInstructions(userConfig.developer_instructions) + "\n\n" + subagentInstructions,
+        developerInstructions: [withChatInstructions(userConfig.developer_instructions), subagentInstructions,
+          ...(chrome ? [chromeInstructions] : [])].join("\n\n"),
       }),
     };
     if (threadId) {
