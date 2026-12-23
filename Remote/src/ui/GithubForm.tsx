@@ -1,16 +1,19 @@
 import { useState } from "react";
+import { mergeBlockLabel } from "../../../Desktop/src/github/checks";
 import type { GithubCreation, GithubOverview } from "../../../Desktop/src/github/contract";
 import type { RemoteGithub } from "../shared/protocol";
+import { StatusIcon } from "./icons";
 import { useText } from "./text";
 
 type Merge = Extract<RemoteGithub, { op: "merge" }>;
 type Review = Extract<RemoteGithub, { op: "review" }>;
 type Change = Extract<RemoteGithub, { op: "createPullRequest" | "updateIssue" | "merge" | "review" }>;
-export type Revision = Omit<Merge, "op" | "method">;
+export type Revision = Omit<Merge, "op" | "method" | "admin">;
 export type GithubEdit =
   | { kind: "create"; target: GithubCreation }
   | { kind: "edit" | "state"; overview: GithubOverview }
-  | { kind: "review" | "merge"; overview: GithubOverview; revision: Revision };
+  | { kind: "review"; overview: GithubOverview; revision: Revision }
+  | { kind: "merge"; overview: GithubOverview; revision: Revision; admin?: true };
 
 export interface GithubFormProps {
   mode: GithubEdit;
@@ -29,12 +32,14 @@ export function GithubForm({ mode, cancel, save, saving, error }: GithubFormProp
   const [verdict, setVerdict] = useState<Review["verdict"]>("comment");
   const [method, setMethod] = useState(mode.kind === "merge" ? mode.overview.permissions.defaultMergeMethod : undefined);
   const closing = mode.kind === "state" && mode.overview.permissions.close;
+  const bypass = mode.kind === "merge" && mode.admin;
+  const block = bypass && mode.overview.permissions.mergeBlock;
   const submit = () => {
     switch (mode.kind) {
       case "create": return save({ op: "createPullRequest", title: title.trim(), body, draft,
         base: mode.target.base, expectedRepository: mode.target.repository, expectedBranch: mode.target.branch, expectedHeadSha: mode.target.headSha });
       case "review": return save({ op: "review", ...mode.revision, verdict, body });
-      case "merge": return method && save({ op: "merge", ...mode.revision, method });
+      case "merge": return method && save({ op: "merge", ...mode.revision, method, ...(mode.admin && { admin: true }) });
       case "state": return save({ op: "updateIssue", target: mode.overview.detail.ref.url, state: closing ? "closed" : "open" });
       case "edit": {
         const original = mode.overview.detail;
@@ -47,7 +52,8 @@ export function GithubForm({ mode, cancel, save, saving, error }: GithubFormProp
     || mode.kind === "edit" && title === detail?.title && body === detail.body
     || mode.kind === "review" && verdict !== "approve" && !body.trim()
     || mode.kind === "merge" && !method || body.length > 65_536;
-  const label = mode.kind === "merge" ? t("Confirm merge", "マージを確定")
+  const label = bypass ? t("Bypass rules and merge", "ルールを無視してマージ")
+    : mode.kind === "merge" ? t("Confirm merge", "マージを確定")
     : mode.kind === "review" ? t("Submit review", "レビューを送信")
     : mode.kind === "create" ? t("Push and create", "プッシュして作成")
     : mode.kind === "edit" ? t("Save", "保存")
@@ -62,6 +68,11 @@ export function GithubForm({ mode, cancel, save, saving, error }: GithubFormProp
         {mode.target.context && <details><summary>{t("Commits", "コミット")}</summary><p className="commit-list">{mode.target.context}</p></details>}
       </>}
       {"revision" in mode && <code>{mode.revision.expectedBase} ← {detail?.headBranch} · {mode.revision.expectedHeadSha.slice(0, 8)}</code>}
+      {bypass && <div className="merge-warning"><StatusIcon status="failed" size={16} />
+        <p>{block && <strong>{mergeBlockLabel(block, t)}</strong>}
+          {t("Merges even if the reviews and checks the branch rules require are missing.",
+            "ブランチのルールが求めるレビューやチェックを満たしていなくてもマージします。")}</p>
+      </div>}
       {mode.kind === "merge" && <label>{t("Merge method", "マージ方法")}
         <select disabled={saving} value={method} onChange={event => setMethod(event.target.value as Merge["method"])}>
           {mode.overview.permissions.mergeMethods.map(value => <option key={value} value={value}>
@@ -95,7 +106,7 @@ export function GithubForm({ mode, cancel, save, saving, error }: GithubFormProp
     {error && <p className="error" role="alert">{error}</p>}
     <div className="thread-sheet-actions">
       <button type="button" disabled={saving} onClick={cancel}>{t("Cancel", "キャンセル")}</button>
-      <button type="button" className="primary" disabled={saving || invalid} onClick={() => void submit()}>
+      <button type="button" className={bypass ? "primary destructive" : "primary"} disabled={saving || invalid} onClick={() => void submit()}>
         {saving ? t("Saving…", "処理中…") : label}
       </button>
     </div>

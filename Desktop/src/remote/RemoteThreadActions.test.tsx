@@ -7,7 +7,7 @@ import type { Outcome, ThreadState } from "../../../Remote/src/shared/protocol";
 import { answerQuestion, changeQueuedMessage, fork, github, interruptQueued, navigate, QuoteMenu, QuoteScreen, send, start, ThreadActions } from "../../../Remote/test/ThreadActions";
 import { attachments } from "../../../Remote/src/ui/attachments";
 import { draftText, editPrompt } from "../../test/prompt";
-import { githubRef, type GithubPermissions } from "../github/contract";
+import { githubRef, type GithubOverview, type GithubPermissions } from "../github/contract";
 
 const pr = githubRef("pullRequest", "acme/app", 42);
 const issue = githubRef("issue", "acme/app", 7);
@@ -15,6 +15,8 @@ const sha = "a".repeat(40);
 const revision = { target: pr.url, expectedHeadSha: sha, expectedBaseSha: "b".repeat(40), expectedBase: "main" };
 let container: HTMLDivElement;
 let root: Root;
+let permissions: Partial<GithubPermissions>;
+let stack: GithubOverview["stack"];
 
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -22,6 +24,8 @@ beforeEach(async () => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  permissions = {};
+  stack = undefined;
   github.mockImplementation(async ({ data: { request } }) => {
     const ref = "kind" in request && request.kind === "issue" ? issue : pr;
     const item = { ref, title: "Improve search", state: "open" as const, draft: false, labels: [], assignees: [] };
@@ -31,7 +35,7 @@ beforeEach(async () => {
         detail: { ...item, body: "Details", headSha: sha, headBranch: "feature", baseBranch: "main", baseSha: revision.expectedBaseSha,
           checksAvailable: true, checks: [{ name: "TypeScript", status: "SUCCESS", phase: "passed" }], reviewers: [], changedFiles: 1 },
         permissions: { review: true, approve: false, merge: true, defaultMergeMethod: "squash", mergeMethods: ["squash"],
-          update: true, close: true } as GithubPermissions, linkedPullRequests: [],
+          update: true, close: true, ...permissions } as GithubPermissions, linkedPullRequests: [], stack,
       } } };
       case "files": return { ok: true, github: { type: "files", files: [{ path: "search.ts", status: "modified", additions: 1,
         deletions: 1, digest: "id", legacyDigest: "old", patch: "@@ -1 +1 @@\n-old text\n+new text" }] } };
@@ -66,6 +70,7 @@ async function fill(selector: string, value: string) {
   });
 }
 
+const buttons = () => Array.from(container.querySelectorAll("button"), item => item.textContent.trim());
 const requests = () => github.mock.calls.map(([{ data }]) => data.request);
 const prompt = () => container.querySelector<TiptapEditorHTMLElement>('[role="textbox"]')!;
 
@@ -354,6 +359,35 @@ test("the phone reviews and confirms a merge against the exact revision displaye
   expect(requests().some(r => r.op === "merge")).toBe(false);
   await click("Confirm merge");
   expect(requests()).toContainEqual({ op: "merge", ...revision, method: "squash" });
+});
+
+test("the phone bypasses branch rules only after a warning that names what is missing", async () => {
+  permissions = { merge: false, adminMerge: true, mergeBlock: "review" };
+  await click("Pull requests and issues");
+  await click("Improve search#42 Open");
+  expect(buttons()).not.toContain("Merge…");
+  await click("Bypass rules and merge…");
+  expect(container.querySelector(".merge-warning")?.textContent).toContain("Approval required");
+  expect(requests().some(r => r.op === "merge")).toBe(false);
+  await click("Cancel");
+  await click("Bypass rules and merge…");
+  await click("Bypass rules and merge");
+  expect(requests().filter(r => r.op === "merge")).toEqual([{ op: "merge", ...revision, method: "squash", admin: true }]);
+});
+
+test.each<[string, Partial<GithubPermissions>, GithubOverview["stack"]?]>([
+  ["the pull request can merge normally", { adminMerge: true }],
+  ["GitHub does not let the viewer bypass the rules", { merge: false, adminMerge: false, mergeBlock: "review" }],
+  ["the pull request is in a stack", { merge: false, adminMerge: true, mergeBlock: "review" },
+    { number: 1, layers: [{ ref: pr, title: "Improve search", headSha: sha, state: "open" }] }],
+])("the phone does not offer to bypass branch rules when %s", async (_, access, layers) => {
+  permissions = access;
+  stack = layers;
+  await click("Pull requests and issues");
+  await click("Improve search#42 Open");
+  expect(buttons()).toContain("Review");
+  expect(buttons()).not.toContain("Bypass rules and merge…");
+  expect(buttons().includes("Merge…")).toBe(access.merge !== false);
 });
 
 test("issue updates change only edited fields and PR creation confirms the Mac checkout", async () => {

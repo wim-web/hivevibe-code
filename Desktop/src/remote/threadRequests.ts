@@ -45,7 +45,8 @@ export const remoteGithub = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("overview"), kind: githubKind, target }),
   z.strictObject({ op: z.literal("files"), ...revision, page: githubNumber }),
   z.strictObject({ op: z.literal("review"), ...revision, verdict: githubReviewVerdict, body: githubBody }),
-  z.strictObject({ op: z.literal("merge"), ...revision, method: githubMergeMethod }),
+  // `admin` is GitHub's "Bypass rules and merge". The app checks again that GitHub allows the viewer to do so.
+  z.strictObject({ op: z.literal("merge"), ...revision, method: githubMergeMethod, admin: z.literal(true).optional() }),
   z.strictObject({ op: z.literal("preparePullRequest") }),
   z.strictObject({ op: z.literal("createPullRequest"), title: githubTitle, body: githubBody, base: gitBranch,
     draft: z.boolean(), expectedHeadSha: githubSha, expectedRepository: githubRepository, expectedBranch: gitBranch }),

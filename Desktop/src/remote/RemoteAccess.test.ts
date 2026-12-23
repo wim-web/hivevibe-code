@@ -645,7 +645,10 @@ test("accepts only the phone's GitHub operations with the displayed revision and
     expectedBase: "main", expectedBaseSha: "b".repeat(40), method: "squash" };
   const event = { id: projectID, threadID, device: otherThread, type: "github", request };
   expect(serverEvent(JSON.stringify(event))).toEqual(event);
-  for (const change of [{ admin: true }, { auto: true }, { scope: { projectId: projectID } }, { expectedBaseSha: undefined },
+  const bypass = { ...event, request: { ...request, admin: true } };
+  expect(serverEvent(JSON.stringify(bypass))).toEqual(bypass);
+  for (const change of [{ admin: "true" }, { op: "review", verdict: "approve", body: "", method: undefined, admin: true },
+    { auto: true }, { scope: { projectId: projectID } }, { expectedBaseSha: undefined },
     { op: "lifecycle", action: "deleteBranch" }, { target: "https://other.example/org/repo/pull/12" }]) {
     expect(serverEvent(JSON.stringify({ ...event, request: { ...request, ...change } }))).toBeUndefined();
   }

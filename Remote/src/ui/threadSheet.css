@@ -80,6 +80,18 @@
 .thread-sheet-actions:empty { display: none; }
 .thread-sheet-actions button { flex: 1; display: flex; gap: 6px; justify-content: center; align-items: center; padding: 6px; }
 .thread-sheet-actions .primary { flex: 1.4; }
+.thread-sheet-actions .destructive { flex: 2; }
+.thread-sheet-actions .primary.destructive { background: color-mix(in srgb, var(--failed) 74%, black); color: #ffffff; }
+.merge-warning {
+  display: flex;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--failed) 10%, transparent);
+  font-size: 13px;
+}
+.merge-warning .icon { margin-top: 2px; color: var(--failed); }
+.merge-warning strong { display: block; margin-bottom: 2px; color: var(--failed); font-weight: 600; }
 .thread-sheet > .error { max-height: 6em; overflow-y: auto; }
 .question-card.card { flex-direction: row; align-items: center; gap: 12px; }
 .question-card > div { flex: 1; min-width: 0; }

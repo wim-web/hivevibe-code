@@ -98,7 +98,7 @@ describe("the gate", () => {
     }
     const device = await pair(server, browser);
     await expect(browser.call("forkThread", "POST", { ...fork, title: " " })).rejects.toBeTruthy();
-    await expect(browser.call("threadGithub", "POST", { ...merge, request: { ...request, admin: true } })).rejects.toBeTruthy();
+    await expect(browser.call("threadGithub", "POST", { ...merge, request: { ...request, auto: true } })).rejects.toBeTruthy();
     const pending = browser.call("forkThread", "POST", fork);
     await expect.poll(() => server.heard("fork").length).toBe(1);
     const event = server.heard("fork")[0]!;
@@ -117,6 +117,12 @@ describe("the gate", () => {
     expect(await merging).toEqual({ ok: true, github });
     expect(await browser.call("threadGithub", "POST", merge)).toEqual({ ok: true, github });
     expect(server.heard("github")).toHaveLength(1);
+    const bypass = { ...merge, key: crypto.randomUUID(), request: { ...request, admin: true } };
+    const bypassing = browser.call("threadGithub", "POST", bypass);
+    await expect.poll(() => server.heard("github").length).toBe(2);
+    expect(server.heard("github")[1]).toMatchObject({ threadID, device: device.id, request: bypass.request });
+    server.hub.handle({ type: "result", id: server.heard("github")[1]!.id, github });
+    expect(await bypassing).toEqual({ ok: true, github });
   });
 
   test("turns away what did not come through its address or Tailscale", async () => {

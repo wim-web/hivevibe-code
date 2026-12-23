@@ -200,6 +200,8 @@ function GithubPage({ ask, target, linked, open, edit, setEdit, ...form }: {
   const { ref, checks } = detail;
   const pr = ref.kind === "pullRequest";
   const revision = reviewRevision(detail);
+  // As on the Mac, a stack's layer cannot be merged past the rules on its own.
+  const bypass = !permissions.merge && permissions.adminMerge === true && !overview.stack;
   const state = detail.draft && detail.state === "open" ? "draft" : detail.state;
   const ci = checkSummary(detail);
   return <>
@@ -236,10 +238,12 @@ function GithubPage({ ask, target, linked, open, edit, setEdit, ...form }: {
       </div>) : <p className="muted">{emptyChecks(detail, t)}</p>)}
       {tab === "diff" && (revision ? <Files ask={ask} revision={revision} /> : t("Revision unavailable.", "コミットを確認できません。"))}
     </div>
-    {pr && revision && (permissions.review || permissions.merge) && <div className="thread-sheet-actions">
+    {pr && revision && (permissions.review || permissions.merge || bypass) && <div className="thread-sheet-actions">
       {permissions.review && <button type="button" onClick={() => setEdit({ kind: "review", overview, revision })}>{t("Review", "レビュー")}</button>}
       {permissions.merge && <button type="button" className="primary" onClick={() => setEdit({ kind: "merge", overview, revision })}>
         <Icon name="merge" />{t("Merge…", "マージ…")}</button>}
+      {bypass && <button type="button" className="destructive" onClick={() => setEdit({ kind: "merge", overview, revision, admin: true })}>
+        <Icon name="merge" />{t("Bypass rules and merge…", "ルールを無視してマージ…")}</button>}
     </div>}
     {!pr && (permissions.update || permissions.close || permissions.reopen) && <div className="thread-sheet-actions">
       {permissions.update && <button type="button" onClick={() => setEdit({ kind: "edit", overview })}>{t("Edit", "編集")}</button>}
