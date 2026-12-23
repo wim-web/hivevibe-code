@@ -11,7 +11,7 @@ import { piKeychainCommand } from "./pi-key-reference.ts";
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "pi-configuration-"));
-  const service = "dev.hivevibe.code.model-key." + "a".repeat(64);
+  const service = "com.hivevibe.code.model-key." + "a".repeat(64);
   const prior = process.env;
   process.env = { HOME: home, PATH: "/usr/bin:/bin", HVC_LOGIN_DIR: home, HVC_PI_HOME: home, HVC_KEYCHAIN_SERVICE: service };
   t.after(() => {

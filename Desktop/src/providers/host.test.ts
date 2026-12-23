@@ -289,7 +289,7 @@ describe("provider host", () => {
   });
 
   it("shares only a selected plain Keychain key and keeps existing Pi credentials", async () => {
-    const service = "dev.hivevibe.code.model-key." + "a".repeat(64);
+    const service = "com.hivevibe.code.model-key." + "a".repeat(64);
     const {host, saved, get, loginDirectory} = await fixture(service);
     const authPath = join(loginDirectory, "auth.json");
     const config = {

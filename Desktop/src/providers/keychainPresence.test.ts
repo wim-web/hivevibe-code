@@ -29,7 +29,7 @@ it("asks macOS for a match by service and account with no result data", async ()
   const count = cf.func("intptr_t CFDictionaryGetCount(const void *)");
   const get = cf.func("const void *CFDictionaryGetValue(const void *, const void *)");
   const readString = cf.func("uint8_t CFStringGetCString(const void *, void *, intptr_t, uint32_t)");
-  const service = "dev.hivevibe.code.model-key.fixture";
+  const service = "com.hivevibe.code.model-key.fixture";
   const account = "local:http://localhost:1234/日本語";
   const vault = keyringVault(service, true);
   let status = 0;

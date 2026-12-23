@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { piKeychainCommand } from "./pi-key-reference.ts";
 
 const helper = fileURLToPath(new URL("./pi-key-share.ts", import.meta.url));
-const service = "dev.hivevibe.code.model-key";
+const service = "com.hivevibe.code.model-key";
 
 async function fixture(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "hvc-pi-key-share-"));
@@ -77,5 +77,6 @@ test("refuses malformed auth without replacing it and refuses command interpolat
   assert.equal(await request("share", "openai", "openai"), "unavailable");
   assert.equal(await readFile(path, "utf8"), current);
   assert.equal(piKeychainCommand(service + " ; dummy", "openai"), undefined);
+  assert.equal(piKeychainCommand("dev.hivevibe.code.model-key", "openai"), undefined);
   assert.equal(piKeychainCommand(service, "pi-key:`dummy`"), undefined);
 });
