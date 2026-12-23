@@ -29,7 +29,7 @@ import { appIdentity, validBuild, type Build } from "../update/release";
 import { errorText, type WindowView } from "./state";
 import { Updater } from "../update/updater";
 import { CaptureHost, dockImage } from "../capture/host";
-import { visibleTargets } from "../capture/model";
+import { acceptsImage, captureTargets } from "../capture/model";
 
 const home = homedir();
 const resources = app.isPackaged ? process.resourcesPath : resolve(__dirname, "../..");
@@ -74,15 +74,14 @@ let quitting = false;
 
 const capture = new CaptureHost({
   language: () => t("en", "ja"),
-  choices: () => windows.flatMap(target => {
+  choices: () => captureTargets(windows.flatMap(target => {
     const snapshot = target.ready && !target.closing && snapshotOf(target);
-    return snapshot ? visibleTargets(snapshot, target.window.id) : [];
-  }),
-  deliver({ windowID, threadID }, image) {
+    return snapshot ? [{ windowID: target.window.id, snapshot }] : [];
+  })),
+  deliver({ windowID, target: destination }, image) {
     const target = windows.find(entry => entry.window.id === windowID);
     const snapshot = target && snapshotOf(target);
-    if (!target?.ready || target.closing || !snapshot || closing ||
-        !visibleTargets(snapshot, windowID).some(item => item.threadID === threadID)) return false;
+    if (!target?.ready || target.closing || !snapshot || closing || !acceptsImage(snapshot, destination)) return false;
     target.window.show();
     send(target, "image", image);
     return true;

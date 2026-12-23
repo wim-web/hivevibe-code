@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Desktop, Notifications, Startup } from "../src/bridge";
+import { search, type Choices } from "../src/capture/model";
 import { applyChanges } from "../src/changes";
 import type { Snapshot, Workspace } from "../src/domain";
 import { selected } from "../src/domain";
@@ -61,7 +62,8 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   });
   const buildFromTemplate = vi.fn((_template: MenuItemConstructorOptions[]) => ({}));
   const app = Object.assign(new EventEmitter(), {
-    isPackaged: true, setName: vi.fn(), setPath: vi.fn(), getPath: () => "/fixture",
+    isPackaged: true, setName: vi.fn(), setPath: vi.fn(), getName: () => "Fixture", getFileIcon: vi.fn(),
+    getPath: (name: string) => name === "exe" ? "/Applications/Fixture.app/Contents/MacOS/Fixture" : "/fixture",
     getLocale: () => "en-US", getVersion: () => "1.0.0", whenReady: async () => {},
     requestSingleInstanceLock: vi.fn(() => true), quit: vi.fn(), exit: vi.fn(),
   });
@@ -81,9 +83,13 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   }));
   const getSources = vi.fn(async () => [{ display_id: "541",
     thumbnail: { crop, isEmpty: () => false, getSize: () => ({ width: 2880, height: 1800 }) } }]);
+  const screenAccess = vi.fn(() => "granted");
+  const openExternal = vi.fn(async (_url: string) => {});
+  const createThumbnailFromPath = vi.fn(async (_path: string) => ({ isEmpty: () => false, toDataURL: () => "data:image/png;base64,app" }));
   vi.doMock("electron", () => ({
+    shell: { openExternal }, nativeImage: { createThumbnailFromPath },
     globalShortcut: { register, unregister: vi.fn() },
-    desktopCapturer: { getSources }, systemPreferences: { getMediaAccessStatus: () => "granted" },
+    desktopCapturer: { getSources }, systemPreferences: { getMediaAccessStatus: screenAccess },
     dialog: { showMessageBox: vi.fn() },
     app, ipcMain, clipboard, ClipboardItem, BrowserWindow: class { constructor(options: Parameters<typeof createWindow>[0]) { return createWindow(options); } },
     Menu: { buildFromTemplate, setApplicationMenu: vi.fn() },
@@ -153,7 +159,7 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   return {
     app, addFolder, browser, closeView, createWindow, dispose, invoke, ipcMain, releasePreview, releaseEditors, sender, clipboard, window, windows,
     loadStore, keyringVault, events,
-    register, crop, getSources, senderOf,
+    register, crop, getSources, senderOf, screenAccess, openExternal,
     publish: (patch: Partial<Omit<Snapshot, "revision">>) => state!.publish(patch),
     copy: (...args: Parameters<HostOptions["copy"]>) => options!.copy(...args),
     emit: (...args: Parameters<HostOptions["emit"]>) => options!.emit(...args),
@@ -395,9 +401,9 @@ test("captures only on confirmation and routes to the named window even if focus
   expect(overlay.loadURL).toHaveBeenCalledWith(appURL + "#capture");
   expect(() => f.invoke("capture-load")).toThrow();
   await expect(f.load(f.senderOf(overlay))).rejects.toThrow("cannot issue desktop commands");
-  const destination = { windowID: other.id, threadID: two.id };
+  const destination = { windowID: other.id, target: { threadID: two.id } };
   expect(f.invoke("capture-load", undefined, overlay)).toMatchObject({
-    choices: [{ ...destination, title: "Two", project: "second" }, { windowID: 1 }],
+    threads: [{ ...destination, title: "Two", project: "second", shown: true }, { windowID: 1, shown: true }],
   });
   f.window.emit("focus");
   const area = { x: 8, y: 10, width: 160, height: 100 };
@@ -406,7 +412,7 @@ test("captures only on confirmation and routes to the named window even if focus
   await f.invoke("capture-take", { area, destination }, overlay);
   expect(overlay.hide).toHaveBeenCalledBefore(f.getSources);
   expect(f.crop).toHaveBeenCalledWith({ x: 16, y: 20, width: 320, height: 200 });
-  expect(f.events("image", other)).toMatchObject([{ threadID: two.id }]);
+  expect(f.events("image", other)).toMatchObject([{ target: { threadID: two.id } }]);
   expect(f.events("image")).toHaveLength(0);
   expect(overlay.destroy).toHaveBeenCalledOnce();
 });
@@ -422,7 +428,7 @@ test("capture only gives the overlay a draggable PNG, never a workspace bridge o
   expect(() => f.invoke("capture-start", undefined, overlay)).toThrow("cannot issue desktop commands");
   const area = { x: 10, y: 20, width: 200, height: 90 };
   try {
-    expect(await f.invoke("capture-take", { area }, overlay)).toContain("data:image/png");
+    expect(await f.invoke("capture-take", { area }, overlay)).toMatchObject({ kind: "image", url: expect.stringContaining("data:image/png") });
     f.ipcMain.emit("tn:capture-drag", f.sender);
     expect(f.window.webContents.startDrag).not.toHaveBeenCalled();
     f.ipcMain.emit("tn:capture-drag", f.senderOf(overlay));
@@ -447,24 +453,96 @@ test("Dock images arriving before workspace readiness ask for a destination", as
   await vi.waitFor(() => expect(f.events("image")).toHaveLength(1));
   const image = f.events("image")[0]!;
   expect(image.name).toBe("icon-180.png");
-  expect(image.threadID).toBeUndefined();
+  expect(image.target).toBeUndefined();
   expect(image.bytes[0]).toBe(137);
 });
 
-test("switching the chosen window to a different thread leaves a thumbnail instead of attaching elsewhere", async () => {
+test("offers threads that no window shows, by recent activity, and attaches to one of them", async () => {
   const { one, two, workspace } = twoThreads();
+  const thread = (title: string, extra = {}) => ({ id: crypto.randomUUID(), title, archived: false, ...extra });
+  const [older, newer] = [thread("Older", { lastActiveAt: 1 }), thread("Newer", { lastActiveAt: 3 })];
+  workspace.projects[1]!.conversations = [{ ...two, lastActiveAt: 2 } as typeof two, older, newer, thread("Archived", { archived: true })];
+  const f = await boot({ workspace });
+  await f.load();
+  f.ready();
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  const { threads, starts } = f.invoke("capture-load", undefined, overlay) as Choices;
+  expect(threads.map(({ title, shown }) => [title, shown])).toEqual([["One", true], ["Newer", false], ["Two", false], ["Older", false]]);
+  expect(threads[0]!.target).toEqual({ threadID: one.id });
+  expect(starts.map(({ project }) => project)).toEqual(["first", "No project", "second"]);
+  expect(search(threads, "SECOND old").map(({ title }) => title)).toEqual(["Older"]);
+  await f.invoke("capture-take", {
+    area: { x: 8, y: 8, width: 100, height: 100 }, destination: { windowID: threads[0]!.windowID, target: { threadID: older.id } },
+  }, overlay);
+  expect(f.events("image")).toMatchObject([{ target: { threadID: older.id } }]);
+});
+
+test("a blank draft on screen stands for the new thread of its project instead of a row of its own", async () => {
+  const { one, two, workspace } = twoThreads();
+  Object.assign(one, { title: "New thread", isDraft: true });
+  const f = await boot({ workspace });
+  await f.load();
+  f.ready();
+  f.register.mock.calls[0]![1]();
+  const { threads, starts } = f.invoke("capture-load", undefined, f.windows.at(-1)!) as Choices;
+  expect(threads.map(({ target }) => target)).toEqual([{ threadID: two.id }]);
+  expect(starts.map(({ target }) => target)).toEqual([{ threadID: one.id }, { projectID: null }, { projectID: workspace.projects[1]!.id }]);
+});
+
+test.each(["project", "none"])("a capture can go to a new thread (%s), which the window starts", async kind => {
+  const { workspace } = twoThreads();
   const f = await boot({ workspace });
   await f.load();
   f.ready();
   f.register.mock.calls[0]![1]();
   const overlay = f.windows.at(-1)!;
   f.invoke("capture-load", undefined, overlay);
-  await f.invoke("workspace", { threadID: two.id });
+  const target = { projectID: kind === "project" ? workspace.projects[1]!.id : null };
+  expect(await f.invoke("capture-take", {
+    area: { x: 8, y: 8, width: 100, height: 100 }, destination: { windowID: f.window.id, target },
+  }, overlay)).toBeUndefined();
+  expect(f.events("image")).toMatchObject([{ target }]);
+});
+
+test("without screen access the overlay opens System Settings and becomes a card with the draggable app", async () => {
+  const f = await boot({ workspace: twoThreads().workspace });
+  await f.load();
+  f.ready();
+  f.screenAccess.mockReturnValue("denied");
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  const area = { x: 8, y: 8, width: 100, height: 100 };
+  expect(await f.invoke("capture-take", { area }, overlay)).toEqual({ kind: "permission" });
+  expect(overlay.show).toHaveBeenCalled();
+  expect(f.openExternal).not.toHaveBeenCalled();
+  await expect(f.invoke("capture-allow")).rejects.toThrow("Invalid capture session");
+
+  expect(await f.invoke("capture-allow", undefined, overlay)).toEqual({ name: "Fixture", icon: "data:image/png;base64,app" });
+  expect(f.openExternal).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Privacy_ScreenCapture"));
+  expect(overlay.setBounds).toHaveBeenCalledWith({ x: -356, y: 734, width: 340, height: 150 });
+  f.ipcMain.emit("tn:capture-drag", f.senderOf(overlay));
+  expect(overlay.webContents.startDrag).toHaveBeenCalledWith({ file: "/Applications/Fixture.app", icon: expect.anything() });
+  // The shortcut starts over instead of bringing the card back.
+  f.register.mock.calls[0]![1]();
+  expect(overlay.destroy).toHaveBeenCalledOnce();
+  expect(f.windows.at(-1)).not.toBe(overlay);
+});
+
+test("a chosen thread that can no longer take images leaves a thumbnail instead of attaching elsewhere", async () => {
+  const { one, workspace } = twoThreads();
+  const f = await boot({ workspace });
+  await f.load();
+  f.ready();
+  f.register.mock.calls[0]![1]();
+  const overlay = f.windows.at(-1)!;
+  f.invoke("capture-load", undefined, overlay);
+  f.publish({ threads: { [one.id]: { supportsImages: false } as Snapshot["threads"][string] } });
   try {
     const result = await f.invoke("capture-take", {
-      area: { x: 8, y: 8, width: 100, height: 100 }, destination: { windowID: f.window.id, threadID: one.id },
+      area: { x: 8, y: 8, width: 100, height: 100 }, destination: { windowID: f.window.id, target: { threadID: one.id } },
     }, overlay);
-    expect(result).toContain("data:image/png");
+    expect(result).toMatchObject({ kind: "image" });
     expect(f.events("image")).toHaveLength(0);
   } finally {
     f.window.close();

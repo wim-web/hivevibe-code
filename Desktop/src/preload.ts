@@ -58,6 +58,7 @@ if (process.isMainFrame && process.argv.includes("--hvc-capture")) {
   contextBridge.exposeInMainWorld("hvcCapture", {
     load: () => ipcRenderer.invoke("tn:capture-load"),
     take: (area, destination) => ipcRenderer.invoke("tn:capture-take", { area, destination }),
+    allow: () => ipcRenderer.invoke("tn:capture-allow"),
     drag: () => ipcRenderer.send("tn:capture-drag"),
     close: () => ipcRenderer.send("tn:capture-close"),
   } satisfies CaptureBridge);
