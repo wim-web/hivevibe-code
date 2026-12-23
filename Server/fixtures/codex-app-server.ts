@@ -418,13 +418,14 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   const fail = (code: number, text: string) => send({ id, error: { code, message: text } });
   switch (method) {
     case "initialize":
-      return reply({ userAgent: "hvc/9.9.9 (Mac OS; arm64) fixture", codexHome: "/fixture/home",
+      return reply({ userAgent: "hvc/9.9.9 (Mac OS; arm64) fixture", codexHome: process.env.CODEX_HOME || "/fixture/home",
         platformFamily: "unix", platformOs: "macos" });
     case "initialized":
       return;
     case "config/read":
       if (process.env.CODEX_FIXTURE_CONFIG_UNREADABLE === "1") return fail(-32603, "config.toml could not be parsed");
       return reply({ config: {
+        ...JSON.parse(process.env.CODEX_FIXTURE_CONFIG || "{}"),
         developer_instructions: process.env.CODEX_FIXTURE_DEVELOPER_INSTRUCTIONS || null,
         web_search: process.env.CODEX_FIXTURE_WEB_SEARCH || null,
         model_reasoning_summary: process.env.CODEX_FIXTURE_SUMMARY || null,
@@ -432,7 +433,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         daybreak: process.env.CODEX_FIXTURE_DAYBREAK === "1" ? true : null,
       } });
     case "configRequirements/read":
-      return reply({ requirements: null });
+      return reply({ requirements: JSON.parse(process.env.CODEX_FIXTURE_REQUIREMENTS || "null") });
     case "account/read": {
       const kind = process.env.CODEX_FIXTURE_ACCOUNT;
       const account = kind === "chatgpt" ? { type: "chatgpt", email: "user@example.test", planType: process.env.CODEX_FIXTURE_PLAN || "pro" }
