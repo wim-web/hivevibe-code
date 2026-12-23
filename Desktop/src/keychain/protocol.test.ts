@@ -15,6 +15,8 @@ it("restricts the XPC service to hvc generic passwords and workspace digests", (
     expect(validRequest({...get, service, op: "set", value: "更新"})).toBe(true);
   }
   for (const changes of [
+    {service: "dev.hivevibe.code.model-key"}, {service: "dev.hivevibe.code.linked-environment"},
+    {service: "dev.hivevibe.code.model-key." + "f".repeat(64)},
     {service: "other"}, {service: keychainService + ".test"}, {service: linkedVaultService + ".test"},
     {service: keychainService + "." + "a".repeat(65)}, {account: ""}, {account: "a\0b"},
     {op: "list"}, {op: "set"}, {op: "set", value: 1},

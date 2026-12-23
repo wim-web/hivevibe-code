@@ -79,7 +79,7 @@ export async function cliModel(config: PiConfig) {
   const directory = process.env.HVC_LOGIN_DIR ?? process.env.HVC_PI_HOME;
   const authFile = directory && join(directory, "auth.json");
   const stored = authFile && readConfig(authFile)[name];
-  const command = piKeychainCommand(process.env.HVC_KEYCHAIN_SERVICE ?? "dev.hivevibe.code.model-key", config.provider);
+  const command = piKeychainCommand(process.env.HVC_KEYCHAIN_SERVICE ?? "com.hivevibe.code.model-key", config.provider);
   const shared = !login && !local && command && isPiKeychainReference(stored, command);
   return {
     name, models, login, provider, selected,

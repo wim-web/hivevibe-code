@@ -1,5 +1,5 @@
 export function piKeychainCommand(service: unknown, account: unknown): string | undefined {
-  if (typeof service !== "string" || !/^dev\.hivevibe\.code\.model-key(?:\.[a-f0-9]{64})?$/.test(service) ||
+  if (typeof service !== "string" || !/^com\.hivevibe\.code\.model-key(?:\.[a-f0-9]{64})?$/.test(service) ||
       typeof account !== "string" || !/^(?:openai|anthropic|pi-key:[a-z0-9][a-z0-9-]{0,63})$/.test(account)) return;
   return `!/usr/bin/security find-generic-password -s ${service} -a ${account} -w`;
 }

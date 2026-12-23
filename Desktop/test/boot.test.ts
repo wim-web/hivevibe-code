@@ -184,7 +184,7 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
 test("selects packaged Keychain access for separate workspace and linked environment credentials", async () => {
   const app = await boot();
   await app.load();
-  expect(app.keyringVault).toHaveBeenCalledWith("dev.hivevibe.code.linked-environment", true);
+  expect(app.keyringVault).toHaveBeenCalledWith("com.hivevibe.code.linked-environment", true);
   expect(app.keyringVault).toHaveBeenCalledWith(expect.stringMatching(/^fixture\.[0-9a-f]{64}$/), true);
 });
 
