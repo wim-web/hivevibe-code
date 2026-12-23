@@ -10,10 +10,10 @@ it("shows the changes of an update with its age and a link to the rest", () => {
   expect(view).toMatchObject({action: "download", icon: "available", filled: true, disabled: false, tooltip: "Update " + version + " ready to download"});
   expect(view.notes).toEqual({
     title: "Update ready to download", subtitle: version + " · 3d ago", changes: ["a", "b"],
-    link: "2 more changes on GitHub", url: "https://github.com/wim-web/tncode/releases",
+    link: "2 more changes on GitHub", url: "https://github.com/wim-web/hivevibe-code/releases",
   });
   expect(updateControl({status: "available", version, changes: ["a"], omitted: 0, published: now}, now).notes).toMatchObject({
-    subtitle: version + " · today", link: "View release on GitHub", url: "https://github.com/wim-web/tncode/releases/tag/v" + version,
+    subtitle: version + " · today", link: "View release on GitHub", url: "https://github.com/wim-web/hivevibe-code/releases/tag/v" + version,
   });
   expect(updateControl({status: "available", version, changes: []}, now).notes).toBeUndefined();
 });

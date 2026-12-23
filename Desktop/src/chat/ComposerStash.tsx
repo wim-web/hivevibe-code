@@ -56,7 +56,7 @@ export function ComposerStash(props: Props) {
         {unsettle && <Banner.Attachment><SettledBanner unsettle={unsettle} /></Banner.Attachment>}
       </Banner.Column>}
       {limits}
-      {count > 0 && <Banner.Root density="comfortable" width="content" data-composer-shoulder-tab className="tn-chat-stash col-start-3 row-start-1 ms-1.5">
+      {count > 0 && <Banner.Root density="comfortable" width="content" data-composer-shoulder-tab className="hvc-chat-stash col-start-3 row-start-1 ms-1.5">
         <Banner.Row render={<button type="button" data-slot="stash-badge" disabled={!enabled} />}
           data-prompt-stash-badge="true" aria-expanded={open}
           aria-label={t("Stashed prompts: " + count + ". Open stash.", "退避したプロンプト: " + count + "。退避一覧を開きます。")}

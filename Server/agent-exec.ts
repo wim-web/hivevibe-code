@@ -215,7 +215,7 @@ export function agentEnvironment(
   { env = process.env, folders, extra = {} }: { env?: NodeJS.ProcessEnv; folders?: string[]; extra?: Record<string, unknown> } = {}
 ) {
   const next = Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !privateVariables.includes(key) && !key.startsWith("HVC_") && !key.startsWith("TNCODE_")));
+    !privateVariables.includes(key) && !key.startsWith("HVC_")));
   if (folders?.length) next.PATH = [...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...folders])].join(delimiter);
   for (const [key, value] of Object.entries(extra)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string") next[key] = value;

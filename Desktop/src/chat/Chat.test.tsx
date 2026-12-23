@@ -80,7 +80,7 @@ function calls(action: ChatRequest["action"]) {
 it("dismisses the selected notice in the current chat even when two warnings match", async () => {
   const warning = { type: "notice", level: "warning", text: "Delivery unconfirmed" } as const;
   await render({ sideChatID: "side", state: { ...idle, notices: [{ ...warning, id: "first" }, { ...warning, id: "second" }] } });
-  const rows = container.querySelectorAll(".tn-chat-notice");
+  const rows = container.querySelectorAll(".hvc-chat-notice");
   expect(rows).toHaveLength(2);
   await click(button("Dismiss notice", rows[1]));
   expect(calls("dismissNotice")).toEqual([{ action: "dismissNotice", threadID: thread.id, sideChatID: "side", noticeID: "second" }]);
@@ -108,7 +108,7 @@ describe("background work in chat", () => {
     const props = { onStopBackgroundWork, onReadBackgroundOutput };
     const state: ThreadState = { ...idle, phase: "running", backgroundTasks: [{ ...task, startedAt: Date.now() - 65000 }] };
     await render({ state, ...props });
-    const row = container.querySelector(".tn-chat-timeline")!;
+    const row = container.querySelector(".hvc-chat-timeline")!;
     expect(row.textContent).toContain("Build");
     await click(button("Stop background work", row));
     expect(onStopBackgroundWork).toHaveBeenCalledOnce();
@@ -123,7 +123,7 @@ describe("background work in chat", () => {
 
     await render({ ...props, state: { ...state, phase: "idle" } });
     expect(document.querySelector('[role="dialog"]')).toBe(dialog);
-    expect(button("Show background work details").closest(".tn-chat-dock")).not.toBeNull();
+    expect(button("Show background work details").closest(".hvc-chat-dock")).not.toBeNull();
     await click(button("Stop background work", dialog));
     expect(onStopBackgroundWork).toHaveBeenCalledTimes(2);
     await render({ ...props, state: { ...state, backgroundTasks: [] } });
@@ -139,7 +139,7 @@ describe("background work in chat", () => {
       { ...task, outputFile: undefined }, { id: "watch", kind: "monitor", label: "Watch", outputFile: undefined },
     ] };
     await render({ state, onStopBackgroundWork: async () => { throw new Error("停止失敗"); } });
-    const dock = container.querySelector(".tn-chat-dock")!;
+    const dock = container.querySelector(".hvc-chat-dock")!;
     expect(dock.textContent).toContain("2件");
     await click(button("バックグラウンド作業を停止", dock));
     expect(container.textContent).toContain("停止失敗");
@@ -158,15 +158,15 @@ describe("chat composer", () => {
       workspacePicker: <span data-testid="workspace-picker" />,
     };
     await render({ ...controls, thread: { ...thread, isDraft: true } });
-    expect(container.querySelector("[data-testid='model-picker']")?.closest(".tn-chat-composer-controls")).not.toBeNull();
-    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".tn-chat-context-actions")).not.toBeNull();
-    expect(container.querySelector("[data-testid='workspace-picker']")?.closest(".tn-chat-workspace-picker")).not.toBeNull();
+    expect(container.querySelector("[data-testid='model-picker']")?.closest(".hvc-chat-composer-controls")).not.toBeNull();
+    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".hvc-chat-context-actions")).not.toBeNull();
+    expect(container.querySelector("[data-testid='workspace-picker']")?.closest(".hvc-chat-workspace-picker")).not.toBeNull();
 
     await render({ ...controls, thread: { ...thread, isDraft: false }, state: {
       ...idle, messages: [{ id: "first", role: "user", text: "hello" }],
     } });
-    expect(container.querySelector("[data-testid='model-picker']")?.closest(".tn-chat-composer-controls")).not.toBeNull();
-    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".tn-chat-composer-actions")).not.toBeNull();
+    expect(container.querySelector("[data-testid='model-picker']")?.closest(".hvc-chat-composer-controls")).not.toBeNull();
+    expect(container.querySelector("[data-testid='permission-picker']")?.closest(".hvc-chat-composer-actions")).not.toBeNull();
   });
 
   it("persists the draft and submits once after composition ends", async () => {
@@ -216,15 +216,15 @@ describe("chat composer", () => {
     const state: ThreadState = { ...idle, phase: "starting" };
     await render({ thread: { ...draft, worktreeLaunch: launch }, state, onWorktreeAction });
     await act(async () => sent.resolve());
-    expect(container.querySelectorAll(".tn-chat-message.is-user")).toHaveLength(1);
-    expect(container.querySelector(".tn-chat-user-bubble")?.textContent).toContain("New search");
+    expect(container.querySelectorAll(".hvc-chat-message.is-user")).toHaveLength(1);
+    expect(container.querySelector(".hvc-chat-user-bubble")?.textContent).toContain("New search");
     expect(button("Preview notes.txt")).toBeTruthy();
-    expect(container.querySelector(".tn-chat-worktree")?.textContent).toContain("feature/search");
-    expect(container.querySelector(".tn-chat-timeline [role=status]")?.textContent).toBe("Creating worktree…");
+    expect(container.querySelector(".hvc-chat-worktree")?.textContent).toContain("feature/search");
+    expect(container.querySelector(".hvc-chat-timeline [role=status]")?.textContent).toBe("Creating worktree…");
     expect(container.textContent).not.toContain("Connecting…");
     const checkout = { path: "/worktree", branch: "feature/search", head: "", owner: "", shared: ["node_modules"] };
     await render({ thread: { ...draft, worktreeLaunch: { ...launch, checkout } }, state, onWorktreeAction });
-    expect(container.querySelector(".tn-chat-timeline [role=status]")?.textContent).toBe("Sharing dependencies and other ignored files…");
+    expect(container.querySelector(".hvc-chat-timeline [role=status]")?.textContent).toBe("Sharing dependencies and other ignored files…");
     expect(draftText(prompt())).toBe("");
     expect(prompt().getAttribute("aria-readonly")).toBe("true");
     expect(calls("draft")).toEqual([]);
@@ -257,10 +257,10 @@ describe("chat composer", () => {
     ] };
     await render({ thread: { ...draft, worktreeLaunch: sending }, state: recording, onWorktreeAction });
     expect(container.textContent).toContain("Sending first message…");
-    expect(container.querySelectorAll(".tn-chat-message.is-user")).toHaveLength(1);
+    expect(container.querySelectorAll(".hvc-chat-message.is-user")).toHaveLength(1);
     expect(container.textContent).not.toContain("Thinking");
     await render({ thread: { ...thread, isDraft: false }, state: recording });
-    expect(container.querySelector(".tn-chat-worktree")).toBeNull();
+    expect(container.querySelector(".hvc-chat-worktree")).toBeNull();
     expect(container.textContent).toContain("Thinking");
     expect(draftText(prompt())).toBe("");
     expect(prompt().hasAttribute("aria-readonly")).toBe(false);
@@ -304,6 +304,28 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("Open [main.swift](src/main.swift) please");
     expect(prompt().querySelector("[data-composer-mention-chip]")?.textContent).toBe("main.swift");
     expect(calls("send")).toHaveLength(0);
+  });
+
+  it("offers issues after #, inserts one as a chip, and hides IPC details when the search fails", async () => {
+    const find = vi.fn(async () => [{ kind: "issue" as const, number: 30, title: "Broken link", url: "https://github.com/acme/app/issues/30", state: "Open" }]);
+    const onExternalLink = vi.fn();
+    await render({ onFindGithubItems: find, onExternalLink });
+    await input(prompt(), "Fix #30");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 130)); });
+    expect(find).toHaveBeenCalledWith("30");
+    expect(document.getElementById(prompt().getAttribute("aria-activedescendant")!)?.textContent).toContain("#30 Broken link");
+    await key(prompt(), "Tab");
+    expect(draftText(prompt())).toBe("Fix [#30 Broken link](https://github.com/acme/app/issues/30) ");
+    const chip = prompt().querySelector<HTMLElement>('[data-slot="context-chip"]')!;
+    expect(chip.textContent).toBe("#30 Broken link");
+    await click(chip);
+    expect(onExternalLink).toHaveBeenCalledWith("https://github.com/acme/app/issues/30", undefined);
+
+    find.mockRejectedValueOnce(new Error("Error invoking remote method 'hvc:github': Error: Host unavailable"));
+    await input(prompt(), "Then fix #31");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 130)); });
+    expect(document.body.textContent).toContain("Host unavailable");
+    expect(document.body.textContent).not.toContain("hvc:github");
   });
 
   it("round trips file tokens before emoji, newlines and another file without changing their paths", async () => {
@@ -375,18 +397,18 @@ describe("chat composer", () => {
     </MessageQuotes>));
     await click(button("Quote"));
     await click(button("Select multiple", document));
-    expect(container.querySelectorAll(".tn-quote-check")).toHaveLength(2);
+    expect(container.querySelectorAll(".hvc-quote-check")).toHaveLength(2);
     expect(container.textContent).toContain("1 selected");
     await click(button("Cancel selection"));
     expect(draftText(prompt())).toBe("Keep me");
     await click(button("Quote"));
     await click(button("Select multiple", document));
-    await click(container.querySelector<HTMLElement>(".tn-chat-markdown p")!);
+    await click(container.querySelector<HTMLElement>(".hvc-chat-markdown p")!);
     expect(container.textContent).toContain("2 selected");
     await click(button("New thread"));
     expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteMessages", threadID: thread.id, messageIDs: ["one", "two"], targetID: null });
     expect(openThread).toHaveBeenCalledExactlyOnceWith("fresh");
-    expect(container.querySelector(".tn-quote-check")).toBeNull();
+    expect(container.querySelector(".hvc-quote-check")).toBeNull();
     expect(calls("send")).toHaveLength(0);
     await click(button("Quote"));
     await click(button("Start a new thread", document));
@@ -405,7 +427,7 @@ describe("chat composer", () => {
       <Chat workspace={workspace} project={project} thread={{ ...thread, composerText: "Notes", composerAttachments: [one, two] }}
         state={state} invoke={request} />
     </MessageQuotes>));
-    expect(container.querySelectorAll(".tn-chat-message-actions button[draggable=true]")).toHaveLength(2);
+    expect(container.querySelectorAll(".hvc-chat-message-actions button[draggable=true]")).toHaveLength(2);
     expect(button("Preview " + one.name).textContent).toContain("800ms");
     expect(draftText(prompt())).toBe("Notes");
     await click(button("Remove " + two.name));
@@ -435,10 +457,10 @@ describe("chat composer", () => {
   it("shows the parent context before the first side chat message", async () => {
     await render({ sideChatID: "aside", compact: true, thread: { ...thread, title: "Original discussion",
       sideChats: [{ id: "aside", draft: "", title: "Aside", model, hasStarted: false }] } });
-    const timeline = container.querySelector(".tn-chat-timeline");
+    const timeline = container.querySelector(".hvc-chat-timeline");
     expect(timeline?.textContent).toContain("Context from");
     expect(timeline?.textContent).toContain("Original discussion");
-    expect(timeline?.querySelector(".tn-chat-empty")).toBeNull();
+    expect(timeline?.querySelector(".hvc-chat-empty")).toBeNull();
   });
 
   it("keeps the highlighted completion through select and keyup before accepting /model", async () => {
@@ -520,9 +542,9 @@ describe("chat composer", () => {
     await act(async () => expect(dispatchChatShortcut("sendAlternate")).toBe(true));
     expect(calls("send")).toEqual([expect.objectContaining({ mode: "queue" })]);
     await key(window, "f", { metaKey: true });
-    expect(container.querySelector(".tn-chat-find")).toBeNull();
+    expect(container.querySelector(".hvc-chat-find")).toBeNull();
     await act(async () => expect(dispatchChatShortcut("find")).toBe(true));
-    expect(container.querySelector(".tn-chat-find")).not.toBeNull();
+    expect(container.querySelector(".hvc-chat-find")).not.toBeNull();
   });
 
   it("lets the configured opposite Enter stroke reach the workspace before splitting a paragraph", async () => {
@@ -545,7 +567,7 @@ describe("chat composer", () => {
   it("keeps long queues in the timeline with the pending editor's cancel action", async () => {
     const queuedMessages = Array.from({ length: 4 }, (_, index) => ({ id: "q" + index, text: "Pending " + index }));
     await render({ thread: { ...thread, isDraft: false, queuedMessages }, state: { ...idle, queuePaused: true } });
-    const rows = () => container.querySelectorAll(".tn-chat-timeline .tn-chat-queue ol > li");
+    const rows = () => container.querySelectorAll(".hvc-chat-timeline .hvc-chat-queue ol > li");
     expect(rows()).toHaveLength(2);
     await click(button("Show all 4 queued"));
     expect(rows()).toHaveLength(4);
@@ -566,7 +588,7 @@ describe("chat composer", () => {
     const queuedMessages = ["a", "b", "c"].map(id => ({ id, text: id }));
     await render({ thread: { ...thread, queuedMessages }, state: { ...idle, phase: "running", inputMode: "steer",
       queueDelivery: { a: "sending", b: "accepted" } } });
-    const rows = container.querySelectorAll(".tn-chat-queue ol > li");
+    const rows = container.querySelectorAll(".hvc-chat-queue ol > li");
     for (const [index, label] of [sending, accepted].entries()) {
       expect(rows[index]!.getAttribute("aria-label")).toBe(label);
       expect(rows[index]!.querySelector('[role="status"]')?.textContent).toBe(label);
@@ -594,11 +616,11 @@ describe("chat composer", () => {
 
   it("keeps the draft and hides IPC details if delivery starts before the edit lock", async () => {
     await render({ thread: { ...thread, composerText: "Draft", queuedMessages: [{ id: "a", text: "Pending" }] } });
-    request.mockRejectedValueOnce(new Error("Error invoking remote method 'tn:chat': Error: This message can no longer be edited."));
+    request.mockRejectedValueOnce(new Error("Error invoking remote method 'hvc:chat': Error: This message can no longer be edited."));
     await click(button("Edit queued message"));
     expect(draftText(prompt())).toBe("Draft");
     expect(container.textContent).toContain("This message can no longer be edited.");
-    expect(container.textContent).not.toContain("tn:chat");
+    expect(container.textContent).not.toContain("hvc:chat");
   });
 
   it("locks a queued edit, saves it, and returns to the main draft", async () => {
@@ -659,7 +681,7 @@ describe("transcript and requests", () => {
         { fromProvider: "claude", fromModel: "opus", provider: "claude:work", model: "opus" },
       ] }] },
     });
-    const rows = container.querySelectorAll(".tn-chat-timeline-entry > div");
+    const rows = container.querySelectorAll(".hvc-chat-timeline-entry > div");
     expect(rows[0]?.textContent).toBe("Context handoff, old-model → Opus 5.5");
     expect(rows[1]?.textContent).toBe("Context handoff, Claude · Opus 5.5 → Work Claude · Opus 5.5");
     expect(rows[1]?.nextElementSibling?.getAttribute("data-message-id")).toBe("first");
@@ -684,7 +706,7 @@ describe("transcript and requests", () => {
     expect(container.querySelector("table td")?.textContent).toBe("demo");
     expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
     expect(container.querySelector('a[href^="javascript"]')).toBeNull();
-    await click(container.querySelector("a.tn-chat-file-link")!);
+    await click(container.querySelector("a.hvc-chat-file-link")!);
     expect(open).toHaveBeenCalledWith({ path: "src/main.swift", line: 12 }, "src/main.swift#L12", undefined);
     expect(run).not.toHaveBeenCalled();
     expect(container.querySelectorAll('[aria-label="Run in terminal"]')).toHaveLength(1);
@@ -739,9 +761,9 @@ describe("transcript and requests", () => {
     try { await click(button("Copy code")); } finally { vi.unstubAllGlobals(); }
     expect(workspace).toHaveBeenCalledExactlyOnceWith({ action: "copy", text: "const count = 4;" });
     expect(button("Copied")).toBeTruthy();
-    const keyword = container.querySelector(".tn-chat-code-block code span");
+    const keyword = container.querySelector(".hvc-chat-code-block code span");
     expect(keyword?.textContent?.trim()).toBe("const");
-    expect(keyword?.matches(".tn-chat-token-keyword, [style*='color']")).toBe(true);
+    expect(keyword?.matches(".hvc-chat-token-keyword, [style*='color']")).toBe(true);
     expect(button("Disable line wrap").getAttribute("aria-pressed")).toBe("true");
     await click(button("Disable line wrap"));
     expect(button("Wrap lines").getAttribute("aria-pressed")).toBe("false");
@@ -756,12 +778,12 @@ describe("transcript and requests", () => {
     expect(container.textContent).toContain("Finished.");
     expect(container.textContent).not.toContain("Examining");
     await click(button("Progress updates"));
-    expect(container.querySelector(".tn-chat-progress strong")?.textContent).toBe("buttons");
+    expect(container.querySelector(".hvc-chat-progress strong")?.textContent).toBe("buttons");
     await click(button("Progress updates"));
     await key(window, "f", {metaKey: true});
     const find = container.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]')!;
     await input(find, "buttons");
-    expect(container.querySelector(".tn-chat-progress mark.is-current-match")?.textContent).toBe("buttons");
+    expect(container.querySelector(".hvc-chat-progress mark.is-current-match")?.textContent).toBe("buttons");
     await key(find, "Escape");
     expect(button("Progress updates").getAttribute("aria-expanded")).toBe("false");
   });
@@ -769,7 +791,7 @@ describe("transcript and requests", () => {
   it("follows layout growth, suspends on an upward wheel gesture, and follows again after scrolling down", async () => {
     const state: ThreadState = {...idle, messages: [{id: "head", role: "user", text: "First turn"}]};
     await render({state});
-    const viewport = container.querySelector<HTMLElement>(".tn-chat-viewport")!;
+    const viewport = container.querySelector<HTMLElement>(".hvc-chat-viewport")!;
     let height = 1000;
     let top = 600;
     Object.defineProperties(viewport, {
@@ -810,7 +832,7 @@ describe("transcript and requests", () => {
     vi.stubGlobal("ResizeObserver", class {
       constructor(private callback: () => void) {}
       observe(node: Element) {
-        if (node.matches(".tn-chat-timeline")) resize = this.callback;
+        if (node.matches(".hvc-chat-timeline")) resize = this.callback;
       }
       unobserve() {}
       disconnect() {}
@@ -821,7 +843,7 @@ describe("transcript and requests", () => {
         {id: "reply", role: "assistant", text: "Finished."},
       ]};
       await render({state});
-      const viewport = container.querySelector<HTMLElement>(".tn-chat-viewport")!;
+      const viewport = container.querySelector<HTMLElement>(".hvc-chat-viewport")!;
       let height = 600;
       Object.defineProperties(viewport, {
         scrollHeight: {get: () => height},
@@ -853,13 +875,13 @@ describe("transcript and requests", () => {
     await key(window, "f", { metaKey: true });
     const find = container.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]')!;
     await input(find, "alpha");
-    expect(container.querySelector(".tn-chat-find")?.textContent).toBe("1/2");
+    expect(container.querySelector(".hvc-chat-find")?.textContent).toBe("1/2");
     expect(container.querySelector("mark.is-current-match")?.textContent).toBe("Alpha");
     await key(find, "Enter");
-    expect(container.querySelector(".tn-chat-find")?.textContent).toBe("2/2");
+    expect(container.querySelector(".hvc-chat-find")?.textContent).toBe("2/2");
     expect(container.querySelector("mark.is-current-match")?.textContent).toBe("alpha");
     await key(find, "Escape");
-    expect(container.querySelector(".tn-chat-find")).toBeNull();
+    expect(container.querySelector(".hvc-chat-find")).toBeNull();
     expect(document.activeElement).toBe(prompt());
   });
 
@@ -1087,7 +1109,7 @@ describe("draft lifetime across surfaces", () => {
   it("shows why a thread could not be un-settled and leaves the button", async () => {
     await render({ onUnsettle: async () => { throw new Error("This thread is no longer available."); } });
     await click(button("Un-settle"));
-    expect(container.querySelector('.tn-chat-composer-error')?.textContent).toContain("This thread is no longer available.");
+    expect(container.querySelector('.hvc-chat-composer-error')?.textContent).toContain("This thread is no longer available.");
     expect(button("Un-settle")).toBeDefined();
   });
 

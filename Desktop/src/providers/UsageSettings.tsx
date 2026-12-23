@@ -142,7 +142,7 @@ export function UsageSettings({workspace, invoke, initialMetric, onDismiss}: Usa
       setHidden={ids => { setHidden(ids); if (atModel) back(); }}
       setMetric={next => { setMetric(next); setRefresh(0); }} refresh={() => setRefresh(current => current + 1)} close={onDismiss} />
     <ScrollArea className="min-h-0 flex-1" observeContent>
-      <div className="tn-provider-settings provider-usage mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
+      <div className="hvc-provider-settings provider-usage mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6">
         {error && <div className="provider-error" role="alert">{error}</div>}
         {metric === "limits" ? <>
           {showingLimits.map(limit => <ProviderLimitsCard key={limit.provider} limit={limit} accentColor={workspace.providers?.[limit.provider]?.accentColor} />)}

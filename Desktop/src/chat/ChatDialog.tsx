@@ -11,7 +11,7 @@ interface ChatDialogProps {
 
 export function ChatDialog({ title, children, onClose, actions, className }: ChatDialogProps) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogPopup aria-modal="true" className={"tn-chat-dialog " + (className ?? "")}>
+    <DialogPopup aria-modal="true" className={"hvc-chat-dialog " + (className ?? "")}>
       <DialogHeader className="pb-3"><DialogTitle>{title}</DialogTitle></DialogHeader>
       <div className="min-h-0 space-y-2 overflow-auto px-6 pb-5 text-sm text-secondary-label [&_[role=alert]]:text-destructive-foreground">
         {children}

@@ -11,7 +11,7 @@ import { EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { COMPOSER_UNDO_GROUP_DELAY, groupUndoByChangeKind, markAsClipboardEdit, markAsCompositionReplace, type ComposerChangeKind } from "./composerUndoGrouping";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from "@tiptap/react";
-import { GitPullRequest, MessagesSquare, Paperclip } from "lucide-react";
+import { CircleDot, GitPullRequest, MessagesSquare, Paperclip } from "lucide-react";
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
 
@@ -68,14 +68,14 @@ function TokenView({ node }: NodeViewProps) {
   const title = kind === "file" ? t("Attached file, " + label + ", " + size, "添付ファイル、" + label + "、" + size)
     : kind === "mention" ? t("Preview " + target, target + " をプレビュー")
     : side || kind === "thread" ? t("Thread, " + label, "スレッド、" + label) : label;
-  const chip = <ContextChip kind={side ? "thread" : kind === "file" ? "neutral" : kind} dir="ltr" contentEditable={false} spellCheck={false}
+  const chip = <ContextChip kind={side ? "thread" : kind === "file" ? "neutral" : kind === "issue" ? "pull-request" : kind} dir="ltr" contentEditable={false} spellCheck={false}
     render={kind === "skill" ? undefined : <button type="button" tabIndex={-1} />}
     aria-label={title} data-composer-mention-chip={kind === "mention" || undefined}
     onClick={event => context?.open?.(node.attrs as PromptToken, event.metaKey || event.ctrlKey)}>
     {kind === "mention" ? <PierreEntryIcon pathValue={target} kind="file" />
       : side && context?.project ? <ProjectIcon project={context.project} size={14} />
       : kind === "thread" ? <MessagesSquare /> : kind === "skill" ? <SkillChipIcon />
-      : kind === "file" ? <Paperclip />
+      : kind === "file" ? <Paperclip /> : kind === "issue" ? <CircleDot />
       : <GitPullRequest />}
     <ContextChipLabel>{kind === "file" ? middleTruncateAttachmentName(label) : label}</ContextChipLabel>
   </ContextChip>;
@@ -192,7 +192,7 @@ export function PromptEditor(props: Props) {
     enablePasteRules: false,
     editorProps: {
       attributes: {
-        class: "tn-chat-prompt composer-tiptap", role: "textbox", "aria-multiline": "true",
+        class: "hvc-chat-prompt composer-tiptap", role: "textbox", "aria-multiline": "true",
         "aria-autocomplete": "list", "data-keybinding-scope": "composer", spellcheck: "true",
       },
       // Modified Enter belongs to the application's remappable send binding.
@@ -214,7 +214,7 @@ export function PromptEditor(props: Props) {
       handleDrop: () => true,
     },
     onUpdate({ editor, transaction }) {
-      if (transaction.getMeta("tnDraft")) return;
+      if (transaction.getMeta("hvcDraft")) return;
       const { doc, selection } = editor.state;
       const text = promptText(doc);
       const ids = referenceIDs(doc);
@@ -223,7 +223,7 @@ export function PromptEditor(props: Props) {
       latest.current.onChange(text, promptText(doc, selection.from).length, refs);
     },
     onSelectionUpdate({ editor, transaction }) {
-      if (transaction.docChanged || transaction.getMeta("tnDraft")) return;
+      if (transaction.docChanged || transaction.getMeta("hvcDraft")) return;
       const { doc, selection } = editor.state;
       latest.current.onSelect?.(promptText(doc), promptText(doc, selection.from).length);
     },
@@ -271,7 +271,7 @@ export function PromptEditor(props: Props) {
       const tr = state.tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap));
       const map = (pos: number) => editorPosition(tr.doc, promptText(state.doc, pos).length);
       tr.setSelection(TextSelection.create(tr.doc, map(state.selection.anchor), map(state.selection.head)));
-      view.dispatch(tr.setMeta("tnDraft", true).setMeta("addToHistory", false));
+      view.dispatch(tr.setMeta("hvcDraft", true).setMeta("addToHistory", false));
       return;
     }
     const doc = state.schema.nodeFromJSON(promptContent(props.value, props.references, skills, props.plainText));
@@ -279,7 +279,7 @@ export function PromptEditor(props: Props) {
     if (caret !== undefined) {
       const transaction = closeHistory(state.tr).replaceWith(0, state.doc.content.size, doc.content);
       transaction.setSelection(TextSelection.create(transaction.doc, position));
-      view.dispatch(transaction.setMeta("tnDraft", true));
+      view.dispatch(transaction.setMeta("hvcDraft", true));
     } else {
       // A new draft (send, queue edit, restore or thread switch) owns its own undo history.
       attachments.current = new Map(props.references.map(item => [item.id, item]));
@@ -288,7 +288,7 @@ export function PromptEditor(props: Props) {
   }, [editor, props.value, referenceKey, props.caret, skills, skillKey]);
 
   return <actions.Provider value={props}>
-    <EditorContent editor={editor} className="tn-chat-editor"
+    <EditorContent editor={editor} className="hvc-chat-editor"
       onFocus={props.onFocus} onBlur={props.onBlur}
       onCompositionStartCapture={() => { composing.current = true; props.onCompositionChange?.(true); }}
       onCompositionEndCapture={() => { composing.current = false; props.onCompositionChange?.(false); }}

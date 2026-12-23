@@ -20,26 +20,26 @@ type Contents<Group extends "icons" | "actions"> = Partial<Record<SidebarRowLayo
 function slot({ id, display, reserve }: SidebarSlot, content: ReactNode) {
   if (display === "hidden" || (!content && !reserve)) return null;
   return <span key={id} data-row-item={id} data-display={display} aria-hidden={!content || undefined}
-    className={id === "status" ? "tn-sidebar-folder-status" : undefined}>{content}</span>;
+    className={id === "status" ? "hvc-sidebar-folder-status" : undefined}>{content}</span>;
 }
 
 export function FolderRow({ layout, title, icons, actions, draftAction, time }: {
   layout: SidebarRowLayout; title: ReactNode; icons: Contents<"icons">;
   actions?: Contents<"actions">; draftAction?: ReactNode; time?: string;
 }) {
-  const markers = <div className="tn-sidebar-folder-icons">
+  const markers = <div className="hvc-sidebar-folder-icons">
     {layout.icons.map(item => slot(item, icons[item.id]))}
   </div>;
-  const controls = <div className="tn-sidebar-row-end">
-    {layout.showTime && time && <span className="tn-sidebar-row-status">{time}</span>}
-    <div className="tn-sidebar-row-actions">
+  const controls = <div className="hvc-sidebar-row-end">
+    {layout.showTime && time && <span className="hvc-sidebar-row-status">{time}</span>}
+    <div className="hvc-sidebar-row-actions">
       {actions ? layout.actions.map(item => slot(item, actions[item.id])) : draftAction}
     </div>
   </div>;
-  const strip = <div className="tn-sidebar-folder-strip" data-side={layout.actionSide}>
+  const strip = <div className="hvc-sidebar-folder-strip" data-side={layout.actionSide}>
     {layout.actionSide === "left" ? <>{controls}{markers}</> : <>{markers}{controls}</>}
   </div>;
-  return <div className="tn-sidebar-folder-lines">
+  return <div className="hvc-sidebar-folder-lines">
     {layout.titleFirst ? <>{title}{strip}</> : <>{strip}{title}</>}
   </div>;
 }

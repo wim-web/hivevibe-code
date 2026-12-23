@@ -71,13 +71,13 @@ export function ComparisonPicker({ repository, base, onOpenBranch, onSelect }: {
   const display = (id: string) => byRef.get(id)?.name ?? automatic;
   const filtered = items.filter(id => display(id).toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-xs text-muted-foreground" aria-label={description}>
-    <span className="tn-diff-head min-w-0 items-center gap-2 overflow-hidden" title={description}>
+    <span className="hvc-diff-head min-w-0 items-center gap-2 overflow-hidden" title={description}>
       {repository.branch && onOpenBranch
         ? <button className="min-w-0 max-w-48 truncate hover:text-foreground" type="button" data-slot="diff-head" onClick={onOpenBranch}>{head}</button>
         : <span className="min-w-0 max-w-48 truncate">{head}</span>}
       <ArrowRight className="size-3.5 shrink-0 opacity-70" />
     </span>
-    <span className="tn-diff-vs" title={description}>vs</span>
+    <span className="hvc-diff-vs" title={description}>vs</span>
     <Combobox items={items} filteredItems={filtered} value={base ?? "auto"} autoHighlight
       onOpenChange={open => { if (!open) setQuery(""); }}
       onValueChange={value => { if (value) onSelect(value === "auto" ? undefined : value); }}>

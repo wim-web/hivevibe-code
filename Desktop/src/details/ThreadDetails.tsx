@@ -63,12 +63,12 @@ export function ThreadDetailsPopover({ anchor, close, ...props }: ThreadDetailsP
     function outside(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Element) || anchor.contains(target) || popup.current?.contains(target) ||
-          target.closest("[data-slot=dialog-viewport], [data-slot=dialog-backdrop], .tn-chat-dialog-backdrop, [data-sidebar-popup], [data-slot$=positioner]")) return;
+          target.closest("[data-slot=dialog-viewport], [data-slot=dialog-backdrop], .hvc-chat-dialog-backdrop, [data-sidebar-popup], [data-slot$=positioner]")) return;
       dismiss.current(false);
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (event.target instanceof Element && event.target.closest("[data-slot=dialog-viewport], [data-slot=dialog-backdrop], .tn-chat-dialog-backdrop, [data-sidebar-popup], [data-slot$=positioner]")) return;
+      if (event.target instanceof Element && event.target.closest("[data-slot=dialog-viewport], [data-slot=dialog-backdrop], .hvc-chat-dialog-backdrop, [data-sidebar-popup], [data-slot$=positioner]")) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss.current(true);
@@ -81,7 +81,7 @@ export function ThreadDetailsPopover({ anchor, close, ...props }: ThreadDetailsP
     if (!destination) return undefined;
     return (...args: Args) => { close(false); destination(...args); };
   }
-  return createPortal(<div className="tn-thread-details-popover" role="dialog" aria-label={t("Thread details", "スレッド詳細")}
+  return createPortal(<div className="hvc-thread-details-popover" role="dialog" aria-label={t("Thread details", "スレッド詳細")}
     ref={popup} style={style} tabIndex={-1} onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
       event.preventDefault();
@@ -165,7 +165,7 @@ function Details(props: ThreadDetailsProps) {
   const disconnect = state?.sessionReady && !working && !state.toolApprovals?.length && !state.agentQuestions?.length ?
     <DisconnectButton disconnect={() => invoke({ action: "disconnect", threadID })} /> : undefined;
 
-  return <div className="tn-thread-details dropdown-glass" aria-label={t("Thread details", "スレッド詳細")} data-workspace-area="thread-details" data-workspace-order="3"
+  return <div className="hvc-thread-details dropdown-glass" aria-label={t("Thread details", "スレッド詳細")} data-workspace-area="thread-details" data-workspace-order="3"
     onKeyDown={event => {
       if (event.defaultPrevented) return;
       const openOptions = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
@@ -179,16 +179,16 @@ function Details(props: ThreadDetailsProps) {
       event.preventDefault();
       setOptions(previous => !previous);
     }}>
-    {options && <section className="tn-thread-detail-section tn-thread-detail-options" aria-label={t("Show in thread details", "スレッド詳細に表示")}>
-      <div className="tn-thread-section-heading"><h3>{t("Show in thread details", "スレッド詳細に表示")}</h3></div>
+    {options && <section className="hvc-thread-detail-section hvc-thread-detail-options" aria-label={t("Show in thread details", "スレッド詳細に表示")}>
+      <div className="hvc-thread-section-heading"><h3>{t("Show in thread details", "スレッド詳細に表示")}</h3></div>
       {detailItems.map(([key, english, japanese]) => <label key={key}>
         <Checkbox checked={show(key)} disabled={saving} onCheckedChange={() => toggleItem(key)} />{t(english, japanese)}
       </label>)}
-      <Button type="button" size="sm" variant="ghost-muted" className="tn-thread-detail-options-reset" disabled={saving || !prefs} onClick={() => { void updateItems(""); }}>
+      <Button type="button" size="sm" variant="ghost-muted" className="hvc-thread-detail-options-reset" disabled={saving || !prefs} onClick={() => { void updateItems(""); }}>
         {t("Reset to default", "既定値に戻す")}
       </Button>
     </section>}
-    {hasControl && <section className="tn-thread-detail-section">
+    {hasControl && <section className="hvc-thread-detail-section">
       {environment && cloud && <DetailRow icon={<Cloud size={18} />} label={t("Run context: Codex Cloud", "実行環境")}
         title={cloudLabel(thread)}>{cloudLabel(thread)}</DetailRow>}
       {environment && !cloud && <DetailRow icon={<MachineIcon size={18} />} label={t(`Run context: ${props.machine ?? t("This device", "このデバイス")}`, "実行環境")}
@@ -197,7 +197,7 @@ function Details(props: ThreadDetailsProps) {
         {props.machine ?? t("This device", "このデバイス")}
       </DetailRow>}
       {!cloud && show("openIn") && mode !== "newWorktree" && <EditorRow {...props} invoke={invoke} perform={perform} />}
-      {!cloud && !project.kind && (branch || environment) && <div className="tn-thread-workspace-pickers" data-workspace={environment} data-branch={branch}>
+      {!cloud && !project.kind && (branch || environment) && <div className="hvc-thread-workspace-pickers" data-workspace={environment} data-branch={branch}>
         <GitWorkspacePicker panel {...git} workspaceMode={mode} cow={cow} startFromRemote={thread.worktreeStartsFromRemote}
           busy={working} shortcuts={false} receiveCommands={false} />
       </div>}
@@ -205,18 +205,18 @@ function Details(props: ThreadDetailsProps) {
       showActions={show("gitActions")} showChanges={show("changes")} working={working} quiet={draft || !state?.messages.length}
       openExternal={url => { void invoke({ action: "external", url }); }} />}
     </section>}
-    {show("branch") && Boolean(thread.linkedPullRequests?.length || thread.linkedIssues?.length) && <section className="tn-thread-detail-section">
+    {show("branch") && Boolean(thread.linkedPullRequests?.length || thread.linkedIssues?.length) && <section className="hvc-thread-detail-section">
       <LinkedRows links={thread.linkedPullRequests} kind="pullRequest" open={openLinked} />
       <LinkedRows links={thread.linkedIssues} kind="issue" open={openLinked} />
     </section>}
-    {environment && <section className="tn-thread-detail-section">
+    {environment && <section className="hvc-thread-detail-section">
       <DetailRow icon={<ProviderMark provider={model.provider} size={14} />} label={t(`Model: ${model.model}`, `モデル：${model.model}`)}
         title={[model.provider, model.model, !cloud && model.thinkingLevel].filter(Boolean).join(" · ")}>{model.model}</DetailRow>
     </section>}
-    {!cloud && !draft && show("servers") && <div className="tn-thread-detail-section tn-thread-servers">
+    {!cloud && !draft && show("servers") && <div className="hvc-thread-detail-section hvc-thread-servers">
       <ThreadServers key={threadID} threadID={threadID} invoke={bridge.browser} onOpen={() => props.onSurface?.("browser")} />
     </div>}
-    {!draft && show("automations") && (boundTasks || thread.automationRun) && <div className="tn-thread-detail-section">
+    {!draft && show("automations") && (boundTasks || thread.automationRun) && <div className="hvc-thread-detail-section">
       <ThreadTasks snapshot={snapshot} threadID={threadID} invoke={bridge.tasks} showChildren={false}
         openThread={id => { void invoke({ action: "select", threadID: id }); }}
         openScheduledTask={onOpenSettings ? openSettings : undefined} openExternal={url => { void invoke({ action: "external", url }); }} />
@@ -226,8 +226,8 @@ function Details(props: ThreadDetailsProps) {
     <BackgroundWork snapshot={snapshot} thread={thread} onOpenChildThread={props.onOpenChildThread} invoke={invoke} readOutput={readOutput} />
     {show("usage") && <UsageRows provider={model.provider} invoke={bridge.provider} onOpen={onOpenSettings ? () => onOpenSettings("usage") : undefined} />}
     {show("context") && state?.contextUsage && <ContextRow usage={state.contextUsage} />}
-    {error && <p role="alert" className="tn-thread-error">{error}</p>}
-    <button type="button" className="tn-thread-detail-row tn-thread-details-choose" aria-expanded={options} onClick={() => setOptions(!options)}>
+    {error && <p role="alert" className="hvc-thread-error">{error}</p>}
+    <button type="button" className="hvc-thread-detail-row hvc-thread-details-choose" aria-expanded={options} onClick={() => setOptions(!options)}>
       <SlidersHorizontal size={14} />{t("Choose what to show", "表示する項目を選択")}
     </button>
   </div>;
@@ -245,7 +245,7 @@ function EditorRow({ thread, snapshot, editors, bridge, invoke, perform }: Pick<
   const anchor = useRef<HTMLDivElement>(null);
   const editor = choices.find(item => item.id === selected) ?? choice;
   return <>
-    <div className="tn-thread-detail-split tn-thread-editor-split" ref={anchor}>
+    <div className="hvc-thread-detail-split hvc-thread-editor-split" ref={anchor}>
       <DetailRow icon={<EditorIcon id={editor.id} />} open={async () => {
         if (pending) return;
         setPending(true);
@@ -256,7 +256,7 @@ function EditorRow({ thread, snapshot, editors, bridge, invoke, perform }: Pick<
         setPending(false);
       }} disabled={pending}>{t(`Open in ${editor.label}`, `${editor.label} で開く`)}</DetailRow>
       {choices.length > 1 && <Menu open={open} onOpenChange={setOpen}>
-        <MenuTrigger className="tn-thread-detail-split-action" aria-label={t("Choose editor", "エディターを選択")}
+        <MenuTrigger className="hvc-thread-detail-split-action" aria-label={t("Choose editor", "エディターを選択")}
           title={t("Choose editor", "エディターを選択")} disabled={pending}><ChevronDown size={16} /></MenuTrigger>
         <MenuPopup align="end" anchor={anchor} className="w-(--anchor-width)" aria-label={t("Choose editor", "エディターを選択")}>
           {choices.map(choice => <MenuItem key={choice.id} disabled={pending}
@@ -297,7 +297,7 @@ function GitDetails({ git, thread, project, onOpenFile, openExternal, onSurface,
   const showGit = showActions && (status?.isRepo === false || error || !quiet || resolveQuickAction(status, working, hasOpenPullRequest).action !== "hint");
   const summary = revision && changes?.revision === revision && (!quiet || changes.insertions > 0 || changes.deletions > 0) ? changes : undefined;
   if (!showGit && !summary) return null;
-  return <section className="tn-thread-source-control" aria-label={t("Source control", "ソース管理")}>
+  return <section className="hvc-thread-source-control" aria-label={t("Source control", "ソース管理")}>
     {showGit && <GitActionsControl {...git} busy={working} hasOpenPullRequest={hasOpenPullRequest} repositoryName={project.title}
       onOpenFile={onOpenFile} onOpenURL={openExternal} />}
     {summary && <DetailRow icon={<FileDiff size={16} />} open={onSurface ? () => onSurface("changes") : undefined}
@@ -329,10 +329,10 @@ function LinkedRows({ links, kind, open }: {
         : state === "draft" ? GitPullRequestDraft : GitPullRequest : state === "closed" ? CircleDotDashed : CircleDot;
       const title = link.snapshot?.title || link.title || link.reference;
       const text = location ? `#${location.ref.number} · ${title}` : title;
-      return <DetailRow key={link.reference} icon={<Icon size={14} className="tn-thread-linked-icon" data-state={state} />}
+      return <DetailRow key={link.reference} icon={<Icon size={14} className="hvc-thread-linked-icon" data-state={state} />}
         title={text} label={text} open={event => open(link, event.metaKey || event.ctrlKey)} alternate={() => open(link, true)}>{text}</DetailRow>;
     })}
-    {links.length > 1 && <button type="button" className="tn-thread-detail-row tn-thread-detail-more" aria-expanded={expanded}
+    {links.length > 1 && <button type="button" className="hvc-thread-detail-row hvc-thread-detail-more" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}><ChevronDown size={14} />{expanded ? t("Show less", "表示を減らす")
         : t(`Show ${links.length - 1} more`, `さらに ${links.length - 1} 件を表示`)}</button>}
   </>;
@@ -340,7 +340,7 @@ function LinkedRows({ links, kind, open }: {
 
 function DisconnectButton({ disconnect }: { disconnect: () => Promise<boolean> }) {
   const [pending, setPending] = useState(false);
-  return <button type="button" className="icon tn-thread-detail-split-action" disabled={pending} aria-label={t("Disconnect agent session", "エージェントセッションを切断")}
+  return <button type="button" className="icon hvc-thread-detail-split-action" disabled={pending} aria-label={t("Disconnect agent session", "エージェントセッションを切断")}
     title={t("Disconnect agent session", "エージェントセッションを切断")} onClick={async () => {
       setPending(true);
       await disconnect();
@@ -360,7 +360,7 @@ function UsageRows({ provider, invoke, onOpen }: { provider: string; invoke: Pro
     return () => { active = false; window.clearInterval(interval); };
   }, [provider, invoke]);
   if (!data || data.provider !== provider || (!data.error && !data.windows.length)) return null;
-  return <section className="tn-thread-detail-section" aria-label={t("Usage limits", "利用上限")}>
+  return <section className="hvc-thread-detail-section" aria-label={t("Usage limits", "利用上限")}>
     {data.error ? <Meter label={t("Limits", "利用上限")} value={t("Unavailable", "取得できません")} onOpen={onOpen} />
       : data.windows.map(window => {
         const left = Math.round(100 - window.usedPercent);
@@ -379,7 +379,7 @@ function ContextRow({ usage }: { usage: NonNullable<ThreadState["contextUsage"]>
   const tick = maxTokens && autoCompactThreshold ? Math.min(100, 100 * autoCompactThreshold / maxTokens) : undefined;
   const tokens = maxTokens ? `${count.format(usedTokens)} / ${count.format(maxTokens)}` : count.format(usedTokens);
   const tooltip = t(`${tokens} tokens`, `${tokens} トークン`);
-  return <section className="tn-thread-detail-section" aria-label={t("Context window", "コンテキストウィンドウ")}>
+  return <section className="hvc-thread-detail-section" aria-label={t("Context window", "コンテキストウィンドウ")}>
     <Meter label={t("Context", "コンテキスト")} percent={percent} marker={tick} value={percent === undefined ? tokens : `${percent}%`}
       tooltip={tooltip} tone={percent !== undefined && percent >= 90 ? "danger" : percent !== undefined && percent >= 80 ? "warning" : undefined} />
   </section>;
@@ -390,10 +390,10 @@ function ContextRow({ usage }: { usage: NonNullable<ThreadState["contextUsage"]>
 function Meter({ label, value, percent, marker, tone, tooltip, onOpen }: {
   label: string; value: string; percent?: number; marker?: number; tone?: "warning" | "danger"; tooltip?: string; onOpen?: () => void;
 }) {
-  const body = <><span className="tn-thread-ellipsis">{label}</span><span className="tn-thread-meter-track" aria-hidden="true" data-hidden={percent === undefined}>
-    {percent !== undefined && <span className="tn-thread-meter-fill" style={{ width: `${percent}%` }} />}
-    {marker !== undefined && <span className="tn-thread-meter-tick" style={{ left: `${marker}%` }} />}
+  const body = <><span className="hvc-thread-ellipsis">{label}</span><span className="hvc-thread-meter-track" aria-hidden="true" data-hidden={percent === undefined}>
+    {percent !== undefined && <span className="hvc-thread-meter-fill" style={{ width: `${percent}%` }} />}
+    {marker !== undefined && <span className="hvc-thread-meter-tick" style={{ left: `${marker}%` }} />}
   </span><small>{value}</small></>;
-  return onOpen ? <button className="tn-thread-detail-meter" type="button" title={tooltip} data-tone={tone} onClick={onOpen}>{body}</button>
-    : <div className="tn-thread-detail-meter" title={tooltip} data-tone={tone}>{body}</div>;
+  return onOpen ? <button className="hvc-thread-detail-meter" type="button" title={tooltip} data-tone={tone} onClick={onOpen}>{body}</button>
+    : <div className="hvc-thread-detail-meter" title={tooltip} data-tone={tone}>{body}</div>;
 }

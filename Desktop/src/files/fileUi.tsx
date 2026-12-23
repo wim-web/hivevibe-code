@@ -45,7 +45,7 @@ export function FileIconButton({
   label, tip, size = "icon-sm", children, className = "", ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {label: string; tip?: string; size?: ButtonSize}) {
   return <Tooltip>
-    <TooltipTrigger render={<Button variant="ghost" size={size} className={"tn-files-icon-button " + className}
+    <TooltipTrigger render={<Button variant="ghost" size={size} className={"hvc-files-icon-button " + className}
       aria-label={label} {...props} />}>
       {children}
     </TooltipTrigger>
@@ -54,11 +54,11 @@ export function FileIconButton({
 }
 
 export function FileLoading({ label = t("Loading file…", "ファイルを読み込み中…") }: { label?: string }) {
-  return <div className="tn-files-empty" role="status" aria-label={label}><LoaderCircle className="tn-files-spin" size={18} /></div>;
+  return <div className="hvc-files-empty" role="status" aria-label={label}><LoaderCircle className="hvc-files-spin" size={18} /></div>;
 }
 
 export function FileFailure({ message, retry }: { message: string; retry?: () => void }) {
-  return <div className="tn-files-empty tn-files-failure">
+  return <div className="hvc-files-empty hvc-files-failure">
     <p role="alert">{message}</p>
     {retry && <Button size="sm" variant="outline" onClick={retry}>{t("Try again", "再試行")}</Button>}
   </div>;
@@ -71,9 +71,9 @@ export function FilePager({ previous, next, children, previousLabel, nextLabel }
   previousLabel?: string;
   nextLabel?: string;
 }) {
-  return <div className="tn-files-controls">
+  return <div className="hvc-files-controls">
     <FileIconButton label={previousLabel ?? t("Previous page", "前のページ")} disabled={!previous} onClick={previous}><ChevronLeft size={16} /></FileIconButton>
-    <span className="tn-files-page-count">{children}</span>
+    <span className="hvc-files-page-count">{children}</span>
     <FileIconButton label={nextLabel ?? t("Next page", "次のページ")} disabled={!next} onClick={next}><ChevronRight size={16} /></FileIconButton>
   </div>;
 }

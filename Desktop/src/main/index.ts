@@ -96,7 +96,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 function send<K extends keyof Notifications>(target: AppWindow, channel: K, data: Notifications[K]) {
-  if (target.ready && !target.window.isDestroyed()) target.window.webContents.send("tn:" + channel, data);
+  if (target.ready && !target.window.isDestroyed()) target.window.webContents.send("hvc:" + channel, data);
 }
 
 function emit<K extends keyof Notifications>(channel: K, data: Notifications[K]) {
@@ -296,13 +296,13 @@ function receiveImage(path: string) {
 }
 
 function installIPC() {
-  ipcMain.handle("tn:load", async (event, value: unknown) => {
+  ipcMain.handle("hvc:load", async (event, value: unknown) => {
     const target = requireSender(event);
     const action = z.enum(["retry", "restore"]).optional().parse(value);
     opening ??= openWorkspace(action === "restore").finally(() => { opening = undefined; });
     return await opening ?? start(target);
   });
-  ipcMain.on("tn:ready", event => {
+  ipcMain.on("hvc:ready", event => {
     const target = senderOf(event);
     if (!target) return;
     target.ready = true;
@@ -311,14 +311,14 @@ function installIPC() {
     if (host) for (const url of pendingURLs.splice(0)) receiveURL(url);
     if (host) for (const path of pendingImages.splice(0)) receiveImage(path);
   });
-  ipcMain.handle("tn:capture-start", event => {
+  ipcMain.handle("hvc:capture-start", event => {
     const target = requireSender(event);
     if (target.ready && !target.closing && !closing) capture.start();
   });
-  ipcMain.on("tn:capture-dropped", (event, path) => {
+  ipcMain.on("hvc:capture-dropped", (event, path) => {
     if (senderOf(event) && typeof path === "string") capture.dropped(path);
   });
-  ipcMain.handle("tn:update", async (event, value) => {
+  ipcMain.handle("hvc:update", async (event, value) => {
     requireSender(event);
     if (!updater || closing) return;
     const action = z.enum(["check", "download", "install"]).parse(value);
@@ -326,12 +326,12 @@ function installIPC() {
     // The sidebar confirms the restart in its own dialog before it asks for the install.
     await updater.requestInstall(async () => !closing, quit);
   });
-  ipcMain.handle("tn:context-menu", (event, request: unknown) => {
+  ipcMain.handle("hvc:context-menu", (event, request: unknown) => {
     const { window } = requireSender(event);
     if (closing) return null;
     return popupContextMenu({Menu, nativeImage}, window, request);
   });
-  ipcMain.handle("tn:attach", (event, name: unknown, source: unknown) => {
+  ipcMain.handle("hvc:attach", (event, name: unknown, source: unknown) => {
     requireSender(event);
     if (!host || closing) throw new Error("The workspace is closed.");
     if (typeof name !== "string" || !(typeof source === "string" || source instanceof Uint8Array)) {
@@ -339,18 +339,18 @@ function installIPC() {
     }
     return storeAttachment(options.root, name, source);
   });
-  ipcMain.handle("tn:preview", (event, value: unknown) => {
+  ipcMain.handle("hvc:preview", (event, value: unknown) => {
     const { previews } = requireSender(event);
     const url = preview.create(value);
     previews.add(url);
     return url;
   });
-  ipcMain.on("tn:release-preview", (event, url: string) => {
+  ipcMain.on("hvc:release-preview", (event, url: string) => {
     if (!senderOf(event)) return;
     preview.release(url);
     for (const { previews } of windows) previews.delete(url);
   });
-  ipcMain.handle("tn:browser", (event, request) => {
+  ipcMain.handle("hvc:browser", (event, request) => {
     const { window } = requireSender(event);
     if (!browser) throw new Error("The workspace is closed.");
     return browser.handle(browserRequest.parse(request), window);
@@ -360,14 +360,14 @@ function installIPC() {
     provider: true, tasks: true, remote: true, settings: true, keys: true, link: true,
   };
   for (const channel of Object.keys(handles) as Array<keyof typeof handles>) {
-    ipcMain.handle("tn:" + channel, (event, request) => {
+    ipcMain.handle("hvc:" + channel, (event, request) => {
       const { view } = requireSender(event);
       if (!host || !view || closing) throw new Error("The workspace is closed.");
       const { api } = host;
       return host.state.in(view, () => Reflect.apply(api[channel], api, [request]));
     });
   }
-  ipcMain.on("tn:finish-close", (event, ok) => {
+  ipcMain.on("hvc:finish-close", (event, ok) => {
     const target = senderOf(event);
     if (!target) return;
     const cancelled = target.closing === "cancelled";

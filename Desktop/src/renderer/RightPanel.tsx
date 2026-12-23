@@ -188,7 +188,7 @@ export function RightPanel(props: Props) {
     };
     return <>
       {/* T3 Code v0.1.16, apps/web/src/components/chat/SideThreadPane.tsx (MIT). */}
-      <div className="tn-side-actions flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+      <div className="hvc-side-actions flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
         <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir="auto">{side?.title ?? target.thread.title}</h2>
         {aside ? <>
           <Tooltip>
@@ -225,18 +225,18 @@ export function RightPanel(props: Props) {
 
   function unavailable() {
     if (cloud && (active?.kind === "files" || active?.kind === "terminal" || active?.kind === "changes")) {
-      return <div className="tn-panel-empty" role="status">{t("Local tools are unavailable in a Codex Cloud thread.", "Codex Cloud のスレッドではこの Mac のツールは使えません。")}</div>;
+      return <div className="hvc-panel-empty" role="status">{t("Local tools are unavailable in a Codex Cloud thread.", "Codex Cloud のスレッドではこの Mac のツールは使えません。")}</div>;
     }
-    return <div className="tn-panel-empty" role="status">{t("This thread is no longer available.", "このスレッドは利用できません。")}</div>;
+    return <div className="hvc-panel-empty" role="status">{t("This thread is no longer available.", "このスレッドは利用できません。")}</div>;
   }
 
   const browserVisible = active?.kind === "browser";
   const canEditSource = source && !source.thread.providerSubagent && !source.thread.importedPiSessionID;
   // The tab strip and empty surface launcher follow T3 Code v0.1.16,
   // apps/web/src/components/RightPanelTabs.tsx (MIT), adapted to HiveVibe Code's surfaces.
-  return <aside className="tn-right" inert={inert} hidden={!active && !openMenu && !panels.open} aria-label={t("Right panel", "右パネル")}>
-    <header className="tn-tabstrip">
-      <div className="tn-tabs" role="tablist">
+  return <aside className="hvc-right" inert={inert} hidden={!active && !openMenu && !panels.open} aria-label={t("Right panel", "右パネル")}>
+    <header className="hvc-tabstrip">
+      <div className="hvc-tabs" role="tablist">
         {panels.items.map(panel => {
           if (panel.kind === "browser") return <div key="browser" className="contents" ref={setBrowserTabs} />;
           const Icon = panelIcon(panel);
@@ -245,7 +245,7 @@ export function RightPanel(props: Props) {
           const file = panel.kind === "files" ? openFiles[panels.key(panel)] : panel.kind === "attachment" ? panel.name : undefined;
           const sideTitle = panel.kind === "side" ? thread.sideChats?.find(entry => entry.id === panel.id)?.title : undefined;
           const title = [sideTitle || file?.split("/").at(-1) || panelTitle(panel), tabSource].filter(Boolean).join(" · ");
-          return <div key={panels.key(panel)} className="tn-tab" data-active={panel === active}>
+          return <div key={panels.key(panel)} className="hvc-tab" data-active={panel === active}>
             <button role="tab" aria-selected={panel === active} onClick={() => selectTab(panel)} title={title}>
               {file ? <PierreEntryIcon kind="file" pathValue={file} className="size-3"/> : <Icon size={12} />}
               <span className={file && panel !== active ? "italic" : undefined}>{title}</span>
@@ -256,10 +256,10 @@ export function RightPanel(props: Props) {
         })}
       </div>
       <Menu open={openMenu} onOpenChange={setOpenMenu}>
-        <MenuTrigger ref={addButton} className="tn-panel-add" aria-label={t("Add panel surface", "パネルにサーフェスを追加")}>
+        <MenuTrigger ref={addButton} className="hvc-panel-add" aria-label={t("Add panel surface", "パネルにサーフェスを追加")}>
           <Plus size={14}/>
         </MenuTrigger>
-        <MenuPopup className="tn-panel-menu" align="start" sideOffset={6} data-keybinding-modal=""
+        <MenuPopup className="hvc-panel-menu" align="start" sideOffset={6} data-keybinding-modal=""
           onKeyDownCapture={surfaceKeys}>
           {choices.map(({ panel, disabled, label, key }) => {
             const Icon = panelIcon(panel);
@@ -284,7 +284,7 @@ export function RightPanel(props: Props) {
           })}
         </MenuPopup>
       </Menu>
-      <div className="tn-thread-header-tools">
+      <div className="hvc-thread-header-tools">
         {props.canMaximize && <HeaderButton
           label={panels.maximized ? t("Restore panel size", "パネルのサイズを元に戻す") : t("Maximize panel", "パネルを最大化")}
           pressed={!!panels.maximized} onClick={panels.toggleMaximized}>
@@ -330,11 +330,11 @@ export function RightPanel(props: Props) {
     <BrowserPanel threadID={threadID} invoke={bridge.browser} subscribe={browserSubscribe} onOpen={openBrowser}
       tabContainer={browserTabs} onEmpty={() => closeTab({ kind: "browser" })}
       visible={browserVisible} suspended={props.suspended} menuOpen={openMenu} miniContainer={props.miniContainer} onClose={panels.hide} />
-    {!active && (panels.open || openMenu) && <section className="tn-panel-empty" role="region" ref={launcher} tabIndex={0}
+    {!active && (panels.open || openMenu) && <section className="hvc-panel-empty" role="region" ref={launcher} tabIndex={0}
       onKeyDown={surfaceKeys} aria-label={t("Open a surface", "サーフェスを開く")}>
-      <div className="tn-panel-launcher">
+      <div className="hvc-panel-launcher">
         <h2>{t("Open a surface", "サーフェスを開く")}</h2>
-        <div className="tn-panel-launcher-options">
+        <div className="hvc-panel-launcher-options">
           {choices.map(({ panel, disabled, label, key }) => {
             const Icon = panelIcon(panel);
             return <button type="button" key={panels.key(panel)} disabled={disabled}

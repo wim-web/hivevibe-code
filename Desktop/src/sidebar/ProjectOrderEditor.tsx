@@ -76,7 +76,7 @@ export function ProjectOrderEditor({ projects, visible, invoke, close }: {
         const name = projectTitle(project);
         const hidden = !visible.has(projectKey(project));
         const previous = rows[i - 1], next = rows[i + 1];
-        return <div className="tn-project-order-row" data-project-order={project.id} key={project.id}
+        return <div className="hvc-project-order-row" data-project-order={project.id} key={project.id}
           data-drop={drop?.id === project.id ? drop.after ? "after" : "before" : undefined}
           data-dragging={dragged?.id === project.id || undefined}
           onDragOver={event => onDrag(event, project)} onDrop={event => onDrag(event, project)}
@@ -86,7 +86,7 @@ export function ProjectOrderEditor({ projects, visible, invoke, close }: {
             const down = event.key === "ArrowDown";
             move(project, down ? next : previous, down);
           }}>
-          <IconButton className="tn-project-grip" label={t(`Move ${name} with the arrow keys or drag`, `${name} を上下キーまたはドラッグで移動`)}
+          <IconButton className="hvc-project-grip" label={t(`Move ${name} with the arrow keys or drag`, `${name} を上下キーまたはドラッグで移動`)}
             disabled={saving || rows.length === 1} draggable={!saving && rows.length > 1}
             onDragStart={event => {
               event.dataTransfer.effectAllowed = "move";
@@ -95,7 +95,7 @@ export function ProjectOrderEditor({ projects, visible, invoke, close }: {
               setDraggedID(project.id);
             }} onDragEnd={finishDrag}><GripVertical /></IconButton>
           <ProjectIcon project={project} size={18} />
-          <span className="tn-sidebar-ellipsis flex-1" title={name}>{name}</span>
+          <span className="hvc-sidebar-ellipsis flex-1" title={name}>{name}</span>
           {hidden && <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
             <EyeOff size={12} />{t("Hidden", "非表示")}
           </span>}
@@ -119,16 +119,16 @@ export function ProjectOrderEditor({ projects, visible, invoke, close }: {
       {t("Reorder projects", "プロジェクトの並べ替え")}
       <span className="text-xs font-normal text-muted-foreground">{t(String(items.length), `${items.length} 件`)}</span>
     </h2>
-    <div className="tn-sidebar-scroll px-2">
+    <div className="hvc-sidebar-scroll px-2">
       {section(true)}{section(false)}
       <p className="mx-2 mb-3 text-xs text-muted-foreground">
         {t("Drag or use the arrows to reorder projects everywhere.", "ドラッグまたは矢印で移動。すべての画面に反映されます。")}
       </p>
     </div>
-    {error && <div role="alert" className="tn-sidebar-error">{error}</div>}
+    {error && <div role="alert" className="hvc-sidebar-error">{error}</div>}
     <div className="flex shrink-0 items-center gap-2 border-t border-sidebar-border p-2">
       <IconButton label={t("Reset changes", "変更を元に戻す")} disabled={saving || !changed} onClick={() => setDraft(undefined)}><Undo2 /></IconButton>
-      <span className="tn-sidebar-space" />
+      <span className="hvc-sidebar-space" />
       <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={close}>{t("Cancel", "キャンセル")}</Button>
       <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{t("Done", "完了")}</Button>
     </div>

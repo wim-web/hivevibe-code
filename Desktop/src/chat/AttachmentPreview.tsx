@@ -80,7 +80,7 @@ export function AttachmentPreview({ item, close, copy, embedded }: {
       <File className="size-10 text-muted-foreground" />
       <span className="max-w-full break-all font-medium">{item.name}</span>
       <p className="text-muted-foreground">{t("The agent receives a path to a saved copy.", "エージェントには保存したコピーのパスが渡されます。")}</p>
-    </div> : text !== undefined ? <pre className="tn-chat-text-file min-h-0 overflow-auto whitespace-pre-wrap wrap-anywhere py-2 font-mono text-[length:var(--code-size)] leading-5">
+    </div> : text !== undefined ? <pre className="hvc-chat-text-file min-h-0 overflow-auto whitespace-pre-wrap wrap-anywhere py-2 font-mono text-[length:var(--code-size)] leading-5">
       {lines && lines.length <= 4096
         ? lines.map((line, index) => <span className="relative block min-h-5 ps-[42px] pe-3" key={index} data-line={index + 1}>
           {line}{index < lines.length - 1 ? "\n" : ""}

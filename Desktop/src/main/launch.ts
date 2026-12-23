@@ -17,7 +17,7 @@ export function mergeLoginEnvironment(inherited: NodeJS.ProcessEnv, output = "")
   const paths = [env.PATH, inherited.PATH].flatMap(p => p?.split(":") ?? []).filter(isAbsolute);
   env.PATH = [...new Set([...paths, ...directories])].join(":");
   for (const key of Object.keys(env)) {
-    if (/^(HVC_|TNCODE_|T3CODE_THREAD_ID$|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/.test(key)) delete env[key];
+    if (/^(HVC_|T3CODE_THREAD_ID$|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/.test(key)) delete env[key];
   }
   return env;
 }

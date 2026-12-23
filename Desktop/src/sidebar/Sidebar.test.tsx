@@ -163,7 +163,7 @@ it("commits a drag only on drop and lets the user retry a failed save", async ()
     Object.defineProperty(event, "dataTransfer", { value: transfer });
     await act(async () => { el.dispatchEvent(event); });
   }
-  const grip = element(`[data-project-order="${alpha}"] .tn-project-grip`);
+  const grip = element(`[data-project-order="${alpha}"] .hvc-project-grip`);
   const target = element(`[data-project-order="${beta}"]`);
   await drag(grip, "dragstart");
   await drag(target, "dragover");
@@ -359,7 +359,7 @@ it("uses Electron menus to invoke the selected submenu action and ignores dismis
     await context(testID("thread-" + a));
     expect(showContextMenu).toHaveBeenCalledTimes(1);
     expect(showContextMenu).toHaveBeenCalledWith(expect.objectContaining({source: "mouse", x: 30}));
-    expect(document.querySelector(".tn-sidebar-menu")).toBeNull();
+    expect(document.querySelector(".hvc-sidebar-menu")).toBeNull();
     expect(props.invoke).toHaveBeenCalledWith({action: "copy", text: "/test/Alpha"});
     const previous = vi.mocked(props.invoke).mock.calls.length;
     showContextMenu.mockResolvedValueOnce(null);
@@ -414,7 +414,7 @@ it("snoozes using a custom duration, reports bad input, and uses the host undo s
   await useClick(testID(`snooze-thread-${a}`));
   await useClick(button("Custom…", "[role='menuitem']"));
   await useClick(button("Duration"));
-  const form = element<HTMLFormElement>("#tn-sidebar-custom-snooze-form");
+  const form = element<HTMLFormElement>("#hvc-sidebar-custom-snooze-form");
   const input = form.querySelector<HTMLInputElement>("input[data-slot='number-field-input']")!;
   await change(input, "0");
   await submit(form);
@@ -461,7 +461,7 @@ it("quotes a sidebar thread into the open draft without changing selection and o
   const draw = () => render(<MessageQuotes workspace={snapshot.workspace} invoke={invoke} report={vi.fn()} openThread={open}>
     <Sidebar {...attributes(snapshot, invoke)} />
   </MessageQuotes>);
-  const quote = (threadID: string) => document.querySelector<HTMLButtonElement>(`[data-thread-row="${threadID}"] .tn-sidebar-quote`);
+  const quote = (threadID: string) => document.querySelector<HTMLButtonElement>(`[data-thread-row="${threadID}"] .hvc-sidebar-quote`);
   snapshot.workspace.projects[1]!.conversations.push(thread(draft, "Not sent", { isDraft: true, composerText: "Draft" }));
   await draw();
   expect(quote(a)).toBeNull();
@@ -470,7 +470,7 @@ it("quotes a sidebar thread into the open draft without changing selection and o
   await useClick(quote(b)!);
   expect(invoke).toHaveBeenCalledExactlyOnceWith({ action: "quoteThread", threadID: b, targetID: a });
   expect(open).not.toHaveBeenCalled();
-  expect(document.querySelector(".tn-toast")?.textContent).not.toContain("Open");
+  expect(document.querySelector(".hvc-toast")?.textContent).not.toContain("Open");
   await useClick(button("Undo"));
   expect(invoke).toHaveBeenLastCalledWith({ action: "removeQuotes", threadID: a, attachmentIDs: [id(91)] });
   snapshot.workspace.projects[0]!.conversations[0]!.composerSubmission = { id: id(92) };
@@ -554,7 +554,7 @@ describe("dragging a thread onto the composer", () => {
     return invoke;
   }
   const row = (threadID: string) => element(`[data-thread-row="${threadID}"]`);
-  const hint = () => document.querySelector(".tn-chat-quote-drop")?.textContent;
+  const hint = () => document.querySelector(".hvc-chat-quote-drop")?.textContent;
 
   it.each([{ grouped: false }, { grouped: true }])(
     "quotes the whole thread when grouped by project is $grouped", async ({ grouped }) => {
@@ -566,7 +566,7 @@ describe("dragging a thread onto the composer", () => {
       expect(row(b).draggable).toBe(true);
       await drag(row(b), "dragstart", data);
       expect(data.effectAllowed).toBe("copyMove");
-      expect(document.querySelectorAll(".tn-sidebar-drop-boundary").length > 0).toBe(!grouped);
+      expect(document.querySelectorAll(".hvc-sidebar-drop-boundary").length > 0).toBe(!grouped);
       expect(hint()).toBeUndefined();
       expect(await drag(composer, "dragover", data)).toBe(true);
       expect(data.dropEffect).toBe("copy");
@@ -602,7 +602,7 @@ describe("dragging a thread onto the composer", () => {
       expect(data.effectAllowed).toBe(effect);
       expect(data.types).toContain(paneDragType);
       expect(onThreadDrag).toHaveBeenLastCalledWith(threadID);
-      expect(document.querySelectorAll(".tn-sidebar-drop-boundary").length > 0).toBe(reorders);
+      expect(document.querySelectorAll(".hvc-sidebar-drop-boundary").length > 0).toBe(reorders);
       await drag(row(threadID), "dragend", data);
       expect(onThreadDrag).toHaveBeenLastCalledWith();
     }
@@ -731,7 +731,7 @@ describe("two-line project rows", () => {
     return { snapshot, device, project, parent, props };
   }
   const row = () => element(`[data-thread-row="${a}"]`);
-  const icons = () => element(`[data-thread-row="${a}"] .tn-sidebar-folder-icons`);
+  const icons = () => element(`[data-thread-row="${a}"] .hvc-sidebar-folder-icons`);
 
   it("keeps the default actions on the right of the icon row regardless of the available badges", async () => {
     const { snapshot, props } = setup();
@@ -744,13 +744,13 @@ describe("two-line project rows", () => {
     await draw();
     const check = (id: string, expected: HTMLElement[]) => {
       const selector = `[data-thread-row="${id}"]`;
-      const strip = element(`${selector} .tn-sidebar-folder-strip`);
-      const actions = element(`${selector} .tn-sidebar-row-actions`);
-      const badges = element(`${selector} .tn-sidebar-folder-icons`);
+      const strip = element(`${selector} .hvc-sidebar-folder-strip`);
+      const actions = element(`${selector} .hvc-sidebar-row-actions`);
+      const badges = element(`${selector} .hvc-sidebar-folder-icons`);
       expect(strip.dataset.side).toBe("right");
       expect(strip.firstElementChild).toBe(badges);
       expect(strip.lastElementChild).toBe(actions.parentElement);
-      expect(strip.nextElementSibling?.classList.contains("tn-sidebar-thread-title")).toBe(true);
+      expect(strip.nextElementSibling?.classList.contains("hvc-sidebar-thread-title")).toBe(true);
       expect([...actions.children].map(slot => slot.getAttribute("data-row-item"))).toEqual(["quote", "settle", "menu"]);
       expect([...actions.querySelectorAll("button")]).toEqual(expected);
       expect(getComputedStyle(strip).height).toBe("20px");
@@ -759,12 +759,12 @@ describe("two-line project rows", () => {
         if (slot.firstElementChild) expect(getComputedStyle(slot.firstElementChild).pointerEvents).toBe("none");
       }
     };
-    const quote = element(`[data-thread-row="${b}"] .tn-sidebar-quote`);
+    const quote = element(`[data-thread-row="${b}"] .hvc-sidebar-quote`);
     const settle = testID(`settle-thread-${b}`);
     const menu = testID(`thread-menu-${b}`);
     check(a, [testID(`settle-thread-${a}`), testID(`thread-menu-${a}`)]);
     check(b, [quote, settle, menu]);
-    const title = (id: string) => getComputedStyle(element(`[data-thread-row="${id}"] .tn-sidebar-thread-title`));
+    const title = (id: string) => getComputedStyle(element(`[data-thread-row="${id}"] .hvc-sidebar-thread-title`));
     expect(title(a).fontWeight).toBe("500");
     source.linkedIssues = [{ reference: "https://github.com/example/repo/issues/469", title: "Review" }];
     source.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/482", title: "Fix" }];
@@ -773,7 +773,7 @@ describe("two-line project rows", () => {
     await draw();
     check(b, [quote, settle, menu]);
     expect(title(b).fontWeight).toBe("400");
-    expect(getComputedStyle(element(".tn-sidebar")).getPropertyValue("--folder-icon-size")).toBe("14px");
+    expect(getComputedStyle(element(".hvc-sidebar")).getPropertyValue("--folder-icon-size")).toBe("14px");
     await key(testID(`thread-${b}`), "Tab");
     await act(async () => quote.focus());
     expect(document.activeElement).toBe(quote);
@@ -790,7 +790,7 @@ describe("two-line project rows", () => {
     parent.linkedPullRequests = [{ reference: "https://github.com/example/repo/pull/482", title: "Review" }];
     const check = async (badge?: string) => {
       await render(<Sidebar {...props} />);
-      const slot = element(".tn-sidebar-folder-status");
+      const slot = element(".hvc-sidebar-folder-status");
       expect(icons().firstElementChild).toBe(slot);
       expect([...icons().children].slice(0, 4).map(item => item.getAttribute("data-row-item"))).toEqual(["status", "provider", "device", "pr"]);
       expect(slot.querySelector("[data-status]")?.getAttribute("data-status")).toBe(badge);
@@ -809,7 +809,7 @@ describe("two-line project rows", () => {
     await check("woke");
     snapshot.threads[a].phase = "running";
     await check("working");
-    expect(icons().querySelectorAll(".tn-sidebar-woke")).toHaveLength(1);
+    expect(icons().querySelectorAll(".hvc-sidebar-woke")).toHaveLength(1);
   });
 
   it("honors left-side, reordered, always-on and hidden actions without changing the single-line menu", async () => {
@@ -831,13 +831,13 @@ describe("two-line project rows", () => {
     layout.icons.find(item => item.id === "provider")!.display = "hover";
     const css = readFileSync(join(import.meta.dirname, "sidebar.css"), "utf8");
     await render(<><style>{css}</style><Sidebar {...props}/></>);
-    const strip = row().querySelector(".tn-sidebar-folder-strip")!;
-    expect(strip.previousElementSibling?.classList.contains("tn-sidebar-thread-title")).toBe(true);
-    expect(strip.firstElementChild?.classList.contains("tn-sidebar-row-end")).toBe(true);
-    expect(strip.querySelector(".tn-sidebar-row-status")).toBeNull();
-    expect(element(".tn-sidebar").style.getPropertyValue("--folder-lines")).toBe("1");
-    expect(element(".tn-sidebar").style.getPropertyValue("--folder-title-size")).toBe("16px");
-    const actions = strip.querySelector(".tn-sidebar-row-actions")!;
+    const strip = row().querySelector(".hvc-sidebar-folder-strip")!;
+    expect(strip.previousElementSibling?.classList.contains("hvc-sidebar-thread-title")).toBe(true);
+    expect(strip.firstElementChild?.classList.contains("hvc-sidebar-row-end")).toBe(true);
+    expect(strip.querySelector(".hvc-sidebar-row-status")).toBeNull();
+    expect(element(".hvc-sidebar").style.getPropertyValue("--folder-lines")).toBe("1");
+    expect(element(".hvc-sidebar").style.getPropertyValue("--folder-title-size")).toBe("16px");
+    const actions = strip.querySelector(".hvc-sidebar-row-actions")!;
     expect(actions.children).toHaveLength(1);
     const menu = testID(`thread-menu-${a}`);
     expect(actions.firstElementChild?.firstElementChild).toBe(menu);
@@ -863,17 +863,17 @@ describe("two-line project rows", () => {
     parent.linkedIssues = [{ reference: "https://github.com/example/repo/issues/469", title: "Review" }];
     parent.unseenTurnEnd = "done";
     await render(<Sidebar {...props} />);
-    expect(row().querySelector(".tn-sidebar-thread-title")?.textContent).toBe(parent.title);
+    expect(row().querySelector(".hvc-sidebar-thread-title")?.textContent).toBe(parent.title);
     expect(icons().textContent).toBe("");
-    expect(row().querySelector(".tn-sidebar-thread-title")?.classList.contains("tn-sidebar-ellipsis")).toBe(false);
-    expect(icons().querySelector(".tn-sidebar-device .lucide-laptop")).toBeTruthy();
-    expect(icons().querySelector(".tn-sidebar-provider")?.getAttribute("aria-label")).toBe("Codex");
+    expect(row().querySelector(".hvc-sidebar-thread-title")?.classList.contains("hvc-sidebar-ellipsis")).toBe(false);
+    expect(icons().querySelector(".hvc-sidebar-device .lucide-laptop")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-provider")?.getAttribute("aria-label")).toBe("Codex");
     expect(icons().querySelector("[data-status=done]")?.getAttribute("aria-label")).toBe("Done");
     const pr = testID(`thread-row-pull-request-${a}`);
     expect(pr.getAttribute("aria-label")).toContain("PR #482");
     expect(pr.dataset.check).toBe("failed");
     await act(async () => testID(`thread-${a}`).focus());
-    const hover = element(".tn-sidebar-hover-card-content");
+    const hover = element(".hvc-sidebar-hover-card-content");
     for (const text of [parent.title, "Done", "MacBook Pro", "Codex · stub", "PR #482", "Checks failing", "Issue #469"]) {
       expect(hover.textContent).toContain(text);
     }
@@ -887,18 +887,18 @@ describe("two-line project rows", () => {
     const { parent, props, device } = setup();
     device.sidebarDeviceIcon = "star";
     await render(<Sidebar {...props} />);
-    expect(icons().querySelector(".tn-sidebar-device .lucide-star")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-device .lucide-star")).toBeTruthy();
     expect(element(`[data-thread-row="${pin}"]`).textContent).toContain("MacBook Pro");
     device.sidebarDeviceIcon = "none";
     await render(<Sidebar {...props} />);
-    expect(icons().querySelector(".tn-sidebar-device")).toBeNull();
+    expect(icons().querySelector(".hvc-sidebar-device")).toBeNull();
     parent.location = { codexCloud: {} };
     await render(<Sidebar {...props} />);
-    expect(icons().querySelector(".tn-sidebar-device .lucide-cloud")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-device .lucide-cloud")).toBeTruthy();
     device.sidebarFolderRowsMultiline = false;
     await render(<Sidebar {...props} />);
-    expect(row().querySelector(".tn-sidebar-folder-lines")).toBeNull();
-    expect(row().querySelector(".tn-sidebar-thread-line")).toBeTruthy();
+    expect(row().querySelector(".hvc-sidebar-folder-lines")).toBeNull();
+    expect(row().querySelector(".hvc-sidebar-thread-line")).toBeTruthy();
   });
 
   it("shows work that outlives a turn without duplicating the working or waiting badge", async () => {
@@ -911,26 +911,26 @@ describe("two-line project rows", () => {
     ] };
     await render(<Sidebar {...props} />);
     expect(icons().querySelector("[data-status=working]")).toBeTruthy();
-    expect(icons().querySelector(".tn-sidebar-subagents, .tn-sidebar-background")).toBeNull();
+    expect(icons().querySelector(".hvc-sidebar-subagents, .hvc-sidebar-background")).toBeNull();
     await act(async () => testID(`thread-${a}`).focus());
-    const hover = element(".tn-sidebar-hover-card-content");
+    const hover = element(".hvc-sidebar-hover-card-content");
     expect(hover.textContent).toContain("1 running subagent");
     expect(hover.textContent).toContain("1 running background task");
     snapshot.threads[a].toolApprovals = [{ type: "toolApproval", threadID: a, turnID: "turn", requestID: "id", tool: "bash", details: "Run" }];
     await render(<Sidebar {...props} />);
     expect(icons().querySelector("[data-status=approval]")).toBeTruthy();
-    expect(icons().querySelector(".tn-sidebar-subagents")).toBeTruthy();
-    expect(icons().querySelector(".tn-sidebar-background")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-subagents")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-background")).toBeTruthy();
     snapshot.threads[a].toolApprovals = [];
     snapshot.threads[a].phase = "idle";
     await render(<Sidebar {...props} />);
     expect(icons().querySelector("[data-status]")).toBeNull();
-    expect(icons().querySelector(".tn-sidebar-subagents")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-subagents")).toBeTruthy();
     expect(icons().textContent).toBe("");
     snapshot.threads = { ...snapshot.threads, [child]: { phase: "idle", messages: [] } };
     await render(<Sidebar {...props} />);
-    expect(icons().querySelector(".tn-sidebar-subagents")).toBeNull();
-    expect(icons().querySelector(".tn-sidebar-background")).toBeTruthy();
+    expect(icons().querySelector(".hvc-sidebar-subagents")).toBeNull();
+    expect(icons().querySelector(".hvc-sidebar-background")).toBeTruthy();
     snapshot.terminalJobs = { [a]: 2 };
     await render(<Sidebar {...props} />);
     expect(icons().querySelectorAll(".lucide-terminal")).toHaveLength(1);
@@ -991,7 +991,7 @@ describe("thread groups and families in a project folder", () => {
     workspace.delegatedTasks = [{ id: id(50), projectID: beta, parentThreadID: b, childThreadID: task }] as unknown as typeof workspace.delegatedTasks;
     return snapshot;
   }
-  const order = () => Array.from(container.querySelectorAll<HTMLElement>(".tn-sidebar-folder [data-thread-row]"), el => el.dataset.threadRow);
+  const order = () => Array.from(container.querySelectorAll<HTMLElement>(".hvc-sidebar-folder [data-thread-row]"), el => el.dataset.threadRow);
   const nested = () => Array.from(container.querySelectorAll<HTMLElement>(".is-nested"), el => el.dataset.threadRow);
   const row = (threadID: string) => element(`[data-thread-row="${threadID}"]`);
   async function drag(target: HTMLElement, type: string) {
@@ -1010,7 +1010,7 @@ describe("thread groups and families in a project folder", () => {
     expect(visibleSidebarRows(snapshot).map(item => item.thread.id).slice(1, 7)).toEqual(order());
     expect(row(orphan).textContent).toContain("Finished task (settled)");
     expect(row(fork).textContent).not.toContain("Update docs");
-    expect(container.querySelector("[data-thread-group] > .tn-sidebar-thread-group-heading")).toBeNull();
+    expect(container.querySelector("[data-thread-group] > .hvc-sidebar-thread-group-heading")).toBeNull();
   });
 
   it("folds a family, counts it and skips it in keyboard navigation", async () => {
@@ -1024,8 +1024,8 @@ describe("thread groups and families in a project folder", () => {
     folded.workspace.projects[1]!.conversations[0]!.childrenCollapsed = true;
     await render(<Sidebar {...props} snapshot={folded} />);
     expect(order()).toEqual([b, orphan]);
-    expect(row(b).querySelector(".tn-sidebar-family-count")?.textContent).toBe("4");
-    expect(row(b).querySelector(".tn-sidebar-dot")?.getAttribute("data-status")).toBe("working");
+    expect(row(b).querySelector(".hvc-sidebar-family-count")?.textContent).toBe("4");
+    expect(row(b).querySelector(".hvc-sidebar-dot")?.getAttribute("data-status")).toBe("working");
     expect(visibleSidebarRows(folded).map(item => item.thread.id)).not.toContain(task);
     await useClick(testID(`thread-family-${b}`));
     expect(props.invoke).toHaveBeenLastCalledWith({ action: "threadTree", threadID: b, operation: "expand" });

@@ -151,9 +151,9 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
   const senderOf = (window: Window): Sender => ({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
   const window = windows[0]!;
   const sender = senderOf(window);
-  const invoke = (channel: string, payload?: unknown, target = window) => handlers.get("tn:" + channel)!(senderOf(target), payload);
+  const invoke = (channel: string, payload?: unknown, target = window) => handlers.get("hvc:" + channel)!(senderOf(target), payload);
   function events<K extends keyof Notifications>(channel: K, target = window) {
-    return target.webContents.send.mock.calls.filter(([name]) => name === `tn:${channel}`)
+    return target.webContents.send.mock.calls.filter(([name]) => name === `hvc:${channel}`)
       .map(([, data]) => data as Notifications[K]);
   }
   return {
@@ -163,9 +163,9 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
     publish: (patch: Partial<Omit<Snapshot, "revision">>) => state!.publish(patch),
     copy: (...args: Parameters<HostOptions["copy"]>) => options!.copy(...args),
     emit: (...args: Parameters<HostOptions["emit"]>) => options!.emit(...args),
-    async load(event = sender) { return await handlers.get("tn:load")!(event) as Startup; },
-    ready: (target = window) => ipcMain.emit("tn:ready", senderOf(target)),
-    finishClose: (target: Window, ok: boolean) => ipcMain.emit("tn:finish-close", senderOf(target), ok),
+    async load(event = sender) { return await handlers.get("hvc:load")!(event) as Startup; },
+    ready: (target = window) => ipcMain.emit("hvc:ready", senderOf(target)),
+    finishClose: (target: Window, ok: boolean) => ipcMain.emit("hvc:finish-close", senderOf(target), ok),
     /** Chooses File → New Window and loads its page. */
     async openWindow() {
       const file = buildFromTemplate.mock.calls.at(-1)![0].find(({ label }) => label === "File")!.submenu as MenuItemConstructorOptions[];
@@ -174,7 +174,7 @@ async function boot({ project, custom = true, workspace = initial.workspace }: {
       if (windows.length === count) return;
       const opened = windows.at(-1)!;
       const startup = await invoke("load", undefined, opened) as Startup;
-      ipcMain.emit("tn:ready", senderOf(opened));
+      ipcMain.emit("hvc:ready", senderOf(opened));
       opened.emit("focus");
       return { window: opened, startup };
     },
@@ -212,9 +212,9 @@ test("ignores notifications from a frame that has gone away and rejects its comm
   app.publish({ error: "Pending renderer update" });
   const stale = { ...app.sender, senderFrame: null };
 
-  expect(() => app.ipcMain.emit("tn:ready", stale)).not.toThrow();
-  expect(() => app.ipcMain.emit("tn:release-preview", stale, "hvc-frame://frame/old")).not.toThrow();
-  expect(() => app.ipcMain.emit("tn:finish-close", stale, true)).not.toThrow();
+  expect(() => app.ipcMain.emit("hvc:ready", stale)).not.toThrow();
+  expect(() => app.ipcMain.emit("hvc:release-preview", stale, "hvc-frame://frame/old")).not.toThrow();
+  expect(() => app.ipcMain.emit("hvc:finish-close", stale, true)).not.toThrow();
   expect(app.events("changes")).toEqual([]);
   expect(app.releasePreview).not.toHaveBeenCalled();
   expect(app.dispose).not.toHaveBeenCalled();
@@ -270,12 +270,12 @@ test("preload requires active user input to follow a file link or start a captur
   expect(invoke).not.toHaveBeenCalled();
   const tree = { action: "tree", threadID: "fixture" } as const;
   await bridge.files(tree);
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("tn:files", tree);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("hvc:files", tree);
   userActivation.isActive = true;
   await expect(bridge.files(request)).resolves.toEqual({ kind: "ok" });
-  expect(invoke).toHaveBeenLastCalledWith("tn:files", request);
+  expect(invoke).toHaveBeenLastCalledWith("hvc:files", request);
   await bridge.startCapture();
-  expect(invoke).toHaveBeenLastCalledWith("tn:capture-start");
+  expect(invoke).toHaveBeenLastCalledWith("hvc:capture-start");
 });
 
 test("a submitted thread copies a plain link and the native thread reference in the same clipboard write", async () => {
@@ -429,12 +429,12 @@ test("capture only gives the overlay a draggable PNG, never a workspace bridge o
   const area = { x: 10, y: 20, width: 200, height: 90 };
   try {
     expect(await f.invoke("capture-take", { area }, overlay)).toMatchObject({ kind: "image", url: expect.stringContaining("data:image/png") });
-    f.ipcMain.emit("tn:capture-drag", f.sender);
+    f.ipcMain.emit("hvc:capture-drag", f.sender);
     expect(f.window.webContents.startDrag).not.toHaveBeenCalled();
-    f.ipcMain.emit("tn:capture-drag", f.senderOf(overlay));
+    f.ipcMain.emit("hvc:capture-drag", f.senderOf(overlay));
     expect(overlay.webContents.startDrag).toHaveBeenCalledWith({ file: expect.stringMatching(/\.png$/), icon: expect.anything() });
     expect(f.events("image")).toHaveLength(0);
-    f.ipcMain.emit("tn:capture-dropped", f.sender, overlay.webContents.startDrag.mock.calls[0]![0].file);
+    f.ipcMain.emit("hvc:capture-dropped", f.sender, overlay.webContents.startDrag.mock.calls[0]![0].file);
     expect(overlay.destroy).toHaveBeenCalledOnce();
   } finally {
     f.window.close();
@@ -521,7 +521,7 @@ test("without screen access the overlay opens System Settings and becomes a card
   expect(await f.invoke("capture-allow", undefined, overlay)).toEqual({ name: "Fixture", icon: "data:image/png;base64,app" });
   expect(f.openExternal).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Privacy_ScreenCapture"));
   expect(overlay.setBounds).toHaveBeenCalledWith({ x: -356, y: 734, width: 340, height: 150 });
-  f.ipcMain.emit("tn:capture-drag", f.senderOf(overlay));
+  f.ipcMain.emit("hvc:capture-drag", f.senderOf(overlay));
   expect(overlay.webContents.startDrag).toHaveBeenCalledWith({ file: "/Applications/Fixture.app", icon: expect.anything() });
   // The shortcut starts over instead of bringing the card back.
   f.register.mock.calls[0]![1]();

@@ -57,7 +57,7 @@ interface PendingCardsProps extends QuestionControls {
 
 export function PendingCards({ approvals, questions, invoke, ...controls }: PendingCardsProps) {
   if (approvals.length + questions.length === 0) return null;
-  return <div className="tn-chat-pending-stack">
+  return <div className="hvc-chat-pending-stack">
     {approvals.map((approval) => <ApprovalCard key={`${approval.turnID}/${approval.requestID}`} value={approval} invoke={invoke} />)}
     {questions.map((question) => question.secret
       ? <SecretCard key={`${question.scope.turnID}/${question.scope.requestID}`}
@@ -161,7 +161,7 @@ function QuestionCard({ value, invoke, chat, stop }: QuestionControls & { value:
     }
   };
 
-  return <ComposerSurface.Shell role="group" className="tn-chat-question" aria-label={t("Agent question", "エージェントの質問")}
+  return <ComposerSurface.Shell role="group" className="hvc-chat-question" aria-label={t("Agent question", "エージェントの質問")}
     onKeyDown={event => {
       if (!expanded || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.shiftKey ||
           !/^Digit[1-9]$/.test(event.code)) return;
@@ -177,7 +177,7 @@ function QuestionCard({ value, invoke, chat, stop }: QuestionControls & { value:
       expanded={expanded} focused={focused} toggle={open => { cancel(); setExpanded(open); }} dismiss={() => submit({ decision: "decline" })}
       selected={draft.selected} choose={choose} />
     <ComposerSurface.Host>
-      <div className={composerMainSurfaceClassName("tn-chat-composer")} data-composer-surface>
+      <div className={composerMainSurfaceClassName("hvc-chat-composer")} data-composer-surface>
         <PromptEditor key={question.id} field={input} caret={caret} project={chat.project} references={[]} plainText
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} label={t("Type an answer", "回答を入力")}
           placeholder={question.options.length
@@ -195,9 +195,9 @@ function QuestionCard({ value, invoke, chat, stop }: QuestionControls & { value:
         {draft.text.trim().length > 4000 ? <p role="alert" className="px-1 text-xs text-destructive">
           {t("Shorten your answer to 4,000 characters or fewer.", "回答は4,000文字以内にしてください。")}
         </p> : error && <p role="alert" className="px-1 text-xs text-destructive">{error}</p>}
-        <div className="tn-chat-composer-controls">
-          <div className="tn-chat-model-slot">{chat.modelPicker}</div>
-          <div className="tn-chat-composer-actions">
+        <div className="hvc-chat-composer-controls">
+          <div className="hvc-chat-model-slot">{chat.modelPicker}</div>
+          <div className="hvc-chat-composer-actions">
             {chat.permissionPicker}
             {index > 0 && <Button size="sm" variant="outline" disabled={busy} onClick={() => page(index - 1)}>
               {t("Previous", "前へ")}
@@ -245,8 +245,8 @@ function SecretCard({ value, scope, invoke, onExternalLink }: {
     }
   };
 
-  return <section role="group" className="tn-chat-request tn-chat-secret" aria-label={t("Secret request", "シークレットの要求")}>
-    <div className="tn-chat-request-heading"><LockKeyhole size={15} aria-hidden="true" /><strong>{value.label}</strong></div>
+  return <section role="group" className="hvc-chat-request hvc-chat-secret" aria-label={t("Secret request", "シークレットの要求")}>
+    <div className="hvc-chat-request-heading"><LockKeyhole size={15} aria-hidden="true" /><strong>{value.label}</strong></div>
     <p>{value.reason}</p>
     {url && onExternalLink && <a href={url} onClick={(event) => { event.preventDefault(); onExternalLink(url); }}>
       {t("Open setup page", "設定ページを開く")} <ExternalLink size={12} />
@@ -255,9 +255,9 @@ function SecretCard({ value, scope, invoke, onExternalLink }: {
       event.preventDefault();
       if (canSave && !busy) void respond({ decision: "save", values: answer });
     }}>
-      {fields.map(({ name, label, placeholder, secret = true }) => <label key={name} className="tn-chat-secret-field">
+      {fields.map(({ name, label, placeholder, secret = true }) => <label key={name} className="hvc-chat-secret-field">
         <span>{label}</span>
-        <span className="tn-chat-secret-input">
+        <span className="hvc-chat-secret-input">
           <Input type={secret && !visible.get(name) ? "password" : "text"} value={values.get(name) ?? ""} maxLength={65_536}
             disabled={busy} placeholder={placeholder} autoComplete="off" spellCheck={false}
             onChange={(event) => setValues(new Map(values).set(name, event.target.value))} />
@@ -273,7 +273,7 @@ function SecretCard({ value, scope, invoke, onExternalLink }: {
         "チャットの外にある非公開ファイルに保存され、エージェントは24時間アクセスできます。",
       )}</small>
       {error && <p role="alert">{error}</p>}
-      <div className="tn-chat-request-actions">
+      <div className="hvc-chat-request-actions">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void respond({ decision: "decline" })}>{t("Decline", "拒否")}</Button>
         <Button size="sm" type="submit" disabled={busy || !canSave}>{t("Save securely", "安全に保存")}</Button>
       </div>

@@ -1,31 +1,31 @@
-.tn-project-body { min-height: 0; overflow: auto; padding: 4px 8px 8px; font-size: .875rem; }
-.tn-project-pi-row svg {
+.hvc-project-body { min-height: 0; overflow: auto; padding: 4px 8px 8px; font-size: .875rem; }
+.hvc-project-pi-row svg {
   flex-shrink: 0;
   color: var(--muted);
 }
-.tn-project-row-text {
+.hvc-project-row-text {
   display: grid;
   flex: 1;
   gap: 2px;
   min-width: 0;
 }
-.tn-project-row-text > * {
+.hvc-project-row-text > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tn-project-row-text strong {
+.hvc-project-row-text strong {
   font-size: inherit;
 }
-.tn-project-body small {
+.hvc-project-body small {
   color: var(--muted);
 }
-.tn-project-picker mark {
+.hvc-project-picker mark {
   background: transparent;
   color: inherit;
   text-decoration: underline;
 }
-.tn-project-status, .tn-project-error {
+.hvc-project-status, .hvc-project-error {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -34,46 +34,46 @@
   color: var(--muted);
   white-space: pre-wrap;
 }
-.tn-project-error {
+.hvc-project-error {
   color: var(--danger);
 }
-.tn-project-pi-row {
+.hvc-project-pi-row {
   display: flex;
   align-items: flex-start;
   gap: 9px;
   padding: 9px 7px;
 }
-.tn-project-pi-row + .tn-project-pi-row {
+.hvc-project-pi-row + .hvc-project-pi-row {
   border-top: 1px solid var(--border);
 }
-.tn-project-pi-row details {
+.hvc-project-pi-row details {
   flex: 1;
   min-width: 0;
 }
-.tn-project-pi-row summary {
+.hvc-project-pi-row summary {
   display: flex;
   align-items: flex-start;
   gap: 6px;
   cursor: pointer;
 }
-.tn-project-pi-row summary::-webkit-details-marker {
+.hvc-project-pi-row summary::-webkit-details-marker {
   display: none;
 }
-.tn-project-pi-row details[open] summary svg {
+.hvc-project-pi-row details[open] summary svg {
   transform: rotate(90deg);
 }
-.tn-project-pi-row ul {
+.hvc-project-pi-row ul {
   margin: 7px 0 0 20px;
   padding: 0;
   list-style: none;
 }
-.tn-project-pi-row li {
+.hvc-project-pi-row li {
   display: flex;
   align-items: center;
   gap: 9px;
   min-width: 0;
   padding: 6px 0;
 }
-.tn-project-pi-row button {
+.hvc-project-pi-row button {
   flex-shrink: 0;
 }

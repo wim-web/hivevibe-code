@@ -177,7 +177,7 @@ export function BrowserPanel({
     {tabContainer && state?.tabs.map(entry => {
       const title = entry.title || (entry.address ? shortAddress(entry) : t("Browser", "ブラウザー"));
       const current = visible && entry.id === tab?.id;
-      return createPortal(<div className="tn-tab" data-active={current}>
+      return createPortal(<div className="hvc-tab" data-active={current}>
         <button type="button" role="tab" aria-selected={current}
           title={entry.profile === "alternate" ? profileName(entry) + " · " + title : title}
           onClick={() => {

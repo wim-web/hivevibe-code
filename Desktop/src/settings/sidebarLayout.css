@@ -72,7 +72,7 @@ button.sl-handle {
 }
 .sl-preview > * { width: min(256px, 100%); }
 .sl-preview h4 { font-weight: 500; }
-.sl-preview .tn-sidebar {
+.sl-preview .hvc-sidebar {
   padding: 6px 8px 8px;
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--border);
@@ -80,13 +80,13 @@ button.sl-handle {
   gap: 1px;
 }
 .sl-folder { display: flex; align-items: center; gap: 8px; padding-inline: 10px; height: 32px; font-size: .875rem; font-weight: 500; }
-.sl-preview .tn-sidebar-thread { cursor: default; }
-.sl-preview .tn-sidebar-thread-content { pointer-events: auto; }
+.sl-preview .hvc-sidebar-thread { cursor: default; }
+.sl-preview .hvc-sidebar-thread-content { pointer-events: auto; }
 .sl-preview [data-row-item] { cursor: grab; touch-action: none; }
 .sl-preview [data-row-item]:hover { outline: 1px solid var(--border); border-radius: 4px; background: var(--hover); }
 .sl-preview [data-row-item] > * { pointer-events: none; }
-.sl-preview .tn-sidebar-hover-button { display: inline-flex; align-items: center; justify-content: center; height: 20px; color: var(--muted); }
-.sl-preview .tn-sidebar-hover-button svg { width: var(--folder-action-size); height: var(--folder-action-size); }
+.sl-preview .hvc-sidebar-hover-button { display: inline-flex; align-items: center; justify-content: center; height: 20px; color: var(--muted); }
+.sl-preview .hvc-sidebar-hover-button svg { width: var(--folder-action-size); height: var(--folder-action-size); }
 .sl-preview .sl-options button { padding-inline: 6px; font-size: 11px; }
 @container (width < 660px) {
   .sl-grid { grid-template-columns: 1fr; }

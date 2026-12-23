@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Blocks, Folder, GitPullRequest, MessagesSquare, Package, Settings, UserRound } from "lucide-react";
+import { Blocks, CircleDot, Folder, GitPullRequest, MessagesSquare, Package, Settings, UserRound } from "lucide-react";
 import type { Conversation, ThreadState, Workspace } from "../domain";
 import { t } from "../i18n";
+import { actionError } from "../ui/actionError";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PierreEntryIcon } from "../ui/PierreEntryIcon";
@@ -9,12 +10,12 @@ import { ScrollArea } from "../ui/scroll-area";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerCommandMenuLayer } from "./ComposerCommandMenuLayer";
 import type { ComposerTrigger } from "./logic";
-import { foundItems, pullRequestItems, slashItems, threadItems, type MentionFile, type MentionPullRequest, type Suggestion } from "./suggestionItems";
+import { foundItems, githubItems, slashItems, threadItems, type MentionFile, type MentionGithubItem, type Suggestion } from "./suggestionItems";
 
 export interface SuggestionSources {
   threadLinkScope?: string;
   onFindFiles?: (query: string) => Promise<readonly MentionFile[]>;
-  onFindPullRequests?: (query: string) => Promise<readonly MentionPullRequest[]>;
+  onFindGithubItems?: (query: string) => Promise<readonly MentionGithubItem[]>;
 }
 
 function SkillSourceBadge({ skill, slash }: { skill: NonNullable<Suggestion["skill"]>; slash: boolean }) {
@@ -59,12 +60,12 @@ export function useSuggestions({
   trigger?: ComposerTrigger; text: string; state: ThreadState; workspace: Workspace; thread: Conversation;
   sources: SuggestionSources; canModel: boolean; canSide: boolean; canClear: boolean;
 }) {
-  const { onFindFiles, onFindPullRequests, threadLinkScope } = sources;
+  const { onFindFiles, onFindGithubItems, threadLinkScope } = sources;
   const [remote, setRemote] = useState<{ key: string; items: Suggestion[]; error?: string }>();
   const kind = trigger?.kind;
   const query = trigger?.query ?? "";
   const key = `${kind}:${query}`;
-  const load = kind === "path" ? onFindFiles : kind === "pull-request" ? onFindPullRequests : undefined;
+  const load = kind === "path" ? onFindFiles : kind === "pull-request" ? onFindGithubItems : undefined;
   const loadRef = useRef(load);
   loadRef.current = load;
   const canLoad = !!load;
@@ -78,7 +79,7 @@ export function useSuggestions({
         setRemote({ key, items });
       }, (failure) => {
         if (active) setRemote({
-          key, items: [], error: failure instanceof Error ? failure.message : t("Search failed", "検索に失敗しました"),
+          key, items: [], error: failure instanceof Error ? actionError(failure) : t("Search failed", "検索に失敗しました"),
         });
       });
     }, 100);
@@ -89,7 +90,7 @@ export function useSuggestions({
   const remoteItems = remote?.key === key ? remote.items : [];
   const items = kind === "path"
     ? [...remoteItems, ...threadItems(workspace, thread.id, query, threadLinkScope)]
-    : kind === "pull-request" ? pullRequestItems(thread, query, remoteItems)
+    : kind === "pull-request" ? githubItems(thread, query, remoteItems)
     : slashItems(trigger, state.commands, !text.slice(0, trigger.rangeStart).trim(), canModel, canSide, canClear);
   return { items, loading: !!load && remote?.key !== key, error: remote?.key === key ? remote.error : undefined };
 }
@@ -118,6 +119,7 @@ export function Suggestions({ anchor, id, menu, items, index, select, setIndex, 
               {file && <PierreEntryIcon pathValue={item.detail ?? item.label} kind={item.kind === "directory" ? "directory" : "file"}/>}
               {item.kind === "thread" && <MessagesSquare className="size-4 shrink-0 text-secondary-label"/>}
               {item.kind === "pull-request" && <GitPullRequest className="size-4 shrink-0 text-secondary-label"/>}
+              {item.kind === "issue" && <CircleDot className="size-4 shrink-0 text-secondary-label"/>}
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
                   {slashSkill ? <><span className="text-secondary-label">/skill:</span>{item.label.slice(7)}</> : item.label}

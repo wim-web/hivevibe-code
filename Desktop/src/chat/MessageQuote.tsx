@@ -95,7 +95,7 @@ export function QuoteButton({ source }: { source: QuoteSource }) {
   const selection = useContext(Selection);
   const drag = useQuoteDrag();
   if (!quotes) return null;
-  return <button type="button" draggable className="tn-chat-quote" aria-haspopup="dialog"
+  return <button type="button" draggable className="hvc-chat-quote" aria-haspopup="dialog"
     title={t("Choose a draft or drag to a thread in the sidebar", "引用先を選択、またはサイドバーのスレッドへドラッグ")}
     onClick={event => quotes.choose({ anchor: event.currentTarget, source: single(source),
       select: selection ? () => selection.begin(source.messageID) : undefined })}
@@ -246,7 +246,7 @@ export function MessageQuotes({ workspace, previousID, invoke, openThread, repor
     {picker && <QuotePicker workspace={workspace} previousID={previousID} picker={picker} follow={follow} setFollow={setFollow}
       close={() => choose(undefined)} add={id => add({ action: "quoteMessages", ...picker.source, targetID: id },
         { start: id === null, done: picker.done })} />}
-    {receipt && <div className="tn-toast" role="status">
+    {receipt && <div className="hvc-toast" role="status">
       <Quote size={14} className="shrink-0"/>
       <span className="truncate">{t("Quoted in ", "引用を追加 · ")}{receipt.title}</span>
       {receipt.showOpen && <button type="button" className="shrink-0 text-(--link)" onClick={() => {

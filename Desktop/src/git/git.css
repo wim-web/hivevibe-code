@@ -108,26 +108,26 @@
   container: diff-header / inline-size;
 }
 
-.tn-diff-refs { container: diff-refs / inline-size; }
-.tn-diff-head { display: flex; }
-.tn-diff-vs { display: none; }
+.hvc-diff-refs { container: diff-refs / inline-size; }
+.hvc-diff-head { display: flex; }
+.hvc-diff-vs { display: none; }
 /* Reserve the same space for the refs as the T3 header at its layout breakpoint. */
 @container diff-refs (width < 26.625rem) {
-  .tn-diff-head { display: none; }
-  .tn-diff-vs { display: inline; }
+  .hvc-diff-head { display: none; }
+  .hvc-diff-vs { display: inline; }
 }
 @container diff-header (width < 21rem) {
   .git-comparison [role="group"] { display: none; }
 }
 
-.tn-diff-view {
+.hvc-diff-view {
   --code-background: var(--background);
   --diffs-font-family: var(--font-mono);
   --diffs-header-font-family: var(--font-sans);
   --diffs-font-size: var(--code-size);
 }
 
-.tn-diff-view diffs-container {
+.hvc-diff-view diffs-container {
   --diffs-bg: var(--code-background) !important;
   --diffs-light-bg: var(--code-background) !important;
   --diffs-dark-bg: var(--code-background) !important;
@@ -138,8 +138,8 @@
   color: var(--code-foreground) !important;
 }
 
-.tn-diff-open { display: inline-flex; }
-diffs-container:not(:hover) .tn-diff-open:not(:focus-within) { opacity: 0; }
+.hvc-diff-open { display: inline-flex; }
+diffs-container:not(:hover) .hvc-diff-open:not(:focus-within) { opacity: 0; }
 
 .git-toolbar {
   min-height: 26px;

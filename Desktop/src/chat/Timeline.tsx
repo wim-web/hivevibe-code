@@ -87,14 +87,14 @@ function Divider({ children, kind = "compaction" }: {
   children: React.ReactNode; kind?: "compaction" | "handoff" | "lineage";
 }) {
   const Icon = kind === "compaction" ? Minimize2 : kind === "handoff" ? Workflow : GitFork;
-  return <div className="tn-chat-divider"><span><Icon size={13} />{children}</span></div>;
+  return <div className="hvc-chat-divider"><span><Icon size={13} />{children}</span></div>;
 }
 
 // T3 Code v0.1.16 MessagesTimeline.TurnFoldTimelineRow, for the progress
 // update saved in a hvc transcript. It has no per-message wall clock.
 function ProgressDisclosure({text, actions, query}: {text: string; actions: MarkdownActions; query: string}) {
   const [expanded, setExpanded] = useState(Boolean(query));
-  return <div className="tn-chat-progress">
+  return <div className="hvc-chat-progress">
     <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
       <div className="relative flex items-center gap-1">
         <button type="button" data-slot="progress-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
@@ -129,12 +129,12 @@ const TimelineRow = memo(function TimelineRow({
       save: onSaveAttachment ? () => onSaveAttachment(message.id, attachment.id) : undefined,
     },
   })), [message.id, message.attachments, onLoadAttachment, onSaveAttachment]);
-  return <article className={`tn-chat-message ${user ? "is-user" : "is-assistant"} ${endsTurn ? "ends-turn" : ""} ${chosen ? "is-found" : ""}`}
+  return <article className={`hvc-chat-message ${user ? "is-user" : "is-assistant"} ${endsTurn ? "ends-turn" : ""} ${chosen ? "is-found" : ""}`}
     data-quoting={picking || undefined} onClick={picking ? event => {
       if (!(event.target as Element).closest("button, input, a, [role=button]") && !window.getSelection()?.toString()) selection.toggle(message.id);
     } : undefined}
     data-message-id={message.id} aria-label={user ? t("You", "あなた") : t("Assistant", "アシスタント")}>
-    {picking && <input type="checkbox" className="tn-quote-check" checked={selection.ids?.has(message.id)}
+    {picking && <input type="checkbox" className="hvc-quote-check" checked={selection.ids?.has(message.id)}
       aria-label={t("Quote: ", "引用する ")+message.text.slice(0, 80)} onChange={() => selection.toggle(message.id)} />}
     {currentCompaction ? null : message.widget
       ? <Visualization title={message.widget.title} reference={message.widget.id} load={onLoadWidget} />
@@ -158,9 +158,9 @@ const TimelineRow = memo(function TimelineRow({
     {currentCompaction && !message.compactions?.length && <Divider>{isWorking
       ? t("Compacting context…", "コンテキストを圧縮中…") : t("Context compaction", "コンテキストの圧縮")}</Divider>}
     {actionable &&
-      <div className="tn-chat-message-actions">
+      <div className="hvc-chat-message-actions">
         {message.incompleteReply && <small>{message.incompleteReply === "interrupted" ? t("Interrupted", "中断") : t("Truncated", "途中で終了")}</small>}
-        {message.automationTaskID && onOpenAutomation && <button type="button" className="tn-chat-open-automation"
+        {message.automationTaskID && onOpenAutomation && <button type="button" className="hvc-chat-open-automation"
           onClick={() => onOpenAutomation(message.automationTaskID!)}><History size={13} />{t("Open automation", "自動化を開く")}</button>}
         {user && onRewind && !message.steered && <>
           <button className="icon" type="button" disabled={!canRewind} title={canRewind ? t("Edit from here", "ここから編集")
@@ -190,12 +190,12 @@ function UserMessage({ text, steered, attachments, actions, query, open }: {
   return <>
     {images.length > 0 && <SentImages files={images} open={open} withText={!!text || files.length > 0} />}
     {files.length > 0 && <SentFileCards files={files} open={open} withText={!!text} />}
-    {text && <div className="tn-chat-user-bubble" data-joined={!!attachments.length || steered || undefined}>
-      <div className={long && !expanded && !query ? "tn-chat-user-overflow" : undefined}>
+    {text && <div className="hvc-chat-user-bubble" data-joined={!!attachments.length || steered || undefined}>
+      <div className={long && !expanded && !query ? "hvc-chat-user-overflow" : undefined}>
         <UserMessageText text={text} actions={actions} query={query}
           prefix={files.map(file => <span key={file.attachment.id}><SentFileChip file={file} open={open} />{" "}</span>)} />
       </div>
-      {long && !query && <button className="tn-chat-show-message" onClick={() => setExpanded(!expanded)} type="button" aria-expanded={expanded}>
+      {long && !query && <button className="hvc-chat-show-message" onClick={() => setExpanded(!expanded)} type="button" aria-expanded={expanded}>
         {expanded ? t("Show less", "折りたたむ") : t("Show more", "もっと見る")}
       </button>}
     </div>}
@@ -229,7 +229,7 @@ function Notice({ entry, onDismiss }: {
       `スキルを読み込めませんでした。 ${entry.text ?? ""}`) : entry.text;
   if (!text) return null;
   const Icon = entry.code === "secretSaved" ? Check : entry.level === "warning" ? TriangleAlert : entry.level === "error" ? AlertCircle : Info;
-  return <div className={`tn-chat-notice is-${entry.level}`}>
+  return <div className={`hvc-chat-notice is-${entry.level}`}>
     <Icon size={14} /><span className="min-w-0 wrap-anywhere">{text}</span>
     <Button size="icon-micro" variant="ghost-muted" aria-label={t("Dismiss notice", "通知を閉じる")}
       onClick={() => onDismiss(entry.id)}><X /></Button>
@@ -247,7 +247,7 @@ function WorkLogRow({ icon: Icon, label, reason, loading }: {
         <span className="relative w-6 shrink-0 leading-0">
           <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
             <span className="flex size-full items-center justify-center text-icon-muted">
-              <Icon aria-hidden className={"block size-4 shrink-0 stroke-2" + (loading ? " tn-chat-spin" : "")} />
+              <Icon aria-hidden className={"block size-4 shrink-0 stroke-2" + (loading ? " hvc-chat-spin" : "")} />
             </span>
           </span>
         </span>
@@ -272,11 +272,11 @@ function WorktreeStatus({ progress, onAction, background }: {
     catch (err) { setError(err instanceof Error ? err.message : t("Worktree setup failed.", "ワークツリーの準備に失敗しました。")); }
     finally { setBusy(false); }
   }
-  return <div className="tn-chat-worktree pb-3">
+  return <div className="hvc-chat-worktree pb-3">
     <div className="flex min-w-0 items-center gap-2 border-b border-border/60 px-1 pt-1 pb-2 text-sm text-muted-foreground">
       <span role="status" className="flex min-h-6 items-center gap-2">
         {failure ? <AlertCircle size={14} className="shrink-0 text-destructive" aria-hidden />
-          : <LoaderCircle size={14} className="tn-chat-spin shrink-0" aria-hidden />}
+          : <LoaderCircle size={14} className="hvc-chat-spin shrink-0" aria-hidden />}
         {worktreeLabel(progress, t)}
       </span>
       {branch && <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-secondary-label" title={branch}>
@@ -292,7 +292,7 @@ function WorktreeStatus({ progress, onAction, background }: {
         <Button size="xs" variant="ghost-muted" disabled={busy} onClick={() => run("cancel")}>{t("Return to draft", "下書きに戻る")}</Button>
       </div>}
     </div>}
-    {error && <p role="alert" className="tn-chat-action-error">{error}</p>}
+    {error && <p role="alert" className="hvc-chat-action-error">{error}</p>}
   </div>;
 }
 
@@ -367,7 +367,7 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
   })), [launchAttachments]);
   const showForkFrom = !sideChatID && thread.forkOrigin;
   function threadRow(other: Conversation) {
-    return <div className="tn-chat-thread-item" key={other.id}>
+    return <div className="hvc-chat-thread-item" key={other.id}>
       <Workflow size={14} />
       {onThreadLink ? <button onClick={() => onThreadLink(other.id)}>{other.title}<ArrowUpRight size={12} /></button>
         : <span>{other.title}</span>}
@@ -380,7 +380,7 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
     return <>
       {!sideChatID && chat.delegatedChildren?.(after)}
       {children.filter((child) => matches(child.providerSubagent?.parentMessageID)).map(threadRow)}
-      {tasks.filter((task) => matches(task.parentMessageID)).map((task) => <div className="tn-chat-thread-item" key={task.id}>
+      {tasks.filter((task) => matches(task.parentMessageID)).map((task) => <div className="hvc-chat-thread-item" key={task.id}>
         <Workflow size={14} />
         {task.childThreadID && onThreadLink ? <button onClick={() => onThreadLink(task.childThreadID!)}>
           {task.title}<ArrowUpRight size={12} />
@@ -397,9 +397,9 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
 
   if (!sideChatID && !messages.length && !state.partial && !launch && !showForkFrom && !running && !hideComposer
     && !state.notices?.length && !state.backgroundTasks?.length && state.phase !== "starting") {
-    return <div className="tn-chat-empty">{t("Send a message to start the conversation.", "メッセージを送信して会話を始めましょう。")}</div>;
+    return <div className="hvc-chat-empty">{t("Send a message to start the conversation.", "メッセージを送信して会話を始めましょう。")}</div>;
   }
-  const renderRow = (message: ChatMessage, index: number) => <div className="tn-chat-timeline-entry" key={message.id}>
+  const renderRow = (message: ChatMessage, index: number) => <div className="hvc-chat-timeline-entry" key={message.id}>
     {message.handoffs?.map((handoff, index) => <ContextHandoff key={index} handoff={handoff} chat={chat} />)}
     <TimelineRow message={message} threadID={thread.id} sideChatID={sideChatID} actions={actions} chat={attachmentActions} query={query}
       chosen={message.id === activeMessage} onAttachment={onAttachment}
@@ -427,10 +427,10 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
       ? <MessageList {...scroll} messages={messages} target={activeMessage ?? chat.findMessageID} render={renderRow}/>
       : messages.map(renderRow)}
     {taskRows()}
-    {launch && launch.message && <article className="tn-chat-message is-user pb-7" aria-label={t("You", "あなた")}>
+    {launch && launch.message && <article className="hvc-chat-message is-user pb-7" aria-label={t("You", "あなた")}>
       <UserMessage text={launch.message.text} attachments={launchFiles} actions={actions} query={query} open={onAttachment} />
     </article>}
-    {state.partial && <article className="tn-chat-message is-assistant is-streaming" aria-label={t("Assistant response in progress", "アシスタントの回答を生成中")}>
+    {state.partial && <article className="hvc-chat-message is-assistant is-streaming" aria-label={t("Assistant response in progress", "アシスタントの回答を生成中")}>
       <MessageMarkdown text={state.partial} actions={actions} query={query} />
     </article>}
     {noticeRows.map(notice => <Notice key={notice.id} entry={notice} onDismiss={onDismissNotice} />)}

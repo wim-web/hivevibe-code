@@ -148,7 +148,7 @@ export function Composer({ draft, target = "", running = false, interruptTurnID,
     : t("Ask anything...", "何でも聞いてください...");
   // Also use the placeholder while sending. A phone can finish IME composition after Send,
   // so retire that editor before accepting input for the next message.
-  const waiting = <div className="prompt"><div className="tn-chat-prompt" role="textbox" aria-label={label} aria-readonly="true"
+  const waiting = <div className="prompt"><div className="hvc-chat-prompt" role="textbox" aria-label={label} aria-readonly="true"
     data-placeholder={text ? undefined : placeholder}>{text}</div></div>;
 
   return (

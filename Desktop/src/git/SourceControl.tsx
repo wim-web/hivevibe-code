@@ -289,7 +289,7 @@ function SourceControlContent({ threadID, invoke, revision, onOpenFile, onOpenBr
     {repository && <>
       {/* Adapted from T3 Code v0.1.16, apps/web/src/components/DiffPanel.tsx and DiffPanelShell.tsx. */}
       <div className="git-comparison flex shrink-0 items-center justify-between gap-2 px-2">
-        <div className="tn-diff-refs flex min-w-0 flex-1 items-center gap-3">
+        <div className="hvc-diff-refs flex min-w-0 flex-1 items-center gap-3">
           <DiffScopePicker scope={scope} onSelect={chooseScope} onOpenHistory={setHistoryOpen}
             history={history} error={historyError} comparisonBase={comparisonBase} />
           {scope.kind === "commit" && (onOpenCommit

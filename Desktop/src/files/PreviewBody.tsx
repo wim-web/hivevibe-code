@@ -30,8 +30,8 @@ function useFileResponse(invoke: FileInvoker, request: FileRequest | undefined) 
 }
 
 export function DataTable({ columns, rows, label }: { columns: string[]; rows: string[][]; label: string }) {
-  return <div className="tn-files-table-scroll" tabIndex={0} aria-label={label}>
-    <table className="tn-files-data-table">
+  return <div className="hvc-files-table-scroll" tabIndex={0} aria-label={label}>
+    <table className="hvc-files-data-table">
       <thead><tr>{columns.map((column, index) => <th key={index} scope="col">{column}</th>)}</tr></thead>
       <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>
         {columns.map((_, column) => <td key={column}>{row[column] ?? ""}</td>)}
@@ -43,7 +43,7 @@ export function DataTable({ columns, rows, label }: { columns: string[]; rows: s
 export function RenderedMarkdown({ text, onOpenFile, onOpenExternalLink }: {
   text: string; onOpenFile(path: string): void; onOpenExternalLink?: (url: string) => void;
 }) {
-  return <div className="tn-files-markdown" aria-label={t("Rendered Markdown", "レンダリングしたMarkdown")}>
+  return <div className="hvc-files-markdown" aria-label={t("Rendered Markdown", "レンダリングしたMarkdown")}>
     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
       a: ({ href, children }) => {
         if (!href) return <>{children}</>;
@@ -71,14 +71,14 @@ export function DelimitedFileTable({ text, tabSeparated }: { text: string; tabSe
       ? t(`Unclosed quoted field in row ${index}.`, `${index}行目の引用符が閉じられていません。`)
       : t(`Unexpected characters after a quoted field in row ${index}.`, `${index}行目の引用符で囲まれたフィールドの後に無効な文字があります。`)} />;
   }
-  if (!table.rows.length) return <div className="tn-files-empty">{t("This table has no rows.", "このテーブルには行がありません。")}</div>;
+  if (!table.rows.length) return <div className="hvc-files-empty">{t("This table has no rows.", "このテーブルには行がありません。")}</div>;
   const rowsPerPage = Math.min(100, Math.floor(4000 / Math.max(1, table.columns)));
   const pages = Math.ceil(table.rows.length / rowsPerPage);
   const current = Math.min(page, pages - 1);
   const begin = current * rowsPerPage;
   const end = Math.min(begin + rowsPerPage, table.rows.length);
-  return <div className="tn-files-media">
-    {table.clipped && <div className="tn-files-notice">{t("Only the first 1,024 columns are shown.", "先頭の1,024列を表示しています。")}</div>}
+  return <div className="hvc-files-media">
+    {table.clipped && <div className="hvc-files-notice">{t("Only the first 1,024 columns are shown.", "先頭の1,024列を表示しています。")}</div>}
     {pages > 1 && <FilePager previous={current > 0 ? () => setPage(current - 1) : undefined}
       next={current < pages - 1 ? () => setPage(current + 1) : undefined}>
       {begin + 1}–{end} / {table.rows.length}
@@ -116,9 +116,9 @@ function LargeTextView({ invoke, threadID, location, revision, size, wrap, retry
     if (Number.isInteger(value) && value > 0 && value <= 2_147_483_647) setLine(value);
   };
   const first = result?.kind === "textPage" ? result.firstLine : line - (line - 1) % textPageLines;
-  return <div className="tn-files-media">
-    <div className="tn-files-notice">{t(`Read-only large file · ${fileSize(size)}`, `読み取り専用の大きなファイル · ${fileSize(size)}`)}</div>
-    <form className="tn-files-controls tn-files-line-input" onSubmit={go}>
+  return <div className="hvc-files-media">
+    <div className="hvc-files-notice">{t(`Read-only large file · ${fileSize(size)}`, `読み取り専用の大きなファイル · ${fileSize(size)}`)}</div>
+    <form className="hvc-files-controls hvc-files-line-input" onSubmit={go}>
       <Input nativeInput size="sm" className="w-28" type="number" min={1} max={2_147_483_647} required aria-label={t("Line number", "行番号")}
         placeholder={t("Line number", "行番号")} value={lineInput} onChange={(event) => setLineInput(event.target.value)} />
       <Button type="submit" size="sm" variant="outline">{t("Go to Line", "行へ移動")}</Button>
@@ -129,11 +129,11 @@ function LargeTextView({ invoke, threadID, location, revision, size, wrap, retry
       {result?.kind === "textPage" ? `${first}–${first + result.lines.length - 1}` : first}
     </FilePager>
     {result?.kind === "textPage" && <>
-      {result.clipped && <div className="tn-files-notice">{t("Long lines are clipped at 16 KiB.", "長い行は16 KiBで省略されます。")}</div>}
-      <pre className="tn-files-pre" data-wrap={wrap}>{result.lines.map((text, index) => {
+      {result.clipped && <div className="hvc-files-notice">{t("Long lines are clipped at 16 KiB.", "長い行は16 KiBで省略されます。")}</div>}
+      <pre className="hvc-files-pre" data-wrap={wrap}>{result.lines.map((text, index) => {
         const number = first + index;
         return <span key={number} ref={number === line ? selected : undefined} data-selected={number === line && line !== first}>
-          <span className="tn-files-line-number" aria-hidden>{number}</span>{text || " "}
+          <span className="hvc-files-line-number" aria-hidden>{number}</span>{text || " "}
         </span>;
       })}</pre>
     </>}
@@ -152,10 +152,10 @@ function SQLiteView({ invoke, threadID, path, preview, retry }: {
   }) : undefined, [table, threadID, path, preview.revision, selection]);
   const result = useFileResponse(invoke, request);
   const begin = selection.page * sqlitePageRows;
-  return <div className="tn-files-media">
-    <div className="tn-files-notice">{t("Read-only SQLite preview", "読み取り専用のSQLiteプレビュー")}</div>
+  return <div className="hvc-files-media">
+    <div className="hvc-files-notice">{t("Read-only SQLite preview", "読み取り専用のSQLiteプレビュー")}</div>
     {table ? <>
-      <div className="tn-files-select-row"><FieldSelect aria-label={t("Table", "テーブル")} value={selection.table}
+      <div className="hvc-files-select-row"><FieldSelect aria-label={t("Table", "テーブル")} value={selection.table}
         onValueChange={picked => setSelection({ table: Number(picked), page: 0 })}>
         {preview.tables.map((item, index) => <SelectItem value={String(index)} key={index}>{item.name} ({t(`${item.rowCount} rows`, `${item.rowCount}行`)})</SelectItem>)}
       </FieldSelect></div>
@@ -166,10 +166,10 @@ function SQLiteView({ invoke, threadID, path, preview, retry }: {
       </FilePager>
       {result?.kind === "sqlitePage" && (result.rows.length
         ? <DataTable columns={result.columns} rows={result.rows} label={t("SQLite rows", "SQLiteの行")} />
-        : <div className="tn-files-empty">{t("This table has no rows.", "このテーブルには行がありません。")}</div>)}
+        : <div className="hvc-files-empty">{t("This table has no rows.", "このテーブルには行がありません。")}</div>)}
       {result?.kind === "error" && <FileFailure message={fileErrorMessage(result.code)} retry={retry} />}
       {!result && <FileLoading label={t("Loading rows", "行を読み込み中")} />}
-    </> : <div className="tn-files-empty">{t("No tables to preview.", "プレビューできるテーブルがありません。")}</div>}
+    </> : <div className="hvc-files-empty">{t("No tables to preview.", "プレビューできるテーブルがありません。")}</div>}
   </div>;
 }
 
@@ -195,26 +195,26 @@ function ArchiveView({ invoke, threadID, path, preview, retry }: {
     return { folders: [...folders].sort((a, b) => a.localeCompare(b)), files: files.sort((a, b) => a.name.localeCompare(b.name)) };
   }, [folder, preview.entries]);
   const name = member === undefined ? undefined : preview.entries[member]?.path;
-  return <div className="tn-files-media">
-    <div className="tn-files-controls tn-files-archive-header">
+  return <div className="hvc-files-media">
+    <div className="hvc-files-controls hvc-files-archive-header">
       <FileIconButton label={member === undefined ? t("Parent Folder", "親フォルダー") : t("Back to Archive", "アーカイブに戻る")}
         disabled={!folder.length && member === undefined}
         onClick={() => member === undefined ? setFolder(folder.slice(0, -1)) : setMember(undefined)}>
         <ChevronLeft size={16} />
       </FileIconButton>
       <span>{name ?? (folder.length ? `${folder.join("/")}/` : t("Archive contents", "アーカイブの内容"))}</span>
-      <span className="tn-files-image-size">{t(`${preview.entries.length} entries`, `${preview.entries.length}項目`)}</span>
+      <span className="hvc-files-image-size">{t(`${preview.entries.length} entries`, `${preview.entries.length}項目`)}</span>
     </div>
-    {member === undefined ? <div className="tn-files-archive-rows">
+    {member === undefined ? <div className="hvc-files-archive-rows">
       {rows.folders.map((child) => <button key={child} type="button" onClick={() => setFolder([...folder, child])}><Folder size={15} />{child}</button>)}
       {rows.files.map((entry) => <button key={entry.index} type="button" onClick={() => setMember(entry.index)}>
-        <FileText size={15} /><span>{entry.name}</span><span className="tn-files-image-size">{fileSize(entry.size)}</span>
+        <FileText size={15} /><span>{entry.name}</span><span className="hvc-files-image-size">{fileSize(entry.size)}</span>
       </button>)}
-      {!rows.folders.length && !rows.files.length && <div className="tn-files-empty">{t("This folder is empty.", "このフォルダーは空です。")}</div>}
+      {!rows.folders.length && !rows.files.length && <div className="hvc-files-empty">{t("This folder is empty.", "このフォルダーは空です。")}</div>}
     </div> : <>
       {result?.kind === "text" && <>
-        {result.clipped && <div className="tn-files-notice">{t("Preview limited to the first 1 MiB.", "先頭の1 MiBをプレビューしています。")}</div>}
-        <pre className="tn-files-pre" data-wrap="true">{result.text}</pre>
+        {result.clipped && <div className="hvc-files-notice">{t("Preview limited to the first 1 MiB.", "先頭の1 MiBをプレビューしています。")}</div>}
+        <pre className="hvc-files-pre" data-wrap="true">{result.text}</pre>
       </>}
       {result?.kind === "image" && <ImageView key={member} media={result} name={name ?? ""} retry={retry} />}
       {result?.kind === "error" && <FileFailure message={fileErrorMessage(result.code)}
@@ -246,9 +246,9 @@ export function PreviewBody({ invoke, threadID, location, preview, retry, wrap, 
     case "sqlite": return <SQLiteView invoke={invoke} threadID={threadID} path={location.path} preview={preview} retry={retry} />;
     case "archive": return <ArchiveView invoke={invoke} threadID={threadID} path={location.path} preview={preview} retry={retry} />;
     case "binary": return <>
-      <div className="tn-files-notice">{t(`Binary file (${fileSize(preview.size)}). Showing ${preview.bytes.length} bytes.`,
+      <div className="hvc-files-notice">{t(`Binary file (${fileSize(preview.size)}). Showing ${preview.bytes.length} bytes.`,
         `バイナリファイル（${fileSize(preview.size)}）。${preview.bytes.length}バイトを表示しています。`)}</div>
-      <pre className="tn-files-pre">{binaryDump(preview.bytes)}</pre>
+      <pre className="hvc-files-pre">{binaryDump(preview.bytes)}</pre>
     </>;
   }
 }

@@ -1,7 +1,7 @@
 /* Match the native result scrollbar used by CommandPaletteResults. */
-.tn-palette-results::-webkit-scrollbar-track { background: transparent; margin-block: 8px; }
+.hvc-palette-results::-webkit-scrollbar-track { background: transparent; margin-block: 8px; }
 
-.tn-key-error {
+.hvc-key-error {
   display: flex;
   align-items: center;
   gap: 7px;

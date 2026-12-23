@@ -140,7 +140,7 @@ export default function PdfView({ bytes, positionKey, retry, save }: {
       const selectable = layer.render().then(() => {
         if (disposed || !layer || searchMatch?.page !== page || typeof Highlight === "undefined") return;
         highlight = highlightMatch(layer.textDivs, searchMatch.offset, search.text.length);
-        if (highlight) CSS.highlights.set("tn-files-pdf-match", highlight);
+        if (highlight) CSS.highlights.set("hvc-files-pdf-match", highlight);
       }).catch(() => {});
       return Promise.all([rendering.promise, selectable]);
     }).catch(() => { if (!disposed) setPageError(true); });
@@ -148,7 +148,7 @@ export default function PdfView({ bytes, positionKey, retry, save }: {
       disposed = true;
       rendering?.cancel();
       layer?.cancel();
-      if (highlight && CSS.highlights.get("tn-files-pdf-match") === highlight) CSS.highlights.delete("tn-files-pdf-match");
+      if (highlight && CSS.highlights.get("hvc-files-pdf-match") === highlight) CSS.highlights.delete("hvc-files-pdf-match");
     };
   }, [documentProxy, page, search.text.length, searchMatch, width, zoom]);
 
@@ -197,8 +197,8 @@ export default function PdfView({ bytes, positionKey, retry, save }: {
 
   if (error) return <FileFailure message={error} retry={retry} />;
   if (!documentProxy) return <FileLoading />;
-  return <div className="tn-files-media">
-    <div className="tn-files-controls tn-files-pdf-controls">
+  return <div className="hvc-files-media">
+    <div className="hvc-files-controls hvc-files-pdf-controls">
       <FilePager previous={page > 1 ? () => setPage(page - 1) : undefined}
         next={page < documentProxy.numPages ? () => setPage(page + 1) : undefined}>
         {page} / {documentProxy.numPages}
@@ -208,18 +208,18 @@ export default function PdfView({ bytes, positionKey, retry, save }: {
       <FileIconButton label={t("Zoom in", "拡大")} disabled={zoom !== undefined && zoom >= 5} onClick={() => setZoom(Math.min(5, displayScale.current * 1.25))}><Plus size={15} /></FileIconButton>
       <FileIconButton label={t("Save PDF", "PDFを保存")} onClick={save}><Download size={15} /></FileIconButton>
     </div>
-    <form className="tn-files-controls tn-files-pdf-find" onSubmit={handleFind}>
+    <form className="hvc-files-controls hvc-files-pdf-find" onSubmit={handleFind}>
       <Input nativeInput size="sm" className="min-w-0 flex-1" type="search" aria-label={t("Find in PDF", "PDF内を検索")} placeholder={t("Find in PDF", "PDF内を検索")}
         maxLength={256} value={query} onChange={(event) => setQuery(event.target.value)} />
       <FileIconButton type="submit" label={t("Find next", "次を検索")}><Search size={15} /></FileIconButton>
       <span role="status">{finding ? t("Searching…", "検索中…") :
         matches ? t(`${matches.length ? activeMatch + 1 : 0} / ${matches.length} matches`, `${matches.length ? activeMatch + 1 : 0} / ${matches.length}件`) : ""}</span>
     </form>
-    <div className="tn-files-pdf-scroll" ref={canvasArea}>
+    <div className="hvc-files-pdf-scroll" ref={canvasArea}>
       {pageError && <FileFailure message={t("Unable to render this page.", "このページを表示できません。")} retry={retry} />}
-      <div className="tn-files-pdf-page" hidden={pageError}>
+      <div className="hvc-files-pdf-page" hidden={pageError}>
         <canvas ref={canvas} aria-label={t(`Page ${page}`, `ページ ${page}`)} />
-        <div className="tn-files-pdf-text" ref={textLayer} />
+        <div className="hvc-files-pdf-text" ref={textLayer} />
       </div>
     </div>
   </div>;

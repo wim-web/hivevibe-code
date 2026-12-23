@@ -43,7 +43,7 @@ function errorText(error: unknown) {
 }
 
 // Shared send control and arrow from T3 Code v0.1.16, ComposerPrimaryActions.tsx (MIT).
-const sendButton = "tn-chat-send relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground";
+const sendButton = "hvc-chat-send relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground";
 
 const freshSessionThreads = new Set<string>();
 
@@ -507,8 +507,8 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     <TooltipPopup>{state.phase === "stopping" ? t("Stopping…", "停止中…") : cancelSetup ? stopLabel : t("Interrupt", "中断")}</TooltipPopup>
   </Tooltip>;
 
-  return <div className="tn-chat-composer-shell">
-    {state.error && state.error !== launch?.failure && <div className="tn-chat-composer-banner tn-chat-error" role="alert">
+  return <div className="hvc-chat-composer-shell">
+    {state.error && state.error !== launch?.failure && <div className="hvc-chat-composer-banner hvc-chat-error" role="alert">
       <Ban size={15} /><span>{state.error}</span>
       {state.phase === "failed" && <button disabled={busy} onClick={() => void action(() => invoke({ action: "retry" }))}>
         <RefreshCw size={13} />{t("Retry", "再試行")}
@@ -527,7 +527,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
         open={showStash} enabled={canStash} setOpen={setShowStash} restore={restoreStash}
         remove={stashID => void action(() => invoke({ action: "deleteStash", stashID }))} />}
       <ComposerSurface.Host>
-    <div className={composerMainSurfaceClassName(`tn-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface data-takes-quote={takesQuote || undefined}
+    <div className={composerMainSurfaceClassName(`hvc-chat-composer ${dropping ? "is-dropping" : ""}`)} data-composer-surface data-takes-quote={takesQuote || undefined}
       onDragOver={(event) => {
         if (quoteDrop && isQuoteDrag(event)) {
           quoteDrop.onDragOver(event);
@@ -559,14 +559,14 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
           void importFiles(files);
         }
       }}>
-      {dropping === "quote" && quoteDrop && <div className="tn-chat-quote-drop"><Quote size={15} aria-hidden="true" />{t("Drop here to quote", "ここに落として引用")}</div>}
+      {dropping === "quote" && quoteDrop && <div className="hvc-chat-quote-drop"><Quote size={15} aria-hidden="true" />{t("Drop here to quote", "ここに落として引用")}</div>}
       {trigger && <Suggestions anchor={field.current} id={listbox} menu={menu} items={items} index={activeIndex}
         select={useSuggestion} setIndex={setSelectedIndex} loading={loading} error={searchError} />}
-      {freshSession && <div className="tn-chat-composer-banner">
+      {freshSession && <div className="hvc-chat-composer-banner">
         <History size={14} /><span>{t("The next message starts a fresh session.", "次のメッセージは新しいセッションで送信します。")}</span>
         <button className="icon" aria-label={t("Keep current session", "現在のセッションを保持")} onClick={() => setFreshSession(false)}><X size={14} /></button>
       </div>}
-      {visibleAttachments.length > 0 && <div className="tn-chat-draft-attachments mx-1 mb-2 mt-1 flex max-h-52 max-w-full flex-wrap gap-2 overflow-y-auto">
+      {visibleAttachments.length > 0 && <div className="hvc-chat-draft-attachments mx-1 mb-2 mt-1 flex max-h-52 max-w-full flex-wrap gap-2 overflow-y-auto">
         {visibleAttachments.map(attachment => {
           const src = attachment.payload && attachmentImage(attachment.payload);
           const remove = () => {
@@ -651,19 +651,19 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
         event.target.value = "";
         void importFiles(files);
       }} />
-      <div className="tn-chat-composer-controls">
+      <div className="hvc-chat-composer-controls">
         <Tooltip>
-          <TooltipTrigger render={<Button className="tn-chat-attach" variant="ghost-muted" size="icon-sm"
+          <TooltipTrigger render={<Button className="hvc-chat-attach" variant="ghost-muted" size="icon-sm"
             type="button" aria-label={t("Attach files", "ファイルを添付")} disabled={busy || lockedDraft || importing}
             onClick={() => fileInput.current?.click()}/>}>
-            {importing ? <LoaderCircle className="tn-chat-spin" /> : <Paperclip className="translate-y-px" />}
+            {importing ? <LoaderCircle className="hvc-chat-spin" /> : <Paperclip className="translate-y-px" />}
           </TooltipTrigger>
           <TooltipPopup side="top">{t("Attach files", "ファイルを添付")}</TooltipPopup>
         </Tooltip>
-        <div className="tn-chat-model-slot">{chat.modelPicker}</div>
-        <div className="tn-chat-composer-actions">
+        <div className="hvc-chat-model-slot">{chat.modelPicker}</div>
+        <div className="hvc-chat-composer-actions">
           {!draftLayout && chat.permissionPicker}
-          {canCompact && <button type="button" className="tn-chat-compact-toggle" aria-pressed={!keepFullHistory}
+          {canCompact && <button type="button" className="hvc-chat-compact-toggle" aria-pressed={!keepFullHistory}
             title={t("Compact context before sending", "送信前にコンテキストを圧縮")}
             onClick={() => setKeepFullHistory(!keepFullHistory)}>
             <History size={14} />{keepFullHistory ? t("Keep", "保持") : t("Compact", "圧縮")} {compactTokens(state.compactBeforeSendTokens ?? 0)}
@@ -675,7 +675,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
             : !cancelSetup && (!isWorking || isFollowing && hasDraft || editing || side !== undefined) &&
               <button data-slot="composer-send" className={sendButton} type="button" title={submitLabel} aria-label={submitLabel}
                 disabled={!canSubmit} onClick={(event) => submit(event.metaKey || event.ctrlKey)}>
-                {pendingAction === "send" ? <LoaderCircle size={16} className="tn-chat-spin" />
+                {pendingAction === "send" ? <LoaderCircle size={16} className="hvc-chat-spin" />
                   : editing ? <Check size={16} /> : isFollowing && side === undefined
                   ? primaryFollowUp === "steer" ? <CornerUpRight size={16} /> : <ListPlus size={16} /> : <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path
@@ -689,7 +689,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
               </button>}
         </div>
       </div>
-      {(error || storage.saveError || cloudError || incompatibleImage || missingAttachment) && <div className="tn-chat-composer-error" role="alert">
+      {(error || storage.saveError || cloudError || incompatibleImage || missingAttachment) && <div className="hvc-chat-composer-error" role="alert">
         {error || storage.saveError || cloudError || (incompatibleImage ? t("This model does not accept images.", "このモデルは画像を受け付けません。")
           : t("Remove unavailable attachments before sending.", "送信前に利用できない添付を削除してください。"))}
         {storage.saveError && <button type="button" disabled={busy} onClick={() => void storage.save(storage.current.current)}>
@@ -698,9 +698,9 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       </div>}
     </div>
       </ComposerSurface.Host>
-      {draftLayout && (chat.workspacePicker || chat.permissionPicker) && <ComposerSurface.ContextStrip className="tn-chat-context-row">
-        <div className="tn-chat-workspace-picker">{chat.workspacePicker}</div>
-        <div className="tn-chat-context-actions">{chat.permissionPicker}</div>
+      {draftLayout && (chat.workspacePicker || chat.permissionPicker) && <ComposerSurface.ContextStrip className="hvc-chat-context-row">
+        <div className="hvc-chat-workspace-picker">{chat.workspacePicker}</div>
+        <div className="hvc-chat-context-actions">{chat.permissionPicker}</div>
       </ComposerSurface.ContextStrip>}
     </ComposerSurface.Shell>}
     {!answering && !draftLayout && chat.workspacePicker}

@@ -142,7 +142,7 @@ export function ProviderModelsSection({entry, workspace, apply, busy}: {
           <Plus className="size-3" />{t("Add custom model", "カスタムモデルを追加")}
         </Button>}
       </div>
-      <div data-tn-provider-models className="mt-2 -mx-2 max-h-64 overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1">
+      <div data-hvc-provider-models className="mt-2 -mx-2 max-h-64 overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1">
         {!visible.length && <p className="px-2 py-2 text-xs text-muted-foreground">
           {query ? t("No models match.", "一致するモデルがありません。")
             : t("No models reported for this provider yet.", "このプロバイダーのモデルはまだ報告されていません。")}</p>}

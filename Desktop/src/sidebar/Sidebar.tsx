@@ -331,11 +331,11 @@ export function Sidebar(props: SidebarProps) {
     if (!reordering) return null;
     const target = { shelf, first };
     const current = drop?.shelf === shelf && drop?.first === first;
-    return <div className={`tn-sidebar-drop-boundary${label ? " has-label" : ""}${current ? " is-target" : ""}`}
+    return <div className={`hvc-sidebar-drop-boundary${label ? " has-label" : ""}${current ? " is-target" : ""}`}
       data-testid={`sidebar-${shelf}-${first ? "first" : "last"}-drop`} onDragOver={event => {
         event.preventDefault(); event.stopPropagation(); setDrop(target); event.dataTransfer.dropEffect = "move";
       }} onDrop={event => { event.preventDefault(); event.stopPropagation(); finishDrop(target); }}>
-      {label && <><span>{label}</span><span className="tn-sidebar-boundary-line" /></>}
+      {label && <><span>{label}</span><span className="hvc-sidebar-boundary-line" /></>}
     </div>;
   }
   async function attachFiles(threadID: string, files: File[]) {
@@ -460,12 +460,12 @@ export function Sidebar(props: SidebarProps) {
   }
   function dot(hidden: Row[]) {
     const status = statusOf(hidden);
-    return status && <span className="tn-sidebar-dot" data-status={status} aria-hidden="true" />;
+    return status && <span className="hvc-sidebar-dot" data-status={status} aria-hidden="true" />;
   }
   function projectSettingsButton(project: Project) {
     if (project.kind) return null;
     const title = projectTitle(project);
-    return <IconButton className="tn-sidebar-folder-settings" label={t(`Project settings for ${title}`, `${title} のプロジェクト設定`)}
+    return <IconButton className="hvc-sidebar-folder-settings" label={t(`Project settings for ${title}`, `${title} のプロジェクト設定`)}
       onClick={() => openSettings("project", project.id)}><Settings /></IconButton>;
   }
   function groupMenu(group: NonNullable<ThreadSection["group"]>, anchor: PopupAnchor) {
@@ -476,21 +476,21 @@ export function Sidebar(props: SidebarProps) {
     ] });
   }
   function groupHeading(group: ThreadSection["group"], section: ThreadSection) {
-    if (!group) return <div className="tn-sidebar-thread-group-heading"><span>{t("No group", "グループなし")}</span>
-      <span className="tn-sidebar-boundary-line" /></div>;
-    if (renamingGroup === group.id) return <div className="tn-sidebar-thread-group-heading"><Layers aria-hidden="true" />
+    if (!group) return <div className="hvc-sidebar-thread-group-heading"><span>{t("No group", "グループなし")}</span>
+      <span className="hvc-sidebar-boundary-line" /></div>;
+    if (renamingGroup === group.id) return <div className="hvc-sidebar-thread-group-heading"><Layers aria-hidden="true" />
       <InlineRename original={group.name} label={t("Group name", "グループ名")} testID="sidebar-thread-group-rename"
         onCancel={() => setRenamingGroup(undefined)} onCommit={name => {
           setRenamingGroup(undefined);
           if (name && name !== group.name) perform({ action: "renameThreadGroup", id: group.id, name });
         }} /></div>;
     const threads = section.nodes.flatMap(nodeRows);
-    return <div className="tn-sidebar-thread-group-heading" onContextMenu={event => groupMenu(group, popupAt(event))}>
-      <button type="button" className="tn-sidebar-thread-group-toggle" aria-expanded={!section.collapsed} data-testid={`thread-group-${group.id}`}
+    return <div className="hvc-sidebar-thread-group-heading" onContextMenu={event => groupMenu(group, popupAt(event))}>
+      <button type="button" className="hvc-sidebar-thread-group-toggle" aria-expanded={!section.collapsed} data-testid={`thread-group-${group.id}`}
         onClick={() => perform({ action: "threadGroup", id: group.id, operation: section.collapsed ? "expand" : "collapse" })}>
-        <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /><Layers aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{group.name}</span>{section.collapsed && dot(threads)}
-        <span className="tn-sidebar-boundary-line" /><span className="tn-sidebar-folder-count">{threads.length}</span>
+        <ChevronDown className="hvc-sidebar-chevron" aria-hidden="true" /><Layers aria-hidden="true" />
+        <span className="hvc-sidebar-ellipsis">{group.name}</span>{section.collapsed && dot(threads)}
+        <span className="hvc-sidebar-boundary-line" /><span className="hvc-sidebar-folder-count">{threads.length}</span>
       </button>
       <IconButton label={t(`Menu for group ${group.name}`, `グループ「${group.name}」のメニュー`)} aria-haspopup="menu"
         data-testid={`thread-group-menu-${group.id}`} onClick={event => {
@@ -503,7 +503,7 @@ export function Sidebar(props: SidebarProps) {
     const { group, nodes, collapsed } = section;
     const key = `${folder}/${group?.id ?? ""}`;
     const accepts = () => movingOrigin.current?.folder === folder;
-    return <div className={`tn-sidebar-thread-group${group ? " is-named" : ""}${groupDrop === key ? " is-drop-target" : ""}`} key={key}
+    return <div className={`hvc-sidebar-thread-group${group ? " is-named" : ""}${groupDrop === key ? " is-drop-target" : ""}`} key={key}
       data-thread-group={group?.id ?? "none"} onDragOver={event => {
         if (!headed || !accepts()) return;
         event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "move";
@@ -530,16 +530,16 @@ export function Sidebar(props: SidebarProps) {
     // While a thread is dragged there is always a way out of its group.
     const shown = named && moving?.folder === folder && sections.every(section => section.group)
       ? [...sections, { nodes: [], collapsed: false }] : sections;
-    return <div className="tn-sidebar-folder" key={project.id} data-project-row={project.id}>
-      <div className="tn-sidebar-folder-heading" onContextMenu={event => projectMenu(project, popupAt(event))}>
-        <button type="button" className="tn-sidebar-folder-toggle" aria-expanded={expanded} data-testid={`project-group-${project.id}`}
+    return <div className="hvc-sidebar-folder" key={project.id} data-project-row={project.id}>
+      <div className="hvc-sidebar-folder-heading" onContextMenu={event => projectMenu(project, popupAt(event))}>
+        <button type="button" className="hvc-sidebar-folder-toggle" aria-expanded={expanded} data-testid={`project-group-${project.id}`}
           onClick={() => perform({ action: "project", projectID: project.id, operation: expanded ? "collapse" : "expand" })}>
-          <ProjectIcon project={project} size={17} /><span className="tn-sidebar-ellipsis">{projectTitle(project)}</span>{dot(hidden)}
-          <span className="tn-sidebar-space" />{!!hidden.length && <span className="tn-sidebar-folder-count">{hidden.length}</span>}
-          <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" />
+          <ProjectIcon project={project} size={17} /><span className="hvc-sidebar-ellipsis">{projectTitle(project)}</span>{dot(hidden)}
+          <span className="hvc-sidebar-space" />{!!hidden.length && <span className="hvc-sidebar-folder-count">{hidden.length}</span>}
+          <ChevronDown className="hvc-sidebar-chevron" aria-hidden="true" />
         </button>
         {projectSettingsButton(project)}
-        <IconButton className="tn-sidebar-folder-add" label={t(`New thread in ${projectTitle(project)}`, `${projectTitle(project)}で新しいスレッド`)}
+        <IconButton className="hvc-sidebar-folder-add" label={t(`New thread in ${projectTitle(project)}`, `${projectTitle(project)}で新しいスレッド`)}
           disabled={blocked} onClick={() => startIn(project)} data-testid={`project-new-thread-${project.id}`}><SquarePen /></IconButton>
       </div>
       {shown.map(section => renderThreadGroup(folder, section, named))}
@@ -548,25 +548,25 @@ export function Sidebar(props: SidebarProps) {
   function renderSection(section: Section) {
     const { group, collapsed, folders } = section;
     const label = group?.name ?? t("No group", "グループなし");
-    return <div className="tn-sidebar-project-section" key={group?.id ?? "ungrouped"}>
-      <button type="button" className="tn-sidebar-section-heading" aria-expanded={!collapsed}
+    return <div className="hvc-sidebar-project-section" key={group?.id ?? "ungrouped"}>
+      <button type="button" className="hvc-sidebar-section-heading" aria-expanded={!collapsed}
         data-testid={`project-group-section-${group?.id ?? "ungrouped"}`} onClick={() => perform({ action: "toggleGroup", id: group?.id })}
         onContextMenu={group ? event => setMenu({ anchor: popupAt(event), label, items: [{ label: t("Show only this group", "このグループのみ表示"),
           icon: <Layers />, choose: () => perform({ action: "scope", projectIDs: rows.projects.filter(p => groupContains(group, p)).map(p => p.id) }) }] }) : undefined}>
-        <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /><span className="tn-sidebar-ellipsis">{label}</span>
+        <ChevronDown className="hvc-sidebar-chevron" aria-hidden="true" /><span className="hvc-sidebar-ellipsis">{label}</span>
         {collapsed && dot(folders.flatMap(folder => [...folder.sections.flatMap(section => section.nodes.flatMap(nodeRows)), ...folder.hidden]))}
-        <span className="tn-sidebar-boundary-line" /><span className="tn-sidebar-folder-count">{folders.length}</span>
+        <span className="hvc-sidebar-boundary-line" /><span className="hvc-sidebar-folder-count">{folders.length}</span>
       </button>
       {!collapsed && folders.map(renderFolder)}
     </div>;
   }
   function shelf(label: string, key: "snoozed" | "settled", count: number, visible: Row[], expanded: boolean) {
     if (!count) return null;
-    return <div className="tn-sidebar-shelf" aria-label={label}>
-      <button type="button" className="tn-sidebar-shelf-toggle" aria-expanded={expanded} data-testid={`${key}-shelf`} onClick={() => {
+    return <div className="hvc-sidebar-shelf" aria-label={label}>
+      <button type="button" className="hvc-sidebar-shelf-toggle" aria-expanded={expanded} data-testid={`${key}-shelf`} onClick={() => {
         if (key === "snoozed") perform({ action: "snoozedShelf", expanded: !expanded });
         else { saveSidebarSettledExpanded(!expanded); setSettledExpanded(!expanded); }
-      }}><span>{label}</span><span className="tn-sidebar-space" /><span>{count}</span><ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /></button>
+      }}><span>{label}</span><span className="hvc-sidebar-space" /><span>{count}</span><ChevronDown className="hvc-sidebar-chevron" aria-hidden="true" /></button>
       {visible.map(row => threadRow(row, key))}
     </div>;
   }
@@ -584,7 +584,7 @@ export function Sidebar(props: SidebarProps) {
       : t("No threads in these projects yet", "選択したプロジェクトにスレッドはまだありません")
       : empty ? t("No projects yet", "プロジェクトはまだありません") : t("No threads yet", "スレッドはまだありません");
 
-  return <nav className="tn-sidebar" style={deviceSettings?.sidebarFolderRowsMultiline ? folderRowStyle(deviceSettings.sidebarRowLayout) : undefined}
+  return <nav className="hvc-sidebar" style={deviceSettings?.sidebarFolderRowsMultiline ? folderRowStyle(deviceSettings.sidebarRowLayout) : undefined}
     data-platform={mac ? "darwin" : platform} aria-label={t("Threads", "スレッド")} onDragOver={event => {
     if (!onProjectDrop || blocked || !filesIn(event.dataTransfer)) return;
     event.preventDefault();
@@ -593,24 +593,24 @@ export function Sidebar(props: SidebarProps) {
   }} onDragLeave={event => {
     if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFolderDrop(false);
   }} onDrop={dropOnRail}>
-    <div className={`tn-sidebar-chrome${stage?.artwork ? " on-artwork" : ""}`}
+    <div className={`hvc-sidebar-chrome${stage?.artwork ? " on-artwork" : ""}`}
       style={stage?.artwork ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 32%), rgb(0 0 0 / 44%)), url(${JSON.stringify(stage.artwork)})` } : undefined}>
       <IconButton label={t("Toggle main sidebar", "メインサイドバーを切り替え")} title={shortcutHint(t("Toggle main sidebar", "メインサイドバーを切り替え"), "sidebar.toggle")}
-        className="tn-sidebar-toggle" onClick={toggleSidebar} data-testid="toggle-sidebar"><PanelLeftClose /></IconButton>
-      <button type="button" className="tn-sidebar-brand" title={appName} aria-label={t(`${appName} home`, `${appName} ホーム`)} data-testid="sidebar-home"
-        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong className="tn-sidebar-ellipsis">{appName}</strong></button>
+        className="hvc-sidebar-toggle" onClick={toggleSidebar} data-testid="toggle-sidebar"><PanelLeftClose /></IconButton>
+      <button type="button" className="hvc-sidebar-brand" title={appName} aria-label={t(`${appName} home`, `${appName} ホーム`)} data-testid="sidebar-home"
+        disabled={blocked} onClick={openHome}><img src={brandIcon} width={22} height={22} alt="" /><strong className="hvc-sidebar-ellipsis">{appName}</strong></button>
       {browserBack && <IconButton label={t("Go back", "戻る")} title={shortcutHint(t("Go back", "戻る"), "navigation.back")} onClick={browserBack} disabled={canGoBack !== true}><ArrowLeft /></IconButton>}
       {browserForward && <IconButton label={t("Go forward", "進む")} title={shortcutHint(t("Go forward", "進む"), "navigation.forward")} onClick={browserForward} disabled={canGoForward !== true}><ArrowRight /></IconButton>}
-      {stage?.label && <span className="tn-sidebar-stage-label">{stage.label}</span>}
+      {stage?.label && <span className="hvc-sidebar-stage-label">{stage.label}</span>}
     </div>
-    <div className="tn-sidebar-controls">
+    <div className="hvc-sidebar-controls">
       {(!!rows.projects.length || orderButton) && <>
         <IconButton label={t("Scheduled tasks", "スケジュール済みタスク")} aria-pressed={!!closeScheduledTasks}
           disabled={blocked} data-testid="sidebar-scheduled-tasks" onClick={toggleScheduledTasks}><Timer /></IconButton>
         <IconButton label={t("Reorder projects", "プロジェクトの並べ替え")} aria-pressed={!!orderButton}
           disabled={blocked} data-testid="sidebar-reorder-projects" onClick={event => setOrderButton(event.currentTarget)}><ArrowUpDown /></IconButton>
         <IconButton label={filterLabel} aria-expanded={Boolean(filterAnchor)} aria-haspopup="listbox" data-testid="thread-filters"
-          className={activeGroup ? "tn-sidebar-named-filter" : undefined}
+          className={activeGroup ? "hvc-sidebar-named-filter" : undefined}
           onClick={event => {
             if (filterAnchor) closeFilter.current?.();
             else setFilterAnchor({ element: event.currentTarget });
@@ -621,8 +621,8 @@ export function Sidebar(props: SidebarProps) {
               label: t("Group by Project", "プロジェクトでグループ化"), icon: grouped ? <Check /> : <Layers />,
               choose: () => run(() => settingsInvoke({ action: "device", patch: { groupThreadsByProject: toggle } })),
             }] });
-          } : undefined}>{activeGroup ? <><span className="tn-sidebar-ellipsis">{activeGroup.name}</span><ChevronDown size={12} /></>
-            : rows.scoped.length ? <span className="tn-sidebar-filter-stack">{rows.scoped.slice(0, 2).map(project =>
+          } : undefined}>{activeGroup ? <><span className="hvc-sidebar-ellipsis">{activeGroup.name}</span><ChevronDown size={12} /></>
+            : rows.scoped.length ? <span className="hvc-sidebar-filter-stack">{rows.scoped.slice(0, 2).map(project =>
               <ProjectIcon key={project.id} project={project} size={rows.scoped.length === 1 ? 16 : 14} />)}</span> : <ListFilter />}</IconButton>
       </>}
       <IconButton label={t("New thread", "新しいスレッド")} data-testid="new-conversation" disabled={blocked || !rows.projects.length}
@@ -640,11 +640,11 @@ export function Sidebar(props: SidebarProps) {
         ...rows.active.map(row => projectKey(row.project)),
         ...rows.emptyProject ? [projectKey(rows.emptyProject)] : [],
       ])} /> :
-    <div className="tn-sidebar-scroll" ref={list}>
-      <div className="tn-sidebar-scroll-content">
-        <div className="tn-sidebar-top-shelves">
+    <div className="hvc-sidebar-scroll" ref={list}>
+      <div className="hvc-sidebar-scroll-content">
+        <div className="hvc-sidebar-top-shelves">
           {rows.drafts.map(row => threadRow(row, "card"))}
-          {!!rows.drafts.length && hasTop && <div className="tn-sidebar-draft-divider" />}
+          {!!rows.drafts.length && hasTop && <div className="hvc-sidebar-draft-divider" />}
           {boundary("pinned", true, t("Pinned", "ピン留め"))}
           {rows.pinned.map(row => threadRow(row, "card"))}
           {!grouped && !!rows.pinned.length && boundary("pinned", false)}
@@ -652,31 +652,31 @@ export function Sidebar(props: SidebarProps) {
           {rows.active.map(row => threadRow(row, "card"))}
           {!!rows.active.length && boundary("active", false)}
           {rows.sections.length ? rows.sections.map(renderSection) : rows.folders.map(renderFolder)}
-          {rows.emptyProject && !grouped && <div className="tn-sidebar-folder-heading tn-sidebar-empty-project" data-project-row={rows.emptyProject.id}
+          {rows.emptyProject && !grouped && <div className="hvc-sidebar-folder-heading hvc-sidebar-empty-project" data-project-row={rows.emptyProject.id}
             onContextMenu={event => projectMenu(rows.emptyProject!, popupAt(event))}>
-            <button type="button" className="tn-sidebar-folder-toggle"
+            <button type="button" className="hvc-sidebar-folder-toggle"
               aria-label={t(`New thread in ${projectTitle(rows.emptyProject)}`, `${projectTitle(rows.emptyProject)}で新しいスレッド`)}
               disabled={blocked} onClick={() => startIn(rows.emptyProject!)}>
-              <ProjectIcon project={rows.emptyProject} /><span className="tn-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="tn-sidebar-space" /><SquarePen size={14} />
+              <ProjectIcon project={rows.emptyProject} /><span className="hvc-sidebar-ellipsis">{projectTitle(rows.emptyProject)}</span><span className="hvc-sidebar-space" /><SquarePen size={14} />
             </button>
             {projectSettingsButton(rows.emptyProject)}
           </div>}
-          {noThreads && <div className="tn-sidebar-empty" data-testid="sidebar-no-threads">{emptyLabel}
-            {empty && <button type="button" className="tn-sidebar-outline" onClick={addProject} disabled={blocked}><Plus size={12} />{t("Add project", "プロジェクトを追加")}</button>}
-            {!!rows.scoped.length && <button type="button" className="tn-sidebar-outline" data-testid="sidebar-clear-project-scope"
+          {noThreads && <div className="hvc-sidebar-empty" data-testid="sidebar-no-threads">{emptyLabel}
+            {empty && <button type="button" className="hvc-sidebar-outline" onClick={addProject} disabled={blocked}><Plus size={12} />{t("Add project", "プロジェクトを追加")}</button>}
+            {!!rows.scoped.length && <button type="button" className="hvc-sidebar-outline" data-testid="sidebar-clear-project-scope"
               onClick={() => perform({ action: "scope", projectIDs: [] })}>{t("Show all projects", "すべてのプロジェクトを表示")}</button>}
           </div>}
         </div>
-        <div className="tn-sidebar-bottom-shelves">
+        <div className="hvc-sidebar-bottom-shelves">
           {shelf(t("Snoozed", "スヌーズ中"), "snoozed", rows.snoozed.length, rows.visibleSnoozed, snoozedExpanded)}
           {shelf(t("Settled", "対応済み"), "settled", rows.settled.length, rows.visibleSettled, settledExpanded)}
         </div>
       </div>
     </div>}
-    {error && <div className="tn-sidebar-error" role="alert"><span>{error}</span>
+    {error && <div className="hvc-sidebar-error" role="alert"><span>{error}</span>
       <IconButton label={t("Dismiss", "閉じる")} onClick={() => setError(undefined)}><X /></IconButton></div>}
-    {!closeScheduledTasks && accountRings && <div className="tn-sidebar-accounts">{accountRings}</div>}
-    <footer className="tn-sidebar-footer">
+    {!closeScheduledTasks && accountRings && <div className="hvc-sidebar-accounts">{accountRings}</div>}
+    <footer className="hvc-sidebar-footer">
       {closeScheduledTasks ?
         <Button type="button" variant="ghost-muted" size="sm" data-testid="sidebar-back" onClick={closeScheduledTasks}
           className="h-8 min-w-0 flex-1 justify-start gap-2 px-2.5 text-sm hover:bg-sidebar-row-hover">
@@ -686,15 +686,15 @@ export function Sidebar(props: SidebarProps) {
           <IconButton side="top" label={t("Usage", "使用状況")} data-testid="sidebar-usage" onClick={() => openSettings("usage")}><ChartNoAxesColumn /></IconButton>
           {props.startCapture && <IconButton side="top" label={t("Capture region", "範囲を撮影")} data-testid="sidebar-capture"
             disabled={blocked} onClick={props.startCapture}><Camera /></IconButton>}
-          <span className="tn-sidebar-space" />
+          <span className="hvc-sidebar-space" />
         </>}
-      {undoCount > 0 && <span className="tn-sidebar-undo" aria-live="polite" data-testid="snooze-undo-notice">
+      {undoCount > 0 && <span className="hvc-sidebar-undo" aria-live="polite" data-testid="snooze-undo-notice">
         {undoCount === 1 ? t("Snoozed,", "スヌーズしました。") : t(`Snoozed ${undoCount},`, `${undoCount}件をスヌーズしました。`)}
         <button type="button" onClick={() => perform({ action: "undoSnooze" })}>{t("Undo", "元に戻す")}</button>
       </span>}
       {update}
     </footer>
-    {folderDrop && <div className="tn-sidebar-folder-drop" aria-hidden="true"><FolderPlus size={20} />
+    {folderDrop && <div className="hvc-sidebar-folder-drop" aria-hidden="true"><FolderPlus size={20} />
       {t("Drop folders to add projects", "フォルダをドロップしてプロジェクトを追加")}</div>}
     {filterAnchor && <ProjectFilter anchor={filterAnchor} workspace={workspace} projects={rows.projects} invoke={invoke}
       close={() => setFilterAnchor(undefined)} addProject={addProject} openSettings={id => openSettings("project", id)} report={report}

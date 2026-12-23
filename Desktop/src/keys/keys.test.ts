@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function keyHost(openFile = vi.fn(async (_path: string) => "")) {
-  const root = await mkdtemp(join(tmpdir(), "tn-keybindings-"));
+  const root = await mkdtemp(join(tmpdir(), "hvc-keybindings-"));
   roots.push(root);
   const emit = vi.fn();
   return { ...createKeyHost({ root, openFile, emit }), openFile, emit, path: join(root, "keybindings.json") };

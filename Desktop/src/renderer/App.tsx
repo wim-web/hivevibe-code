@@ -536,7 +536,7 @@ export function App({ bridge: raw, startup, device }: Props) {
     <WordWrapDefault value={device.wordWrap}>
     <MessageQuotes workspace={snapshot.workspace} invoke={bridge.workspace} openThread={actions.openThread} report={report}
       previousID={visits.entries[visits.at - 1]}>
-    <div className="tn-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome} {...inbox.handlers}>
+    <div className="hvc-layout" data-sidebar={sidebar} data-panel={showRight} data-welcome={welcome} {...inbox.handlers}>
       {inbox.over && <div className="pointer-events-none fixed inset-1 z-50 grid place-items-center rounded-xl border-2 border-dashed border-(--link) bg-background/85">
         <span className="text-sm font-medium">{t("Drop to choose a thread", "ドロップして添付先を選択")}</span>
       </div>}
@@ -546,7 +546,7 @@ export function App({ bridge: raw, startup, device }: Props) {
           setEntered({ id, composer: true }); setFocusDraft(id);
         }} />}
       {sidebar && !welcome && <>
-        <div className="tn-left" style={{ width: left.width }}>
+        <div className="hvc-left" style={{ width: left.width }}>
           <Sidebar appName={startup.name} snapshot={snapshot} invoke={bridge.workspace} chatInvoke={bridge.chat} gitInvoke={bridge.git} settingsInvoke={bridge.settings}
             addProject={actions.add} openSettings={actions.settings} commandPalette={actions.palette} toggleSidebar={actions.toggleSidebar}
             startCapture={() => void bridge.startCapture().catch(report)}
@@ -568,7 +568,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         </div>
         {left.divider(1)}
       </>}
-      {tasksPage && <main className="tn-main">
+      {tasksPage && <main className="hvc-main">
         <ScheduledTasks snapshot={snapshot} invoke={bridge.tasks} provider={bridge.provider} openThread={actions.openThread}
           preferredProject={project?.id} taskID={tasksPage.taskID}
           navigation={{ select: actions.showTasks, showSidebar: sidebar ? undefined : actions.toggleSidebar }} />
@@ -583,8 +583,8 @@ export function App({ bridge: raw, startup, device }: Props) {
             content={Object.fromEntries(boxes.map(({ id, box }) => [id, threadPane(id, box)]))}
             arrange={actions.arrange} onEnter={actions.enter} />
           {showRight && !overlay && !maximized && right.divider(-1)}
-          {showRight && overlay && <div className="tn-panel-scrim" onClick={() => { setMenu(false); panels.hide(); }} />}
-          <div className="tn-panel-slot" hidden={!showRight} data-maximized={maximized} style={{ width: right.width - 1 }}>
+          {showRight && overlay && <div className="hvc-panel-scrim" onClick={() => { setMenu(false); panels.hide(); }} />}
+          <div className="hvc-panel-slot" hidden={!showRight} data-maximized={maximized} style={{ width: right.width - 1 }}>
             <RightPanel {...target} key={target.thread.id} miniContainer={conversation} panels={panels}
               suspended={!!tasksPage || blocked || !!dragged || (details === threadID && !inlineDetails(target.thread.id))}
               quiet={entered?.id === threadID} closeTab={actions.closeTab} newPanel={actions.newPanel}
@@ -594,8 +594,8 @@ export function App({ bridge: raw, startup, device }: Props) {
                 actions.terminal({ kind: "toggle", threadID: target.thread.id });
               } : undefined} />
           </div>
-        </> : <div className="tn-main" hidden={!!tasksPage}>
-          <div className="tn-chrome">{!sidebar && <button className="icon" onClick={actions.toggleSidebar}
+        </> : <div className="hvc-main" hidden={!!tasksPage}>
+          <div className="hvc-chrome">{!sidebar && <button className="icon" onClick={actions.toggleSidebar}
             title={t("Show sidebar", "サイドバーを表示")}><PanelLeftOpen size={16} /></button>}</div>
           <Home projects={projects} add={actions.add} create={actions.create} />
         </div>}
@@ -621,7 +621,7 @@ export function App({ bridge: raw, startup, device }: Props) {
         <p role="alert">{quitError}</p>
         <p>{t("The window will stay open until your changes are saved.", "変更を保存できるまでウィンドウを開いたままにします。")}</p>
       </ChatDialog>}
-      {(error || snapshot.error) && <div className="tn-toast" role="alert">
+      {(error || snapshot.error) && <div className="hvc-toast" role="alert">
         {error ?? snapshot.error}
         <button className="icon" aria-label={t("Dismiss", "閉じる")} onClick={() => {
           setError(undefined);

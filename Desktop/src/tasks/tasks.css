@@ -200,7 +200,7 @@ button.tasks-entry { cursor: pointer; }
 .tasks-page[data-standalone] .tasks-header {
   -webkit-app-region: drag;
   width: 100%;
-  flex: 0 0 var(--tn-header-height);
+  flex: 0 0 var(--hvc-header-height);
   gap: 12px;
   padding: 0 var(--tasks-inset);
 }
@@ -216,7 +216,7 @@ button.tasks-entry { cursor: pointer; }
 .tasks-empty-page {
   min-height: 100%;
   padding-inline: 0;
-  padding-bottom: calc(var(--tn-header-height) + 1.5rem);
+  padding-bottom: calc(var(--hvc-header-height) + 1.5rem);
 }
 .tasks-page[data-standalone] .tasks-entry-icon { color: var(--muted-foreground); }
 .tasks-page[data-standalone] .tasks-entry-content small { font-size: .8125rem; }

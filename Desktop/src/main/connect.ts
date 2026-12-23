@@ -35,7 +35,7 @@ export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: 
   const clean: NodeJS.ProcessEnv = {};
   const native = model && agentFamily(model.provider);
   for (const [key, value] of Object.entries(env)) {
-    if (/^(HVC_|TNCODE_|ELECTRON_|NODE_OPTIONS$|PI_|T3CODE_THREAD_ID$)/.test(key)) continue;
+    if (/^(HVC_|ELECTRON_|NODE_OPTIONS$|PI_|T3CODE_THREAD_ID$)/.test(key)) continue;
     if (native || /^(HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|XDG_\w+|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM)$/.test(key)) {
       clean[key] = value;
     }

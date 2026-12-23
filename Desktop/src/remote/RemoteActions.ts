@@ -2,13 +2,13 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import type { AccountLimits, ModelChange, ModelChoice, ModelPicker, Outcome, PermissionChange, PermissionPicker,
   PickerOption, PickerProvider, PickerSpeed, RemoteArrangement, Suggestion, SuggestionTrigger, WorkspaceChoice, WorkspacePicker } from "../../../Remote/src/shared/protocol";
-import { foundItems, pullRequestItems, slashItems, threadItems } from "../chat/suggestionItems";
+import { foundItems, githubItems, slashItems, threadItems } from "../chat/suggestionItems";
 import { account, effectiveModel, isCodexCloud, now, workingDirectory, type Conversation, type ModelSettings, type Project, type Snapshot,
   newThreadEnvironment, type ThreadState, type Workspace } from "../domain";
 import { WorkspaceDisk } from "../files/disk";
 import { searchPaths } from "../files/search";
 import type { GithubInvoke, GithubScope } from "../github/contract";
-import { findGithubPullRequests } from "../github/find";
+import { findGithubItems } from "../github/find";
 import { GitRepository } from "../git/repository";
 import { t } from "../i18n";
 import type { LinkScheme } from "../links/contract";
@@ -360,7 +360,7 @@ export class RemoteActions {
 
   /**
    * What the Mac composer's menu lists for what is being typed. `@` looks in the checkout in `directory` and then at
-   * other threads, `#` at the pull requests linked to the thread and then at GitHub, `/` and `$` at the commands the
+   * other threads, `#` at the pull requests and issues linked to the thread and then at GitHub, `/` and `$` at the commands the
    * thread's session listed. A device has no side chat and cannot start a fresh session, so it is offered neither.
    */
   private async suggestions(trigger: SuggestionTrigger, scope: {
@@ -377,12 +377,12 @@ export class RemoteActions {
     }
     if (trigger.kind === "pull-request") {
       const { github } = this.options;
-      const linked = pullRequestItems(scope.thread, query, []);
+      const linked = githubItems(scope.thread, query, []);
       if (!github || !scope.github) return linked;
       try {
-        return pullRequestItems(scope.thread, query, foundItems(await findGithubPullRequests(github, scope.github, query)));
+        return githubItems(scope.thread, query, foundItems(await findGithubItems(github, scope.github, query)));
       } catch (error) {
-        // As in the window: a search that failed still leaves the linked pull requests to choose from.
+        // As in the window: a search that failed still leaves the linked items to choose from.
         if (linked.length) return linked;
         throw error;
       }

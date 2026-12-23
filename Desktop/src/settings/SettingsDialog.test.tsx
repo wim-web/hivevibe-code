@@ -98,8 +98,8 @@ test("edits the sidebar in a local preview and applies ordered hover buttons and
   const deviceSettings = { ...defaultDeviceSettings, groupThreadsByProject: true, sidebarFolderRowsMultiline: true };
   const { invoke, workspace } = install({ ...baseline, deviceSettings }, "appearance");
   const editor = container.querySelector<HTMLElement>(".sl-editor")!;
-  const preview = editor.querySelector<HTMLElement>(".sl-preview .tn-sidebar")!;
-  const actions = () => [...preview.querySelectorAll(".tn-sidebar-thread:nth-last-child(2) .tn-sidebar-row-actions [data-row-item]")]
+  const preview = editor.querySelector<HTMLElement>(".sl-preview .hvc-sidebar")!;
+  const actions = () => [...preview.querySelectorAll(".hvc-sidebar-thread:nth-last-child(2) .hvc-sidebar-row-actions [data-row-item]")]
     .map(item => item.getAttribute("data-row-item"));
   const choose = (label: string, value: string) => act(() => {
     const select = editor.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
@@ -107,7 +107,7 @@ test("edits the sidebar in a local preview and applies ordered hover buttons and
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   act(() => button("Read").click());
-  const first = preview.querySelector(".tn-sidebar-folder-icons")!;
+  const first = preview.querySelector(".hvc-sidebar-folder-icons")!;
   expect(first.querySelector("[data-row-item=status]")?.childElementCount).toBe(0);
   choose("When Status is absent", "pack");
   expect(first.querySelector("[data-row-item=status]")).toBeNull();
@@ -119,7 +119,7 @@ test("edits the sidebar in a local preview and applies ordered hover buttons and
   choose("Show Settle", "hidden");
   choose("Show Menu", "always");
   expect(actions()).toEqual(["quote", "menu"]);
-  expect(preview.querySelector(".tn-sidebar-folder-strip")?.getAttribute("data-side")).toBe("left");
+  expect(preview.querySelector(".hvc-sidebar-folder-strip")?.getAttribute("data-side")).toBe("left");
   act(() => button("Sizes & spacing").click());
   expect(preview.querySelector("[data-actions-visible]")).not.toBeNull();
   const size = input("Action icons");
@@ -144,14 +144,14 @@ test("drags preview actions without invoking them and can discard the arrangemen
   act(() => button("Hover actions").click());
   const editor = container.querySelector<HTMLElement>(".sl-editor")!;
   editor.setPointerCapture = vi.fn();
-  const actions = editor.querySelectorAll(".tn-sidebar-row-actions")[1]!;
+  const actions = editor.querySelectorAll(".hvc-sidebar-row-actions")[1]!;
   const order = () => [...actions.children].map(item => item.getAttribute("data-row-item"));
   [...actions.children].forEach((item, i) =>
     vi.spyOn(item, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 26, 0, 24, 20)));
   const drag = (target: Element, type: string, clientX: number, pointerId = 1) => act(() => {
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, pointerId, button: 0 }));
   });
-  const last = editor.querySelectorAll(".tn-sidebar-row-actions")[2]!;
+  const last = editor.querySelectorAll(".hvc-sidebar-row-actions")[2]!;
   [...last.children].forEach((item, i) =>
     vi.spyOn(item, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 26, 0, 24, 20)));
   drag(last.lastElementChild!, "pointerdown", 53);

@@ -673,7 +673,7 @@ describe("a thread", () => {
     // Idle with nothing typed: a send button that waits for text.
     expect(html).toMatch(/<button type="submit" class="primary-round" disabled="" aria-label="送信">/);
     // Until the browser has the Mac's editor, its place shows what the editor will: here its placeholder.
-    expect(html).toContain('<div class="tn-chat-prompt" role="textbox" aria-label="メッセージ" aria-readonly="true" data-placeholder="何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド"></div>');
+    expect(html).toContain('<div class="hvc-chat-prompt" role="textbox" aria-label="メッセージ" aria-readonly="true" data-placeholder="何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド"></div>');
   });
 
   test("shows image attachments beside ordinary files and uses the committed message for progress images", async () => {

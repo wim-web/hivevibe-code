@@ -63,7 +63,7 @@ export function DiffView({ files, version, expanded, onToggle, wrap, onOpenFile 
     id, fileDiff, type: "diff" as const, version: version * 2 + Number(expanded.has(id)), collapsed: !expanded.has(id),
   })), [files, version, expanded]);
   return <CodeView
-    className="tn-diff-view min-h-0 flex-1 overflow-auto outline-none"
+    className="hvc-diff-view min-h-0 flex-1 overflow-auto outline-none"
     items={items}
     options={{
       diffStyle: "unified", lineDiffType: "none", useTokenTransformer: true, tokenizeMaxLineLength: 1_000,
@@ -89,7 +89,7 @@ export function DiffView({ files, version, expanded, onToggle, wrap, onOpenFile 
       </Tooltip>;
     }}
     renderHeaderFilenameSuffix={item => item.type === "diff" && onOpenFile && item.fileDiff.type !== "deleted" ?
-      <span className="tn-diff-open"><Tooltip>
+      <span className="hvc-diff-open"><Tooltip>
         <TooltipTrigger render={<Button size="icon-micro" variant="ghost-muted" aria-label={t("Open Source File", "ソースファイルを開く")}
           onClick={event => { event.stopPropagation(); onOpenFile(item.fileDiff.name); }} />}>
           <FileInput className="size-3" />

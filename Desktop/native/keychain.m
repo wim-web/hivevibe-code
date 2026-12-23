@@ -97,11 +97,11 @@ int main(void) {
 #endif
         if (SecRequirementCreateWithString(CFSTR(CLIENT_REQUIREMENT), kSecCSDefaultFlags, &rule)) return 1;
         unsigned long size = 0;
-        const uint8_t *source = getsectiondata(&_mh_execute_header, "__TEXT", "__tn_keychain", &size);
+        const uint8_t *source = getsectiondata(&_mh_execute_header, "__TEXT", "__hvc_keychain", &size);
         if (!source || !size) return 1;
         JSContext *context = [JSContext new];
         [context evaluateScript:[[NSString alloc] initWithBytes:source length:size encoding:NSUTF8StringEncoding]];
-        module = context[@"TNKeychain"];
+        module = context[@"HVCKeychain"];
         if (context.exception || !module.isObject) return 1;
         api = securityAPI(context);
         queue = dispatch_queue_create("dev.hivevibe.code.keychain", DISPATCH_QUEUE_SERIAL);

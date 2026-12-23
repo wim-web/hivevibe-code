@@ -103,7 +103,7 @@ test("lists what the Mac offers for @, and shows what is picked as the Mac's chi
   expect(suggest).toHaveBeenLastCalledWith({ kind: "path", query: "js", atStart: false });
   expect(options()).toEqual(["json-rpc.mjsServer", "JSON-RPCHiveVibe Code"]);
   // The menu and the chips take the Mac parts' styles from the elements that carry its palette.
-  expect(document.querySelector('[role="listbox"]')?.closest(".tn-parts")).not.toBeNull();
+  expect(document.querySelector('[role="listbox"]')?.closest(".hvc-parts")).not.toBeNull();
 
   await act(async () => document.querySelector<HTMLElement>('[role="option"]')!.click());
   expect(text).toBe("look at [json-rpc.mjs](Server/json-rpc.mjs) ");

@@ -333,7 +333,7 @@ export function CommandPalette({
               : rows.length ? <>
               {status && <div className="px-4 py-3 text-sm text-muted-foreground" role="status">{status}</div>}
               <CommandListVirtualized aria-label={t("Search results", "検索結果")} id={listID}>
-                <div ref={results} className="tn-palette-results min-h-0 scroll-py-6 overflow-x-hidden overflow-y-auto overscroll-y-contain p-2">
+                <div ref={results} className="hvc-palette-results min-h-0 scroll-py-6 overflow-x-hidden overflow-y-auto overscroll-y-contain p-2">
                     {groups.map((group, groupIndex) => <div role="group" aria-label={group.title} key={group.kind}>
                       <CommandListHeading className={groupIndex ? "mt-1.5" : undefined}>{group.title}</CommandListHeading>
                       {group.rows.map(row => {

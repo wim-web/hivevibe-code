@@ -91,7 +91,7 @@ async function chooseAction(label: string) {
 }
 
 async function titleInput(text: string) {
-  const field = document.querySelector<HTMLInputElement>(".tn-thread-title-field")!;
+  const field = document.querySelector<HTMLInputElement>(".hvc-thread-title-field")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -132,7 +132,7 @@ describe("thread header", () => {
     await click(label);
     expect(data.workspaceInvoke).toHaveBeenCalledExactlyOnceWith({ action: "regenerateTitle", threadID: thread.id });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Model unavailable");
-    expect(container.querySelector(".tn-thread-title-trigger")?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(".hvc-thread-title-trigger")?.getAttribute("aria-expanded")).toBe("false");
     await render(<ThreadHeader {...fixture(thread, { ...state, titleGeneration: { messageID: "q" } })} />);
     expect(button(label).disabled).toBe(true);
     expect(button(label).getAttribute("aria-busy")).toBe("true");
@@ -169,7 +169,7 @@ describe("thread header", () => {
     expect(field.value).toBe("  API follow-up  ");
     await key(field, "Enter");
     expect(data.workspaceInvoke).toHaveBeenLastCalledWith({ action: "rename", threadID: thread.id, title: "API follow-up" });
-    expect(document.querySelector(".tn-thread-title-field")).toBeNull();
+    expect(document.querySelector(".hvc-thread-title-field")).toBeNull();
   });
 
   it("pins, copies thread metadata, and waits for archive confirmation", async () => {
@@ -317,7 +317,7 @@ describe("thread details", () => {
       ? { type: "output", text: "Completed 3 steps" } : { type: "done" });
     await render(<ThreadHeader {...data} detailsOpen />);
     await click("Show background work details");
-    const dialog = document.querySelector('[role="dialog"].tn-chat-dialog')!;
+    const dialog = document.querySelector('[role="dialog"].hvc-chat-dialog')!;
     expect(dialog.textContent).toContain("Completed 3 steps");
     expect(dialog.textContent).toContain("npm run build");
     expect(dialog.textContent).not.toContain(outputFile);

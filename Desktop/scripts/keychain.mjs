@@ -117,14 +117,14 @@ export function signMacApp(options) {
   const script = join(staging, "keychain.js");
   buildSync({
     absWorkingDir: desktop, entryPoints: ["src/keychain/service.ts"], outfile: script,
-    platform: "neutral", format: "iife", globalName: "TNKeychain", target: "safari17", bundle: true, minify: true,
+    platform: "neutral", format: "iife", globalName: "HVCKeychain", target: "safari17", bundle: true, minify: true,
   });
   command("/usr/bin/clang", [
     "-mmacosx-version-min=14.0", "-Os", "-fobjc-arc", "-framework", "Foundation",
     "-framework", "JavaScriptCore", "-framework", "Security",
     "-DCLIENT_REQUIREMENT=" + JSON.stringify(clientRule(fingerprint, bundleID)),
     ...(test ? ["-DHVC_KEYCHAIN_TEST", "-Wno-deprecated-declarations"] : []),
-    "-Wl,-sectcreate,__TEXT,__tn_keychain", "-Xlinker", script,
+    "-Wl,-sectcreate,__TEXT,__hvc_keychain", "-Xlinker", script,
     join(desktop, "native/keychain.m"), "-o", executable,
   ]);
 

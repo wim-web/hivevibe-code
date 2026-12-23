@@ -150,12 +150,12 @@ function Header(props: ThreadHeaderProps) {
   };
 
   return <>
-    <header className="tn-thread-header" data-sidebar-collapsed={Boolean(sidebarCollapsed)} data-pane-grip={pane && ""}
+    <header className="hvc-thread-header" data-sidebar-collapsed={Boolean(sidebarCollapsed)} data-pane-grip={pane && ""}
       draggable={pane && !renaming ? true : undefined} onDragEnd={pane?.dragEnd}
       onDragStart={event => { if (event.target === event.currentTarget) pane?.dragStart(event); }}>
       {sidebarCollapsed && onToggleSidebar && <HeaderButton label={t("Show sidebar", "サイドバーを表示")}
         onClick={onToggleSidebar}><PanelLeft size={16} /></HeaderButton>}
-      <WorkspaceBreadcrumb className="tn-thread-breadcrumb flex-1 overflow-clip [overflow-clip-margin:2px]" ariaLabel={t("Thread breadcrumb", "スレッドのパンくずリスト")}
+      <WorkspaceBreadcrumb className="hvc-thread-breadcrumb flex-1 overflow-clip [overflow-clip-margin:2px]" ariaLabel={t("Thread breadcrumb", "スレッドのパンくずリスト")}
         onContextMenu={event => {
           if (renaming || (draft && (project.kind || !onOpenSettings))) return;
           event.preventDefault();
@@ -163,7 +163,7 @@ function Header(props: ThreadHeaderProps) {
             restoreFocus: (draft ? projectTrigger.current : titleTrigger.current) ?? undefined }, draft });
         }}>
         <WorkspaceBreadcrumbItem className="shrink max-w-[48%]">
-        <button type="button" ref={projectTrigger} className="tn-thread-project" disabled={preparing}
+        <button type="button" ref={projectTrigger} className="hvc-thread-project" disabled={preparing}
           title={t(`New thread in ${projectName}`, `${projectName} で新しいスレッドを作成`)}
           aria-label={t(`New thread in ${projectName}`, `${projectName} で新しいスレッドを作成`)}
           onClick={run({ action: "new", projectID: project.id })}>
@@ -173,14 +173,14 @@ function Header(props: ThreadHeaderProps) {
         <WorkspaceBreadcrumbSeparator/>
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1 @container/title">
         {renaming ? <TitleEditor title={title} onClose={finishRename} onCommit={next => invoke({ action: "rename", threadID: thread.id, title: next })} />
-          : draft ? <h2 className="tn-thread-title tn-thread-ellipsis" title={title} dir="auto"><WorkspaceBreadcrumbText>{title}</WorkspaceBreadcrumbText></h2>
-          : <button type="button" ref={titleTrigger} className="tn-thread-title tn-thread-title-trigger" title={title}
+          : draft ? <h2 className="hvc-thread-title hvc-thread-ellipsis" title={title} dir="auto"><WorkspaceBreadcrumbText>{title}</WorkspaceBreadcrumbText></h2>
+          : <button type="button" ref={titleTrigger} className="hvc-thread-title hvc-thread-title-trigger" title={title}
             aria-label={t(`Thread actions for ${title}`, `${title} のスレッド操作`)} aria-haspopup="menu" aria-expanded={Boolean(actions)}
             onClick={titleMenu} onDoubleClick={event => {
               if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
-                  !(event.target instanceof Element && event.target.closest(".tn-thread-title-chevron"))) startRename();
+                  !(event.target instanceof Element && event.target.closest(".hvc-thread-title-chevron"))) startRename();
             }}>
-            <WorkspaceBreadcrumbText dir="auto">{title}</WorkspaceBreadcrumbText><ChevronDown className="tn-thread-title-chevron" size={14} />
+            <WorkspaceBreadcrumbText dir="auto">{title}</WorkspaceBreadcrumbText><ChevronDown className="hvc-thread-title-chevron" size={14} />
           </button>}
         {!renaming && !project.detached && canRegenerateTitle(thread) &&
           <HeaderButton label={regenerateLabel} aria-busy={generatingTitle}
@@ -197,7 +197,7 @@ function Header(props: ThreadHeaderProps) {
           </HeaderButton>}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      <div className="tn-thread-header-tools">
+      <div className="hvc-thread-header-tools">
         <HeaderButton ref={setDetailsTrigger} label={t("Toggle thread details panel", "スレッド詳細を開閉")}
           hint={t("Toggle thread details", "スレッドの詳細の切り替え")} command="threadPanel.toggle"
           pressed={detailsVisible} aria-expanded={detailsVisible} aria-haspopup={inlineDetails ? undefined : "dialog"}
@@ -235,7 +235,7 @@ function Header(props: ThreadHeaderProps) {
           onClick={() => { void confirmArchive(); }}>{t("Archive thread", "スレッドをアーカイブ")}</Button>
       </>}>
       <p>{t(`Move “${title}” to Archived threads?`, `「${title}」をアーカイブ済みスレッドへ移動しますか？`)}</p>
-      {error && <p className="tn-thread-error" role="alert">{error}</p>}
+      {error && <p className="hvc-thread-error" role="alert">{error}</p>}
     </ChatDialog>}
     {customSnooze && <SnoozeDialog onClose={() => setCustomSnooze(false)} onSubmit={until => bridge.workspace({ action: "snooze", threadID: thread.id, until })}
       editOptions={() => {
@@ -243,7 +243,7 @@ function Header(props: ThreadHeaderProps) {
         if (onOpenSettings) onOpenSettings("threads", undefined, "snooze-options");
         else void bridge.link({ action: "open", url: "hvc://settings/threads" }).catch(report);
       }} />}
-    {error && !archive && <div className="tn-thread-header-error" role="alert"><span>{error}</span>
+    {error && !archive && <div className="hvc-thread-header-error" role="alert"><span>{error}</span>
       <HeaderButton label={t("Dismiss error", "エラーを閉じる")} onClick={() => setError(undefined)}><CircleX size={15} /></HeaderButton>
     </div>}
   </>;
@@ -255,7 +255,7 @@ export function HeaderButton({ label, hint, command, children, pressed, ...props
   const rules = useKeyRules();
   const shortcut = command && effectiveShortcutLabel(command, { platform: keyboardPlatform }, rules);
   return <Tooltip disabled={props.disabled}>
-    <TooltipTrigger render={<button type="button" className="tn-thread-header-button"
+    <TooltipTrigger render={<button type="button" className="hvc-thread-header-button"
       aria-label={label} aria-pressed={pressed} {...props} />}>
       {children}
     </TooltipTrigger>
@@ -284,7 +284,7 @@ function TitleEditor({ title, onCommit, onClose }: { title: string; onCommit: (t
     }
     if (field.current) onClose(restoreFocus && field.current === document.activeElement);
   }
-  return <input type="text" className="tn-thread-title-field" ref={field} value={value} dir="auto"
+  return <input type="text" className="hvc-thread-title-field" ref={field} value={value} dir="auto"
     aria-label={t("Rename thread", "スレッド名を変更")} aria-busy={pending} readOnly={pending} spellCheck={false} maxLength={512}
     onChange={event => setValue(event.target.value)} onBlur={() => { void commit(false); }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;

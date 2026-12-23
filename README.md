@@ -8,7 +8,7 @@ HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエー�
 
 ## インストール
 
-1. [GitHub Releases](https://github.com/wim-web/tncode/releases) から `HiveVibe-Code.zip` をダウンロードします。
+1. [GitHub Releases](https://github.com/wim-web/hivevibe-code/releases) から `HiveVibe-Code.zip` をダウンロードします。
 2. ZIP を展開し、`HiveVibe Code.app` を「アプリケーション」フォルダに移動します。
 
 インストール後はアプリ内から更新できます。

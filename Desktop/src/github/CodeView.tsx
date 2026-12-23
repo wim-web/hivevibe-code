@@ -332,7 +332,7 @@ function FileDiff({ file, layout, diffAnchor, onLine }: DiffProps) {
 
 function codeText(line: DiffLine & { tokens?: ReturnType<typeof highlightCode> }) {
   return line.tokens?.map((token, index) => token.color
-    ? <span key={index} className={"tn-chat-token-" + token.color}>{token.text}</span> : token.text) ?? line.text;
+    ? <span key={index} className={"hvc-chat-token-" + token.color}>{token.text}</span> : token.text) ?? line.text;
 }
 
 export function splitRows<T extends DiffLine>(hunk: { lines: T[] }): [T | undefined, T | undefined][] {

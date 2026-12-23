@@ -60,12 +60,12 @@ function WorkingDuration({ since }: { since: number }) {
     const tick = setInterval(() => setClock(now()), 1_000);
     return () => clearInterval(tick);
   }, []);
-  return <span className="tn-sidebar-working-duration">{elapsedTime(clock - since)}</span>;
+  return <span className="hvc-sidebar-working-duration">{elapsedTime(clock - since)}</span>;
 }
 
 function StatusBadge({ badge, since, iconOnly }: { badge: RowBadge; since?: number; iconOnly?: boolean }) {
   const [Glyph, en, ja] = badges[badge];
-  return <span className="tn-sidebar-status" data-status={badge} title={t(en, ja)} data-testid="thread-status"
+  return <span className="hvc-sidebar-status" data-status={badge} title={t(en, ja)} data-testid="thread-status"
     role={iconOnly ? "img" : undefined} aria-label={iconOnly ? t(en, ja) : undefined}>
     <Glyph aria-hidden="true" />{!iconOnly && <span>{t(en, ja)}</span>}{since !== undefined && <WorkingDuration since={since} />}
   </span>;
@@ -100,8 +100,8 @@ export function InlineRename({ original, label, testID, onCommit, onCancel }: {
 // apps/web/src/components/ThreadHoverCard.tsx (MIT).
 function HoverBranch({ threadID, invoke }: { threadID: string; invoke: GitInvoke }) {
   const branch = useGitStatus({ threadID, invoke }).value?.branch;
-  return branch ? <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
-    <span className="tn-sidebar-ellipsis">{branch}</span></div> : null;
+  return branch ? <div className="hvc-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
+    <span className="hvc-sidebar-ellipsis">{branch}</span></div> : null;
 }
 
 function SidebarThreadHoverCard({ row, snapshot, machine, machineIcon: MachineIcon, gitInvoke, origin, folderDetails }: {
@@ -114,25 +114,25 @@ function SidebarThreadHoverCard({ row, snapshot, machine, machineIcon: MachineIc
     ? thread.location.newWorktree.branch : thread.worktreeLaunch?.checkout?.branch;
   const worktree = thread.location && "worktree" in thread.location ? thread.location.worktree.path : undefined;
   const terminals = snapshot.terminalJobs?.[thread.id] ?? 0;
-  return <div className="tn-sidebar-hover-card-content">
-    <div className="tn-sidebar-hover-card-title" title={title}>{title}</div>
-    <div className="tn-sidebar-hover-card-rows">
+  return <div className="hvc-sidebar-hover-card-content">
+    <div className="hvc-sidebar-hover-card-title" title={title}>{title}</div>
+    <div className="hvc-sidebar-hover-card-rows">
       {folderDetails?.()}
-      <div className="tn-sidebar-hover-card-row"><ProjectIcon project={project} size={12} />
-        <span className="tn-sidebar-ellipsis">{projectTitle(project)}</span></div>
-      {origin && <div className="tn-sidebar-hover-card-row"><CornerLeftUp aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{originTitle(origin)} · {t(originGlyphs[origin.kind][1], originGlyphs[origin.kind][2])}</span></div>}
-      <div className="tn-sidebar-hover-card-row"><MachineIcon aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{machine}</span></div>
-      {branch && <div className="tn-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{branch}</span></div>}
+      <div className="hvc-sidebar-hover-card-row"><ProjectIcon project={project} size={12} />
+        <span className="hvc-sidebar-ellipsis">{projectTitle(project)}</span></div>
+      {origin && <div className="hvc-sidebar-hover-card-row"><CornerLeftUp aria-hidden="true" />
+        <span className="hvc-sidebar-ellipsis">{originTitle(origin)} · {t(originGlyphs[origin.kind][1], originGlyphs[origin.kind][2])}</span></div>}
+      <div className="hvc-sidebar-hover-card-row"><MachineIcon aria-hidden="true" />
+        <span className="hvc-sidebar-ellipsis">{machine}</span></div>
+      {branch && <div className="hvc-sidebar-hover-card-row"><GitBranch aria-hidden="true" />
+        <span className="hvc-sidebar-ellipsis">{branch}</span></div>}
       {!isCodexCloud(thread) && !branch && !project.kind && gitInvoke && <HoverBranch threadID={thread.id} invoke={gitInvoke} />}
-      {worktree && <div className="tn-sidebar-hover-card-row"><FolderOpen aria-hidden="true" />
-        <span className="tn-sidebar-ellipsis">{worktree}</span></div>}
-      {terminals > 0 && <div className="tn-sidebar-hover-card-row"><Terminal aria-hidden="true" />
+      {worktree && <div className="hvc-sidebar-hover-card-row"><FolderOpen aria-hidden="true" />
+        <span className="hvc-sidebar-ellipsis">{worktree}</span></div>}
+      {terminals > 0 && <div className="hvc-sidebar-hover-card-row"><Terminal aria-hidden="true" />
         <span>{t(`${terminals} running ${terminals === 1 ? "terminal" : "terminals"}`, `実行中のターミナル ${terminals}件`)}</span></div>}
-      <div className="tn-sidebar-hover-card-row"><ProviderMark provider={model.provider} size={12} />
-        <span className="tn-sidebar-ellipsis">{folderDetails
+      <div className="hvc-sidebar-hover-card-row"><ProviderMark provider={model.provider} size={12} />
+        <span className="hvc-sidebar-ellipsis">{folderDetails
           ? [providerName(model.provider), model.model].filter(Boolean).join(" · ")
           : model.model?.replace(/^gpt-/i, "").replace(/-/g, " ").replace(/\b[a-z]/g, c => c.toUpperCase()) || providerName(model.provider)}</span></div>
     </div>
@@ -180,23 +180,23 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const canRename = !draft && !thread.archived;
   const titleElement = renaming ? <InlineRename original={thread.title} label={t("Thread title", "スレッドのタイトル")}
     testID="sidebar-inline-rename" onCommit={onCommitRename} onCancel={onCancelRename} />
-    : twoLine ? <span className="tn-sidebar-thread-title">{title}</span>
-    : <span className="tn-sidebar-thread-title tn-sidebar-ellipsis" title={title}>{title}</span>;
+    : twoLine ? <span className="hvc-sidebar-thread-title">{title}</span>
+    : <span className="hvc-sidebar-thread-title hvc-sidebar-ellipsis" title={title}>{title}</span>;
   const quotes = thread.composerAttachments?.filter(item => item.messageQuote).length;
-  const pen = (draft || unsent) && <span className="tn-sidebar-unsent" title={unsent ? t("Unsent draft", "未送信の下書き") : undefined}>
+  const pen = (draft || unsent) && <span className="hvc-sidebar-unsent" title={unsent ? t("Unsent draft", "未送信の下書き") : undefined}>
     {quotes ? <><Quote size={12} aria-hidden="true" />{!twoLine && <span className="text-xs">{quotes}</span>}</> : <SquarePen size={12} aria-hidden="true" />}
   </span>;
   const pin = !draft && thread.shelf === "pinned" && <IconButton label={pinLabel} disabled={disabled}
-    className="tn-sidebar-pin" onClick={() => onOperation("unpin")}><Pin className="tn-sidebar-pin-mark" /><PinOff className="tn-sidebar-unpin-mark" /></IconButton>;
+    className="hvc-sidebar-pin" onClick={() => onOperation("unpin")}><Pin className="hvc-sidebar-pin-mark" /><PinOff className="hvc-sidebar-unpin-mark" /></IconButton>;
   const terminalLabel = t(`${terminals} running ${terminals === 1 ? "terminal" : "terminals"}`, `実行中のターミナル ${terminals}件`);
-  const terminal = terminals > 0 && (onTerminal ? <IconButton label={terminalLabel} onClick={onTerminal} className="tn-sidebar-terminal">
-    <Terminal size={14} /></IconButton> : <span title={terminalLabel} className="tn-sidebar-terminal"><Terminal size={14} /></span>);
+  const terminal = terminals > 0 && (onTerminal ? <IconButton label={terminalLabel} onClick={onTerminal} className="hvc-sidebar-terminal">
+    <Terminal size={14} /></IconButton> : <span title={terminalLabel} className="hvc-sidebar-terminal"><Terminal size={14} /></span>);
   const subagentLabel = t(`${childrenRunning} running ${childrenRunning === 1 ? "subagent" : "subagents"}`, `実行中のサブエージェント ${childrenRunning}件`);
-  const subagents = childrenRunning > 0 && <span title={subagentLabel} className="tn-sidebar-subagents" role="img" aria-label={subagentLabel}>
+  const subagents = childrenRunning > 0 && <span title={subagentLabel} className="hvc-sidebar-subagents" role="img" aria-label={subagentLabel}>
     <Bot aria-hidden="true" size={14} />{!twoLine && childrenRunning}</span>;
   const background = snapshot.threads[thread.id]?.backgroundTasks?.length ?? 0;
   const backgroundLabel = t(`${background} running background ${background === 1 ? "task" : "tasks"}`, `実行中のバックグラウンド処理 ${background}件`);
-  const issues = issue && <button type="button" className="tn-sidebar-link-badge" onClick={onLinked}
+  const issues = issue && <button type="button" className="hvc-sidebar-link-badge" onClick={onLinked}
     title={t(`${issue.count} linked ${issue.count === 1 ? "issue" : "issues"}`, `リンク済みの Issue ${issue.count}件`)}
     aria-label={t("Open linked issues", "リンク済みの Issue を開く")} data-testid={`thread-row-issues-${thread.id}`}>
     <CircleDot aria-hidden="true" size={14} />{!twoLine && (issue.count > 1 ? `+${issue.count}` : issue.number ?? "")}
@@ -205,7 +205,7 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   const glyph = variant === "folder" && origin ? originGlyphs[origin.kind] : undefined;
   const OriginGlyph = glyph?.[0];
   const originLabel = origin && !nested ? t(`Started from ${originTitle(origin)}`, `親スレッド：${originTitle(origin)}`) : undefined;
-  const originMark = OriginGlyph && <span className="tn-sidebar-origin-mark" role="img" aria-label={t(glyph[1], glyph[2])}>
+  const originMark = OriginGlyph && <span className="hvc-sidebar-origin-mark" role="img" aria-label={t(glyph[1], glyph[2])}>
     <OriginGlyph aria-hidden="true" size={12} />{originLabel && !multiline && <CornerLeftUp aria-hidden="true" size={12} />}</span>;
 
   function prElement(placement: "row" | "tooltip" = "row") {
@@ -216,10 +216,10 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     const summary = pr.count === 1 ? `PR${pr.number ? " #" + pr.number : ""} · ${t(en, ja)}`
       : t(`${pr.count} linked pull requests`, `リンク済みのプルリクエスト ${pr.count}件`);
     const checks = check ? ` · ${t(check[1], check[2])}` : "";
-    if (placement === "tooltip") return <div className="tn-sidebar-hover-card-row"><Glyph aria-hidden="true" />
+    if (placement === "tooltip") return <div className="hvc-sidebar-hover-card-row"><Glyph aria-hidden="true" />
       <span>{summary}{checks}</span></div>;
     const label = pr.count === 1 ? `${summary} · ${pr.current.snapshot?.title ?? pr.current.title}` : summary;
-    return <button type="button" className="tn-sidebar-link-badge" data-pr-state={pr.state} data-check={twoLine ? pr.check : undefined}
+    return <button type="button" className="hvc-sidebar-link-badge" data-pr-state={pr.state} data-check={twoLine ? pr.check : undefined}
       aria-label={twoLine ? label + checks : label} title={label + checks}
       data-testid={`thread-row-pull-request-${thread.id}`} onClick={event => {
         if (pr.count === 1) onPullRequest(pr.current.reference, event.metaKey || event.ctrlKey);
@@ -231,17 +231,17 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   }
 
   const actionable = !thread.archived && !renaming;
-  const discard = actionable && canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="tn-sidebar-hover-button"
+  const discard = actionable && canDiscard && <IconButton label={t("Discard draft", "下書きを破棄")} className="hvc-sidebar-hover-button"
     disabled={disabled} onClick={() => onOperation("discard")} data-testid={`discard-draft-${thread.id}`}><Trash2 /></IconButton>;
   const quote = quoteTarget && <IconButton label={t(`Quote this thread in ${quoteTarget.title}`, `「${quoteTarget.title}」にこのスレッドを引用`)}
-    className="tn-sidebar-hover-button tn-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>;
-  const menu = variant === "folder" && <IconButton label={t("Thread menu", "スレッドのメニュー")} className="tn-sidebar-hover-button" aria-haspopup="menu"
+    className="hvc-sidebar-hover-button hvc-sidebar-quote" onClick={quoteTarget.add}><Quote /></IconButton>;
+  const menu = variant === "folder" && <IconButton label={t("Thread menu", "スレッドのメニュー")} className="hvc-sidebar-hover-button" aria-haspopup="menu"
     data-testid={`thread-menu-${thread.id}`} onClick={event => {
       event.stopPropagation();
       const { left, bottom } = event.currentTarget.getBoundingClientRect();
       onContextMenu({ x: left, y: bottom, restoreFocus: event.currentTarget });
     }}><Ellipsis /></IconButton>;
-  const settle = <IconButton side="right" label={t("Settle thread", "スレッドを対応済みにする")} className="tn-sidebar-hover-button tn-sidebar-settle" disabled={disabled}
+  const settle = <IconButton side="right" label={t("Settle thread", "スレッドを対応済みにする")} className="hvc-sidebar-hover-button hvc-sidebar-settle" disabled={disabled}
     data-testid={`settle-thread-${thread.id}`} onClick={() => onOperation("settle")}><Check />
     {variant === "card" && <span>{t("Settle", "対応済みにする")}</span>}</IconButton>;
 
@@ -249,23 +249,23 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     return actionable && (draft ? discard : <>{quote}{shelfActions()}{menu}</>);
   }
 
-  const woke = state.woke && <button type="button" className="tn-sidebar-woke" title={t("Dismiss Woke mark", "再開の通知を閉じる")}
+  const woke = state.woke && <button type="button" className="hvc-sidebar-woke" title={t("Dismiss Woke mark", "再開の通知を閉じる")}
     aria-label={t("Dismiss Woke mark", "再開の通知を閉じる")} onClick={() => onOperation("dismissWoke")}>
     <StatusBadge badge="woke" iconOnly={twoLine} />
   </button>;
 
   function shelfActions() {
     if (variant === "snoozed") return <IconButton label={t("Wake thread now", "今すぐスレッドを起こす")}
-      className="tn-sidebar-hover-button" onClick={() => onOperation("wake")} data-testid={`wake-snoozed-thread-${thread.id}`}><AlarmClock /></IconButton>;
+      className="hvc-sidebar-hover-button" onClick={() => onOperation("wake")} data-testid={`wake-snoozed-thread-${thread.id}`}><AlarmClock /></IconButton>;
     if (variant === "settled") return <IconButton label={t("Un-settle thread", "スレッドの対応済みを解除")}
-      className="tn-sidebar-hover-button" onClick={() => onOperation("unsettle")} data-testid={`unsettle-thread-${thread.id}`}><RotateCcw /></IconButton>;
+      className="hvc-sidebar-hover-button" onClick={() => onOperation("unsettle")} data-testid={`unsettle-thread-${thread.id}`}><RotateCcw /></IconButton>;
     return <>
       {woke}
       {variant === "card" && canClearDraft && unsent && <IconButton label={t("Discard unsent draft", "未送信の下書きを破棄")}
-        className="tn-sidebar-hover-button tn-sidebar-clear-draft" onClick={() => onOperation("clearDraft")}><X /></IconButton>}
+        className="hvc-sidebar-hover-button hvc-sidebar-clear-draft" onClick={() => onOperation("clearDraft")}><X /></IconButton>}
       {variant === "card" && canSnooze && <Menu open={snoozeOpen} onOpenChange={setSnoozeOpen}>
         <Tooltip disabled={snoozeOpen}>
-          <TooltipTrigger render={<MenuTrigger render={<button type="button" className="tn-sidebar-icon tn-sidebar-hover-button"
+          <TooltipTrigger render={<MenuTrigger render={<button type="button" className="hvc-sidebar-icon hvc-sidebar-hover-button"
             data-testid={"snooze-thread-" + thread.id} aria-label={t("Snooze thread", "スレッドをスヌーズ")}
             onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} />} />}>
             <Clock className="size-3" />
@@ -286,16 +286,16 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
   }
 
   const status = variant === "snoozed" && thread.snoozedUntil !== undefined
-    ? <span className="tn-sidebar-status tn-sidebar-snooze-time"><AlarmClock aria-hidden="true" />
+    ? <span className="hvc-sidebar-status hvc-sidebar-snooze-time"><AlarmClock aria-hidden="true" />
       <time dateTime={date(thread.snoozedUntil).toISOString()} data-testid={`snooze-deadline-${thread.id}`}>
         {snoozeDeadline(thread.snoozedUntil, clock)}</time></span>
     : variant !== "settled" && state.badge && !state.woke
       ? <StatusBadge badge={state.badge} since={variant === "card" && working ? state.workingSince : undefined} />
-      : !state.woke && <span className="tn-sidebar-relative">{relativeTime(thread.lastActiveAt, clock)}</span>;
+      : !state.woke && <span className="hvc-sidebar-relative">{relativeTime(thread.lastActiveAt, clock)}</span>;
 
-  const familyCount = family?.collapsed && <span className="tn-sidebar-family-count">
-    {family.dot && <span className="tn-sidebar-dot" data-status={family.dot} aria-hidden="true" />}{family.count}</span>;
-  const providerMark = provider && <span className="tn-sidebar-provider" role="img" aria-label={providerName(provider)} title={providerName(provider)}>
+  const familyCount = family?.collapsed && <span className="hvc-sidebar-family-count">
+    {family.dot && <span className="hvc-sidebar-dot" data-status={family.dot} aria-hidden="true" />}{family.count}</span>;
+  const providerMark = provider && <span className="hvc-sidebar-provider" role="img" aria-label={providerName(provider)} title={providerName(provider)}>
     <ProviderMark provider={provider} size={13} /></span>;
 
   const foreground = state.status === "working";
@@ -304,16 +304,16 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
 
   function folderDetails() {
     return <>
-      {state.badge ? <div className="tn-sidebar-hover-card-row">
+      {state.badge ? <div className="hvc-sidebar-hover-card-row">
         <StatusBadge badge={state.badge} since={working ? state.workingSince : undefined} />
-      </div> : thread.lastActiveAt !== undefined && <div className="tn-sidebar-hover-card-row">
+      </div> : thread.lastActiveAt !== undefined && <div className="hvc-sidebar-hover-card-row">
         <Clock aria-hidden="true" />{relativeTime(thread.lastActiveAt, clock)}
       </div>}
-      {pen && <div className="tn-sidebar-hover-card-row">{pen}{t("Unsent draft", "未送信の下書き")}</div>}
-      {childrenRunning > 0 && <div className="tn-sidebar-hover-card-row"><Bot aria-hidden="true" />{subagentLabel}</div>}
-      {background > 0 && <div className="tn-sidebar-hover-card-row"><Radio aria-hidden="true" />{backgroundLabel}</div>}
+      {pen && <div className="hvc-sidebar-hover-card-row">{pen}{t("Unsent draft", "未送信の下書き")}</div>}
+      {childrenRunning > 0 && <div className="hvc-sidebar-hover-card-row"><Bot aria-hidden="true" />{subagentLabel}</div>}
+      {background > 0 && <div className="hvc-sidebar-hover-card-row"><Radio aria-hidden="true" />{backgroundLabel}</div>}
       {prElement("tooltip")}
-      {issue && <div className="tn-sidebar-hover-card-row"><CircleDot aria-hidden="true" />
+      {issue && <div className="hvc-sidebar-hover-card-row"><CircleDot aria-hidden="true" />
         {issue.count === 1 ? issue.number ? `Issue #${issue.number}` : issue.current.title
           : t(`${issue.count} linked issues`, `リンク済みの Issue ${issue.count}件`)}</div>}
     </>;
@@ -330,62 +330,62 @@ export function ThreadRow({ row, snapshot, selected, variant, clock, childrenRun
     drag?.start?.(event);
   }
   return <Tooltip disabled={renaming || snoozeOpen || disableTooltip || Boolean(drag?.source)}>
-    <TooltipTrigger delay={600} closeDelay={100} render={<div className={`tn-sidebar-thread tn-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}${nested ? " is-nested" : ""}`}
+    <TooltipTrigger delay={600} closeDelay={100} render={<div className={`hvc-sidebar-thread hvc-sidebar-thread-${variant}${draft ? " is-draft" : ""}${selected ? " is-selected" : ""}${recedes ? " is-receded" : ""}${multiline ? " is-multiline" : ""}${drag?.target ? " is-drop-target" : ""}${drag?.source ? " is-dragged" : ""}${nested ? " is-nested" : ""}`}
     data-thread-row={thread.id} data-quote-target={drag?.quote ? "" : undefined} onContextMenu={context} data-actions-visible={snoozeOpen || undefined}
     draggable={!!drag?.start && !renaming}
     onDragStart={startDrag} onDragEnd={drag?.end} onDragOver={drag?.over} onDragLeave={drag?.leave} onDrop={drag?.drop}>
-    {!renaming && <button ref={trigger} type="button" className="tn-sidebar-thread-trigger" aria-label={title} aria-current={selected || undefined}
+    {!renaming && <button ref={trigger} type="button" className="hvc-sidebar-thread-trigger" aria-label={title} aria-current={selected || undefined}
       data-testid={`thread-${thread.id}`} disabled={disabled && !selected} onClick={onSelect}
       onDoubleClick={canRename ? onRename : undefined} onKeyDown={event => {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
           event.preventDefault(); event.stopPropagation(); onContextMenu({ element: event.currentTarget });
         }
       }} />}
-    {family && <button type="button" className="tn-sidebar-family-toggle" aria-expanded={!family.collapsed} onClick={family.toggle}
+    {family && <button type="button" className="hvc-sidebar-family-toggle" aria-expanded={!family.collapsed} onClick={family.toggle}
       data-testid={`thread-family-${thread.id}`} aria-label={family.collapsed
         ? t(`Show ${family.count} threads started from ${title}`, `「${title}」の子スレッド${family.count}件を表示`)
         : t(`Hide threads started from ${title}`, `「${title}」の子スレッドを閉じる`)}>
-      <ChevronDown className="tn-sidebar-chevron" aria-hidden="true" /></button>}
-    <div className="tn-sidebar-thread-content">
+      <ChevronDown className="hvc-sidebar-chevron" aria-hidden="true" /></button>}
+    <div className="hvc-sidebar-thread-content">
       {twoLine ? <FolderRow layout={device.sidebarRowLayout} title={titleElement} time={relativeTime(thread.lastActiveAt, clock)}
         actions={actionable && !draft ? { quote, settle, menu } : undefined} draftAction={discard}
         icons={{
           status: woke && folderBadge ? <>{folderBadge}{woke}</> : woke || folderBadge,
           provider: providerMark,
-          device: MachineIcon && <span className="tn-sidebar-device" role="img" aria-label={machine}><MachineIcon size={14} aria-hidden="true" /></span>,
+          device: MachineIcon && <span className="hvc-sidebar-device" role="img" aria-label={machine}><MachineIcon size={14} aria-hidden="true" /></span>,
           pr: prElement(), issue: issues, family: familyCount,
           subagents: !foreground && subagents,
-          terminal: terminals ? terminal : !foreground && background > 0 && <span className="tn-sidebar-background" role="img" aria-label={backgroundLabel}>
+          terminal: terminals ? terminal : !foreground && background > 0 && <span className="hvc-sidebar-background" role="img" aria-label={backgroundLabel}>
             <Terminal size={14} aria-hidden="true" /></span>,
-          origin: originLabel && <span className="tn-sidebar-origin-mark" role="img" aria-label={originLabel}>
+          origin: originLabel && <span className="hvc-sidebar-origin-mark" role="img" aria-label={originLabel}>
             <CornerLeftUp size={14} aria-hidden="true" /><span className="sr-only">{originLabel}</span>
           </span>,
         }}/> : variant === "card" ? <>
-        <div className="tn-sidebar-card-top">{pen}<ProjectIcon project={project} size={16} />{pin}
-          <span className="tn-sidebar-project-title tn-sidebar-ellipsis">{projectTitle(project)}</span>
-          {!draft && <span className="tn-sidebar-row-status">{status}</span>}
+        <div className="hvc-sidebar-card-top">{pen}<ProjectIcon project={project} size={16} />{pin}
+          <span className="hvc-sidebar-project-title hvc-sidebar-ellipsis">{projectTitle(project)}</span>
+          {!draft && <span className="hvc-sidebar-row-status">{status}</span>}
         </div>
-        <div className="tn-sidebar-card-title">{titleElement}</div>
-      </> : <div className="tn-sidebar-thread-line">
+        <div className="hvc-sidebar-card-title">{titleElement}</div>
+      </> : <div className="hvc-sidebar-thread-line">
         {variant !== "folder" && <ProjectIcon project={project} size={14} />}{pen}{originMark}{titleElement}{pin}
         {familyCount}{terminal}{issues}
-        <div className="tn-sidebar-row-end">
-          <span className="tn-sidebar-row-status">{status}</span>
-          <div className="tn-sidebar-row-actions">{actions()}</div>
+        <div className="hvc-sidebar-row-end">
+          <span className="hvc-sidebar-row-status">{status}</span>
+          <div className="hvc-sidebar-row-actions">{actions()}</div>
         </div>
       </div>}
-      {variant === "card" && multiline && <div className="tn-sidebar-thread-details">
-        {originLabel ? <span className="tn-sidebar-host tn-sidebar-parent tn-sidebar-ellipsis" title={originLabel} aria-label={originLabel}>
-          <CornerLeftUp aria-hidden="true" size={12} /><span className="tn-sidebar-ellipsis">{originTitle(origin!)}</span>
-        </span> : <span className="tn-sidebar-host tn-sidebar-ellipsis" title={machine}>
-          {MachineIcon && <MachineIcon aria-hidden="true" size={14} />}<span className="tn-sidebar-ellipsis">{machine}</span>
+      {variant === "card" && multiline && <div className="hvc-sidebar-thread-details">
+        {originLabel ? <span className="hvc-sidebar-host hvc-sidebar-parent hvc-sidebar-ellipsis" title={originLabel} aria-label={originLabel}>
+          <CornerLeftUp aria-hidden="true" size={12} /><span className="hvc-sidebar-ellipsis">{originTitle(origin!)}</span>
+        </span> : <span className="hvc-sidebar-host hvc-sidebar-ellipsis" title={machine}>
+          {MachineIcon && <MachineIcon aria-hidden="true" size={14} />}<span className="hvc-sidebar-ellipsis">{machine}</span>
         </span>}{terminal}{subagents}{prElement()}{issues}
         {providerMark}
       </div>}
     </div>
-    {variant === "card" && <div className="tn-sidebar-row-actions">{actions()}</div>}
+    {variant === "card" && <div className="hvc-sidebar-row-actions">{actions()}</div>}
   </div>} />
-    <TooltipPopup variant="glass" side="right" align="start" sideOffset={4} className="tn-sidebar-hover-card">
+    <TooltipPopup variant="glass" side="right" align="start" sideOffset={4} className="hvc-sidebar-hover-card">
       <SidebarThreadHoverCard row={row} snapshot={snapshot} machine={machine} machineIcon={MachineIcon ?? Laptop}
         gitInvoke={gitInvoke} origin={origin} folderDetails={twoLine ? folderDetails : undefined} />
     </TooltipPopup>
