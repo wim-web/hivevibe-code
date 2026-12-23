@@ -637,7 +637,7 @@ describe("attaching screenshots", () => {
       const { doc, tr } = editor.state;
       editor.view.dispatch(tr.insertText("keep this", editorPosition(doc, 0), editorPosition(doc, app.draft.length)));
       composer().blur();
-      image({ ...png, threadID: app.threadID });
+      image({ ...png, target: { threadID: app.threadID } });
     });
     await waitFor(async () => {
       await act(async () => {});
@@ -646,6 +646,21 @@ describe("attaching screenshots", () => {
     expect(draftText(composer())).toBe("keep this");
     expect(document.activeElement === composer()).toBe(true);
     expect(app.messages()).toHaveLength(0);
+    expect(dialog()).toBeNull();
+  });
+
+  test("a capture for a new thread starts one in the project and attaches there", async () => {
+    const before = app.snapshot().workspace.projects[0]!;
+    const known = before.conversations.map(thread => thread.id);
+    await act(async () => image({ ...png, target: { projectID: before.id } }));
+    await waitFor(async () => {
+      await act(async () => {});
+      const { conversations, selectedConversation } = app.snapshot().workspace.projects[0]!;
+      const created = conversations.find(thread => !known.includes(thread.id));
+      expect(created).toMatchObject({ isDraft: true, composerAttachments: [{ name: png.name }] });
+      expect(selectedConversation).toBe(created!.id);
+    });
+    expect(app.thread().composerAttachments).toHaveLength(1);
     expect(dialog()).toBeNull();
   });
 

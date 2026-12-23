@@ -1,40 +1,57 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { Camera, ChevronDown, Search, X } from "lucide-react";
+import { ArrowLeft, Camera, ChevronDown, ChevronRight, Folder, MessageSquareDashed, Plus, Search, X } from "lucide-react";
 import { setLanguage, t } from "../i18n";
 import { actionError } from "../ui/actionError";
-import { adjust, clamp, handles, matches, type CaptureBridge, type Choice, type Grip, type Rect, type SelectionDrag } from "./model";
+import { adjust, clamp, handles, search, targetKey, type CaptureBridge, type Choice, type Choices, type Grip, type Rect, type SelectionDrag } from "./model";
 import "./capture.css";
 
 const bounds = () => ({ width: window.innerWidth, height: window.innerHeight });
-const key = (item: Choice) => item.windowID + "/" + item.threadID;
-const detail = (item: Choice) => item.project + " · " + t("Window ", "ウィンドウ ") + item.windowID;
+const key = (item: Choice) => item.windowID + "/" + targetKey(item.target);
+const menuHeight = 320;
 
 export function Overlay({ bridge }: { bridge: CaptureBridge }) {
-  const [choices, setChoices] = useState<Choice[]>([]);
+  const [choices, setChoices] = useState<Choices>({ threads: [], starts: [] });
   const [area, setArea] = useState<Rect>();
   const [dragging, setDragging] = useState(false);
   const drag = useRef<SelectionDrag & { id: number; previous?: Rect }>(undefined);
   const [selected, setSelected] = useState<Choice>();
   const [open, setOpen] = useState(false);
+  /** The menu lists projects for a new thread instead of threads. */
+  const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [thumbnail, setThumbnail] = useState<string>();
+  const [blocked, setBlocked] = useState(false);
+  const [helper, setHelper] = useState<{ name: string; icon: string }>();
   const [error, setError] = useState("");
   const busy = useRef(false);
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
-  const filtered = choices.filter(item => matches(item, query));
+  const starting = picking || !choices.threads.length;
+  const severalWindows = new Set(choices.threads.map(item => item.windowID)).size > 1;
+  const detail = (item: Choice) => item.project +
+    (item.shown && severalWindows ? " · " + t("Window ", "ウィンドウ ") + item.windowID : "");
+  const filtered = search(starting ? choices.starts : choices.threads, query);
 
   useEffect(() => {
     void bridge.load().then(result => {
       setLanguage(result.language);
-      setChoices(result.choices);
+      setChoices({ threads: result.threads, starts: result.starts });
     }).catch(reason => setError(actionError(reason)));
   }, [bridge]);
 
   function toggleMenu() {
-    setQuery(""); setIndex(0); setOpen(!open);
+    showList(false); setOpen(!open);
+  }
+
+  function showList(starts: boolean) {
+    setPicking(starts); setQuery(""); setIndex(0);
+  }
+
+  function startNew() {
+    const [only, ...others] = choices.starts;
+    if (only && !others.length) choose(only); else showList(true);
   }
 
   function choose(item: Choice) {
@@ -45,7 +62,7 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
   useLayoutEffect(() => {
     if (open) menu.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     else if (selected && !dragging) confirm.current?.focus({ preventScroll: true });
-  }, [open, index, selected, dragging]);
+  }, [open, starting, index, selected, dragging]);
 
   useLayoutEffect(() => {
     const bar = toolbar.current;
@@ -58,17 +75,17 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
     const list = menu.current;
     if (list) {
       const room = height - top - bar.offsetHeight;
-      const up = room < list.offsetHeight + 14 && room < top;
+      const up = room < menuHeight + 14 && room < top;
       list.style.bottom = up ? "calc(100% + 6px)" : "auto";
       list.style.top = up ? "auto" : "calc(100% + 6px)";
-      list.style.maxHeight = Math.min(320, (up ? top : room) - 14) + "px";
+      list.style.maxHeight = Math.min(menuHeight, (up ? top : room) - 14) + "px";
     }
-  }, [area, dragging, open, error, choices, query]);
+  }, [area, dragging, open, error, blocked]);
 
   function begin(event: PointerEvent<HTMLDivElement>, grip: Grip) {
     if (busy.current || drag.current || event.button !== 0) return;
     event.stopPropagation();
-    setOpen(false); setError("");
+    setOpen(false); setError(""); setBlocked(false);
     const start = { x: event.clientX, y: event.clientY };
     const initial = grip === "draw" || !area ? { ...start, width: 0, height: 0 } : area;
     drag.current = { id: event.pointerId, grip, initial, previous: area, start };
@@ -88,11 +105,21 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
     if (busy.current || !area || drag.current || thumbnail) return;
     busy.current = true;
     setOpen(false);
-    setError("");
+    setError(""); setBlocked(false);
     try {
-      const result = await bridge.take(area, item && { windowID: item.windowID, threadID: item.threadID });
-      if (result) setThumbnail(result);
+      const result = await bridge.take(area, item && { windowID: item.windowID, target: item.target });
+      if (result?.kind === "image") setThumbnail(result.url);
+      else if (result) setBlocked(true);
     } catch (failure) { setError(actionError(failure)); }
+    finally { busy.current = false; }
+  }
+
+  async function allow() {
+    if (busy.current) return;
+    busy.current = true;
+    setError("");
+    try { setHelper(await bridge.allow()); }
+    catch (failure) { setError(actionError(failure)); }
     finally { busy.current = false; }
   }
 
@@ -100,16 +127,16 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
     function keydown(event: KeyboardEvent) {
       if (event.isComposing) return;
       if (event.key === "Escape") {
-        if (open) setOpen(false); else bridge.close();
+        if (open && picking) showList(false); else if (open) setOpen(false); else bridge.close();
         return;
       }
-      if (thumbnail || !area || drag.current || busy.current) return;
+      if (thumbnail || helper || !area || drag.current || busy.current) return;
       if (event.key === "Enter") {
         event.preventDefault();
         if (event.repeat) return;
         if (open) {
           const item = filtered[index];
-          if (item) choose(item);
+          if (item) choose(item); else if (!starting) startNew();
         } else if (event.target instanceof HTMLButtonElement) event.target.click();
         else if (selected) void take(selected);
         else toggleMenu();
@@ -118,7 +145,7 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
       if (open) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          setIndex(clamp(index + (event.key === "ArrowDown" ? 1 : -1), Math.max(0, filtered.length - 1)));
+          setIndex(clamp(index + (event.key === "ArrowDown" ? 1 : -1), Math.max(0, filtered.length - Number(starting))));
         }
         return;
       }
@@ -140,6 +167,17 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
     <img src={thumbnail} alt={t("Drag screenshot", "スクリーンショットをドラッグ")} draggable onDragStart={event => {
       event.preventDefault(); bridge.drag();
     }} />
+    {close}
+  </div>;
+  if (helper) return <div className="cap-thumbnail cap-helper">
+    <img src={helper.icon} alt={t("Drag " + helper.name, helper.name + " をドラッグ")} draggable onDragStart={event => {
+      event.preventDefault(); bridge.drag();
+    }} />
+    <div>
+      <p>{t(`Turn on ${helper.name} in the list. If it isn't there, drag this icon to the list.`,
+        `一覧の ${helper.name} をオンにします。見つからなければ、このアイコンを一覧にドラッグしてください。`)}</p>
+      <small>{t("Restart the app afterwards.", "許可した後はアプリを再起動してください。")}</small>
+    </div>
     {close}
   </div>;
   return <div className="cap-stage" onPointerDown={event => begin(event, "draw")}
@@ -165,14 +203,26 @@ export function Overlay({ bridge }: { bridge: CaptureBridge }) {
       <button onClick={() => void take()} title={t("Drag the resulting image to an app", "撮影後に画像をドラッグできます")}>
         {t("Capture only", "撮影のみ")}</button>
       {close}
-      {error && <div role="alert">{error}</div>}
+      {(error || blocked) && <div role="alert">
+        {error || t("Allow this app to record the screen to take screenshots.", "撮影するには、このアプリに画面収録を許可してください。")}
+        {blocked && <button type="button" onClick={() => void allow()}>{t("Open System Settings", "システム設定を開く")}</button>}
+      </div>}
       {open && <div className="cap-menu" ref={menu}>
-        <label><Search size={15}/><input autoFocus value={query} placeholder={t("Search visible threads", "表示中のスレッドを検索")}
-          onChange={event => { setQuery(event.target.value); setIndex(0); }} /></label>
-        <div role="listbox" aria-label={t("Threads", "スレッド")}>
-          {!filtered.length && <p>{t("No matching threads that accept images.", "画像を添付できるスレッドがありません。")}</p>}
-          {filtered.map((item, i) => <button role="option" key={key(item)} aria-selected={i === index}
-            onClick={() => choose(item)}><span>{item.title}</span><small>{detail(item)}</small></button>)}
+        <label>{picking ? <button type="button" className="icon" aria-label={t("Back to threads", "スレッドの一覧に戻る")}
+            onClick={() => showList(false)}><ArrowLeft size={15}/></button> : <Search size={15}/>}
+          <input key={String(starting)} autoFocus value={query}
+            placeholder={starting ? t("Choose a project for the new thread", "新しいスレッドのプロジェクトを選択") : t("Search threads", "スレッドを検索")}
+            onChange={event => { setQuery(event.target.value); setIndex(0); }} /></label>
+        <div role="listbox" aria-label={starting ? t("Projects", "プロジェクト") : t("Threads", "スレッド")}>
+          <div className="cap-options">
+            {!filtered.length && (starting || query) && <p>{t("No matches.", "一致するものがありません。")}</p>}
+            {filtered.map((item, i) => <button role="option" key={key(item)} aria-selected={i === index} onClick={() => choose(item)}>
+              {starting ? <>{item.projectless ? <MessageSquareDashed size={15}/> : <Folder size={15}/>}<span>{item.project}</span></>
+                : <><span>{item.title}</span><small>{detail(item)}</small></>}
+            </button>)}
+          </div>
+          {!starting && <button role="option" className="cap-new" aria-selected={index === filtered.length} onClick={startNew}>
+            <Plus size={15}/><span>{t("New thread", "新しいスレッド")}</span><ChevronRight size={15}/></button>}
         </div>
       </div>}
     </div>}
