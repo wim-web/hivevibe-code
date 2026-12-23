@@ -3,6 +3,7 @@ import { ScrollBar } from "../ui/scroll-area";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ChevronDown, ChevronUp, History, LockKeyhole, X } from "lucide-react";
+import type { ThreadEnvironment } from "../domain";
 import { t } from "../i18n";
 import { threadRunning } from "../details/model";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -248,9 +249,9 @@ export function ChatPane(chat: ChatProps) {
       setActionError(failure instanceof Error ? failure.message : t("Could not dismiss the notice.", "通知を閉じられませんでした。"));
     });
   }
-  const fork = useCallback((id: string) => {
+  const fork = useCallback((id: string, workspace?: ThreadEnvironment) => {
     setActionError("");
-    void invoke({ action: "fork", messageID: id }).catch((failure) => {
+    return invoke({ action: "fork", messageID: id, workspace }).catch((failure) => {
       setActionError(failure instanceof Error ? failure.message : t("Could not fork the conversation.", "会話を分岐できませんでした。"));
     });
   }, [invoke]);

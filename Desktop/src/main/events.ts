@@ -54,6 +54,10 @@ export class TurnEvents {
     this.state.update(id, { toolApprovals: this.state.thread(id).toolApprovals?.filter(a => a.requestID !== requestID) });
   }
 
+  warn(id: string, text: string) {
+    this.receive(id, { type: "notice", level: "warning", text }, "");
+  }
+
   receive(id: string, event: SessionEvent, provider: string) {
     const current = this.state.thread(id);
     const update = (patch: Partial<ThreadState>) => this.state.update(id, patch);

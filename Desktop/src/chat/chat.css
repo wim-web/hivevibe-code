@@ -67,8 +67,12 @@
 .hvc-chat button.hvc-chat-show-message { padding: 1px 0; color: var(--muted); background: transparent; border: 0; font-size: 12px; }
 /* Row action sizing follows T3 Code v0.1.16 apps/web/src/components/chat/TimelineAssistantRows.tsx and TimelineUserMessageRow.tsx (MIT). */
 .hvc-chat-message-actions { display: flex; align-items: center; gap: 2px; min-height: 24px; margin-top: 4px; opacity: 0; transition: opacity .12s ease; color: var(--muted-foreground, var(--muted)); }
-.hvc-chat-message:hover .hvc-chat-message-actions, .hvc-chat-message:focus-within .hvc-chat-message-actions { opacity: 1; }
+.hvc-chat-message:hover .hvc-chat-message-actions, .hvc-chat-message:focus-within .hvc-chat-message-actions,
+.hvc-chat-message-actions:has([aria-expanded=true], [aria-busy=true]) { opacity: 1; }
 .hvc-chat .hvc-chat-message-actions button.icon { width: 24px; height: 24px; padding: 0; border-radius: 8px; }
+.hvc-chat-fork { display: flex; }
+.hvc-chat .hvc-chat-message-actions button.hvc-chat-fork-places { width: 16px; }
+.hvc-chat button.hvc-chat-fork-places[aria-expanded=true] { color: var(--fg); background: var(--hover); }
 .hvc-chat button.hvc-chat-quote {
   height: 24px; padding: 0 7px 0 2px; gap: 3px; border: 0; border-radius: 7px;
   background: transparent; color: inherit; cursor: grab; font-size: 12px; user-select: none;

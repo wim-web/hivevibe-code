@@ -142,11 +142,17 @@ test("a phone starts a thread in a CoW worktree, by choice or as the project's d
     const outcome = await f.remote.perform({ type: "create", remoteDeviceID: newID(), projectID, text: "Start", attachments: [], workspace });
     return outcome.ok ? f.state.workspace().projects[0]!.conversations.find(thread => thread.id === outcome.threadID)?.location : outcome;
   };
+  const places = async () => {
+    const outcome = await f.remote.perform({ type: "forkWorkspace", threadID: f.id });
+    return outcome.ok && { ids: outcome.workspace?.choices.map(({ id }) => id), selected: outcome.workspace?.selected };
+  };
   expect(await created("cow")).toEqual({ ok: false, error: "Choose an available checkout." });
+  expect(await places()).toEqual({ ids: ["local"], selected: "local" });
   execFileSync("/usr/bin/git", ["init", "-q"], { cwd: path });
   expect(await created("cow")).toEqual({ newWorktree: { branch: expect.any(String), base: "", cow: true } });
   f.state.edit(data => { data.defaultThreadEnvMode = "worktree"; data.defaultThreadEnvCow = true; });
   expect(await f.remote.perform({ type: "draftWorkspace", projectID })).toMatchObject({ ok: true, workspace: { selected: "cow" } });
+  expect(await places()).toEqual({ ids: ["local", "worktree", "cow"], selected: "cow" });
   expect(await created()).toMatchObject({ newWorktree: { cow: true } });
   expect(await created("worktree")).toEqual({ newWorktree: { branch: expect.any(String), base: "" } });
 });
@@ -227,7 +233,9 @@ test("uses only the phone thread's scope and rechecks access before writing", as
   f.forkRemote.mockResolvedValue(child);
   const fork = { type: "fork", threadID: f.id, messageID: "reply", title: "Alternate" } as const;
   await expect(f.remote.perform(fork)).resolves.toEqual({ ok: true, threadID: child });
-  expect(f.forkRemote).toHaveBeenCalledWith(f.id, "reply", "Alternate", expect.any(Function));
+  expect(f.forkRemote).toHaveBeenLastCalledWith(f.id, "reply", undefined, "Alternate", expect.any(Function));
+  await expect(f.remote.perform({ ...fork, workspace: "cow" })).resolves.toEqual({ ok: true, threadID: child });
+  expect(f.forkRemote).toHaveBeenLastCalledWith(f.id, "reply", "cow", "Alternate", expect.any(Function));
   const github = { type: "github", threadID: f.id, request: { op: "list", kind: "issue" } } as const;
   const result = { type: "list", repository: "acme/repo", items: [] } as const;
   f.github.mockResolvedValue({ ...result, items: [] });
@@ -244,7 +252,7 @@ test("uses only the phone thread's scope and rechecks access before writing", as
   await expect(f.remote.perform(github)).resolves.toMatchObject({ ok: false });
   await expect(f.remote.perform(fork)).resolves.toMatchObject({ ok: false });
   expect(f.github).toHaveBeenCalledOnce();
-  expect(f.forkRemote).toHaveBeenCalledOnce();
+  expect(f.forkRemote).toHaveBeenCalledTimes(2);
 });
 
 test("answers what a device types after @, #, / and $ with the rows of the Mac composer's menu", async () => {

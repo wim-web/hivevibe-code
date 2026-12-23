@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ComposerAttachment, Conversation, Project, ThreadState, Workspace } from "../domain";
+import type { ComposerAttachment, Conversation, Project, ThreadEnvironment, ThreadState, Workspace } from "../domain";
 import type { ProviderEntry } from "../providers/contract";
 import type { ChatAction, ChatRequest } from "./contract";
 import type { ReadBackgroundOutput } from "./BackgroundWork";
@@ -38,6 +38,8 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   followUp?: FollowUp;
   canSideChat?: boolean;
   canFork?: boolean;
+  /** Where a fork starts by default. Left out where a fork has no choice of place. */
+  forkPlace?: ThreadEnvironment;
   canRewind?: boolean;
   focusComposer?: boolean;
   /** Another conversation in the window is the active one, so shortcuts go there. */

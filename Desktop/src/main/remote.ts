@@ -74,7 +74,7 @@ export function remoteCommands(state: WorkspaceState, turns: RemoteTurns, provid
         };
         const threadID = check();
         if (request.type === "fork") {
-          return { ok: true, threadID: await turns.forkRemote(threadID, request.messageID, request.title, check) };
+          return { ok: true, threadID: await turns.forkRemote(threadID, request.messageID, request.workspace, request.title, check) };
         }
         if (!github) throw new Error("GitHub is unavailable.");
         const action = request.request;

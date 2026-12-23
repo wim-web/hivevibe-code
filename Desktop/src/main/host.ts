@@ -91,6 +91,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
   const turns = new Turns(state, runtime);
   const repos = repositories(state, turns, runtime);
   runtime.prepare = repos.prepare;
+  runtime.forkCheckout = repos.forkCheckout;
   runtime.generateTitle = repos.generateTitle;
 
   const tasks = new TaskService({

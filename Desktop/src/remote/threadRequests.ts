@@ -24,6 +24,7 @@ export const remoteQuotes = z.array(z.strictObject({
 export const remoteFork = z.strictObject({
   messageID: z.string().min(1).max(512).refine(id => !id.includes("\0")),
   title: z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/),
+  workspace: z.enum(["local", "worktree", "cow"]).optional(),
 });
 
 const groupID = uuid.toUpperCase();

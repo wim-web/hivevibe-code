@@ -4,7 +4,7 @@ import type { Desktop } from "../bridge";
 import { Chat } from "../chat/Chat";
 import { DraftHero } from "../chat/DraftHero";
 import { githubPullRequestURL } from "../chat/logic";
-import { date, effectiveModel, isCodexCloud, selected, type Conversation as Thread, type Project, type Snapshot } from "../domain";
+import { date, effectiveModel, isCodexCloud, newThreadEnvironment, selected, type Conversation as Thread, type Project, type Snapshot } from "../domain";
 import type { FileLocation } from "../files/contract";
 import { GitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
@@ -58,6 +58,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
   const busy = state.phase === "starting" || state.phase === "running" || state.phase === "stopping";
   const model = side?.model ?? effectiveModel(workspace, project, thread);
   const [providerEntries, setProviderEntries] = useState<ProviderEntry[]>();
+  const [repository, setRepository] = useState<string>();
   const parent = useRef<HTMLDivElement>(null);
   const scope = useMemo(() => ({ threadID, sideChatID }), [threadID, sideChatID]);
   const lastActivity = thread.lastActiveAt && date(thread.lastActiveAt).valueOf();
@@ -170,6 +171,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         if (result.type === "done" && result.sideChatID) show({ kind: "side", id: result.sideChatID });
       }}
       canSideChat={!compact && !cloud && !thread.isDraft}
+      forkPlace={!cloud && repository === threadID ? newThreadEnvironment(workspace, project) : undefined}
       readOnlyFooter={thread.providerSubagent ? <div className="hvc-chat-read-only">
         {thread.providerSubagent.result ?? thread.providerSubagent.progress ?? t("Subagent", "サブエージェント")}
         {state.stoppable && <button onClick={() => void bridge.workspace({ action: "stopChild", threadID }).catch(report)}>
@@ -209,7 +211,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         {!cloud && !project.kind && <GitWorkspacePicker threadID={threadID} invoke={bridge.git}
           workspaceMode={mode} cow={location && "newWorktree" in location && location.newWorktree.cow} startFromRemote={thread.worktreeStartsFromRemote} busy={busy} shortcuts={false}
           commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
-          revision={state.lastFinishedTurnID} />}
+          revision={state.lastFinishedTurnID} onRepository={setRepository} />}
       </>}
       onUnsettle={!side && thread.shelf === "settled" ? async () => {
         await bridge.workspace({ action: "row", threadID, operation: "unsettle" });

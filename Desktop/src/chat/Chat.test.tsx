@@ -900,6 +900,28 @@ describe("transcript and requests", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("forks into the default place at once, or into one picked next to it", async () => {
+    const state: ThreadState = { ...idle, messages: [{ id: "assistant", role: "assistant", text: "Reply", canFork: true }] };
+    await render({ state });
+    expect(() => button("Choose where to fork")).toThrow();
+    await render({ state, forkPlace: "worktree" });
+    expect(button("Fork from this response").title).toBe("Fork from this response · New worktree");
+    let finish = () => {};
+    request.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    await click(button("Fork from this response"));
+    expect(calls("fork")[0]).toEqual({ action: "fork", threadID: thread.id, messageID: "assistant" });
+    expect(button("Fork from this response").disabled).toBe(true);
+    await act(async () => finish());
+    expect(button("Fork from this response").disabled).toBe(false);
+    await click(button("Choose where to fork"));
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    expect(items.map(item => item.textContent)).toEqual([
+      expect.stringMatching(/^Same place(?!Default)/), expect.stringMatching(/^New worktreeDefault/), expect.stringMatching(/^New worktree \(CoW\)(?!Default)/),
+    ]);
+    await click(items[2]!);
+    expect(calls("fork")[1]).toMatchObject({ messageID: "assistant", workspace: "cow" });
+  });
+
   it("shows the sent file as a card and an inline reference to the same scoped preview", async () => {
     const open = vi.fn();
     const save = vi.fn(async () => {});

@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowRight, ArrowRightLeft, ArrowUpRight, Brain, Check, ChevronDown, ChevronRight, CircleStop, GitBranch, GitFork, History, Info,
   Link, LoaderCircle, MessageSquare, MessagesSquare, Minimize2, Pencil, Play, Redo2, RefreshCw, Terminal, TriangleAlert, Workflow, X,
 } from "lucide-react";
-import { date, type ChatMessage, type Conversation, type ThreadState } from "../domain";
+import { date, type ChatMessage, type Conversation, type ThreadEnvironment, type ThreadState } from "../domain";
 import { t } from "../i18n";
 import { accountName, providerName } from "../providers/model";
 import { ProviderMark } from "../providers/ProviderMark";
@@ -15,6 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useElapsed } from "./useElapsed";
 import { threadRunning } from "../details/model";
 import type { ChatProps } from "./Chat";
+import { ForkButton } from "./ForkButton";
 import { compactTokens, displayAssistant, sharedPromptURL } from "./logic";
 import { CopyButton, MessageMarkdown, UserMessageText, Visualization, type MarkdownActions } from "./Markdown";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -31,7 +32,7 @@ interface TimelineProps {
   activeMessage?: string;
   onAttachment: (item: AttachmentPreviewItem) => void;
   onDismissNotice: (id: string) => void;
-  onFork: (id: string) => void;
+  onFork: (id: string, place?: ThreadEnvironment) => Promise<void>;
   onRewind: (id: string, resend: boolean) => void;
   canRewind: boolean;
   hideComposer: boolean;
@@ -47,6 +48,7 @@ interface RowProps {
   chosen: boolean;
   onAttachment: TimelineProps["onAttachment"];
   onFork?: TimelineProps["onFork"];
+  forkPlace?: ThreadEnvironment;
   onRewind?: TimelineProps["onRewind"];
   canRewind: boolean;
   isWorking: boolean;
@@ -109,7 +111,7 @@ function ProgressDisclosure({text, actions, query}: {text: string; actions: Mark
 }
 
 const TimelineRow = memo(function TimelineRow({
-  message, threadID, sideChatID, actions, chat, query, chosen, onAttachment, onFork, onRewind, canRewind, isWorking, endsTurn,
+  message, threadID, sideChatID, actions, chat, query, chosen, onAttachment, onFork, forkPlace, onRewind, canRewind, isWorking, endsTurn,
 }: RowProps) {
   const { onLoadAttachment, onSaveAttachment, onLoadWidget, onOpenAutomation, onCopy } = chat;
   const user = message.role === "user";
@@ -172,9 +174,7 @@ const TimelineRow = memo(function TimelineRow({
         </>}
         {message.text && <CopyButton text={user ? message.text : displayAssistant(message.text, false)} label={t("Copy message", "メッセージをコピー")} write={onCopy} />}
         {promptURL && <CopyButton text={promptURL} label={t("Copy prompt link", "プロンプトリンクをコピー")} write={onCopy} icon={Link} />}
-        {!user && onFork && message.canFork === true && <button className="icon" type="button"
-          title={t("Fork from this response", "この回答から分岐")} aria-label={t("Fork from this response", "この回答から分岐")}
-          onClick={() => onFork(message.id)}><GitFork size={14} /></button>}
+        {!user && onFork && message.canFork === true && <ForkButton place={forkPlace} onFork={place => onFork(message.id, place)} />}
         {!!message.text.trim() && <QuoteButton source={{ threadID, sideChatID, messageID: message.id }} />}
       </div>}
   </article>;
@@ -403,7 +403,7 @@ export function Timeline({ chat, background, actions, scroll, query, activeMessa
     {message.handoffs?.map((handoff, index) => <ContextHandoff key={index} handoff={handoff} chat={chat} />)}
     <TimelineRow message={message} threadID={thread.id} sideChatID={sideChatID} actions={actions} chat={attachmentActions} query={query}
       chosen={message.id === activeMessage} onAttachment={onAttachment}
-      onFork={hideComposer || sideChatID || chat.canFork === false ? undefined : onFork}
+      onFork={hideComposer || sideChatID || chat.canFork === false ? undefined : onFork} forkPlace={chat.forkPlace}
       onRewind={hideComposer || sideChatID || chat.canRewind === false ? undefined : onRewind}
       canRewind={canRewind} isWorking={index === activeUserIndex}
       endsTurn={message.role === "assistant" && (messages[index + 1]?.role !== "assistant" || message.canFork === true)} />

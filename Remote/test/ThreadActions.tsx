@@ -5,20 +5,21 @@ import { RowMenu } from "../src/ui/RowMenu";
 import { ThreadScreenView } from "../src/ui/ThreadScreen";
 
 // Exercise the paired page in the desktop jsdom suite, with no live device or GitHub account.
-const { navigate, github, fork, answerQuestion, send, interruptQueued, start, changeQueuedMessage } = vi.hoisted(() => ({
+const { navigate, github, fork, forkWorkspace, answerQuestion, send, interruptQueued, start, changeQueuedMessage } = vi.hoisted(() => ({
   navigate: vi.fn(),
   send: vi.fn(), interruptQueued: vi.fn(), start: vi.fn(), changeQueuedMessage: vi.fn(),
   github: vi.fn<(input: { data: { threadID: string; request: RemoteGithub; key: string } }) => Promise<Outcome>>(),
   fork: vi.fn<() => Promise<Outcome>>(),
+  forkWorkspace: vi.fn<() => Promise<Outcome>>(async () => ({ ok: false, error: "offline" })),
   answerQuestion: vi.fn<(input: { data: RemoteQuestionReply }) => Promise<Outcome>>(),
 }));
-export { navigate, github, fork, answerQuestion, send, interruptQueued, start, changeQueuedMessage };
+export { navigate, github, fork, forkWorkspace, answerQuestion, send, interruptQueued, start, changeQueuedMessage };
 vi.mock("@tanstack/react-router", () => ({
   Link: () => null, useRouter: () => ({ navigate }), ClientOnly: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (call: unknown) => call }));
 vi.mock("../src/api", () => ({
-  threadGithub: github, forkThread: fork, discardUpload: vi.fn(), sendMessage: send, interruptQueued, stopTurn: vi.fn(), changeQueuedMessage,
+  threadGithub: github, forkThread: fork, forkWorkspace, discardUpload: vi.fn(), sendMessage: send, interruptQueued, stopTurn: vi.fn(), changeQueuedMessage,
   threadModel: vi.fn(), threadPermission: vi.fn(), threadSuggestions: vi.fn(), answerApproval: vi.fn(), answerQuestion,
 }));
 
