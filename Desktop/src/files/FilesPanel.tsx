@@ -54,7 +54,7 @@ function parentPath(path: string): string {
 }
 
 function EntryIcon({ entry, open }: { entry: FileEntry; open?: boolean }) {
-  if (entry.kind === "directory") return open ? <FolderOpen className="tn-files-folder-icon" size={14} /> : <Folder className="tn-files-folder-icon" size={14} />;
+  if (entry.kind === "directory") return open ? <FolderOpen className="hvc-files-folder-icon" size={14} /> : <Folder className="hvc-files-folder-icon" size={14} />;
   if (entry.kind === "link") return <Link2 size={14} />;
   return <PierreEntryIcon pathValue={entry.path} kind="file" className="size-3.5" />;
 }
@@ -130,11 +130,11 @@ function TextAreaEditor({text, editable, location, wrap, onChange, save}: Source
     syncScroll();
   }, [location, text]);
 
-  return <div className="tn-files-source-wrap" data-styled={styled} data-wrap={wrap}>
-    {styled && <div className="tn-files-source-lines" aria-hidden="true" ref={source} inert>
+  return <div className="hvc-files-source-wrap" data-styled={styled} data-wrap={wrap}>
+    {styled && <div className="hvc-files-source-lines" aria-hidden="true" ref={source} inert>
       <CodeTokens code={normalized} language={language} lines/>
     </div>}
-    <textarea ref={editor} className="tn-files-source" aria-label={t("File Contents", "ファイルの内容")}
+    <textarea ref={editor} className="hvc-files-source" aria-label={t("File Contents", "ファイルの内容")}
       data-wrap={wrap} wrap={wrap ? "soft" : "off"}
       readOnly={!editable} spellCheck={false} value={text}
       onChange={(event) => onChange(restoreFileLineEndings(text, event.target.value))}
@@ -164,22 +164,22 @@ function Breadcrumbs({ projectName, trail, current, endsWithFile, childrenByPath
   }, [trail]);
   const crumbs = trail.split("/").filter(Boolean);
   const parts = [projectName, ...crumbs];
-  return <nav aria-label={t("File path", "ファイルパス")} className="tn-files-breadcrumbs" ref={host}>
+  return <nav aria-label={t("File path", "ファイルパス")} className="hvc-files-breadcrumbs" ref={host}>
     {parts.map((label, index) => {
       const path = crumbs.slice(0, index).join("/");
       const file = endsWithFile && index === parts.length - 1;
       const siblings = file ? [] : childrenByPath.get(path) ?? [];
-      return <span key={path} className="tn-files-crumb">
-        <button type="button" className="tn-files-crumb-label" data-current={path === current}
+      return <span key={path} className="hvc-files-crumb">
+        <button type="button" className="hvc-files-crumb-label" data-current={path === current}
           aria-current={path === current ? "location" : undefined} title={path || projectName}
           onClick={() => onNavigate(path, file ? "file" : "directory")}
           onContextMenu={(event) => onContext(event, path)}>{label}</button>
         {siblings.length > 0 && <Menu>
-          <MenuTrigger render={<button type="button" className="tn-files-crumb-menu-trigger"
+          <MenuTrigger render={<button type="button" className="hvc-files-crumb-menu-trigger"
             aria-label={t(`Browse ${label}`, `${label}を参照`)} title={t(`Browse ${label}`, `${label}を参照`)} /> }>
             <ChevronRight size={14} aria-hidden />
           </MenuTrigger>
-          <MenuPopup align="start" className="tn-files-browse-menu">
+          <MenuPopup align="start" className="hvc-files-browse-menu">
             {siblings.slice(0, 250).map((item) => <MenuItem key={item.path} disabled={item.kind === "link"}
               onClick={() => { if (item.kind !== "link") onNavigate(item.path, item.kind); }}>
               <EntryIcon entry={item} />{item.name}
@@ -428,15 +428,15 @@ function FilesPane({
   const draftIssue = activeDraft?.issue ?? (activeDraft && body?.kind === "text" && source?.revision !== activeDraft.original.revision ? "changed" : undefined);
   const error = notice ?? draftIssue;
   const chromeVisible = Boolean(location || folder !== undefined);
-  return <section className="tn-files-panel" aria-label={t("Files", "ファイル")} ref={host}>
-    {chromeVisible && <div className="tn-files-file-header">
+  return <section className="hvc-files-panel" aria-label={t("Files", "ファイル")} ref={host}>
+    {chromeVisible && <div className="hvc-files-file-header">
       <Breadcrumbs projectName={displayName} trail={trail.path} current={current} endsWithFile={trail.file}
         childrenByPath={childrenByPath} onNavigate={(path, kind) => {
           navigation.current++;
           if (kind === "file") showFile({ path }, { scroll: true });
           else showFolder(path);
         }} onContext={contextMenu} />
-      <div className="tn-files-tools">
+      <div className="hvc-files-tools">
         <FileOpenInPicker folder={!location} onOpen={action => nativeAction(action, current)} />
         {(!rendered && text !== undefined || body?.kind === "largeText") && <FileSurfaceToggle
           label={wrap ? t("Disable word wrap", "折り返しを無効にする") : t("Enable word wrap", "折り返しを有効にする")}
@@ -457,15 +457,15 @@ function FilesPane({
           pressed={showExplorer} onPress={() => setShowExplorer(!showExplorer)}><FolderTree className="size-3.5" /></FileSurfaceToggle>}
       </div>
     </div>}
-    {error && <div className="tn-files-notice tn-files-error" role="alert">
+    {error && <div className="hvc-files-notice hvc-files-error" role="alert">
       <span>{fileErrorMessage(error)}</span>
       {activeDraft && <button type="button" disabled={Boolean(activeDraft.inFlight)} onClick={() => setDiscard(activeDraft.path)}>
         {t("Discard Edits…", "編集内容を破棄…")}
       </button>}
     </div>}
-    {!error && source && !source.writable && <div className="tn-files-notice">{t("Read-only file", "読み取り専用ファイル")}</div>}
-    <div className="tn-files-surface">
-      {location && <div className="tn-files-preview">
+    {!error && source && !source.writable && <div className="hvc-files-notice">{t("Read-only file", "読み取り専用ファイル")}</div>}
+    <div className="hvc-files-surface">
+      {location && <div className="hvc-files-preview">
         {text !== undefined && source ? rendered
           ? format === "markdown"
             ? <RenderedMarkdown text={text} onOpenFile={(path) => resolveLink(path, current)} onOpenExternalLink={onOpenExternalLink} />
@@ -481,9 +481,9 @@ function FilesPane({
               }} />
             : <FileLoading />}
       </div>}
-      <aside className="tn-files-explorer" hidden={Boolean(location && !showExplorer)}
+      <aside className="hvc-files-explorer" hidden={Boolean(location && !showExplorer)}
         style={location ? { width } : undefined} data-in-preview={Boolean(location)} aria-label={t("File explorer", "ファイルエクスプローラー")}>
-        {location && <div className="tn-files-resizer" role="separator" aria-orientation="vertical" aria-valuenow={width}
+        {location && <div className="hvc-files-resizer" role="separator" aria-orientation="vertical" aria-valuenow={width}
           aria-valuemin={160} aria-valuemax={maxWidth} tabIndex={0} aria-label={t("Resize file explorer", "ファイルエクスプローラーの幅を変更")}
           onPointerDown={dragResize} onKeyDown={(event) => {
             const next = { ArrowLeft: width + 16, ArrowRight: width - 16, Home: 160, End: maxWidth }[event.key];
@@ -494,14 +494,14 @@ function FilesPane({
           onFile={path => { navigation.current++; showFile({path}); }} onMenu={setMenu}
           actions={drafts.length > 0 && <FileIconButton size="icon-xs" label={t("Unsaved Files", "未保存のファイル")} aria-expanded={showDrafts}
             onClick={() => setShowDrafts(!showDrafts)}><FilePen size={14} /></FileIconButton>}>
-          {showDrafts && drafts.length > 0 && <div className="tn-files-draft-list">
+          {showDrafts && drafts.length > 0 && <div className="hvc-files-draft-list">
             {drafts.map((draft) => <div key={draft.path}>
               <button type="button" onClick={() => { showFile({ path: draft.path }, { scroll: true }); setShowDrafts(false); }}>{draft.path}</button>
               <FileIconButton label={t("Copy edits", "編集内容をコピー")} onClick={() => void clipboard(draft.text)}><Copy size={13} /></FileIconButton>
               <FileIconButton label={t("Discard edits", "編集内容を破棄")} disabled={Boolean(draft.inFlight)} onClick={() => setDiscard(draft.path)}><X size={13} /></FileIconButton>
             </div>)}
           </div>}
-          {tree?.truncated && <div className="tn-files-notice">{t("Only part of this file tree is shown.", "ファイルツリーの一部を表示しています。")}</div>}
+          {tree?.truncated && <div className="hvc-files-notice">{t("Only part of this file tree is shown.", "ファイルツリーの一部を表示しています。")}</div>}
           {treeError ? <FileFailure message={fileErrorMessage(treeError)} retry={refreshTree} />
             : !tree && loadingTree ? <FileLoading label={t("Loading files…", "ファイルを読み込み中…")} />
             : null}

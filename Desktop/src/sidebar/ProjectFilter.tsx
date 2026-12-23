@@ -166,9 +166,9 @@ export function ProjectFilter({ workspace, projects, anchor, invoke, close, addP
       </span>}
     </span>;
     return <ComboboxItem value={item.key} index={index} selectedFill={false} hideIndicator
-      render={<div id={"tn-sidebar-filter-" + item.key} />} data-testid={"project-filter-" + kind} data-option={item.key}
+      render={<div id={"hvc-sidebar-filter-" + item.key} />} data-testid={"project-filter-" + kind} data-option={item.key}
       aria-selected={included} aria-posinset={index + 1} aria-setsize={choices.length} disabled={busy}
-      data-highlighted={active || undefined} className={"tn-sidebar-filter-item sm:min-h-8 " + (active ? "is-highlighted" : "")}
+      data-highlighted={active || undefined} className={"hvc-sidebar-filter-item sm:min-h-8 " + (active ? "is-highlighted" : "")}
       onPointerMove={() => { if (!active) setHighlight(item.key); }}
       onContextMenu={event => {
         if (group) { event.preventDefault(); beginEdit(group); }
@@ -186,15 +186,15 @@ export function ProjectFilter({ workspace, projects, anchor, invoke, close, addP
       </button> : graphic}
       <span className={"min-w-0 truncate text-sm" + (item.kind === "new" ? " text-muted-foreground" : "")} dir="auto">{buttonLabel}</span>
       {group && <span className="ms-auto text-xs text-muted-foreground tabular-nums">{memberIDs(group, projects).length}</span>}
-      {project ? <span className="tn-sidebar-filter-actions ml-auto flex shrink-0 items-center" onPointerDown={e => e.stopPropagation()}>
+      {project ? <span className="hvc-sidebar-filter-actions ml-auto flex shrink-0 items-center" onPointerDown={e => e.stopPropagation()}>
         {!project.kind && <IconButton label={t("Project settings for " + buttonLabel, buttonLabel + " のプロジェクト設定")}
           onClick={event => { event.stopPropagation(); close(); openSettings(project.id); }}><Settings /></IconButton>}
         <IconButton label={project.pinned ? t("Unpin " + buttonLabel, buttonLabel + " のピン留めを解除") : t("Pin " + buttonLabel, buttonLabel + " をピン留め")}
           data-testid={"project-filter-pin-" + project.id} className={project.pinned ? "is-pinned" : undefined}
           onClick={event => { event.stopPropagation(); togglePin(project); }}>
-          <Pin className="tn-sidebar-pin-mark" />{project.pinned && <PinOff className="tn-sidebar-unpin-mark" />}
+          <Pin className="hvc-sidebar-pin-mark" />{project.pinned && <PinOff className="hvc-sidebar-unpin-mark" />}
         </IconButton>
-      </span> : group ? <span className="tn-sidebar-filter-actions flex shrink-0">
+      </span> : group ? <span className="hvc-sidebar-filter-actions flex shrink-0">
         <IconButton label={t("Edit " + group.name, group.name + " を編集")} onClick={event => {
           event.stopPropagation();
           beginEdit(group);
@@ -228,7 +228,7 @@ export function ProjectFilter({ workspace, projects, anchor, invoke, close, addP
       finalFocus={false} data-sidebar-popup data-keybinding-modal aria-label={t("Projects", "プロジェクト")}>
       <ComboboxSearchInput ref={input} autoFocus aria-label={t("Search projects", "プロジェクトを検索")}
         placeholder={t("Search projects...", "プロジェクトを検索...")} onKeyDownCapture={keyboard}
-        aria-activedescendant={choice ? "tn-sidebar-filter-" + choice.key : undefined} />
+        aria-activedescendant={choice ? "hvc-sidebar-filter-" + choice.key : undefined} />
       {term && !choices.length && <p className="px-3 py-2 text-center text-sm text-muted-foreground">{t("No matching projects.", "一致するプロジェクトはありません。")}</p>}
       <ComboboxListVirtualized className="min-h-0 overflow-y-auto" aria-multiselectable ref={list}>
         {choices.map((item, index) => {
@@ -299,12 +299,12 @@ function GroupEditor({ group, fresh, projects, invoke, back, report, onRequestCl
     catch (error) { report(error); }
     finally { setBusy(false); }
   }
-  return <div className="tn-sidebar-group-editor" onKeyDown={event => {
+  return <div className="hvc-sidebar-group-editor" onKeyDown={event => {
     if (event.key === "Escape" && !composingKey(event.nativeEvent)) {
       event.preventDefault(); event.stopPropagation(); void finish();
     }
   }}>
-    <div className="tn-sidebar-group-editor-header">
+    <div className="hvc-sidebar-group-editor-header">
       <IconButton label={t("Back", "戻る")} onClick={() => void finish()}><ChevronLeft /></IconButton>
       <strong>{t("Edit group", "グループを編集")}</strong>
     </div>
@@ -312,14 +312,14 @@ function GroupEditor({ group, fresh, projects, invoke, back, report, onRequestCl
       <Input ref={input} nativeInput size="sm" aria-label={t("Group name", "グループ名")} value={name} placeholder={group.name} maxLength={512}
         onChange={event => setName(event.target.value)} />
     </form>
-    <div className="tn-sidebar-filter-list">
-      {projects.map(project => <button type="button" className="tn-sidebar-filter-choice tn-sidebar-member" key={project.id}
+    <div className="hvc-sidebar-filter-list">
+      {projects.map(project => <button type="button" className="hvc-sidebar-filter-choice hvc-sidebar-member" key={project.id}
         disabled={busy} role="checkbox" aria-label={projectTitle(project)} aria-checked={selection.has(project.id)} onClick={() => void toggle(project.id)}>
-        <span className="tn-sidebar-group-check" aria-hidden="true">{selection.has(project.id) && <Check size={11} />}</span>
-        <ProjectIcon project={project} /><span className="tn-sidebar-ellipsis">{projectTitle(project)}</span>
+        <span className="hvc-sidebar-group-check" aria-hidden="true">{selection.has(project.id) && <Check size={11} />}</span>
+        <ProjectIcon project={project} /><span className="hvc-sidebar-ellipsis">{projectTitle(project)}</span>
       </button>)}
     </div>
-    <div className="tn-sidebar-group-editor-footer">
+    <div className="hvc-sidebar-group-editor-footer">
       <Button variant="ghost-muted" size="xs" type="button" className="text-destructive-foreground" disabled={busy} onClick={() => void remove()}>{t("Delete group", "グループを削除")}</Button>
       <span>{projectCount(selection.size)}</span>
     </div>

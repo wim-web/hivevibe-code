@@ -1,6 +1,6 @@
 /*
  * The Mac composer's parts on this page (Prompt.tsx). Their classes are the Mac app's Tailwind utilities; around
- * the parts (.tn-parts) the values those utilities read are this page's palette: the Mac's default theme, dark
+ * the parts (.hvc-parts) the values those utilities read are this page's palette: the Mac's default theme, dark
  * unless the device is light.
  */
 @import "../../../Desktop/src/chat/parts.css";
@@ -11,7 +11,7 @@
   }
 }
 
-.tn-parts {
+.hvc-parts {
   --radius: 0.5rem;
   --control-radius: 0.5rem;
   --appearance-contrast-border-boost: 0%;
@@ -37,7 +37,7 @@
   --contrast-ring: var(--primary);
 }
 @media (prefers-color-scheme: light) {
-  .tn-parts {
+  .hvc-parts {
     --app-scrollbar-thumb: rgb(217 217 217);
     --app-scrollbar-thumb-hover: rgb(191 191 191);
     --glass-blur: 12px;

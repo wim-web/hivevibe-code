@@ -8,7 +8,7 @@ import { date, effectiveModel, isCodexCloud, selected, type Conversation as Thre
 import type { FileLocation } from "../files/contract";
 import { GitWorkspacePicker } from "../git/GitWorkspacePicker";
 import { parseGithubLocation } from "../github/contract";
-import { findGithubPullRequests } from "../github/find";
+import { findGithubItems } from "../github/find";
 import { t } from "../i18n";
 import { ComposerModelPicker, ComposerPermissions, ModelPicker } from "../providers/ComposerControls";
 import { CodexDestination } from "../providers/CodexDestination";
@@ -127,8 +127,8 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
     if (result.kind !== "search") return [];
     return result.entries.flatMap(({ name, path, kind }) => kind === "link" ? [] : [{ name, path, kind }]);
   }, [bridge, threadID]);
-  const onFindPullRequests = useCallback((query: string) =>
-    findGithubPullRequests(bridge.github, { threadId: threadID }, query), [bridge, threadID]);
+  const onFindGithubItems = useCallback((query: string) =>
+    findGithubItems(bridge.github, { threadId: threadID }, query), [bridge, threadID]);
   const onOpenAutomation = (id: string) => settings("scheduled-tasks", undefined, id);
   const tasks = { snapshot, threadID, invoke: bridge.tasks, openThread, openScheduledTask: onOpenAutomation, openExternal: onExternalLink };
   const location = thread.location;
@@ -144,7 +144,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
       threadLinkScope={snapshot.threadLinkScope} managedShortcuts background={background} focusComposer={compact ? !!sideChatID : focusComposer}
       onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={cloud ? undefined : onFileLink} onThreadLink={openThread}
       onLoadMarkdownImage={cloud ? undefined : onLoadMarkdownImage} onLoadVisualization={cloud ? undefined : onLoadVisualization} onLoadWidget={onLoadWidget}
-      onFindFiles={cloud ? undefined : onFindFiles} onFindPullRequests={onFindPullRequests}
+      onFindFiles={cloud ? undefined : onFindFiles} onFindGithubItems={onFindGithubItems}
       onCopy={async text => { await bridge.workspace({ action: "copy", text }); }}
       onRunCode={canRunCode ? async command => {
         if (compact && !sideChatID) await bridge.workspace({ action: "select", threadID });
@@ -170,7 +170,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
         if (result.type === "done" && result.sideChatID) show({ kind: "side", id: result.sideChatID });
       }}
       canSideChat={!compact && !cloud && !thread.isDraft}
-      readOnlyFooter={thread.providerSubagent ? <div className="tn-chat-read-only">
+      readOnlyFooter={thread.providerSubagent ? <div className="hvc-chat-read-only">
         {thread.providerSubagent.result ?? thread.providerSubagent.progress ?? t("Subagent", "サブエージェント")}
         {state.stoppable && <button onClick={() => void bridge.workspace({ action: "stopChild", threadID }).catch(report)}>
           <Square size={12} />{t("Stop", "停止")}</button>}
@@ -182,10 +182,10 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
           add: addProject,
           change: projectID => {
             // The moved draft stays in the active pane, but its composer may be a new one.
-            const pane = ".tn-pane[data-active] ";
+            const pane = ".hvc-pane[data-active] ";
             void bridge.workspace({ action: "new", projectID, fromDraft: { projectID: project.id, threadID } })
               .then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(
-                projectID ? pane + ".tn-chat-prompt" : pane + "[data-draft-project-trigger]")?.focus()))
+                projectID ? pane + ".hvc-chat-prompt" : pane + "[data-draft-project-trigger]")?.focus()))
               .catch(report);
           },
           pin: target => {
@@ -193,7 +193,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
           },
         } : undefined} />}
       onModelPicker={side || fixedCloudModel ? undefined : () => parent.current?.querySelector<HTMLButtonElement>(".provider-model-chip")?.click()}
-      modelPicker={fixedCloudModel ? <span className="truncate text-xs text-muted-foreground">{model.model}</span> : <div className="tn-composer-models" ref={parent}>
+      modelPicker={fixedCloudModel ? <span className="truncate text-xs text-muted-foreground">{model.model}</span> : <div className="hvc-composer-models" ref={parent}>
         {side ? <ModelPicker workspace={workspace} model={model} invoke={bridge.provider} onProviders={setProviderEntries}
           target={{ scope: "side", threadID, sideChatID: side.id }} disabled={busy} onOpenSettings={onOpenSettings} />
           : <ComposerModelPicker workspace={workspace} threadID={threadID} invoke={bridge.provider}

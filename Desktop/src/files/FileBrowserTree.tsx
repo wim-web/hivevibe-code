@@ -56,7 +56,7 @@ export function FileBrowserTree(props: TreeProps) {
     initialExpansion: "closed",
     icons: T3_PIERRE_ICONS,
     search: false,
-    unsafeCSS: PIERRE_TREE_UNSAFE_CSS + "button[data-tn-symlink] { opacity: 0.55; cursor: default; }",
+    unsafeCSS: PIERRE_TREE_UNSAFE_CSS + "button[data-hvc-symlink] { opacity: 0.55; cursor: default; }",
     dragAndDrop: {
       canDrop: () => false,
       canDrag: selected => selected.every(path => latest.current.byPath.get(relative(path))?.kind !== "link"),
@@ -148,8 +148,8 @@ export function FileBrowserTree(props: TreeProps) {
     const markLinks = () => {
       for (const row of root.querySelectorAll<HTMLButtonElement>("button[data-item-path]")) {
         const link = byPath.get(relative(row.dataset.itemPath ?? ""))?.kind === "link";
-        if (link) row.dataset.tnSymlink = "";
-        else if (row.hasAttribute("data-tn-symlink")) delete row.dataset.tnSymlink;
+        if (link) row.dataset.hvcSymlink = "";
+        else if (row.hasAttribute("data-hvc-symlink")) delete row.dataset.hvcSymlink;
         else continue;
         row.disabled = link;
       }
@@ -159,9 +159,9 @@ export function FileBrowserTree(props: TreeProps) {
     observer.observe(root, {childList: true, subtree: true, attributeFilter: ["data-item-path"]});
     return () => {
       observer.disconnect();
-      for (const row of root.querySelectorAll<HTMLButtonElement>("[data-tn-symlink]")) {
+      for (const row of root.querySelectorAll<HTMLButtonElement>("[data-hvc-symlink]")) {
         row.disabled = false;
-        delete row.dataset.tnSymlink;
+        delete row.dataset.hvcSymlink;
       }
     };
   }, [byPath, entries, empty]);
@@ -176,7 +176,7 @@ export function FileBrowserTree(props: TreeProps) {
         searchField.current?.select();
       }
     }}>
-    <form className="tn-files-tree-header" data-surface-subheader="" onSubmit={event => {
+    <form className="hvc-files-tree-header" data-surface-subheader="" onSubmit={event => {
       event.preventDefault();
       if (query.trim() && match) onFile(relative(match));
     }}>

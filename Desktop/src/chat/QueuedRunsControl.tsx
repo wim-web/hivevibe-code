@@ -43,7 +43,7 @@ export function QueuedRunsControl({ items, delivery, editing, busy, canSend, can
   const showAll = expanded || !!hiddenEdit;
   const visible = collapsible && !showAll ? items.slice(0, visibleRows - 1) : items;
   useEffect(() => { if (!collapsible) setExpanded(false); }, [collapsible]);
-  return <section className="tn-chat-queue relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-6"
+  return <section className="hvc-chat-queue relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-6"
     aria-label={t("Queued messages", "キューに入ったメッセージ")}>
     <span className="sr-only" aria-live="polite">
       {t(items.length + " queued", items.length + " 件がキューに入っています")}{paused && t(" · Paused", "・一時停止中")}

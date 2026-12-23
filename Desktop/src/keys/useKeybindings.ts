@@ -61,7 +61,7 @@ export function dispatchKeybinding(
   if (target?.closest('[data-slot="select-popup"],[data-slot="menu-popup"]')) return false;
   const scope = target?.closest<HTMLElement>("[data-keybinding-scope]")?.dataset.keybindingScope;
   const terminalFocus = scope === "terminal" || Boolean(target?.closest(".xterm, .terminal-viewport"));
-  const composerFocus = scope === "composer" || Boolean(target?.closest(".tn-chat-composer .tn-chat-prompt"));
+  const composerFocus = scope === "composer" || Boolean(target?.closest(".hvc-chat-composer .hvc-chat-prompt"));
   const previewFocus = scope === "preview" || scope === "browser";
   const usageFocus = scope === "usage";
   const resolvedContext: KeybindingContext = {

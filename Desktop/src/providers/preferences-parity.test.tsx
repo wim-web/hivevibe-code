@@ -31,7 +31,7 @@ it("renders Usage with T3 controls and keeps metric refresh requests local", asy
     : { type: "providerUsage", usage: [] });
   await act(async () => root.render(<UsageSettings workspace={workspace} invoke={invoke}/>));
 
-  expect(host.querySelector(".tn-provider-settings.provider-usage")).not.toBeNull();
+  expect(host.querySelector(".hvc-provider-settings.provider-usage")).not.toBeNull();
   const groups = host.querySelectorAll('[data-slot="toggle-group"]');
   expect(groups).toHaveLength(2);
   expect(groups[0]?.querySelectorAll('[data-slot="toggle"]')).toHaveLength(4);

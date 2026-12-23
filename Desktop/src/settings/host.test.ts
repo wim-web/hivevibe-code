@@ -185,10 +185,10 @@ test("scope updates preserve unrelated settings and normalize inherited settings
 });
 
 test("starts with fresh defaults even if old preferences exist beside the workspace", () => {
-  const file = join(root, "dev.tncode.app.plist");
-  writeFileSync(file, JSON.stringify({ tncodeLanguage: "ja", "appearance.colorScheme": "dark" }));
+  const file = join(root, "dev.hivevibe.code.plist");
+  writeFileSync(file, JSON.stringify({ language: "ja", "appearance.colorScheme": "dark" }));
   expect(host().device()).toEqual(defaultDeviceSettings);
-  expect(JSON.parse(readFileSync(file, "utf8")).tncodeLanguage).toBe("ja");
+  expect(JSON.parse(readFileSync(file, "utf8")).language).toBe("ja");
 });
 
 test("imports a macOS icon as a PNG and preserves it when another file fails", async () => {

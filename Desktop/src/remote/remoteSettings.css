@@ -1,4 +1,4 @@
-.tn-remote-pairing {
+.hvc-remote-pairing {
   display: flex;
   padding: 0.75rem 1rem;
   font-size: 0.75rem;
@@ -8,26 +8,26 @@
   flex-wrap: wrap;
 }
 
-.tn-remote-pairing img {
+.hvc-remote-pairing img {
   border-radius: 7px;
   background: white;
   image-rendering: pixelated;
 }
 
-.tn-remote-pairing-content {
+.hvc-remote-pairing-content {
   flex: 1 1 180px;
   display: grid;
   justify-items: start;
   gap: 6px;
 }
 
-.tn-remote-code {
+.hvc-remote-code {
   color: var(--foreground);
   font: 600 2em var(--mono, monospace);
   user-select: text;
 }
 
-.tn-remote-countdown {
+.hvc-remote-countdown {
   margin-bottom: 2px;
   font-variant-numeric: tabular-nums;
 }

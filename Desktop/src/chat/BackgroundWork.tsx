@@ -44,7 +44,7 @@ export function useBackgroundWork({ tasks, readOutput, onStop, subagents = [], o
   const dialog = active && open && (
     <ChatDialog title={t("Background work", "バックグラウンド作業")} onClose={() => setOpen(false)}
       actions={onStop && <Button type="button" variant="outline" onClick={stop} disabled={stopping}>{stopLabel}</Button>}>
-      {subagents.map(child => <section className="tn-thread-background-task" key={child.id}>
+      {subagents.map(child => <section className="hvc-thread-background-task" key={child.id}>
         <h3><Bot size={14} />{child.title}<small>{t("Waiting", "待機中")}</small></h3>
         {child.providerSubagent?.progress && <p>{child.providerSubagent.progress}</p>}
         <Button type="button" variant="outline" onClick={() => {
@@ -52,7 +52,7 @@ export function useBackgroundWork({ tasks, readOutput, onStop, subagents = [], o
           onOpenSubagent?.(child.id);
         }}>{t("Open subagent", "サブエージェントを開く")}</Button>
       </section>)}
-      {tasks.map(task => <section className="tn-thread-background-task" key={task.id}>
+      {tasks.map(task => <section className="hvc-thread-background-task" key={task.id}>
         <h3>{task.kind === "monitor" ? <Radio size={14} /> : <Terminal size={14} />}
           {task.label && task.label !== task.command ? task.label : task.kind === "monitor" ? t("Monitor", "監視") : t("Command", "コマンド")}
           <TaskStatus startedAt={task.startedAt} /></h3>
@@ -108,6 +108,6 @@ function TaskOutput({ taskID, readOutput }: { taskID: string; readOutput: ReadBa
     return () => { active = false; window.clearInterval(interval); };
   }, [taskID, readOutput]);
   useEffect(() => { if (output.current) output.current.scrollTop = output.current.scrollHeight; }, [text]);
-  return text ? <pre className="tn-thread-background-output" ref={output}>{text}</pre>
+  return text ? <pre className="hvc-thread-background-output" ref={output}>{text}</pre>
     : unavailable ? <p>{t("Task output is unavailable.", "作業の出力を取得できません。")}</p> : null;
 }

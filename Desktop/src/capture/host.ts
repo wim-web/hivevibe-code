@@ -93,13 +93,13 @@ export class CaptureHost {
 
   install() {
     this.registered = globalShortcut.register(shortcut, this.start);
-    ipcMain.handle("tn:capture-load", event => {
+    ipcMain.handle("hvc:capture-load", event => {
       const session = this.sender(event);
       if (!session) throw new Error("Invalid capture window.");
       session.window.show();
       return { ...this.options.choices(), language: this.options.language() };
     });
-    ipcMain.handle("tn:capture-take", async (event, data): Promise<TakeResult | undefined> => {
+    ipcMain.handle("hvc:capture-take", async (event, data): Promise<TakeResult | undefined> => {
       const session = this.sender(event);
       if (!session || session.busy || session.card) throw new Error("Invalid capture session.");
       const { area, destination } = request.parse(data);
@@ -142,7 +142,7 @@ export class CaptureHost {
         throw error;
       } finally { session.busy = false; }
     });
-    ipcMain.handle("tn:capture-allow", async event => {
+    ipcMain.handle("hvc:capture-allow", async event => {
       const session = this.sender(event);
       if (!session || session.busy || session.card) throw new Error("Invalid capture session.");
       session.busy = true;
@@ -160,11 +160,11 @@ export class CaptureHost {
         throw error;
       } finally { session.busy = false; }
     });
-    ipcMain.on("tn:capture-drag", event => {
+    ipcMain.on("hvc:capture-drag", event => {
       const card = this.sender(event)?.card;
       if (card) event.sender.startDrag({ file: card.file, icon: card.icon });
     });
-    ipcMain.on("tn:capture-close", event => this.sender(event)?.window.destroy());
+    ipcMain.on("hvc:capture-close", event => this.sender(event)?.window.destroy());
   }
 
   private sender(event: IpcMainEvent | IpcMainInvokeEvent) {

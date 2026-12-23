@@ -135,7 +135,7 @@ export default function Prompt({ value, change, suggest, chooseModel, readOnly, 
 
   return (
     <PortalContainerContext value={layer ?? undefined}>
-      <div className="prompt tn-parts" style={accents}>
+      <div className="prompt hvc-parts" style={accents}>
         <PromptEditor field={field} caret={caret} value={value} references={noReferences} commands={skills} readOnly={readOnly}
           label={label} placeholder={placeholder} controls={trigger ? listbox : undefined}
           activeOption={trigger && items.length ? `${listbox}-${index}` : undefined}
@@ -150,7 +150,7 @@ export default function Prompt({ value, change, suggest, chooseModel, readOnly, 
             setIndex={setSelected} loading={loading} error={error} />
         ) : null}
       </div>
-      {createPortal(<div ref={setLayer} className="tn-parts" style={accents} />, document.body)}
+      {createPortal(<div ref={setLayer} className="hvc-parts" style={accents} />, document.body)}
     </PortalContainerContext>
   );
 }

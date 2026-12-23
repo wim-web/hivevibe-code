@@ -205,7 +205,7 @@ export function ChatPane(chat: ChatProps) {
   useEffect(() => {
     function openFind(event: Event) {
       const active = document.activeElement;
-      const compactChat = active?.closest(".tn-chat[data-compact='true']");
+      const compactChat = active?.closest(".hvc-chat[data-compact='true']");
       if (event.defaultPrevented || chat.background || active?.closest("[role='dialog']")
         || (compact ? !main.current?.contains(active) : compactChat)) return;
       event.preventDefault();
@@ -259,7 +259,7 @@ export function ChatPane(chat: ChatProps) {
     setRewind({ id, resend });
   }, []);
 
-  const readOnly = chat.readOnlyFooter ?? <div className="tn-chat-read-only">
+  const readOnly = chat.readOnlyFooter ?? <div className="hvc-chat-read-only">
     <LockKeyhole size={14} />
     {thread.providerSubagent ? t("This thread is controlled by its parent agent.", "このスレッドは親エージェントが操作しています。")
       : thread.importedPiSessionID ? t("Imported Pi session · Read only", "インポートしたPiセッション · 読み取り専用")
@@ -271,9 +271,9 @@ export function ChatPane(chat: ChatProps) {
       save: (attachment.storedFile || attachment.payload?.mimeType === "text/plain") && chat.onSaveDraftFile
         ? () => chat.onSaveDraftFile!(attachment.id) : undefined })} />;
 
-  return <section ref={main} className={`tn-chat ${compact ? "is-compact" : ""}`} data-compact={!!compact}
+  return <section ref={main} className={`hvc-chat ${compact ? "is-compact" : ""}`} data-compact={!!compact}
     aria-label={sideChatID ? t("Side chat", "サイドチャット") : t("Conversation", "会話")}>
-    {search && <div data-thread-find-bar className="tn-chat-find absolute top-3 right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]">
+    {search && <div data-thread-find-bar className="hvc-chat-find absolute top-3 right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]">
       <InputGroup variant="popover" size="lg" onContextMenu={event => event.stopPropagation()}
         role="search" aria-label={t("Find in conversation", "スレッド内を検索")} className="w-full">
         <InputGroupInput ref={findField} nativeInput size="sm" type="search" spellCheck={false} autoComplete="off"
@@ -297,19 +297,19 @@ export function ChatPane(chat: ChatProps) {
         </InputGroupAddon>
       </InputGroup>
     </div>}
-    {hero ? <div className="tn-chat-hero">
-      <div className="tn-chat-width">
-        <div className="tn-chat-draft-heading">
+    {hero ? <div className="hvc-chat-hero">
+      <div className="hvc-chat-width">
+        <div className="hvc-chat-draft-heading">
           {chat.draftHeading ?? <DraftHero project={project} workspace={chat.workspace} />}
         </div>
         {footer}
       </div>
     </div> : <>
-      <ScrollAreaPrimitive.Root className="tn-chat-scroll relative min-h-0 min-w-0 flex-1 overflow-hidden"
+      <ScrollAreaPrimitive.Root className="hvc-chat-scroll relative min-h-0 min-w-0 flex-1 overflow-hidden"
         onPointerDownCapture={event => {
           if (event.target instanceof Element && event.target.closest("[data-slot=scroll-area-scrollbar]")) releaseFollow();
         }}>
-      <ScrollAreaPrimitive.Viewport ref={attach} className="tn-chat-viewport size-full" tabIndex={-1} aria-label={t("Conversation history", "会話履歴")}
+      <ScrollAreaPrimitive.Viewport ref={attach} className="hvc-chat-viewport size-full" tabIndex={-1} aria-label={t("Conversation history", "会話履歴")}
         onWheelCapture={event => {
           if (event.deltaY < 0 && event.currentTarget.scrollTop > 0 &&
             isTimelineScrollTarget(event.target, event.currentTarget, event.deltaY, event)) releaseFollow();
@@ -333,7 +333,7 @@ export function ChatPane(chat: ChatProps) {
           }
           setOffBottom(distance > 48 && follow.current.mode === "released");
         }}>
-        <div className="tn-chat-width tn-chat-timeline" ref={timeline} onClickCapture={event => {
+        <div className="hvc-chat-width hvc-chat-timeline" ref={timeline} onClickCapture={event => {
           const button = event.target instanceof Element && event.target.closest("[data-slot=progress-toggle]");
           if (button) disclosure.current = {button, top: button.getBoundingClientRect().top};
         }}>
@@ -342,19 +342,19 @@ export function ChatPane(chat: ChatProps) {
             scroll={{ viewport, list, anchor: savedPosition?.anchor, initialOffset: savedPosition?.following === false ? savedPosition.top : undefined }}
             onAttachment={previewSent} onFork={fork} onRewind={askRewind} canRewind={canRewind} hideComposer={hideComposer} />
           <div ref={setQueueHost} className="empty:hidden" />
-          {actionError && <p className="tn-chat-action-error" role="alert">{actionError}</p>}
+          {actionError && <p className="hvc-chat-action-error" role="alert">{actionError}</p>}
         </div>
       </ScrollAreaPrimitive.Viewport>
       <ScrollBar />
       </ScrollAreaPrimitive.Root>
-      <div className="tn-chat-dock">
-        {offBottom && <button type="button" className="icon tn-chat-latest" title={t("Scroll to latest", "最新のメッセージへ")}
+      <div className="hvc-chat-dock">
+        {offBottom && <button type="button" className="icon hvc-chat-latest" title={t("Scroll to latest", "最新のメッセージへ")}
           aria-label={t("Scroll to latest", "最新のメッセージへ")} onClick={() => { closeFind(); goLatest(); }}>
           <ArrowDown size={16} />
         </button>}
-        <div className="tn-chat-width">
-          {!threadRunning(state) && background && <div className="tn-chat-composer-banner mb-2">{background}</div>}
-          {work.error && <p className="tn-chat-action-error" role="alert">{work.error}</p>}
+        <div className="hvc-chat-width">
+          {!threadRunning(state) && background && <div className="hvc-chat-composer-banner mb-2">{background}</div>}
+          {work.error && <p className="hvc-chat-action-error" role="alert">{work.error}</p>}
           {hideComposer && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
           {footer}
         </div>

@@ -278,7 +278,7 @@ it("keeps log and rerun actions separate from opening a failed check", async () 
 
 it("lets the user retry a failed request without losing the selected item", async () => {
   const invoke = requestStub();
-  invoke.mockRejectedValueOnce(new Error("Error invoking remote method 'tn:github': Error: Host unavailable"));
+  invoke.mockRejectedValueOnce(new Error("Error invoking remote method 'hvc:github': Error: Host unavailable"));
   await render(invoke, {location: {ref: pr, tab: "summary"}});
   expect(parent.querySelector('[data-slot="empty-description"]')?.textContent).toBe("Host unavailable");
   await clickText("Retry");

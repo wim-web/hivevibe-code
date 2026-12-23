@@ -68,28 +68,28 @@ function Preview({ layout, device, hover, setHover, draggingRow }: {
     t("Remember thread order for each project", "プロジェクトごとのスレッド並び順を保存する"),
     t("Move notifications back", "通知の表示位置を元に戻す"),
   ];
-  const state = (badge: typeof status) => badge !== "read" && <span className="tn-sidebar-status" data-status={badge}>
+  const state = (badge: typeof status) => badge !== "read" && <span className="hvc-sidebar-status" data-status={badge}>
     {badge === "working" ? <CircleDashed/> : <CircleCheck/>}</span>;
   return <div className="sl-preview">
     <h4>{t("Preview", "プレビュー")}</h4>
-    <div className="tn-sidebar" style={folderRowStyle(layout)}>
+    <div className="hvc-sidebar" style={folderRowStyle(layout)}>
       <div className="sl-folder"><Folder size={16}/>hivevibe-code</div>
       {titles.map((text, i) => <div key={i} data-preview-row={i}
-        className={"tn-sidebar-thread tn-sidebar-thread-folder is-multiline" + (!i ? " is-selected" : " is-receded")}
+        className={"hvc-sidebar-thread hvc-sidebar-thread-folder is-multiline" + (!i ? " is-selected" : " is-receded")}
         data-actions-visible={(draggingRow !== undefined ? draggingRow === String(i) : hover && i === 1) || undefined}>
-        <div className="tn-sidebar-thread-content">
-          <FolderRow layout={layout} title={<span className="tn-sidebar-thread-title">{text}</span>}
+        <div className="hvc-sidebar-thread-content">
+          <FolderRow layout={layout} title={<span className="hvc-sidebar-thread-title">{text}</span>}
             time={[t("now", "今"), t("3m", "3分前"), t("12m", "12分前")][i]}
             icons={{
               status: state(i === 0 ? status : i === 1 ? "working" : "read"),
               provider: <ProviderMark provider={i === 1 ? "claude" : "codex"}/>,
               device: Machine && <Machine/>, pr: !i && <GitPullRequestArrow className="text-[var(--pr-open)]"/>,
               terminal: i === 1 && <Terminal/>, subagents: i === 1 && <Bot/>,
-              issue: i === 2 && <CircleDot/>, origin: i === 2 && <CornerLeftUp/>, family: i === 2 && <span className="tn-sidebar-family-count">2</span>,
+              issue: i === 2 && <CircleDot/>, origin: i === 2 && <CornerLeftUp/>, family: i === 2 && <span className="hvc-sidebar-family-count">2</span>,
             }}
-            actions={{ quote: i > 0 && <span className="tn-sidebar-hover-button"><Quote/></span>,
-              settle: <span className="tn-sidebar-hover-button"><Check/></span>,
-              menu: <span className="tn-sidebar-hover-button"><Ellipsis/></span> }}/>
+            actions={{ quote: i > 0 && <span className="hvc-sidebar-hover-button"><Quote/></span>,
+              settle: <span className="hvc-sidebar-hover-button"><Check/></span>,
+              menu: <span className="hvc-sidebar-hover-button"><Ellipsis/></span> }}/>
         </div>
       </div>)}
     </div>

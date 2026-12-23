@@ -44,11 +44,11 @@ export function ThreadPane({ conversation, header, container, subscribeTerminal,
       split.onDrag();
     },
   };
-  return <section className="tn-main" ref={container} aria-label={thread.title}>
+  return <section className="hvc-main" ref={container} aria-label={thread.title}>
     <ThreadHeader {...header} pane={pane} />
-    <div className="tn-conversation-lane">
+    <div className="hvc-conversation-lane">
       <Conversation {...conversation} />
-      {header.inlineDetails && <aside className="tn-inline-details"><ThreadDetails {...header} /></aside>}
+      {header.inlineDetails && <aside className="hvc-inline-details"><ThreadDetails {...header} /></aside>}
     </div>
     {canUseTerminal(thread) && <TerminalDrawer threadID={thread.id} invoke={bridge.terminal} subscribe={subscribeTerminal}
       onOpenChange={onTerminal} checkoutKey={workingDirectory(project, thread)} reservedHeight={210 + outerHeight}

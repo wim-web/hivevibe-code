@@ -9,7 +9,7 @@
  * because the editor's own rules are.
  */
 .composer .prompt { min-width: 0; }
-.composer .tn-chat-prompt {
+.composer .hvc-chat-prompt {
   position: relative;
   min-height: 38px;
   max-height: calc(7 * 22.75px + 15px);
@@ -19,7 +19,7 @@
   line-height: 22.75px;
   white-space: pre-wrap;
 }
-.composer .tn-chat-prompt[data-placeholder]::before {
+.composer .hvc-chat-prompt[data-placeholder]::before {
   content: attr(data-placeholder);
   position: absolute;
   inset: 8px 0 7px;
@@ -29,4 +29,4 @@
   white-space: nowrap;
   pointer-events: none;
 }
-[data-keyboard-open] .composer .tn-chat-prompt { max-height: calc((var(--app-height) - env(safe-area-inset-top)) / 4); }
+[data-keyboard-open] .composer .hvc-chat-prompt { max-height: calc((var(--app-height) - env(safe-area-inset-top)) / 4); }

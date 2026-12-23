@@ -37,7 +37,7 @@ read(process.stdin, command => {
         offline: process.env.PI_OFFLINE,
         telemetry: process.env.PI_TELEMETRY,
         privateEnv: Object.keys(process.env).filter(key =>
-          /^HVC_|^TNCODE_|^(NODE_OPTIONS|ELECTRON_RUN_AS_NODE)$/.test(key)),
+          /^HVC_|^(NODE_OPTIONS|ELECTRON_RUN_AS_NODE)$/.test(key)),
       });
       break;
     case "framing": {
@@ -93,7 +93,7 @@ function fakePi(t: TestContext) {
   writeFileSync(binary, fixture, { mode: 0o700 });
   const env: NodeJS.ProcessEnv = {
     HOME: root, PATH: cwd, MISE_DATA_DIR: join(root, "mise"),
-    HVC_PI_BINARY: binary, HVC_PI_HOME: "private", HVC_LOGIN_DIR: "private", TNCODE_PRIVATE: "private",
+    HVC_PI_BINARY: binary, HVC_PI_HOME: "private", HVC_LOGIN_DIR: "private",
     NODE_OPTIONS: "--require=hvc-must-not-run-this-file", ELECTRON_RUN_AS_NODE: "1",
     PI_CODING_AGENT_DIR: join(root, "agent"), PI_OFFLINE: "1", PI_TELEMETRY: "0",
   };

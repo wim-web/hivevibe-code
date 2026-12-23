@@ -2,6 +2,7 @@
 // main process for a paired device's.
 import type { Conversation, ThreadState, Workspace } from "../domain";
 import { serializeFileMention } from "../files/links";
+import { githubRef, type GithubKind, type GithubLink } from "../github/contract";
 import { t } from "../i18n";
 import type { LinkScheme } from "../links/contract";
 import { markdownLink, matchScore, threadURL, type ComposerTrigger } from "./logic";
@@ -13,7 +14,8 @@ export interface MentionFile {
   kind: "file" | "directory";
 }
 
-export interface MentionPullRequest {
+export interface MentionGithubItem {
+  kind: GithubKind;
   number: number;
   title: string;
   url: string;
@@ -27,7 +29,7 @@ export interface Suggestion {
   detail?: string;
   badge?: string;
   skill?: { name: string; displayName: string; description?: string; scope?: string; path?: string };
-  kind: "file" | "directory" | "thread" | "pull-request" | "command" | "skill" | "clear";
+  kind: "file" | "directory" | "thread" | "pull-request" | "issue" | "command" | "skill" | "clear";
   replacement: string;
   operation?: "model" | "clear";
 }
@@ -91,32 +93,34 @@ export function threadItems(workspace: Workspace, activeID: string | undefined, 
     }));
 }
 
-function linkedPullRequests(thread: Conversation, query: string) {
-  return (thread.linkedPullRequests ?? []).flatMap(({ title, reference }): MentionPullRequest[] => {
-    const match = /^(?:https:\/\/github\.com\/)?([^/]+\/[^/]+)\/(?:pull\/)?([1-9]\d*)$/i.exec(reference);
-    if (!match || !Number.isFinite(matchScore(`${match[2]} ${title}`, query))) return [];
-    return [{ title, number: Number(match[2]), url: `https://github.com/${match[1]}/pull/${match[2]}` }];
+function linkedItems(kind: GithubKind, links: readonly GithubLink[] | undefined, query: string) {
+  return (links ?? []).flatMap(({ title, reference }): MentionGithubItem[] => {
+    const match = /^(?:https:\/\/github\.com\/)?([^/]+\/[^/]+)\/(?:(?:pull|issues)\/)?([1-9]\d*)$/i.exec(reference);
+    if (!match?.[1] || !Number.isFinite(matchScore(`${match[2]} ${title}`, query))) return [];
+    const { number, url } = githubRef(kind, match[1], Number(match[2]));
+    return [{ kind, title, number, url }];
   });
 }
 
-function pullRequestItem(item: MentionPullRequest): Suggestion {
+function githubItem(item: MentionGithubItem): Suggestion {
   const label = `#${item.number} ${item.title}`;
+  const issue = item.kind === "issue";
   return {
-    id: "pr:" + item.url, kind: "pull-request", label,
+    id: (issue ? "issue:" : "pr:") + item.url, kind: issue ? "issue" : "pull-request", label,
     badge: item.isDraft ? t("Draft", "下書き") : item.state,
     replacement: markdownLink(label, item.url),
   };
 }
 
 /** The first fourteen of what a search of the checkout or of GitHub found. */
-export function foundItems(entries: readonly (MentionFile | MentionPullRequest)[]): Suggestion[] {
+export function foundItems(entries: readonly (MentionFile | MentionGithubItem)[]): Suggestion[] {
   return entries.slice(0, 14).map((entry): Suggestion => "path" in entry
     ? { id: "file:" + entry.path, kind: entry.kind, label: entry.name, detail: entry.path, replacement: serializeFileMention(entry.path) }
-    : pullRequestItem(entry));
+    : githubItem(entry));
 }
 
-/** The pull requests linked to the thread that match, then those GitHub found, each once. */
-export function pullRequestItems(thread: Conversation | undefined, query: string, found: readonly Suggestion[]): Suggestion[] {
-  const linked = thread ? linkedPullRequests(thread, query).map(pullRequestItem) : [];
+/** The pull requests and issues linked to the thread that match, then those GitHub found, each once. */
+export function githubItems(thread: Conversation | undefined, query: string, found: readonly Suggestion[]): Suggestion[] {
+  const linked = [...linkedItems("pullRequest", thread?.linkedPullRequests, query), ...linkedItems("issue", thread?.linkedIssues, query)].map(githubItem);
   return [...new Map([...linked, ...found].map((item) => [item.id, item])).values()];
 }

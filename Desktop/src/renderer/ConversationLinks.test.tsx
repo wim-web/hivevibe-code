@@ -201,7 +201,7 @@ test("Markdown images render only returned bitmaps and linked images retain thei
   ].join("\n"), "", { files: async () => ({
     kind: "markdownImage", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]),
   }) });
-  const images = Array.from(container.querySelectorAll("img.tn-chat-markdown-image"));
+  const images = Array.from(container.querySelectorAll("img.hvc-chat-markdown-image"));
   expect(images.map(image => image.getAttribute("alt"))).toEqual(["Chart", "local chart.png"]);
   expect(images.map(image => image.getAttribute("src"))).toEqual(["data:image/png;base64,AQID", "data:image/png;base64,AQID"]);
   expect(files.mock.calls.map(([request]) => request)).toEqual([
@@ -218,7 +218,7 @@ test("an unlinked Markdown image opens an enlarged preview that zooms and closes
   const { workspace } = await render("![Diagram](diagram.png)", "", { files: async () => ({
     kind: "markdownImage", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]),
   }) });
-  const thumbnail = container.querySelector<HTMLImageElement>("img.tn-chat-markdown-image")!;
+  const thumbnail = container.querySelector<HTMLImageElement>("img.hvc-chat-markdown-image")!;
   await act(async () => thumbnail.closest("button")!.click());
   const viewport = document.querySelector<HTMLElement>('[data-slot="expanded-image"]')!;
   const enlarged = viewport.querySelector("img")!;
@@ -259,7 +259,7 @@ test("prose paths are clickable without looking up outside files before a click"
   expect(anchor("/tmp/report.txt#L5")).toBeDefined();
   expect(anchor("~/user.md")).toBeDefined();
   expect(anchor("~/user.md")?.querySelector("svg")).toBeNull();
-  expect(anchor("~/user.md")?.classList.contains("tn-chat-prose-path")).toBe(true);
+  expect(anchor("~/user.md")?.classList.contains("hvc-chat-prose-path")).toBe(true);
   expect(anchor("/tmp/code.txt")).toBeUndefined();
   expect(anchor("//server.test/note.txt")).toBeUndefined();
   expect(files).not.toHaveBeenCalled();
@@ -282,7 +282,7 @@ test("background output and stop target the side chat that owns the command", as
       { id: "build", label: "Build", kind: "command", outputFile: "/synthetic/build.output" },
     ] },
   });
-  const row = container.querySelector(".tn-chat-timeline")!;
+  const row = container.querySelector(".hvc-chat-timeline")!;
   await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Stop background work"]')!.click());
   expect(workspace).toHaveBeenCalledWith({ action: "stopBackground", threadID: sideChatID });
   await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Show background work details"]')!.click());

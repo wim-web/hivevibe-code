@@ -15,7 +15,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 export function IconButton({ label, children, className, title, side, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> & {
   label: string; children: ReactNode; title?: string; side?: "top" | "bottom" | "right";
 }) {
-  const trigger = <button type="button" className={"tn-sidebar-icon " + (className ?? "")} aria-label={label} {...props}>
+  const trigger = <button type="button" className={"hvc-sidebar-icon " + (className ?? "")} aria-label={label} {...props}>
     {children}
   </button>;
   return <Tooltip disabled={Boolean(props.disabled || props["aria-expanded"])}>
@@ -38,24 +38,24 @@ export function ProjectIcon({ project, size = 16 }: { project: Project; size?: n
   const { icon } = project;
   const style: CSSProperties = { width: size, height: size, fontSize: Math.round(size * 0.57) };
   if (icon && "image" in icon) {
-    return <img className="tn-sidebar-project-icon" alt="" width={size} height={size} src={`data:image/png;base64,${icon.image.png}`} />;
+    return <img className="hvc-sidebar-project-icon" alt="" width={size} height={size} src={`data:image/png;base64,${icon.image.png}`} />;
   }
   if (icon && "emoji" in icon) {
-    return <span className="tn-sidebar-project-icon" aria-hidden="true" style={{ ...style, fontSize: size * 0.85 }}>{icon.emoji._0}</span>;
+    return <span className="hvc-sidebar-project-icon" aria-hidden="true" style={{ ...style, fontSize: size * 0.85 }}>{icon.emoji._0}</span>;
   }
   if (icon && "symbol" in icon) {
     const [symbol, color] = [icon.symbol._0, icon.symbol._1];
     const Glyph = projectSymbols[symbol as keyof typeof projectSymbols] ?? Folder;
-    return <span className="tn-sidebar-project-icon" aria-hidden="true" style={style}><Glyph className={projectTint(color).text} size={size - 2} /></span>;
+    return <span className="hvc-sidebar-project-icon" aria-hidden="true" style={style}><Glyph className={projectTint(color).text} size={size - 2} /></span>;
   }
   if (project.kind && !icon) {
-    return <span className="tn-sidebar-project-icon" style={style} aria-hidden="true"><MessageSquare size={size - 2} /></span>;
+    return <span className="hvc-sidebar-project-icon" style={style} aria-hidden="true"><MessageSquare size={size - 2} /></span>;
   }
   // T3 Code v0.1.16 ProjectMonogram.tsx.
   const monogram = icon && "monogram" in icon ? icon.monogram : undefined;
   const text = monogram?._0 ?? projectMonogram(projectTitle(project));
   const tint = monogram ? projectTint(monogram._1) : projectColor(projectTitle(project));
-  return <span className="tn-sidebar-project-icon" data-slot="project-monogram" aria-hidden="true" style={style}>
+  return <span className="hvc-sidebar-project-icon" data-slot="project-monogram" aria-hidden="true" style={style}>
     <svg viewBox="0 0 16 16" className={"size-full select-none overflow-hidden rounded-[25%] font-mono " + tint.text}
       style={{ backgroundColor: "color-mix(in srgb, currentColor 14%, transparent)" }}>
       <text x="8" y="10.8" textAnchor="middle" fill="currentColor" className="font-mono" fontSize="8.25" fontWeight="700"
@@ -101,7 +101,7 @@ export function Popup({ anchor, className, label, width, children, close, closeO
     window.addEventListener("pointerdown", dismiss, true);
     return () => window.removeEventListener("pointerdown", dismiss, true);
   }, [anchor, close]);
-  return createPortal(<div ref={ref} className={`tn-sidebar-popup${glass ? " dropdown-glass is-glass" : ""} ${className ?? ""}`} data-sidebar-popup data-keybinding-modal
+  return createPortal(<div ref={ref} className={`hvc-sidebar-popup${glass ? " dropdown-glass is-glass" : ""} ${className ?? ""}`} data-sidebar-popup data-keybinding-modal
     role={role} aria-label={label} style={{ ...position, width }} onKeyDown={event => {
       if (event.key === "Escape" && closeOnEscape && !event.defaultPrevented) {
         event.preventDefault();
@@ -202,20 +202,20 @@ function WebMenu({label, items, anchor, close}: SidebarMenuProps) {
     event.stopPropagation();
     next?.focus();
   }
-  return <Popup anchor={anchor} className="tn-sidebar-menu" width={238} label={page?.label ?? label} role="menu" close={close}>
-    <div ref={list} className="tn-sidebar-menu-list" onKeyDown={onKeyDown}>
-      {page && <button role="menuitem" type="button" className="tn-sidebar-menu-entry tn-sidebar-menu-back"
+  return <Popup anchor={anchor} className="hvc-sidebar-menu" width={238} label={page?.label ?? label} role="menu" close={close}>
+    <div ref={list} className="hvc-sidebar-menu-list" onKeyDown={onKeyDown}>
+      {page && <button role="menuitem" type="button" className="hvc-sidebar-menu-entry hvc-sidebar-menu-back"
         onClick={() => setPages(pages => pages.slice(0, -1))}><ChevronLeft />{t("Back", "戻る")}</button>}
       {entries.map((entry, index) => entry === "separator" ? <hr key={index} role="separator" />
-        : <button role="menuitem" key={`${entry.label}-${index}`} type="button" className={`tn-sidebar-menu-entry${entry.danger ? " is-danger" : ""}`}
+        : <button role="menuitem" key={`${entry.label}-${index}`} type="button" className={`hvc-sidebar-menu-entry${entry.danger ? " is-danger" : ""}`}
           aria-haspopup={"items" in entry || undefined} disabled={entry.disabled} onClick={event => {
             if ("items" in entry) setPages(pages => [...pages, { label: entry.label, items: entry.items }]);
             else { close(event.detail === 0); entry.choose(); }
           }}>
-          <span className="tn-sidebar-menu-glyph" aria-hidden="true">{entry.icon}</span>
-          <span className="tn-sidebar-ellipsis">{entry.label}</span>
+          <span className="hvc-sidebar-menu-glyph" aria-hidden="true">{entry.icon}</span>
+          <span className="hvc-sidebar-ellipsis">{entry.label}</span>
           {entry.detail && <small>{entry.detail}</small>}
-          {"items" in entry && <ChevronRight className="tn-sidebar-menu-chevron" />}
+          {"items" in entry && <ChevronRight className="hvc-sidebar-menu-chevron" />}
         </button>)}
     </div>
   </Popup>;

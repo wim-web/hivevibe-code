@@ -158,7 +158,7 @@ function ChatLink({ href, children, actions, inlineFile, prosePath }: {
   const url = file ? undefined : appLink(href) ?? safeExternal(href);
   if (file ? !actions.onFileLink : !url || !actions.onExternalLink) return <span>{children}</span>;
   const pullRequest = !!url && !!githubPullRequestURL(url);
-  const anchor = <a className={prosePath ? "tn-chat-prose-path" : undefined} href={inlineFile ? encodeURI(inlineFile.path.toWellFormed()) : href} title={file?.path ?? href}
+  const anchor = <a className={prosePath ? "hvc-chat-prose-path" : undefined} href={inlineFile ? encodeURI(inlineFile.path.toWellFormed()) : href} title={file?.path ?? href}
     onClick={(event) => {
       event.preventDefault();
       if (event.button !== 0) return;
@@ -173,7 +173,7 @@ function ChatLink({ href, children, actions, inlineFile, prosePath }: {
       <ContextChipLabel>{children}</ContextChipLabel>
     </> : children}</InsideLink>
   </a>;
-  return file && !prosePath ? <ContextChip kind="mention" className="tn-chat-file-link" render={anchor} dir="ltr" /> : anchor;
+  return file && !prosePath ? <ContextChip kind="mention" className="hvc-chat-file-link" render={anchor} dir="ltr" /> : anchor;
 }
 
 function CodeBlock({ language, code, closed, query, run }: {
@@ -188,10 +188,10 @@ function CodeBlock({ language, code, closed, query, run }: {
   const command = run ? runnableCommand(language, code, closed) : undefined;
   const languageLabel = language || t("Text", "テキスト");
   const languageName = language?.toLowerCase().split(/[\s{,:]/u, 1)[0];
-  return <div className={`tn-chat-code-block ${wrap ? "is-wrapping" : ""}`}
+  return <div className={`hvc-chat-code-block ${wrap ? "is-wrapping" : ""}`}
     data-language={language || "text"} data-wrap={wrap ? "true" : "false"}>
-    <div className="tn-chat-code-header">
-      <span className="tn-chat-code-language" role="img" aria-label={languageLabel} title={languageLabel}>
+    <div className="hvc-chat-code-header">
+      <span className="hvc-chat-code-language" role="img" aria-label={languageLabel} title={languageLabel}>
         <PierreEntryIcon pathValue={syntheticFileNameForLanguageId(languageName ?? "txt")} kind="file" className="size-3.5"/>
       </span>
       <div role="toolbar" aria-label={t("Code block actions", "コードブロックの操作")}>
@@ -215,7 +215,7 @@ function CodeBlock({ language, code, closed, query, run }: {
       </div>
     </div>
     <pre><code>{findPattern(query)?.test(code) ? highlighted(code, query) : <CodeTokens code={code} language={language}>{tokens.map(({ text, color }, index) =>
-      color ? <span className={`tn-chat-token-${color}`} key={index}>{text}</span> : text)}</CodeTokens>}</code></pre>
+      color ? <span className={`hvc-chat-token-${color}`} key={index}>{text}</span> : text)}</CodeTokens>}</code></pre>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
@@ -243,16 +243,16 @@ function Bitmap({ src, alt, load }: { src: string; alt: string; load?: MarkdownA
   }, [src, load]);
   const image = result?.src === src ? result.image : undefined;
   if (image && !failed) {
-    const picture = <img className="tn-chat-markdown-image" src={image} alt={label} loading="lazy"
+    const picture = <img className="hvc-chat-markdown-image" src={image} alt={label} loading="lazy"
       referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
     if (linked) return picture;
     return <>
-      <button type="button" className="tn-chat-image-button" aria-haspopup="dialog"
+      <button type="button" className="hvc-chat-image-button" aria-haspopup="dialog"
         title={t("Enlarge image", "画像を拡大")} onClick={() => setExpanded(true)}>{picture}</button>
       {expanded && <ExpandedImage src={image} name={label} close={() => setExpanded(false)} />}
     </>;
   }
-  return <span className="tn-chat-image-note"><ImageOff size={14} />{label}
+  return <span className="hvc-chat-image-note"><ImageOff size={14} />{label}
     {load && src && result?.src !== src ? t(" · Loading…", " · 読み込み中…") : t(" · Image unavailable", " · 画像を表示できません")}</span>;
 }
 
@@ -363,9 +363,9 @@ export function Visualization({ title, reference, load }: {
   const inline = !window.hvc?.preview ? srcDoc : undefined;
   const height = sized?.reference === reference ? sized.height : frameHeights.get(reference);
   return <div ref={wrapper}>
-    {src || inline ? <iframe ref={iframe} className="tn-chat-visualization" title={title} src={src} srcDoc={inline} sandbox="allow-scripts"
+    {src || inline ? <iframe ref={iframe} className="hvc-chat-visualization" title={title} src={src} srcDoc={inline} sandbox="allow-scripts"
       referrerPolicy="no-referrer" loading="lazy" style={height ? { height } : undefined} />
-      : <p className="tn-chat-image-note">{!load || result?.reference === reference
+      : <p className="hvc-chat-image-note">{!load || result?.reference === reference
         ? t("Unable to load this HTML preview.", "HTMLプレビューを読み込めません。") : t("Loading preview…", "プレビューを読み込み中…")}</p>}
   </div>;
 }
@@ -403,7 +403,7 @@ function splitVisualizations(text: string) {
 export const MessageMarkdown = memo(function MessageMarkdown({ text, actions, query = "" }: {
   text: string; actions: MarkdownActions; query?: string;
 }) {
-  return <div className="tn-chat-markdown">
+  return <div className="hvc-chat-markdown">
     {splitVisualizations(displayAssistant(text)).map((part, index) => "text" in part
       ? <MarkdownPart key={index} text={part.text} actions={actions} query={query} />
       : <Visualization key={index} title={part.title} reference={part.path} load={actions.onLoadVisualization} />)}
@@ -431,7 +431,7 @@ function MarkdownPart({ text, actions, query }: { text: string; actions: Markdow
         ? <ChatLink href={code} inlineFile={file} actions={actions}>{highlighted(code, query)}</ChatLink>
         : highlighted(code, query)}</code>;
     },
-    table: ({ children }) => <div className="tn-chat-markdown-table"><table>{children}</table></div>,
+    table: ({ children }) => <div className="hvc-chat-markdown-table"><table>{children}</table></div>,
   };
   const markComponents = Object.fromEntries(
     ["p", "li", "strong", "em", "del", "th", "td", "h1", "h2", "h3", "h4", "h5", "h6"].map((tag) => [
@@ -474,5 +474,5 @@ export function UserMessageText({ text, actions, query, prefix }: { text: string
     offset = match.index + (raw?.length ?? match[0].length);
   }
   appendProse(text.slice(offset));
-  return <div className="tn-chat-user-text">{prefix}{parts}</div>;
+  return <div className="hvc-chat-user-text">{prefix}{parts}</div>;
 }

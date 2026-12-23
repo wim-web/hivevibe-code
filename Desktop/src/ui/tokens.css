@@ -85,7 +85,7 @@
   strong {
     font-weight: 500;
   }
-  :is(.tn-chat-markdown, .gh-markdown, .tn-files-markdown) :is(b, strong) {
+  :is(.hvc-chat-markdown, .gh-markdown, .hvc-files-markdown) :is(b, strong) {
     font-weight: 700;
   }
   *,

@@ -195,7 +195,7 @@ it("records and saves a shortcut, while Escape cancels a second recording", asyn
   await click(button(change));
   expect(document.activeElement?.getAttribute("placeholder")).toBe("Press shortcut");
   await press(document.activeElement!, "w", { metaKey: true });
-  expect(view.querySelector(".tn-key-editor [role=status]")?.textContent).toContain("Right Panel: Close");
+  expect(view.querySelector(".hvc-key-editor [role=status]")?.textContent).toContain("Right Panel: Close");
   await click(button("Save"));
   expect(invoke).toHaveBeenLastCalledWith({
     action: "save", replacing: { command: "sidebar.toggle", key: "mod+b" },
@@ -203,7 +203,7 @@ it("records and saves a shortcut, while Escape cancels a second recording", asyn
   });
   await click(button(change));
   await press(document.activeElement!, "Escape");
-  expect(view.querySelector(".tn-key-editor")).toBeNull();
+  expect(view.querySelector(".hvc-key-editor")).toBeNull();
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 

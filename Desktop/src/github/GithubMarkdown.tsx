@@ -201,7 +201,7 @@ function MarkdownSection({ section, base, nav, revision, load }: {
         const language = /^language-(.+)$/.exec(className ?? "")?.[1];
         return <code className={className}>{language && typeof children === "string"
           ? highlightCode(children, language).map((token, index) => token.color
-            ? <span key={index} className={"tn-chat-token-" + token.color}>{token.text}</span> : token.text)
+            ? <span key={index} className={"hvc-chat-token-" + token.color}>{token.text}</span> : token.text)
           : children}</code>;
       },
     }}>{section.text}</ReactMarkdown>;

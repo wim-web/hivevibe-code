@@ -73,13 +73,13 @@ function PiProjectRow({ project, selected, busy, onToggle, onAction }: {
 }) {
   const count = project.sessions.length;
   const history = t(count === 1 ? "1 session" : `${count} sessions`, `${count} 件のセッション`);
-  return <article className="tn-project-pi-row">
+  return <article className="hvc-project-pi-row">
     {!project.registered && <Checkbox checked={selected} disabled={busy} onCheckedChange={onToggle} className="mt-1"
       aria-label={t(`Select ${project.title}`, `${project.title} を選択`)} />}
     <details>
       <summary>
         <ChevronRight size={14} aria-hidden="true" />
-        <span className="tn-project-row-text">
+        <span className="hvc-project-row-text">
           <strong>{project.title}</strong>
           <small title={project.path}>{project.path}</small>
           <small>{history}{project.registered && t(" · Registered", " · 登録済み")}</small>
@@ -87,7 +87,7 @@ function PiProjectRow({ project, selected, busy, onToggle, onAction }: {
       </summary>
       <ul>
         {project.sessions.map((session) => <li key={session.id}>
-          <span className="tn-project-row-text">
+          <span className="hvc-project-row-text">
             <strong>{session.title}</strong>
             {session.firstMessage && <small>{session.firstMessage}</small>}
             <small>{timeLabel.format(date(session.modified))}</small>
@@ -231,7 +231,7 @@ export function AddProject({ invoke, initialMode = "folder", onClose }: AddProje
     close();
   }}>
     <CommandDialogPopup data-keybinding-modal="" aria-label={mode === "folder" ? t("Add project", "プロジェクトを追加")
-      : t("Find Pi projects", "Pi のプロジェクトを探す")} className="tn-project-picker overflow-hidden">
+      : t("Find Pi projects", "Pi のプロジェクトを探す")} className="hvc-project-picker overflow-hidden">
     {mode === "folder" ? <Command mode="none" virtualized items={values} value={text} autoHighlight={false}
       onValueChange={value => { setText(value); setHighlight(0); setError(""); }}>
       <div className="relative">
@@ -265,12 +265,12 @@ export function AddProject({ invoke, initialMode = "folder", onClose }: AddProje
         </Button>}
       </div>
       <CommandPanel className="flex min-h-0 flex-col text-sm">
-        {work === "clone" ? <p className="tn-project-status" role="status"><LoaderCircle size={16} />
+        {work === "clone" ? <p className="hvc-project-status" role="status"><LoaderCircle size={16} />
           {t("Cloning repository…", "リポジトリをクローン中…")}</p> : <>
-          {error && <p role="alert" className="tn-project-error">{error}</p>}
-          {query.kind === "invalid" && <p role="alert" className="tn-project-error">{query.message}</p>}
+          {error && <p role="alert" className="hvc-project-error">{error}</p>}
+          {query.kind === "invalid" && <p role="alert" className="hvc-project-error">{query.message}</p>}
           {!!count && <CommandListVirtualized id={list} aria-label={t("Projects and repositories", "プロジェクトとリポジトリ")}>
-            <div className="tn-palette-results min-h-0 overflow-y-auto p-2">
+            <div className="hvc-palette-results min-h-0 overflow-y-auto p-2">
               {actions.length > 0 && <CommandListHeading>{query.kind === "folder" ? t("Directory", "ディレクトリ") :
                 query.kind === "remote" ? "Git URL" : "ghq"}</CommandListHeading>}
               {actions.map((action, i) => {
@@ -316,24 +316,24 @@ export function AddProject({ invoke, initialMode = "folder", onClose }: AddProje
       <header className="flex items-center gap-2 px-4 py-3 text-sm font-medium">{backButton}
         <h2>{t("Find Pi projects", "Pi のプロジェクトを探す")}</h2>
       </header>
-      <div className="tn-project-body">
-        {loading && <p className="tn-project-status" role="status"><LoaderCircle size={16} />
+      <div className="hvc-project-body">
+        {loading && <p className="hvc-project-status" role="status"><LoaderCircle size={16} />
           {t("Looking for projects in local Pi history…", "ローカルの Pi 履歴からプロジェクトを検索中…")}
         </p>}
-        {listError && <p className="tn-project-error" role="alert">{listError}</p>}
-        {!loading && !listError && pi?.projects.length === 0 && <p className="tn-project-status">
+        {listError && <p className="hvc-project-error" role="alert">{listError}</p>}
+        {!loading && !listError && pi?.projects.length === 0 && <p className="hvc-project-status">
           {t("No project folders were found in local Pi history.", "ローカルの Pi 履歴にプロジェクトフォルダが見つかりませんでした。")}
         </p>}
         {pi?.projects.map((project) => <PiProjectRow key={project.id} project={project} selected={selected.has(project.id)}
           busy={Boolean(work) || loading} onToggle={() => toggle(project.id)} onAction={(request) => void submit(request)} />)}
-        {pi?.skipped ? <p className="tn-project-status">
+        {pi?.skipped ? <p className="hvc-project-status">
           {t(`${pi.skipped} sessions could not be read.`, `${pi.skipped} 件のセッションを読み込めませんでした。`)}
         </p> : null}
-        {pi?.limited && <p className="tn-project-status">
+        {pi?.limited && <p className="hvc-project-status">
           {t("Scan limit reached. Some projects or session details may be missing.", "検索上限に達したため、一部のプロジェクトやセッション情報が表示されない場合があります。")}
         </p>}
-        {error && <p className="tn-project-error" role="alert">{error}</p>}
-        {notice && <p className="tn-project-status" role="status">{notice}</p>}
+        {error && <p className="hvc-project-error" role="alert">{error}</p>}
+        {notice && <p className="hvc-project-status" role="status">{notice}</p>}
       </div>
       <CommandFooter>
         <Button size="sm" variant="outline" type="button" disabled={Boolean(work) || loading} onClick={() => setRevision((value) => value + 1)}>

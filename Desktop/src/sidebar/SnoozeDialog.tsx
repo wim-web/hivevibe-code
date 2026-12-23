@@ -82,7 +82,7 @@ export function SnoozeDialog({ onClose, onSubmit, editOptions }: {
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
       <DialogPopup className="sm:max-w-md">
-        <form id="tn-sidebar-custom-snooze-form" className="flex min-h-0 flex-col" onSubmit={event => {
+        <form id="hvc-sidebar-custom-snooze-form" className="flex min-h-0 flex-col" onSubmit={event => {
           event.preventDefault();
           void submit();
         }}>

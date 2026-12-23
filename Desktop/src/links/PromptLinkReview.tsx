@@ -20,18 +20,18 @@ function ReviewDialog({ title, children, actions, onClose }: {
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
-  return createPortal(<dialog ref={dialog} className="tn-link-review" aria-labelledby={heading} onCancel={event => {
+  return createPortal(<dialog ref={dialog} className="hvc-link-review" aria-labelledby={heading} onCancel={event => {
     event.preventDefault();
     onClose();
   }}>
     <h2 id={heading}>{title}</h2>
-    <div className="tn-link-review-content">{children}</div>
+    <div className="hvc-link-review-content">{children}</div>
     <footer>{actions}</footer>
   </dialog>, document.body);
 }
 
 function Progress({ children }: { children: ReactNode }) {
-  return <span className="tn-link-progress" role="status"><LoaderCircle size={15} aria-hidden="true" />{children}</span>;
+  return <span className="hvc-link-progress" role="status"><LoaderCircle size={15} aria-hidden="true" />{children}</span>;
 }
 
 function Review({ review, invoke, linkError, disabled }: { review: ReviewState; invoke: LinkInvoke; linkError?: string; disabled?: boolean }) {
@@ -99,48 +99,48 @@ function Review({ review, invoke, linkError, disabled }: { review: ReviewState; 
     <button type="button" disabled={locked} onClick={cancel}>{t("Cancel", "キャンセル")}</button>{actions}
   </>}>
     {clone ? <>
-      <p className="tn-link-path" dir="auto">{clone.remote}</p>
-      <dl className="tn-link-details"><dt>{t("Destination folder", "保存先フォルダ")}</dt><dd className="tn-link-path" dir="auto">{clone.destination}</dd></dl>
+      <p className="hvc-link-path" dir="auto">{clone.remote}</p>
+      <dl className="hvc-link-details"><dt>{t("Destination folder", "保存先フォルダ")}</dt><dd className="hvc-link-path" dir="auto">{clone.destination}</dd></dl>
       {activity === "clone" && <Progress>{t("Cloning repository…", "リポジトリをクローンしています…")}</Progress>}
     </> : <>
-      {pullRequest ? <p className="tn-link-path">{link.repository}#{link.number}</p>
+      {pullRequest ? <p className="hvc-link-path">{link.repository}#{link.number}</p>
         : link.repository && <p>{t(`Repository: ${link.repository}`, `リポジトリ: ${link.repository}`)}</p>}
       {target?.kind === "checkout" && <>
         <p dir="auto">{target.title}</p>
-        <p className="tn-link-path"><bdi>{target.branch}</bdi> · <bdi>{target.head}</bdi></p>
-        <p className="tn-link-path" dir="auto">{target.root}</p>
-        <p className="tn-link-muted">{t(`Check out this commit in a new worktree for ${target.project.title}.`,
+        <p className="hvc-link-path"><bdi>{target.branch}</bdi> · <bdi>{target.head}</bdi></p>
+        <p className="hvc-link-path" dir="auto">{target.root}</p>
+        <p className="hvc-link-muted">{t(`Check out this commit in a new worktree for ${target.project.title}.`,
           `${target.project.title} の新しいworktreeでこのコミットをチェックアウトします。`)}</p>
       </>}
       {target?.kind === "thread" && <>
         <p dir="auto">{target.title}</p>
-        <p className="tn-link-path" dir="auto">{target.directory}</p>
-        {target.needsReplacement && <p className="tn-link-muted">{t("This thread already has a draft. Open it as is or replace its draft text with the linked prompt.",
+        <p className="hvc-link-path" dir="auto">{target.directory}</p>
+        {target.needsReplacement && <p className="hvc-link-muted">{t("This thread already has a draft. Open it as is or replace its draft text with the linked prompt.",
           "このスレッドにはすでに下書きがあります。そのまま開くか、リンク先のプロンプトで下書きのテキストを置き換えてください。")}</p>}
       </>}
-      {target?.kind === "missingProject" && <p className="tn-link-muted">{t("Clone the repository and open the link again, or open a draft with the pull request URL.",
+      {target?.kind === "missingProject" && <p className="hvc-link-muted">{t("Clone the repository and open the link again, or open a draft with the pull request URL.",
         "リポジトリをクローンしてリンクを開き直すか、プルリクエストのURLを含む下書きを開いてください。")}</p>}
       {pullRequest && !alreadyOpened && !target && !review.error && !error && <Progress>{t("Looking up the pull request…", "プルリクエストを検索しています…")}</Progress>}
-      {link.prompt && <pre className="tn-link-prompt" tabIndex={0} dir="auto">{link.prompt}</pre>}
-      {link.removedHiddenCharacters && <p className="tn-link-warning"><AlertTriangle size={16} aria-hidden="true" />
+      {link.prompt && <pre className="hvc-link-prompt" tabIndex={0} dir="auto">{link.prompt}</pre>}
+      {link.removedHiddenCharacters && <p className="hvc-link-warning"><AlertTriangle size={16} aria-hidden="true" />
         {t("Hidden characters were removed. Review the prompt before sending it.", "非表示の文字が削除されました。送信する前にプロンプトを確認してください。")}</p>}
-      {link.kind === "new" && link.modelHint && <p className="tn-link-muted">{t("If the requested model isn’t configured here, the draft uses the default model.",
+      {link.kind === "new" && link.modelHint && <p className="hvc-link-muted">{t("If the requested model isn’t configured here, the draft uses the default model.",
         "要求されたモデルがここで設定されていない場合、下書きではデフォルトのモデルが使用されます。")}</p>}
-      {!pullRequest && !alreadyOpened && link.repository && <div className="tn-link-projects">
+      {!pullRequest && !alreadyOpened && link.repository && <div className="hvc-link-projects">
         {activity === "projects" ? <Progress>{t("Checking registered projects…", "登録済みのプロジェクトを確認しています…")}</Progress>
           : !projects || review.error ? <button type="button" disabled={blocked} onClick={() => run({ action: "findProjects", reviewID })}>
             {t("Find Registered Project", "登録済みのプロジェクトを探す")}</button> : null}
         {projects?.length === 0 && <>
-          <p className="tn-link-muted">{t("No registered project matches this repository.", "このリポジトリに一致する登録済みのプロジェクトはありません。")}</p>
+          <p className="hvc-link-muted">{t("No registered project matches this repository.", "このリポジトリに一致する登録済みのプロジェクトはありません。")}</p>
           {cloneButton}
         </>}
-        {!!projects?.length && <div className="tn-link-project-list">{projects.map(project => <button type="button" key={project.id} disabled={blocked}
+        {!!projects?.length && <div className="hvc-link-project-list">{projects.map(project => <button type="button" key={project.id} disabled={blocked}
           onClick={() => run({ action: "project", reviewID, projectID: project.id, confirmationID: project.confirmationID })}>
-          <span dir="auto">{project.title}</span><small className="tn-link-path" dir="auto">{project.path}</small>
+          <span dir="auto">{project.title}</span><small className="hvc-link-path" dir="auto">{project.path}</small>
         </button>)}</div>}
       </div>}
     </>}
-    {(review.error || error || linkError) && <p className="tn-link-error" role="alert">{review.error || error || linkError}</p>}
+    {(review.error || error || linkError) && <p className="hvc-link-error" role="alert">{review.error || error || linkError}</p>}
   </ReviewDialog>;
 }
 

@@ -71,18 +71,18 @@ test("custom workspaces keep login-shell tools without inheriting an old thread"
   expect(launchOptions(["hvc://settings/about"], "/example", true)).toEqual({
     root: "/example/.hvc", project: undefined, pair: undefined, custom: false, url: "hvc://settings/about",
   });
-  expect(launchOptions(["tncode://settings/about"], "/example", true).url).toBeUndefined();
+  expect(launchOptions(["other://settings/about"], "/example", true).url).toBeUndefined();
   const url = "hvc-preview://settings/general";
   expect(launchOptions(["--workspace", "/isolated", "--project", "/project", url], "/example")).toMatchObject({
     root: "/isolated", project: "/project", url, custom: true,
   });
   expect(() => launchOptions(["--workspace", "--project"], "/example")).toThrow();
-  const env = mergeLoginEnvironment({ PATH: "/usr/local/bin", HVC_PRIVATE: "private", TNCODE_PRIVATE: "private", T3CODE_THREAD_ID: "previous", ELECTRON_RUN_AS_NODE: "1" },
+  const env = mergeLoginEnvironment({ PATH: "/usr/local/bin", HVC_PRIVATE: "private", T3CODE_THREAD_ID: "previous", ELECTRON_RUN_AS_NODE: "1" },
     "shell startup\n__HVC_ENV__PATH=/tools:/usr/local/bin:.\0LANG=ja_JP.UTF-8\0NODE_OPTIONS=old\0__HVC_ENV__");
   expect(env.PATH?.split(":").slice(0, 2)).toEqual(["/tools", "/usr/local/bin"]);
   expect(env.PATH?.split(":")).not.toContain(".");
   expect(env.LANG).toBe("ja_JP.UTF-8");
-  for (const variable of ["HVC_PRIVATE", "TNCODE_PRIVATE", "T3CODE_THREAD_ID", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]) expect(env[variable]).toBeUndefined();
+  for (const variable of ["HVC_PRIVATE", "T3CODE_THREAD_ID", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]) expect(env[variable]).toBeUndefined();
 });
 
 test("a login shell whose config asks a question, leaves a program running or never ends does not hold the app's start", async () => {

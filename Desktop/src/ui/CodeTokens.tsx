@@ -75,7 +75,7 @@ export const CodeTokens = memo(function CodeTokens({ code, language, children, l
   }, [lang, code]);
   const tokens = result?.lang === lang && result.code === code ? result.tokens : undefined;
   if (lines) return tokenLines(tokens ?? [{ text: code }]).map((line, index) =>
-    <span key={index} className="tn-files-source-line" data-line={index + 1}>
+    <span key={index} className="hvc-files-source-line" data-line={index + 1}>
       <span>{line.length ? line.map(colored) : "\u200b"}</span>
     </span>);
   return tokens ? tokens.map(colored) : children ?? code;

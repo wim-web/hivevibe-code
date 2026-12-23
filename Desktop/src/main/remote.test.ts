@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { newID } from "../domain";
-import type { GithubRequest, GithubResponse } from "../github/contract";
+import { githubRef, type GithubKind, type GithubRequest, type GithubResponse } from "../github/contract";
 import type { GithubExecution } from "../github/service";
 import { modelSettings } from "../providers/model";
 import { RemoteThreadFeed } from "../remote/RemoteThreadFeed";
@@ -258,6 +258,7 @@ test("answers what a device types after @, #, / and $ with the rows of the Mac c
     workspace.projects[0]!.conversations.push({ id: other, title: "Query planner", archived: false },
       { id: newID(), title: "Query archive", archived: true });
     workspace.projects[0]!.conversations[0]!.linkedPullRequests = [{ title: "Plan queries", reference: "acme/app/7" }];
+    workspace.projects[0]!.conversations[0]!.linkedIssues = [{ title: "Slow plan", reference: "https://github.com/acme/app/issues/5" }];
   });
   const { workspace, threadLinkScope } = f.state.snapshot();
   const project = workspace.projects[0]!;
@@ -283,20 +284,24 @@ test("answers what a device types after @, #, / and $ with the rows of the Mac c
   expect((await ask("path", "other", { projectID: project.id })).map(({ replacement }) => replacement)).toEqual(["[other.ts](src/other.ts)"]);
   expect((await ask("path", "query", { projectID: null })).map(({ label }) => label)).toEqual(["Query planner"]);
 
-  // #: the thread's linked pull requests, then what GitHub finds, each once. A failed search leaves the linked ones.
-  const found = (number: number, title: string, draft: boolean) =>
-    ({ ref: { kind: "pullRequest" as const, repository: "acme/app", number, url: "https://github.com/acme/app/pull/" + number }, title, state: "open" as const, draft });
-  f.github.mockResolvedValueOnce({ type: "list", items: [found(7, "Plan queries", false), found(9, "Plan caches", true)] } as GithubResponse);
+  // #: the thread's linked pull requests and issues, then what GitHub finds, each once. A failed search leaves the linked ones.
+  const found = (kind: GithubKind, number: number, title: string, draft = false) => ({ ref: githubRef(kind, "acme/app", number), title, state: "open" as const, draft });
+  f.github.mockImplementation(async (request) => ({ type: "list", items: "kind" in request && request.kind === "issue"
+    ? [found("issue", 5, "Slow plan"), found("issue", 6, "Plan index")]
+    : [found("pullRequest", 7, "Plan queries"), found("pullRequest", 9, "Plan caches", true)] }) as GithubResponse);
   expect(await ask("pull-request", "plan")).toEqual([
     { id: "pr:https://github.com/acme/app/pull/7", kind: "pull-request", label: "#7 Plan queries", badge: "Open",
       replacement: "[#7 Plan queries](https://github.com/acme/app/pull/7)" },
+    { id: "issue:https://github.com/acme/app/issues/5", kind: "issue", label: "#5 Slow plan", badge: "Open",
+      replacement: "[#5 Slow plan](https://github.com/acme/app/issues/5)" },
     { id: "pr:https://github.com/acme/app/pull/9", kind: "pull-request", label: "#9 Plan caches", badge: "Draft",
       replacement: "[#9 Plan caches](https://github.com/acme/app/pull/9)" },
+    { id: "issue:https://github.com/acme/app/issues/6", kind: "issue", label: "#6 Plan index", badge: "Open",
+      replacement: "[#6 Plan index](https://github.com/acme/app/issues/6)" },
   ]);
   expect(f.github).toHaveBeenLastCalledWith(expect.objectContaining({ op: "list", scope: { threadId: f.id }, query: "plan" }));
-  f.github.mockRejectedValueOnce(new Error("offline"));
-  expect((await ask("pull-request", "plan")).map(({ label }) => label)).toEqual(["#7 Plan queries"]);
-  f.github.mockRejectedValueOnce(new Error("offline"));
+  f.github.mockRejectedValue(new Error("offline"));
+  expect((await ask("pull-request", "plan")).map(({ label }) => label)).toEqual(["#7 Plan queries", "#5 Slow plan"]);
   await expect(ask("pull-request", "plan", { projectID: project.id })).rejects.toThrow("offline");
   expect(f.github).toHaveBeenLastCalledWith(expect.objectContaining({ scope: { projectId: project.id } }));
   expect(await ask("pull-request", "plan", { projectID: null })).toEqual([]);

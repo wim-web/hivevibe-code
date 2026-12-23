@@ -73,7 +73,7 @@ export function Panes({ panes: saved, active, dragged, hidden, content, arrange,
       quotes: event.target instanceof Element && !!event.target.closest("[data-takes-quote]"),
       // A new thread has its composer in the middle instead of the dock. There the whole pane is the target.
       composerTop: id => {
-        const composer = area.current?.querySelector(`[data-pane="${id}"] .tn-chat-dock [data-composer-surface]`);
+        const composer = area.current?.querySelector(`[data-pane="${id}"] .hvc-chat-dock [data-composer-surface]`);
         return composer ? composer.getBoundingClientRect().top - bounds.top : undefined;
       },
     });
@@ -100,7 +100,7 @@ export function Panes({ panes: saved, active, dragged, hidden, content, arrange,
     }, { once: true });
   }
 
-  return <main ref={area} className="tn-panes" hidden={hidden} data-split={split || undefined} data-dragging={!!dragged || undefined} data-drop={target?.kind}
+  return <main ref={area} className="hvc-panes" hidden={hidden} data-split={split || undefined} data-dragging={!!dragged || undefined} data-drop={target?.kind}
     onDragOverCapture={event => {
       if (!accepts(event)) return;
       const next = find(event);
@@ -128,11 +128,11 @@ export function Panes({ panes: saved, active, dragged, hidden, content, arrange,
       if (next) arrange(dropPane(tree, dragged, next), dragged);
     }}>
     {/* Panes stay in the same DOM order, because moving one would lose its scroll position and reload its widgets. */}
-    {panes.toSorted((a, b) => a.id.localeCompare(b.id)).map(({ id, box }) => <div key={id} className="tn-pane" data-pane={id}
+    {panes.toSorted((a, b) => a.id.localeCompare(b.id)).map(({ id, box }) => <div key={id} className="hvc-pane" data-pane={id}
       data-active={id === active || undefined} data-dragged={split && id === dragged || undefined} style={place(box)}
       onPointerDownCapture={event => {
         // The header's buttons act on their own pane, so they activate it themselves.
-        if (split && event.target instanceof Element && !event.target.closest(".tn-thread-header-tools")) onEnter(id, event.target);
+        if (split && event.target instanceof Element && !event.target.closest(".hvc-thread-header-tools")) onEnter(id, event.target);
       }}
       onKeyDownCapture={event => { if (split && event.target instanceof Element) onEnter(id, event.target); }}>
       {content[id]}
@@ -140,7 +140,7 @@ export function Panes({ panes: saved, active, dragged, hidden, content, arrange,
     {dividers.map(divider => {
       const { path, box, split: { direction, ratio } } = divider;
       const row = direction === "row";
-      return <div key={path} role="separator" tabIndex={0} className="tn-pane-divider" data-direction={direction}
+      return <div key={path} role="separator" tabIndex={0} className="hvc-pane-divider" data-direction={direction}
         aria-label={t("Resize panes", "分割の幅を変更")} aria-orientation={row ? "vertical" : "horizontal"}
         aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(ratio * 100)}
         style={row ? { left: percent(box.left + box.width * ratio), top: percent(box.top), height: percent(box.height) }
@@ -153,7 +153,7 @@ export function Panes({ panes: saved, active, dragged, hidden, content, arrange,
           arrange(resize(divider, ratio + step), active);
         }} />;
     })}
-    {dragged && split && (moves || panes.length < maxPanes) && <div className="tn-pane-edges" />}
-    {target && highlight && <div className="tn-pane-drop" style={place(highlight)}><span>{dropLabel(target)}</span></div>}
+    {dragged && split && (moves || panes.length < maxPanes) && <div className="hvc-pane-edges" />}
+    {target && highlight && <div className="hvc-pane-drop" style={place(highlight)}><span>{dropLabel(target)}</span></div>}
   </main>;
 }

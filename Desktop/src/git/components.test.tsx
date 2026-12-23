@@ -89,26 +89,26 @@ describe("Changes panel", () => {
     const panel = (turn: string) => <SourceControl threadID={threadID} invoke={invoke} revision={turn} />;
     await render(panel("first"));
     await click(button("Expand all files"));
-    const view = container.querySelector(".tn-diff-view");
+    const view = container.querySelector(".hvc-diff-view");
     expect(view).not.toBeNull();
     invoke.mockClear();
     invoke.mockImplementationOnce(() => delayed.promise);
     await render(panel("second"));
-    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(container.querySelector(".hvc-diff-view")).toBe(view);
     expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(["status"]);
     await act(async () => delayed.resolve({ action: "status", status }));
     expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(["status", "changes", "patch"]);
-    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(container.querySelector(".hvc-diff-view")).toBe(view);
     expect(button("Collapse all files")).toBeDefined();
 
     invoke.mockClear();
     invoke.mockImplementation(request => request.action === "patch" ? pending.promise : readDiff(request));
     await click(button("Refresh Git changes"));
-    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(container.querySelector(".hvc-diff-view")).toBe(view);
     invoke.mockImplementation(readDiff);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await act(async () => pending.resolve({ action: "patch", patch: { text: "stale", truncated: false } }));
-    expect(container.querySelector(".tn-diff-view")).toBe(view);
+    expect(container.querySelector(".hvc-diff-view")).toBe(view);
     await act(async () => announceGitChange("another thread"));
     await act(async () => announceGitChange(threadID));
     expect(invoke.mock.calls.map(([r]) => r.action)).toEqual(Array(3).fill(["status", "changes", "patch"]).flat());
@@ -127,12 +127,12 @@ describe("Changes panel", () => {
   it("clears the previous diff without loading an empty patch", async () => {
     const invoke = vi.fn(readDiff);
     await render(<SourceControl threadID={threadID} invoke={invoke} />);
-    expect(container.querySelector(".tn-diff-view")).not.toBeNull();
+    expect(container.querySelector(".hvc-diff-view")).not.toBeNull();
     invoke.mockClear().mockResolvedValueOnce({ action: "status", status: { ...status, files: [] } })
       .mockResolvedValueOnce({ action: "changes", comparisonRevision: revision, before: status.head!,
         insertions: 0, deletions: 0, files: [] });
     await click(button("Refresh Git changes"));
-    expect(container.querySelector(".tn-diff-view")).toBeNull();
+    expect(container.querySelector(".hvc-diff-view")).toBeNull();
     expect(container.textContent).toContain("No changes to display");
     await click(button("Diff scope: Changes"));
     await click(button("Uncommitted"));
@@ -147,7 +147,7 @@ describe("Changes panel", () => {
     });
     const openFile = vi.fn();
     await render(<SourceControl threadID={threadID} invoke={invoke} onOpenFile={openFile} />);
-    expect(container.querySelector(".tn-diff-view")).not.toBeNull();
+    expect(container.querySelector(".hvc-diff-view")).not.toBeNull();
     expect(container.querySelector(".git-commit-bar")).toBeNull();
     await click(button("Expand all files"));
     await click(button("Collapse all files"));

@@ -12,8 +12,8 @@ import { App } from "./App";
 import { TooltipProvider } from "../ui/tooltip";
 
 function LoadingWorkspace() {
-  return <div className="tn-splash" role="status">
-    <LoaderCircle className="tn-spin" aria-hidden="true" />
+  return <div className="hvc-splash" role="status">
+    <LoaderCircle className="hvc-spin" aria-hidden="true" />
     <strong>{t("Opening workspace…", "ワークスペースを開いています…")}</strong>
   </div>;
 }
@@ -71,7 +71,7 @@ export function DesktopRoot({ bridge }: { bridge: Desktop }) {
 
   if (!startup || (startup.status === "failed" && pending)) return <LoadingWorkspace />;
   if (startup.status === "failed") {
-    return <div className="tn-splash"><div className="tn-recovery">
+    return <div className="hvc-splash"><div className="hvc-recovery">
       <AlertTriangle size={24} />
       <h1>{t("Could not open this workspace", "ワークスペースを開けませんでした")}</h1>
       <p>{startup.message}</p>

@@ -79,7 +79,7 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
     setQuery("");
     const task = setTimeout(() => {
       const target = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-key-command]") ?? [])
-        .find(row => row.dataset.keyCommand === focusCommand)?.querySelector<HTMLElement>(".tn-key-assigned");
+        .find(row => row.dataset.keyCommand === focusCommand)?.querySelector<HTMLElement>(".hvc-key-assigned");
       target?.scrollIntoView?.({ block: "center" });
       target?.focus({ preventScroll: true });
     });
@@ -96,10 +96,10 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
 
   function focusRow(id?: string) {
     requestAnimationFrame(() => {
-      if (root.current?.querySelector(".tn-key-editor")) return;
+      if (root.current?.querySelector(".hvc-key-editor")) return;
       const target = id ? Array.from(root.current?.querySelectorAll<HTMLElement>("[data-key-row]") ?? [])
-        .find(row => row.dataset.keyRow === id)?.querySelector<HTMLButtonElement>(".tn-key-assigned")
-        : root.current?.querySelector<HTMLButtonElement>(".tn-key-add");
+        .find(row => row.dataset.keyRow === id)?.querySelector<HTMLButtonElement>(".hvc-key-assigned")
+        : root.current?.querySelector<HTMLButtonElement>(".hvc-key-add");
       target?.focus({ preventScroll: true });
     });
   }
@@ -241,7 +241,7 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
   const openFile = t("Open keybindings.json", "keybindings.json を開く");
   const search = t("Search keybindings", "キーボードショートカットを検索");
 
-  return <div className="tn-key-settings flex min-w-0 flex-col gap-8" ref={root}
+  return <div className="hvc-key-settings flex min-w-0 flex-col gap-8" ref={root}
     aria-label={t("Keybindings", "キーボードショートカット")}
     onKeyDown={event => {
       if (editor && !event.defaultPrevented && !composingKey(event.nativeEvent) && event.key === "Escape" &&
@@ -265,7 +265,7 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
               else event.currentTarget.blur();
             }} />
         </InputGroup>
-        <Button className="tn-key-add" type="button" variant="outline" disabled={!!editor || saving} onClick={startAdding}>
+        <Button className="hvc-key-add" type="button" variant="outline" disabled={!!editor || saving} onClick={startAdding}>
           <Plus aria-hidden className="size-4" />{t("Add keybinding", "キーボードショートカットを追加")}
         </Button>
         <Tooltip>
@@ -275,11 +275,11 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
         </Tooltip>
       </div>
     </Section>
-    {saved?.loadFailure && <p className="tn-key-error" role="alert">
+    {saved?.loadFailure && <p className="hvc-key-error" role="alert">
       <CircleAlert size={16} />{t("Couldn't read keybindings.json. Defaults are active.", "keybindings.json を読み込めませんでした。既定の割り当てを使用します。")} {saved.loadFailure}
     </p>}
-    {failure && <p className="tn-key-error" role="alert"><CircleAlert size={16} />{failure}</p>}
-    {adding && editor && <SettingsGroup className="tn-key-editor bg-muted/15">
+    {failure && <p className="hvc-key-error" role="alert"><CircleAlert size={16} />{failure}</p>}
+    {adding && editor && <SettingsGroup className="hvc-key-editor bg-muted/15">
       <Row title={addTitle} description={condition(editor.command ? commandTitle(editor.command) : addTitle)}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CommandSelect options={options} rows={rows} selected={editor.command}
@@ -297,7 +297,7 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
         const title = commandTitle(row.rule.command);
         const edit = editor?.row?.id === row.id;
         const names = edit ? collisions : conflictsByRow.get(row.id) ?? [];
-        return <div key={row.id} className={"group/row" + (edit ? " tn-key-editor" : "")}
+        return <div key={row.id} className={"group/row" + (edit ? " hvc-key-editor" : "")}
           data-key-command={row.rule.command} data-key-row={row.id}>
           <Row title={<Tooltip><TooltipTrigger render={<span className="flex min-w-0 items-center gap-2" />}>
             <span>{title}</span>
@@ -310,7 +310,7 @@ export function KeySettings({ invoke, state, focusCommand, sendShortcut }: KeySe
               {rowMenu(row, title)}
               {edit && changed && save}
               {edit && (recording || changed || !conditionValid) ? capture(title) : <button type="button"
-                className="tn-key-assigned -mr-1.5 inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24"
+                className="hvc-key-assigned -mr-1.5 inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24"
                 aria-label={t("Change shortcut for " + title, title + " のショートカットを編集: " + (row.unassigned ? "未割り当て" : row.labels.join(", ")))}
                 disabled={saving} onClick={() => openRow(row)}>
                 {row.unassigned ? <span className="text-sm text-muted-foreground">{t("Unassigned", "未割り当て")}</span>

@@ -7,7 +7,7 @@ import { isWorkspaceRelativePath, parseFileLinkDestination, serializeFileMention
 import { parseLink } from "../links/parse";
 
 export interface PromptToken {
-  kind: "mention" | "skill" | "pull-request" | "thread" | "side" | "file";
+  kind: "mention" | "skill" | "pull-request" | "issue" | "thread" | "side" | "file";
   label: string;
   target: string;
   source: string;
@@ -22,8 +22,9 @@ export function promptSkills(commands: ThreadState["commands"]) {
 
 function linkToken(source: string, title: string, href: string): PromptToken | undefined {
   const label = title.replace(/\\([\\[\]*_&])/g, "$1");
-  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*$/i.test(href) && label.startsWith("#")) {
-    return { kind: "pull-request", target: href, label, source };
+  const github = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/[1-9]\d*$/i.exec(href);
+  if (github && label.startsWith("#")) {
+    return { kind: github[1]!.toLowerCase() === "pull" ? "pull-request" : "issue", target: href, label, source };
   }
   if (/^hvc(?:-preview)?:\/\/thread\//i.test(href)) {
     try {

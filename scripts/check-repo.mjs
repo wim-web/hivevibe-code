@@ -31,7 +31,7 @@ function desktopAccess(program) {
   const commands = new Set(["ax", "driver", "electron"]);
   let found = false;
   let bypass = false;
-  const desktopFlag = key => (key?.name ?? key?.value) === "TNCODE_TEST_DESKTOP";
+  const desktopFlag = key => (key?.name ?? key?.value) === "HVC_TEST_DESKTOP";
   new Visitor({
     AssignmentExpression({left}) {
       if (desktopFlag(left.property)) bypass = true;
@@ -69,7 +69,7 @@ function desktopAccess(program) {
       if (name === "require" && command?.value === "electron") found = true;
       if (name === "launch" && /^(?:_?electron|electronLauncher)$/.test(callee.object?.name)) found = true;
       if (launcher.test(name) || aliases.has(name)) {
-        const setsFlag = arg => /\bTNCODE_TEST_DESKTOP=/.test(arg?.value ?? arg?.quasis?.[0].value.cooked);
+        const setsFlag = arg => /\bHVC_TEST_DESKTOP=/.test(arg?.value ?? arg?.quasis?.[0].value.cooked);
         if (setsFlag(command) || args?.elements?.some(setsFlag)) bypass = true;
         if (commands.has(command?.name) || desktopCommand(command)) found = true;
       }
@@ -95,7 +95,7 @@ function checkDesktopScripts(root, errors) {
       resolve(dirname(path), node.source.value) === resolve(root, "scripts/fixtures/desktop-session.mjs"));
     const {found, bypass} = desktopAccess(program);
     if (bypass) {
-      errors.push(file + ": leave TNCODE_TEST_DESKTOP to the desktop operator and use requireDedicatedDesktop().");
+      errors.push(file + ": leave HVC_TEST_DESKTOP to the desktop operator and use requireDedicatedDesktop().");
     } else if (guard ? !guarded(program.body, guard) : found) {
       errors.push(file + ": import requireDedicatedDesktop from scripts/fixtures/desktop-session.mjs " +
         "and call requireDedicatedDesktop() as the first statement after imports.");

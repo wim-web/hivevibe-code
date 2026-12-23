@@ -2,23 +2,23 @@
    apps/web/src/components/chat/ComposerSurface.tsx (MIT). */
 
 /* ChatView positions the input relative to the viewport, including when the heading wraps. */
-.tn-chat-hero { display: flex; flex: 1; flex-direction: column; overflow: auto; padding-bottom: 20px; }
-.tn-chat-hero::before { content: ""; flex: none; flex-basis: max(116px, calc(50% - 5rem + 10px)); }
-.tn-chat-hero > .tn-chat-width { flex: none; position: relative; }
-.tn-chat-draft-heading { position: absolute; inset-inline: 0; bottom: 100%; padding-bottom: 16px; }
+.hvc-chat-hero { display: flex; flex: 1; flex-direction: column; overflow: auto; padding-bottom: 20px; }
+.hvc-chat-hero::before { content: ""; flex: none; flex-basis: max(116px, calc(50% - 5rem + 10px)); }
+.hvc-chat-hero > .hvc-chat-width { flex: none; position: relative; }
+.hvc-chat-draft-heading { position: absolute; inset-inline: 0; bottom: 100%; padding-bottom: 16px; }
 @media (max-height: 34rem) {
-  .tn-chat-hero::before { flex-basis: max(84px, calc(100% - 12rem + 20px)); }
+  .hvc-chat-hero::before { flex-basis: max(84px, calc(100% - 12rem + 20px)); }
 }
-.tn-chat-composer-shell { display: flex; flex-direction: column; position: relative; min-width: 0; }
-.tn-chat-composer { min-width: 0; padding: 13px 13px 9px; }
-.tn-chat-composer.is-dropping { outline: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.hvc-chat-composer-shell { display: flex; flex-direction: column; position: relative; min-width: 0; }
+.hvc-chat-composer { min-width: 0; padding: 13px 13px 9px; }
+.hvc-chat-composer.is-dropping { outline: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 /* Covers the draft without taking the pointer, so the composer keeps receiving the drag. */
-.tn-chat-quote-drop {
+.hvc-chat-quote-drop {
   position: absolute; z-index: 21; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
   border-radius: inherit; pointer-events: none; font-size: 13px; font-weight: 500;
   background: color-mix(in srgb, var(--link) 14%, var(--background)); box-shadow: inset 0 0 0 1px var(--link); opacity: .94;
 }
-.tn-chat .tn-chat-prompt {
+.hvc-chat .hvc-chat-prompt {
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -35,15 +35,15 @@
   box-shadow: none;
   font: 400 var(--prompt-size, 14px)/1.625 var(--prompt-font, var(--sans));
 }
-.tn-chat .tn-chat-prompt:focus { outline: none; box-shadow: none; }
-.tn-chat-composer-controls { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 4px -4px 0; }
-.tn-chat-model-slot { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; }
-.tn-chat-composer-actions { display: flex; align-items: center; gap: 8px; }
-.tn-chat button.tn-chat-send { border: 0; padding: 0; flex-shrink: 0; }
-.tn-chat .tn-chat-context-row { min-height: 32px; overflow: visible; gap: 4px; font-size: .75rem; line-height: 1rem; }
-.tn-chat-workspace-picker { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
-.tn-chat-workspace-picker .git-workspace-picker[data-worktree-draft] { justify-content: flex-start; gap: 6px; }
-.tn-chat-workspace-picker [data-worktree-draft] [data-git-control="branch"]::before {
+.hvc-chat .hvc-chat-prompt:focus { outline: none; box-shadow: none; }
+.hvc-chat-composer-controls { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 4px -4px 0; }
+.hvc-chat-model-slot { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; }
+.hvc-chat-composer-actions { display: flex; align-items: center; gap: 8px; }
+.hvc-chat button.hvc-chat-send { border: 0; padding: 0; flex-shrink: 0; }
+.hvc-chat .hvc-chat-context-row { min-height: 32px; overflow: visible; gap: 4px; font-size: .75rem; line-height: 1rem; }
+.hvc-chat-workspace-picker { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.hvc-chat-workspace-picker .git-workspace-picker[data-worktree-draft] { justify-content: flex-start; gap: 6px; }
+.hvc-chat-workspace-picker [data-worktree-draft] [data-git-control="branch"]::before {
   content: "";
   position: absolute;
   inset-inline-start: -4px;
@@ -51,13 +51,13 @@
   width: 1px;
   background: var(--border);
 }
-.tn-chat-context-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.tn-chat-context-row .git-context-button { height: 24px; border-radius: var(--control-radius); }
-.tn-chat-context-row .git-context-button > svg { width: 12px; height: 12px; }
-.tn-chat-context-row .git-context-button > .lucide-chevron-down { display: none; }
-.tn-chat-context-row .git-context-button:disabled { opacity: 1; }
-.tn-chat-composer-controls .provider-control > .provider-chip,
-.tn-chat-context-actions .provider-control > .provider-permission-chip {
+.hvc-chat-context-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.hvc-chat-context-row .git-context-button { height: 24px; border-radius: var(--control-radius); }
+.hvc-chat-context-row .git-context-button > svg { width: 12px; height: 12px; }
+.hvc-chat-context-row .git-context-button > .lucide-chevron-down { display: none; }
+.hvc-chat-context-row .git-context-button:disabled { opacity: 1; }
+.hvc-chat-composer-controls .provider-control > .provider-chip,
+.hvc-chat-context-actions .provider-control > .provider-permission-chip {
   min-height: 0;
   height: 28px;
   gap: 6px;
@@ -69,9 +69,9 @@
   line-height: 1.25rem;
   color: color-mix(in oklab, var(--contrast-foreground) 80%, transparent);
 }
-.tn-chat-composer-controls .provider-model-chip > svg:first-child { color: var(--contrast-muted-foreground); }
-.tn-chat-composer-controls .provider-effort-label { color: var(--contrast-muted-foreground); font-weight: 400; }
-.tn-chat .tn-chat-context-actions .provider-control > .provider-permission-chip {
+.hvc-chat-composer-controls .provider-model-chip > svg:first-child { color: var(--contrast-muted-foreground); }
+.hvc-chat-composer-controls .provider-effort-label { color: var(--contrast-muted-foreground); font-weight: 400; }
+.hvc-chat .hvc-chat-context-actions .provider-control > .provider-permission-chip {
   color: var(--contrast-muted-foreground);
   font-weight: 400;
   font-size: .75rem;
@@ -79,20 +79,20 @@
   height: 24px;
   padding: 0 8px;
 }
-.tn-chat .tn-chat-context-actions .provider-permission-chip svg { width: 12px; height: 12px; }
-.tn-chat .git-workspace-picker[data-commands-only] { position: absolute; bottom: 100%; z-index: 38; }
-.tn-chat .git-workspace-picker[data-commands-only] > [data-git-control] { display: none; }
+.hvc-chat .hvc-chat-context-actions .provider-permission-chip svg { width: 12px; height: 12px; }
+.hvc-chat .git-workspace-picker[data-commands-only] { position: absolute; bottom: 100%; z-index: 38; }
+.hvc-chat .git-workspace-picker[data-commands-only] > [data-git-control] { display: none; }
 
-.tn-chat-hero:has(.tn-chat-prompt[aria-controls]) .tn-chat-draft-heading { visibility: hidden; }
+.hvc-chat-hero:has(.hvc-chat-prompt[aria-controls]) .hvc-chat-draft-heading { visibility: hidden; }
 
-@container tn-chat (max-width: 560px) {
-  .tn-chat-composer-controls,
-  .tn-chat-composer-actions,
-  .tn-chat-context-actions {
+@container hvc-chat (max-width: 560px) {
+  .hvc-chat-composer-controls,
+  .hvc-chat-composer-actions,
+  .hvc-chat-context-actions {
     gap: 4px;
   }
 
-  .tn-chat-context-row {
+  .hvc-chat-context-row {
     gap: 4px;
     padding-inline: 4px;
   }

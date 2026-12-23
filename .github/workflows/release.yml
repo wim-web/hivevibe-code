@@ -50,8 +50,8 @@ jobs:
 
       - name: Sign the release
         env:
-          HVC_CERTIFICATE_P12: ${{ secrets.TNCODE_CERTIFICATE_P12 }}
-          HVC_CERTIFICATE_PASSWORD: ${{ secrets.TNCODE_CERTIFICATE_PASSWORD }}
+          HVC_CERTIFICATE_P12: ${{ secrets.HVC_CERTIFICATE_P12 }}
+          HVC_CERTIFICATE_PASSWORD: ${{ secrets.HVC_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077

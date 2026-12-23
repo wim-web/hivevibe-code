@@ -54,15 +54,15 @@ test("finds unguarded desktop commands in nested scripts and tests", t => {
 
 test("a script cannot grant itself or its children a dedicated desktop", t => {
   expectGuardErrors(t, {
-    "scripts/write.mjs": 'process.env.TNCODE_TEST_DESKTOP = "dedicated";',
-    "scripts/brackets.ts": 'process.env["TNCODE_TEST_DESKTOP"] = value;',
-    "scripts/child.mjs": 'spawn(node, args, {env: {TNCODE_TEST_DESKTOP: "dedicated"}});',
-    "scripts/env.mjs": 'execFileSync("/usr/bin/env", ["TNCODE_TEST_DESKTOP=dedicated", node, file]);',
-    "scripts/shell.mjs": 'execSync("TNCODE_TEST_DESKTOP=dedicated node ui.mjs");',
+    "scripts/write.mjs": 'process.env.HVC_TEST_DESKTOP = "dedicated";',
+    "scripts/brackets.ts": 'process.env["HVC_TEST_DESKTOP"] = value;',
+    "scripts/child.mjs": 'spawn(node, args, {env: {HVC_TEST_DESKTOP: "dedicated"}});',
+    "scripts/env.mjs": 'execFileSync("/usr/bin/env", ["HVC_TEST_DESKTOP=dedicated", node, file]);',
+    "scripts/shell.mjs": 'execSync("HVC_TEST_DESKTOP=dedicated node ui.mjs");',
   });
   assert.deepEqual(check(t, {
-    "scripts/read.mjs": "const mode = process.env.TNCODE_TEST_DESKTOP;",
-    "scripts/destructure.mjs": "const {TNCODE_TEST_DESKTOP} = process.env;",
+    "scripts/read.mjs": "const mode = process.env.HVC_TEST_DESKTOP;",
+    "scripts/destructure.mjs": "const {HVC_TEST_DESKTOP} = process.env;",
   }), []);
 });
 

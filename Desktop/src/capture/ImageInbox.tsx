@@ -14,7 +14,7 @@ import { captureTargets, search, targetKey, type Target } from "./model";
 type Batch = { id: string; files: File[]; target?: Target };
 
 function accepts(event: DragEvent) {
-  return !event.defaultPrevented && !(event.target as Element).closest("[data-composer-surface],.tn-sidebar-thread") &&
+  return !event.defaultPrevented && !(event.target as Element).closest("[data-composer-surface],.hvc-sidebar-thread") &&
     Array.from(event.dataTransfer.items ?? []).some(item => item.kind === "file" && /^image\/(png|jpeg)$/.test(item.type));
 }
 
@@ -33,7 +33,7 @@ export function useImageInbox(bridge: Desktop) {
     handlers: {
       onDragOverCapture(event: DragEvent) {
         // Thread rows consume dragover before it bubbles back up to the window.
-        if (over && (event.target as Element).closest(".tn-sidebar-thread")) setOver(false);
+        if (over && (event.target as Element).closest(".hvc-sidebar-thread")) setOver(false);
       },
       onDragOver(event: DragEvent) {
         const allow = accepts(event);

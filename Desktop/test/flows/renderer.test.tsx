@@ -100,10 +100,10 @@ test("a local preview shows its name and has no update action in the sidebar", a
   ready.name = "HiveVibe Code Preview";
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
   expect(document.title.endsWith(" – " + ready.name)).toBe(true);
-  expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe(ready.name);
-  expect(container.querySelector(".tn-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
+  expect(container.querySelector(".hvc-sidebar-brand")?.textContent).toBe(ready.name);
+  expect(container.querySelector(".hvc-sidebar-brand")?.getAttribute("aria-label")).toBe("HiveVibe Code Preview home");
   expect(ready.snapshot.workspace.projects.some(project => !project.kind)).toBe(true);
-  const actions = [...container.querySelectorAll(".tn-sidebar-footer button")];
+  const actions = [...container.querySelectorAll(".hvc-sidebar-footer button")];
   expect(actions.map(action => action.getAttribute("aria-label"))).toEqual(["Settings", "Usage", "Capture region"]);
   await clickControl('[data-testid="sidebar-capture"]');
   expect(desktop.startCapture).toHaveBeenCalledOnce();
@@ -119,7 +119,7 @@ test("applies the sidebar editor to the live thread list and restores it from de
   await act(async () => { await waitFor(() => expect(app.snapshot().deviceSettings?.sidebarFolderRowsMultiline).toBe(true)); });
 
   const row = () => container.querySelector<HTMLElement>(`[data-thread-row="${app.otherID}"]`)!;
-  const side = () => row().querySelector(".tn-sidebar-folder-strip")?.getAttribute("data-side");
+  const side = () => row().querySelector(".hvc-sidebar-folder-strip")?.getAttribute("data-side");
   const option = async (name: string) => {
     const control = [...document.querySelectorAll<HTMLButtonElement>("#sidebar-row-layout button")]
       .find(button => button.textContent === name);
@@ -136,15 +136,15 @@ test("applies the sidebar editor to the live thread list and restores it from de
     display.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(side()).toBe("right");
-  expect(row().querySelector(".tn-sidebar-settle")).not.toBeNull();
+  expect(row().querySelector(".hvc-sidebar-settle")).not.toBeNull();
   await option("Apply layout");
   await act(async () => { await waitFor(() => expect(app.snapshot().deviceSettings?.sidebarRowLayout.actionSide).toBe("left")); });
   const check = () => {
     expect(side()).toBe("left");
-    expect(row().closest<HTMLElement>(".tn-sidebar")!.style.getPropertyValue("--folder-lines")).toBe("1");
-    expect([...row().querySelectorAll(".tn-sidebar-row-actions [data-row-item]")].map(el => el.getAttribute("data-row-item")))
+    expect(row().closest<HTMLElement>(".hvc-sidebar")!.style.getPropertyValue("--folder-lines")).toBe("1");
+    expect([...row().querySelectorAll(".hvc-sidebar-row-actions [data-row-item]")].map(el => el.getAttribute("data-row-item")))
       .toEqual(["quote", "menu"]);
-    expect(row().querySelector(".tn-sidebar-settle")).toBeNull();
+    expect(row().querySelector(".hvc-sidebar-settle")).toBeNull();
   };
   check();
   await act(async () => root.render(null));
@@ -176,22 +176,22 @@ test("the open diff refreshes once when work ends and stays put while sending", 
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "d", metaKey: true, bubbles: true })));
   await act(async () => { await vi.dynamicImportSettled(); });
   await finishDiff();
-  const view = container.querySelector(".tn-diff-view");
+  const view = container.querySelector(".hvc-diff-view");
   expect(view).not.toBeNull();
   await act(async () => {
     await app.send("wait");
     await waitFor(() => expect(state().partial).toBe("partial"));
   });
   expect(reads()).toEqual([]);
-  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  expect(container.querySelector(".hvc-diff-view")).toBe(view);
   writeFileSync(path, "# Fixture repository\nbefore\nduring\n");
   await act(async () => {
     await app.chat({ action: "stop" });
     await waitFor(() => expect(state().phase).toBe("idle"));
   });
-  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  expect(container.querySelector(".hvc-diff-view")).toBe(view);
   await finishDiff();
-  expect(container.querySelector(".tn-diff-view")).toBe(view);
+  expect(container.querySelector(".hvc-diff-view")).toBe(view);
   expect(container.querySelector('.git-comparison [aria-label="2 additions, 0 deletions"]')).not.toBeNull();
 }, 20_000);
 
@@ -200,7 +200,7 @@ test("the release sidebar follows update events through download and restart", a
   ready.update = {status: "idle"};
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
   expect(document.title.endsWith(" – HiveVibe Code")).toBe(true);
-  expect(container.querySelector(".tn-sidebar-brand")?.textContent).toBe("HiveVibe Code");
+  expect(container.querySelector(".hvc-sidebar-brand")?.textContent).toBe("HiveVibe Code");
   const version = "2026.12.14-aaaaaaa";
   const action = () => container.querySelector<HTMLButtonElement>('[data-testid="sidebar-update"]')!;
   const label = () => action().getAttribute("aria-label");
@@ -220,7 +220,7 @@ test("the release sidebar follows update events through download and restart", a
   await act(async () => update({status: "checking"}));
   await act(async () => update({status: "error", error: "Error: GitHub HTTP 403"}));
   expect(label()).toBe("Check for updates");
-  const toast = () => container.querySelector(".tn-toast")?.textContent;
+  const toast = () => container.querySelector(".hvc-toast")?.textContent;
   expect(toast()).toBe("Could not check for updates: GitHub HTTP 403");
   await act(async () => update({status: "checking"}));
   await act(async () => update({status: "error", error: "Error: GitHub HTTP 500"}));
@@ -245,12 +245,12 @@ test("the release sidebar follows update events through download and restart", a
 test("the sidebar uses the actual build version and confines Dev artwork to the title bar", async () => {
   ready.version = "0.1.0";
   await act(async () => root.render(<DesktopRoot key="release" bridge={desktop}/>));
-  expect(container.querySelector(".tn-sidebar-chrome")).not.toBeNull();
-  expect(container.querySelector(".tn-sidebar .on-artwork, .tn-sidebar-stage")).toBeNull();
+  expect(container.querySelector(".hvc-sidebar-chrome")).not.toBeNull();
+  expect(container.querySelector(".hvc-sidebar .on-artwork, .hvc-sidebar-stage")).toBeNull();
   ready.version = "0.1.0-dev.1";
   await act(async () => root.render(<DesktopRoot key="dev" bridge={desktop}/>));
-  expect(container.querySelector(".tn-sidebar-chrome.on-artwork")).not.toBeNull();
-  expect(container.querySelector(".tn-sidebar-stage")).toBeNull();
+  expect(container.querySelector(".hvc-sidebar-chrome.on-artwork")).not.toBeNull();
+  expect(container.querySelector(".hvc-sidebar-stage")).toBeNull();
 });
 
 test("the timer navigates task pages above the current draft and the sidebar returns without opening Settings", async () => {
@@ -302,7 +302,7 @@ test("New thread → Back → Add project and the group editor persist the added
     .find(option => option.textContent?.includes("Add project"));
   expect(add).toBeDefined();
   await act(async () => add!.click());
-  const input = await setField('.tn-project-picker input[role="combobox"]', addedFolder);
+  const input = await setField('.hvc-project-picker input[role="combobox"]', addedFolder);
   await act(async () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await waitFor(() => expect(app.snapshot().workspace.projects).toHaveLength(3));
@@ -313,7 +313,7 @@ test("New thread → Back → Add project and the group editor persist the added
   await clickControl('[data-testid="project-filter-new"]');
   await setField('input[aria-label="Group name"]', "My projects");
   await clickControl('[role="checkbox"][aria-label="Added"]');
-  await clickControl('.tn-sidebar-group-editor button[aria-label="Back"]');
+  await clickControl('.hvc-sidebar-group-editor button[aria-label="Back"]');
   const group = app.snapshot().workspace.projectGroups![0]!;
   expect(group).toMatchObject({ name: "My projects", projectIDs: [added.id] });
   await clickControl('[data-testid="project-filter-group-' + group.id + '"]');
@@ -389,7 +389,7 @@ test("the Codex destination menu switches a draft and shows the Cloud destinatio
   });
   expect(container.querySelector('[aria-label^="Run in:"]')).toBeNull();
   expect(container.querySelector('[aria-label^="Cloud environment:"]')).toBeNull();
-  expect(container.querySelector(".tn-chat")?.textContent).toContain("Codex Cloud · backend-dev");
+  expect(container.querySelector(".hvc-chat")?.textContent).toContain("Codex Cloud · backend-dev");
   expect(app.wire("cloud/exec")[0]).toMatchObject({
     argv: ["exec", "--cloud", "--json", "--skip-git-repo-check", "--model", "gpt-test", "--env", "ws~asenvcfg_backend", "-"],
     prompt: expect.stringContaining("移行したメモ"),
@@ -514,7 +514,7 @@ describe("splitting the window by dragging", () => {
   const layout = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-pane]")].map(element =>
     [element.dataset.pane, [element.style.left, element.style.top, element.style.width, element.style.height].join(" ")]));
   const active = () => container.querySelector<HTMLElement>("[data-pane][data-active]")?.dataset.pane;
-  const label = () => container.querySelector(".tn-pane-drop")?.textContent;
+  const label = () => container.querySelector(".hvc-pane-drop")?.textContent;
   // React shows an update only after act ends, so each attempt needs its own.
   const settle = <T,>(check: () => T) => waitFor(async () => { await act(async () => {}); return check(); });
   /** Drags over a point of the 1000 × 800 area and drops there. Returns the label shown before the drop. */
@@ -531,7 +531,7 @@ describe("splitting the window by dragging", () => {
 
   beforeEach(async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("tn-panes")) return rect(0, 0, 1000, 800);
+      if (this.classList.contains("hvc-panes")) return rect(0, 0, 1000, 800);
       const pane = this.closest<HTMLElement>("[data-pane]");
       if (!pane || pane !== this && !this.matches("[data-composer-surface]")) return rect(0, 0, 0, 0);
       const [left, top, width, height] = [pane.style.left, pane.style.top, pane.style.width, pane.style.height].map(parseFloat) as [number, number, number, number];
@@ -596,7 +596,7 @@ describe("splitting the window by dragging", () => {
     const { threadID, otherID } = app;
     await drop(row(otherID), threadID, 100, 400);
     await settle(() => expect(active()).toBe(otherID));
-    await act(async () => { pane(threadID).querySelector(".tn-chat")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    await act(async () => { pane(threadID).querySelector(".hvc-chat")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
     await settle(() => expect(active()).toBe(threadID));
     // Clicking a message must not move the focus and drop the text selection.
     expect(pane(threadID).contains(document.activeElement)).toBe(false);
@@ -668,7 +668,7 @@ describe("attaching screenshots", () => {
     const drop = new Event("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", type: "image/png" }],
       files: [new File([png.bytes], png.name, { type: "image/png" })] } });
-    await act(async () => { container.querySelector(".tn-layout")!.dispatchEvent(drop); });
+    await act(async () => { container.querySelector(".hvc-layout")!.dispatchEvent(drop); });
     expect(drop.defaultPrevented).toBe(true);
     expect(button("Attach").disabled).toBe(true);
     await act(async () => button("Cancel").click());
@@ -699,7 +699,7 @@ describe("attaching screenshots", () => {
       Object.defineProperty(event, "dataTransfer", { value: transfer });
       await act(async () => { target.dispatchEvent(event); });
     }
-    await drag(container.querySelector(".tn-layout")!, "dragover");
+    await drag(container.querySelector(".hvc-layout")!, "dragover");
     expect(container.textContent).toContain("Drop to choose a thread");
     await drag(row, "dragover");
     expect(container.textContent).not.toContain("Drop to choose a thread");

@@ -173,19 +173,19 @@ it("keeps an empty panel visible after its last tab closes and offers supported 
   const close = tab?.parentElement?.querySelector<HTMLButtonElement>("button.icon");
   expect(close).toBeTruthy();
   await act(async () => close?.click());
-  expect(container.querySelector(".tn-panel-empty h2")?.textContent).toEqual("Open a surface");
-  expect(container.querySelector("aside.tn-right")?.hasAttribute("hidden")).toBe(false);
-  expect(container.querySelectorAll(".tn-panel-launcher-options button")).toHaveLength(7);
+  expect(container.querySelector(".hvc-panel-empty h2")?.textContent).toEqual("Open a surface");
+  expect(container.querySelector("aside.hvc-right")?.hasAttribute("hidden")).toBe(false);
+  expect(container.querySelectorAll(".hvc-panel-launcher-options button")).toHaveLength(7);
   await click("Files");
   expect(container.querySelector('[aria-label="Files scope"]')?.textContent).toEqual("parent /fixture/parent  ");
 });
 
 it("keeps side-chat controls in the thread scoped panel header", async () => {
   await click("Open existing side chat");
-  expect(container.querySelector(".tn-side-actions h2")?.textContent).toEqual("Side chat");
+  expect(container.querySelector(".hvc-side-actions h2")?.textContent).toEqual("Side chat");
   await click("Close side chat");
   expect(container.querySelector('[role="tab"]')).toBeNull();
-  expect(container.querySelector(".tn-panel-empty h2")?.textContent).toEqual("Open a surface");
+  expect(container.querySelector(".hvc-panel-empty h2")?.textContent).toEqual("Open a surface");
 });
 
 it("scopes preview requests to the original side chat and keeps files of the same name separate", async () => {

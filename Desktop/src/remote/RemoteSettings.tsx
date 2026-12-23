@@ -56,13 +56,13 @@ function PairingCard({ address, code, expiresAt, cancel, busy }: {
   }, []);
   const left = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-  return <div className="tn-remote-pairing">
+  return <div className="hvc-remote-pairing">
     {image && <img src={image} width={144} height={144} alt={t(`QR code for ${address}`, `${address} の QR コード`)} />}
-    <div className="tn-remote-pairing-content">
+    <div className="hvc-remote-pairing-content">
       <p>{t("Scan the QR code or open the address on the device. Then enter this pairing code there.",
         "デバイスで QR コードを読み取るか、アドレスを開いてから、このペアリングコードを入力してください。")}</p>
-      <strong className="tn-remote-code" data-testid="remote-pairing-code">{code.slice(0, 4)} {code.slice(4)}</strong>
-      <span className="tn-remote-countdown">{t(`Expires in ${clock}`, `有効期限まで ${clock}`)}</span>
+      <strong className="hvc-remote-code" data-testid="remote-pairing-code">{code.slice(0, 4)} {code.slice(4)}</strong>
+      <span className="hvc-remote-countdown">{t(`Expires in ${clock}`, `有効期限まで ${clock}`)}</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t("Cancel", "キャンセル")}</Button>
     </div>
   </div>;
@@ -151,11 +151,11 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
   const label = t("Remote access", "リモートアクセス");
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
-      <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="tn-remote-access-description">{t(
+      <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="hvc-remote-access-description">{t(
         "Read your threads, start new ones, send messages and files, answer questions, and respond to approval requests from a phone or another computer on your tailnet. HiveVibe Code sets up Tailscale Serve and removes it when remote access is off or the app quits.",
         "tailnet 上のスマートフォンや別のコンピューターから、スレッドの閲覧や作成、メッセージやファイルの送信、質問への回答や承認依頼への応答ができます。HiveVibe Code は Tailscale Serve を設定し、オフにするかアプリを終了すると解除します。",
       )}</span>}>
-        <Switch aria-label={label} aria-describedby="tn-remote-access-description" checked={status.enabled} disabled={saving}
+        <Switch aria-label={label} aria-describedby="hvc-remote-access-description" checked={status.enabled} disabled={saving}
           onCheckedChange={enabled => { setCopied(""); setRemoving(undefined); void request({type: "setEnabled", enabled}); }} />
       </Row>
       {status.enabled && <Row title={t("Address", "アドレス")} description={
