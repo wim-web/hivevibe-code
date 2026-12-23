@@ -1063,6 +1063,34 @@ describe("draft lifetime across surfaces", () => {
     await click(button("Limits"));
   });
 
+  it("un-settles from above the composer and keeps the draft", async () => {
+    const limits = <ComposerProviderLimits provider="codex" invoke={async () => ({ type: "providerLimits", limits: [] })} />;
+    const onUnsettle = vi.fn(async () => {});
+    const banner = () => container.querySelector('[data-testid="settled-banner"]');
+    await render({ limits });
+    expect(banner()).toBeNull();
+    await render({ limits, onUnsettle, state: { ...idle, extensionStatuses: { example: "Running" } } });
+    expect(banner()?.textContent).toContain("Settled");
+    const dock = button("Limits").closest('[data-slot="composer-banner-attachment"]')!;
+    expect(dock.firstElementChild?.textContent).toContain("Running");
+    expect(dock.firstElementChild?.contains(banner())).toBe(true);
+    await input(prompt(), "Not sent yet");
+    await click(button("Un-settle"));
+    expect(onUnsettle).toHaveBeenCalledOnce();
+    expect(calls("send")).toEqual([]);
+    expect(document.activeElement).toBe(prompt());
+    await render({ limits });
+    expect(banner()).toBeNull();
+    expect(draftText(prompt())).toBe("Not sent yet");
+  });
+
+  it("shows why a thread could not be un-settled and leaves the button", async () => {
+    await render({ onUnsettle: async () => { throw new Error("This thread is no longer available."); } });
+    await click(button("Un-settle"));
+    expect(container.querySelector('.tn-chat-composer-error')?.textContent).toContain("This thread is no longer available.");
+    expect(button("Un-settle")).toBeDefined();
+  });
+
   it("remembers the Limits disclosure across threads", async () => {
     const limits = <ComposerProviderLimits provider="codex" invoke={async () => ({ type: "providerLimits", limits: [] })} />;
     await render({ limits });

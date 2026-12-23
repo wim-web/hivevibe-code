@@ -211,6 +211,9 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
           commandsOnly={!thread.isDraft || !!thread.worktreeLaunch || !!state.messages.length || !!compact}
           revision={state.lastFinishedTurnID} />}
       </>}
+      onUnsettle={!side && thread.shelf === "settled" ? async () => {
+        await bridge.workspace({ action: "row", threadID, operation: "unsettle" });
+      } : undefined}
       limits={!side && <ComposerProviderLimits invoke={bridge.provider} preferences={workspace.providers} provider={model.provider} lastActivity={lastActivity}
         onOpenUsage={() => settings("usage", undefined, "limits")} />}
     />
