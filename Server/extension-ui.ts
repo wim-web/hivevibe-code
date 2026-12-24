@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { ExtensionUIContext, ExtensionUIDialogOptions } from "@earendil-works/pi-coding-agent";
 import type { AnswerReply, QuestionScope, Redact } from "./agent-questions.ts";
 import type { WorkerEvent } from "./worker-output.ts";
+
+interface ExtensionUIDialogOptions { signal?: AbortSignal; timeout?: number }
 
 type DialogMethod = "select" | "confirm" | "input" | "editor";
 
@@ -155,38 +156,17 @@ export function createExtensionUI(
     select: (title: string, options: string[], opts?: ExtensionUIDialogOptions) => dialog("select", { title, options }, undefined, value, opts),
     confirm: (title: string, message: string, opts?: ExtensionUIDialogOptions) => dialog("confirm", { title, message }, false, (r: DialogResponse) => r.confirmed === true, opts),
     input: (title: string, placeholder?: string, opts?: ExtensionUIDialogOptions) => dialog("input", { title, placeholder }, undefined, value, opts),
-    editor: (title, prefill) => dialog("editor", { title, prefill }, undefined, value),
-    notify(message, type) {
+    editor: (title: string, prefill?: string) => dialog("editor", { title, prefill }, undefined, value),
+    notify(message: string, type?: string) {
       const text = field(redact, message);
       if (!currentTurn() || !filled(text)) return;
       emit({ type: "notice", level: type === "warning" || type === "error" ? type : "info", text });
     },
-    setStatus(key, text) {
+    setStatus(key: string, text?: string) {
       if (typeof key !== "string") return;
       emit({ type: "extensionStatus", key, text: filled(field(redact, text)) ? field(redact, text) : null });
     },
-    onTerminalInput: () => () => {},
-    setWorkingMessage() {},
-    setWorkingVisible() {},
-    setWorkingIndicator() {},
-    setHiddenThinkingLabel() {},
-    setWidget() {},
-    setFooter() {},
-    setHeader() {},
-    setTitle() {},
-    custom: async <T>() => undefined as T,
-    pasteToEditor() {},
-    setEditorText() {},
-    getEditorText: () => "",
-    addAutocompleteProvider() {},
-    setEditorComponent() {},
-    getEditorComponent: () => undefined,
-    getAllThemes: () => [],
-    getTheme: () => undefined,
-    setTheme: () => ({ success: false, error: "Themes are not available in HiveVibe Code." }),
-    getToolsExpanded: () => false,
-    setToolsExpanded() {},
-  } satisfies Omit<ExtensionUIContext, "theme">;
+  };
 
   return {
     uiContext,

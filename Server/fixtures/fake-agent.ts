@@ -1,3 +1,4 @@
+import { connectThreadServer } from "../mcp-bridge.ts";
 // A stand-in agent adapter for agent-worker.test.ts: it answers each prompt by its first word.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -174,10 +175,8 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
       }
       // "widget" says something, shows a widget with Claude Desktop's show_widget, then answers.
       if (word === "widget" || word === "widget-file") {
-        const { McpClient, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
         const visualize = server("hvc_visualize");
-        const client = new McpClient({ name: "fake-agent", version: "1.0.0" });
-        await client.connect(new StreamableHttpTransport({ url: visualize.url, headers: visualize.headers }));
+        const client = await connectThreadServer(visualize);
         try {
           const guide = await client.callTool("read_me", { modules: ["mockup"] }, { signal });
           const source = word === "widget-file" ? { path: "preview.html" } : { widget_code: "<p>Preparing</p>" };
@@ -192,10 +191,8 @@ export async function open({ cwd, model, effort, permission, session, mcp: serve
         }
       }
       if (word === "read-thread" || word === "read-pr") {
-        const { McpClient, StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
         const mcp = word === "read-pr" ? server("hvc_pull_requests") : threads;
-        const client = new McpClient({ name: "fake-agent", version: "1.0.0" });
-        await client.connect(new StreamableHttpTransport({ url: mcp.url, headers: mcp.headers }));
+        const client = await connectThreadServer(mcp);
         try {
           const result = word === "read-pr"
             ? await client.callTool("pull_request_read", { number: 42 }, { signal })

@@ -13,12 +13,15 @@ function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "pi-configuration-"));
   const service = "com.hivevibe.code.model-key." + "a".repeat(64);
   const prior = process.env;
-  process.env = { HOME: home, PATH: "/usr/bin:/bin", HVC_LOGIN_DIR: home, HVC_PI_HOME: home, HVC_KEYCHAIN_SERVICE: service };
+  process.env = {
+    HVC_PI_BINARY: fixturePi({ directory: home }).binary, HOME: home, PATH: "/usr/bin:/bin",
+    HVC_LOGIN_DIR: home, HVC_PI_HOME: home, HVC_KEYCHAIN_SERVICE: service,
+  };
   t.after(() => {
     process.env = prior;
     rmSync(home, { recursive: true, force: true });
   });
-  const config = { provider: "openai", model: "gpt-5-mini", contextWindow: 8192 };
+  const config = { provider: "openai", model: "gpt-5.4-mini", contextWindow: 8192 };
   const auth = join(home, "auth.json");
   const command = piKeychainCommand(service, "openai")!;
   return { home, config, command, auth };
@@ -57,8 +60,7 @@ test("only a matching Keychain reference is shared with Pi, and unrelated comman
     writeFileSync(fake, value, { mode: 0o600 });
     const reference = "!/bin/cat '" + fake.replaceAll("'", "'\\''") + "'";
     writeFileSync(join(dir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: reference } }));
-    const { binary } = fixturePi({ directory: home });
-    const check = spawnSync(binary, ["auth", "check", "--provider", "openai", "--json"], {
+    const check = spawnSync(process.env.HVC_PI_BINARY!, ["auth", "check", "--provider", "openai", "--json"], {
       cwd: home, env: launch.env, encoding: "utf8", timeout: 8000,
     });
     assert.equal(check.status, 0);

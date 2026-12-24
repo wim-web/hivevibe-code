@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { startThreadMcpServers } from "./thread-mcp-servers.ts";
 import type { ThreadMcpServersOptions } from "./thread-mcp-servers.ts";
-import { connectMcpTools } from "./mcp-bridge.ts";
+import { connectMcpTools, connectThreadServer as connect } from "./mcp-bridge.ts";
 import { mcpServerName, startMcpServer, toolJSON } from "./mcp-server.ts";
-import type { McpServerEntry } from "./agent-adapter.ts";
 import type { McpTool } from "./mcp-server.ts";
 
 function fixture() {
@@ -40,12 +38,6 @@ function fixture() {
     },
   ];
   return { tools, calls, release: () => release!() };
-}
-
-async function connect(config: McpServerEntry) {
-  const client = new McpClient({ name: "another-agent", version: "1.0.0" });
-  await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers }));
-  return client;
 }
 
 test("any MCP client lists and calls HiveVibe Code's tools with the server's token", async (t) => {
@@ -111,7 +103,7 @@ test("a call answers on an event stream, and a client that gives up stops the to
   const client = await connect(server.config);
   t.after(() => client.close());
   const controller = new AbortController();
-  const waiting = client.callTool("wait", {}, { signal: controller.signal, timeoutMs: 0 });
+  const waiting = client.callTool("wait", {}, { signal: controller.signal });
   await new Promise((resolve) => setTimeout(resolve, 50));
   controller.abort();
   await assert.rejects(waiting);

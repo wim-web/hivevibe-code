@@ -11,6 +11,7 @@ export interface PiEvent {
 
 interface PiRpcOptions {
   cwd: string;
+  project?: string;
   args: string[];
   env: NodeJS.ProcessEnv;
   onEvent(event: PiEvent): void;
@@ -98,12 +99,12 @@ function readLines(
   });
 }
 
-export function startPiRpc({ cwd, args, env, onEvent, onExit, onBridge }: PiRpcOptions): PiRpc {
+export function startPiRpc({ cwd, project = cwd, args, env, onEvent, onExit, onBridge }: PiRpcOptions): PiRpc {
   const binaryPath = env.HVC_PI_BINARY;
   if (binaryPath && !isAbsolute(binaryPath)) {
     throw new AgentError("invalid_executable", "HVC_PI_BINARY must be an absolute path to the Pi CLI.");
   }
-  const { path, folders } = findAgent("pi", { binaryPath, cwd, env, label: "Pi CLI" });
+  const { path, folders } = findAgent("pi", { binaryPath, cwd: project, env, label: "Pi CLI" });
   const childEnv = agentEnvironment({
     env,
     extra: {
@@ -119,7 +120,7 @@ export function startPiRpc({ cwd, args, env, onEvent, onExit, onBridge }: PiRpcO
     const rpcArgs = ["--mode", "rpc", ...args];
     if (usesEnvNode(path)) {
       try {
-        executable = findAgent("node", { cwd, env: childEnv }).path;
+        executable = findAgent("node", { cwd: project, env: childEnv }).path;
       } catch (error) {
         if (!(error instanceof AgentError) || error.code !== "not_installed" || process.versions.electron) throw error;
         executable = process.execPath;

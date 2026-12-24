@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { hasOtherAgentProjectSkills, otherAgentSkillDirs, withOtherAgentSkills } from "./agent-skills.ts";
-
-const { DefaultResourceLoader, loadSkillsFromDir, SettingsManager } = await import("@earendil-works/pi-coding-agent");
+import { hasOtherAgentProjectSkills, otherAgentSkillDirs } from "./agent-skills.ts";
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
+import { cliModel, preparePiLaunch } from "./pi-launch.ts";
+import { connectPi } from "./pi-client.ts";
 
 function skill(dir: string, name: string, description = `${name} skill`) {
   mkdirSync(join(dir, name), { recursive: true });
@@ -23,23 +24,34 @@ function fixture(t: TestContext) {
   mkdirSync(cwd, { recursive: true });
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
   // Pi finds ~/.agents/skills through HOME.
-  const savedHome = process.env.HOME;
-  process.env.HOME = home;
-  t.after(() => { process.env.HOME = savedHome; });
+  const env = { HOME: home, HVC_PI_HOME: join(home, ".pi", "agent"), HVC_PI_BINARY: fixturePi({ directory: root }).binary };
+  for (const [key, value] of Object.entries(env)) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+  }
   return { root, home, repo, cwd };
 }
 
-async function loadedSkills({ home, cwd }: { home: string; cwd: string }, projectTrusted: boolean) {
-  const agentDir = join(home, ".pi", "agent");
-  const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
-  const loader = new DefaultResourceLoader({
-    cwd, agentDir, settingsManager, noExtensions: true,
-    skillsOverride: (result) => withOtherAgentSkills(result, {
-      cwd, home, projectTrusted: settingsManager.isProjectTrusted(), loadSkillsFromDir,
-    }),
+async function loadedSkills({ cwd, root }: ReturnType<typeof fixture>, projectTrusted: boolean) {
+  const config = { provider: "local", model: "fixture", contextWindow: 8192, endpoint: "http://127.0.0.1:9/v1" };
+  const launch = preparePiLaunch(cwd, config, await cliModel(config), [projectTrusted ? "--approve" : "--no-approve"],
+    join(root, "test.jsonl"));
+  const session = connectPi({
+    ...launch, cwd, tools: [], initialization: { ...launch.initialization, permission: "supervised", chatInstructions: "" },
+    approve: async () => false, emit() {}, onSessionEvent() {}, onExit() {},
   });
-  await loader.reload();
-  return loader.getSkills().skills.map(({ name, description, sourceInfo }) => ({ name, description, scope: sourceInfo.scope }));
+  try {
+    const { commands } = await session.initialize("local", config.model, "off");
+    return commands.filter(command => command.source === "skill").map(({ name, description }) =>
+      ({ name: name.replace(/^skill:/, ""), description })).sort((a, b) => a.name.localeCompare(b.name));
+  } finally {
+    await session.close();
+    launch.remove();
+  }
 }
 
 test("project folders stop at the Git root and leave out the home folder's own", (t) => {
@@ -65,24 +77,24 @@ test("Claude Code's and Codex's personal skills appear beside Pi's", async (t) =
   skill(join(home, ".claude", "skills", "synced", "bucket"), "synced-own");
   skill(join(home, ".codex", "skills"), "codex-own");
   assert.deepEqual(await loadedSkills(paths, true), [
-    { name: "pi-own", description: "pi-own skill", scope: "user" },
-    { name: "claude-own", description: "claude-own skill", scope: "user" },
-    { name: "synced-own", description: "synced-own skill", scope: "user" },
-    { name: "codex-own", description: "codex-own skill", scope: "user" },
+    { name: "claude-own", description: "claude-own skill" },
+    { name: "codex-own", description: "codex-own skill" },
+    { name: "pi-own", description: "pi-own skill" },
+    { name: "synced-own", description: "synced-own skill" },
   ]);
 });
 
-test("project skills load only in a trusted folder and come before personal ones", async (t) => {
+test("project skills load only in a trusted folder", async (t) => {
   const paths = fixture(t);
   const { home, repo } = paths;
   skill(join(repo, ".claude", "skills"), "deploy");
   skill(join(repo, ".codex", "skills"), "release");
   skill(join(home, ".codex", "skills"), "mine");
-  assert.deepEqual(await loadedSkills(paths, false), [{ name: "mine", description: "mine skill", scope: "user" }]);
+  assert.deepEqual(await loadedSkills(paths, false), [{ name: "mine", description: "mine skill" }]);
   assert.deepEqual(await loadedSkills(paths, true), [
-    { name: "deploy", description: "deploy skill", scope: "project" },
-    { name: "release", description: "release skill", scope: "project" },
-    { name: "mine", description: "mine skill", scope: "user" },
+    { name: "deploy", description: "deploy skill" },
+    { name: "mine", description: "mine skill" },
+    { name: "release", description: "release skill" },
   ]);
 });
 
@@ -95,7 +107,7 @@ test("a skill Pi already has keeps Pi's copy, by name or through a link", async 
   mkdirSync(join(repo, ".agents"), { recursive: true });
   symlinkSync("../.claude/skills", join(repo, ".agents", "skills"));
   assert.deepEqual(await loadedSkills(paths, true), [
-    { name: "dev-build", description: "dev-build skill", scope: "project" },
-    { name: "review", description: "Pi's review", scope: "user" },
+    { name: "dev-build", description: "dev-build skill" },
+    { name: "review", description: "Pi's review" },
   ]);
 });

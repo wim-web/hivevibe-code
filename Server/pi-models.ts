@@ -1,19 +1,23 @@
-import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
-const { getSupportedThinkingLevels } = await import("@earendil-works/pi-ai");
+import type { PiModel, ThinkingLevel } from "./pi-protocol.ts";
 
-// The effort levels a model offers. Pi also counts a level it only sends as the next listed one, such as
-// minimal sent as low to ChatGPT models. The pickers leave those out: a thread saved with one shows the next
-// level up, as the app rounds a missing level, and that is the level Pi sends.
-export function offeredThinkingLevels(model: Model<Api>) {
-  const levels = getSupportedThinkingLevels(model);
-  const sent = (level: ModelThinkingLevel) => model.thinkingLevelMap?.[level] ?? level;
-  return levels.filter((level, index) => {
-    const next = levels[index + 1];
+const levels: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+// Pi hides null mappings and opts into xhigh/max explicitly. Collapse aliases
+// like minimal -> low so each choice reflects what the provider receives.
+export function offeredThinkingLevels(model: PiModel) {
+  if (!model.reasoning) return ["off"];
+  const supported = levels.filter(level => {
+    const mapped = model.thinkingLevelMap?.[level];
+    return mapped !== null && (mapped !== undefined || level !== "xhigh" && level !== "max");
+  });
+  const sent = (level: ThinkingLevel) => model.thinkingLevelMap?.[level] ?? level;
+  return supported.filter((level, index) => {
+    const next = supported[index + 1];
     return sent(level) === level || next !== sent(level) || sent(next) !== next;
   });
 }
 
-// The Settings picker follows the default selections of the supported Pi release.
+// Fallback picker preferences apply only to models still offered by the CLI.
 export const defaultModelPerProvider: Record<string, string | undefined> = {
     "amazon-bedrock": "us.anthropic.claude-opus-5-5",
     "ant-ling": "Ling-3.1-flash",

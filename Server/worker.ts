@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import type { Api, ApiKeyCredential, Model, OAuthCredential } from "@earendil-works/pi-ai";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ApiKeyCredential, PiModel, OAuthCredential } from "./pi-protocol.ts";
+import { refreshPiLogin } from "./pi-providers.ts";
+import type { ToolDefinition } from "./pi-extension.ts";
 import { connectPi } from "./pi-client.ts";
 import { launchFlags } from "./launch-args.ts";
 import { cliModel, preparePiLaunch, type PiConfig, type CliModel } from "./pi-launch.ts";
@@ -202,7 +203,7 @@ let turnCredential: Omit<ApiKeyCredential, "type"> | undefined;
 let savedLogin: (() => Promise<boolean>) | undefined;
 let session: ReturnType<typeof connectPi>;
 let selection: CliModel;
-let sessionModel: Model<Api>;
+let sessionModel: PiModel;
 let autoCompaction = true;
 let disposeLaunch: (() => void) | undefined;
 let launchSession: (() => Promise<void>) | undefined;
@@ -616,7 +617,7 @@ function hasForkHistory(manager: Manager, cutoffID: string) {
   return false;
 }
 
-function savedLoginStore(provider: string, profile: string | undefined) {
+function savedLoginStore(provider: string, profile: string | undefined, project: string) {
   const loginDir = process.env.HVC_LOGIN_DIR;
   const authPath = loginDir && isAbsolute(loginDir) ? join(loginDir, "auth.json") : undefined;
   const backend = authPath ? new FileAuthStorageBackend(authPath) : undefined;
@@ -644,11 +645,10 @@ function savedLoginStore(provider: string, profile: string | undefined) {
     return backend.withLockAsync(async contents => {
       const data = parse(contents);
       const current = matchingLogin(data[provider]);
-      const oauth = selection.provider?.auth.oauth;
-      if (!current || !oauth) return { result: false };
+      if (!current) return { result: false };
       if (current.expires > Date.now() + 300_000) return { result: true };
       // Resolve and verify the account before committing a rotated token.
-      const refreshed = await oauth.refresh(current, AbortSignal.timeout(60_000)).catch(() => undefined);
+      const refreshed = await refreshPiLogin(provider, current, AbortSignal.timeout(60_000), project).catch(() => undefined);
       const next = refreshed && matchingLogin(refreshed);
       if (!next) return { result: false };
       return { result: true, next: JSON.stringify({ ...data, [provider]: next }, null, 2) };
@@ -682,9 +682,9 @@ async function sendCredential() {
   else if (turnCredential) await session.send({ type: "credential", ...turnCredential });
 }
 
-async function setup(config: PiConfig) {
-  selection = await cliModel(config);
-  if (selection.login) savedLogin = savedLoginStore(selection.name, config.piLoginProfile);
+async function setup(config: PiConfig, project = process.cwd()) {
+  selection = await cliModel(config, project);
+  if (selection.login) savedLogin = savedLoginStore(selection.name, config.piLoginProfile, project);
 }
 
 async function stopSession() {
@@ -698,7 +698,7 @@ async function generateTextResponse(command: TextCommand) {
   const pullRequest = command.type === "generatePullRequestContent";
   const title = command.type === "generateThreadTitle";
   textRequest = new AbortController();
-  await setup(config);
+  await setup(config, command.cwd);
   if (!await readCredential()) throw new Error(savedLogin ? savedLoginError : "Save an API key for this model in Settings.");
   const prompt: PromptParts = title ? threadTitlePrompt(command, redact)
     : guide ? reviewGuidePrompt(command) : pullRequest ? pullRequestContentPrompt(command) : commitPrompt(command);
@@ -803,7 +803,7 @@ async function open(command: OpenCommand) {
     return;
   }
 
-  await setup(config);
+  await setup(config, command.cwd);
   // The open thread's route; the app has every Pi provider's models from pi-catalog.ts.
   const routes = config.provider === "local" ? [] : [config.provider];
   emit({

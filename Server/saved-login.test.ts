@@ -12,11 +12,6 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { ambientKey, codexCredential, codexModel, commitSubject, nexusKey, otherLoginRoutes, replyText } from "./fixtures/saved-login-upstream.ts";
 
-const sdk = "node_modules/@earendil-works/pi-coding-agent";
-const installed = JSON.parse(readFileSync(new URL(`./${sdk}/package.json`, import.meta.url)) as Buffer & string);
-const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url)) as Buffer & string);
-assert.equal(installed.version, lock.packages[sdk].version);
-
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pi-saved-login-"));
   const loginDir = join(root, "login");
@@ -140,9 +135,9 @@ function fixture(t: TestContext) {
     catalog() {
       const reply = execFileSync(process.execPath, [join(import.meta.dirname, "pi-catalog.ts")], {
         input: '{"type":"catalog"}\n', encoding: "utf8", timeout: 10_000,
-        env: { HOME: root, HVC_LOGIN_DIR: loginDir, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
+        env: { HVC_PI_BINARY: fixturePi({ directory: root }).binary, HOME: root, HVC_LOGIN_DIR: loginDir, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0" },
       });
-      return JSON.parse(reply).providers as { id: string; name: string }[];
+      return JSON.parse(reply).providers as { id: string; name: string; models: { id: string; levels: string[] }[] }[];
     },
     requestLog: () => existsSync(requests) ? readFileSync(requests, "utf8").trim().split("\n") : [],
     effortLog: () => existsSync(efforts) ? readFileSync(efforts, "utf8").trim().split("\n") : [],
@@ -210,10 +205,10 @@ for (const { provider, access, model } of otherLoginRoutes) {
 
 test("An API-key worker publishes only its own route's models", { timeout: 10_000 }, async (t) => {
   const pi = fixture(t);
-  const worker = pi.start("open", { provider: "openai", model: "gpt-5-mini" });
+  const worker = pi.start("open", { provider: "openai", model: "gpt-5.4-mini" });
   const { models } = await worker.receive("modelCatalog");
   assert.deepEqual(Object.keys(models), ["openai"]);
-  assert.equal(typeof models.openai["gpt-5-mini"], "string");
+  assert.equal(typeof models.openai["gpt-5.4-mini"], "string");
   await worker.receive("ready");
   await worker.close();
   assert.deepEqual(pi.requestLog(), []);
@@ -224,6 +219,24 @@ test("An API-key worker publishes only its own route's models", { timeout: 10_00
   assert.deepEqual(Object.keys((await zen.receive("modelCatalog")).models), ["pi-key:opencode"]);
   await zen.receive("ready");
   await zen.close();
+});
+
+test("Fireworks catalog, preflight and RPC selection agree on CLI models without models.json", { timeout: 30_000 }, async t => {
+  const pi = fixture(t);
+  const provider = "pi-key:fireworks";
+  const fireworks = pi.catalog().find(p => p.id === "fireworks")!;
+  for (const name of ["deepseek-v4p1-flash-1214", "minimax-m4", "kimi-k3p1-pro"]) {
+    const model = "accounts/fireworks/models/" + name;
+    const entry = fireworks.models.find(m => m.id === model);
+    assert(entry && entry.levels.includes("max"), model);
+    const worker = pi.start("open", { provider, model, thinkingLevel: "max" });
+    const { thinkingLevels } = await worker.receive("modelCatalog");
+    assert.deepEqual(thinkingLevels[provider][model], entry.levels);
+    await worker.receive("ready");
+    await worker.close();
+  }
+  assert.deepEqual(pi.requestLog(), []);
+  assert(!existsSync(pi.authPath));
 });
 
 test("Pi adds Nexus Auto from models.json to Fireworks and uses only the Keychain key", { timeout: 10_000 }, async (t) => {
@@ -296,7 +309,7 @@ test("Saved-login routes fail closed with a missing profile, wrong account or st
   assert.deepEqual(finished.messages, []);
   await worker.close();
 
-  const direct = pi.start("open", { provider: "pi:openai", model: "gpt-5-mini", piLoginProfile: pi.profile() });
+  const direct = pi.start("open", { provider: "pi:openai", model: "gpt-5.4-mini", piLoginProfile: pi.profile() });
   await direct.receive("ready");
   assert.match((await direct.prompt()).error, /Sign in again in Settings › Providers/);
   pi.auth({ openai: { type: "api_key", key: "!touch executed-auth-command" } });
@@ -306,7 +319,7 @@ test("Saved-login routes fail closed with a missing profile, wrong account or st
   assert(!existsSync(join(pi.root, "executed-auth-command")));
 });
 
-test("SDK refresh persists a rotated credential and never sends with revoked or switched auth", { timeout: 15_000 }, async (t) => {
+test("CLI refresh persists a rotated credential and never sends with revoked or switched auth", { timeout: 15_000 }, async (t) => {
   const pi = fixture(t);
   const otherCredential = { type: "api_key", key: "fixture-unrelated-key" };
   for (const state of ["revoked", "malformed", "switched", "expired"]) {

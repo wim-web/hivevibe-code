@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fixturePi } from "./fixtures/pi-cli.mjs";
+import { fixturePi, prepareFixturePi } from "./fixtures/pi-cli.mjs";
 import { serverTestFiles } from "./fixtures/server-files.mjs";
 
 const usage = `Usage: node scripts/verify-headless.mjs
@@ -79,6 +79,7 @@ async function verify() {
   try {
     await run("Repository invariant checks", process.execPath, ["scripts/check-repo.mjs"]);
     await run("Repository guard tests", process.execPath, ["--test", "scripts/check-repo.test.mjs", "scripts/bundle.test.mjs"]);
+    environment.HVC_TEST_PI_CLI = prepareFixturePi(root);
     for (const fixture of ["server", "queued-server", "conversation-fork"]) {
       await run(`Pi ${fixture} fixture`, process.execPath, [`scripts/verify-${fixture}.mjs`]);
     }

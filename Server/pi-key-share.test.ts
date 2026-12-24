@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -19,7 +20,7 @@ async function fixture(t: TestContext) {
   const path = join(directory, "auth.json");
   async function request(action: "share" | "unshare", provider: string | undefined, account: string) {
     const child = spawn(process.execPath, [helper], {
-      env: { HOME: directory, HVC_LOGIN_DIR: directory, PATH: "/usr/bin:/bin" },
+      env: { HVC_PI_BINARY: fixturePi({ directory }).binary, HOME: directory, HVC_LOGIN_DIR: directory, PATH: "/usr/bin:/bin" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let output = "";

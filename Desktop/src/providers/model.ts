@@ -75,7 +75,10 @@ export function enabled(workspace: Workspace, provider: string): boolean {
 }
 
 export function defaultModelID(provider: string, catalog?: CatalogProvider): string {
-  return defaults[agentFamily(provider) ?? provider] ?? catalog?.defaultModel ?? catalog?.models[0]?.id ?? "";
+  const preferred = defaults[agentFamily(provider) ?? provider];
+  if (!catalog?.models.length) return preferred ?? catalog?.defaultModel ?? "";
+  if (preferred && catalog.models.some(model => model.id === preferred)) return preferred;
+  return catalog.defaultModel ?? catalog.models[0]!.id;
 }
 
 export function modelSettings(provider: string, model: string): ModelSettings {

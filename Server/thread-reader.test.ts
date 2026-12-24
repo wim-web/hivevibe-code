@@ -8,17 +8,15 @@ import { agentMessagesFile, agentThreadFile } from "./agent-transcript.ts";
 import {
   createThreadReader, freshContextType, promptHandoff, savedThreadMessages, threadContextNote, withInlineContext,
 } from "./thread-reader.ts";
-import type { SessionManager as PiSessionManager } from "@earendil-works/pi-coding-agent";
+import { createHistory } from "./fixtures/pi-history.ts";
 
-const { SessionManager } = await import("@earendil-works/pi-coding-agent");
-type AppendedMessage = Parameters<PiSessionManager["appendMessage"]>[0] & Record<string, unknown>;
-const text = (role: string, value: string) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now() }) as AppendedMessage;
+const text = (role: string, value: string) => ({ role, content: [{ type: "text", text: value }], timestamp: Date.now() });
 
-function savedThread(root: string, write: (manager: PiSessionManager) => void) {
+function savedThread(root: string, write: (manager: ReturnType<typeof createHistory>) => void) {
   const id = randomUUID();
   const dir = join(root, id);
   mkdirSync(dir);
-  const manager = SessionManager.create(root, dir, { id });
+  const manager = createHistory(root, dir, { id });
   write(manager);
   return { id, dir };
 }
@@ -27,13 +25,13 @@ test("read_thread reads only attached threads, across /clear, a page at a time",
   const root = mkdtempSync(join(tmpdir(), "hvc-thread-reader-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const thread = savedThread(root, (manager) => {
-    manager.appendMessage({ ...text("user", "expanded skill body"), workspaceInput: { text: "/skill:review" } } as AppendedMessage);
-    manager.appendMessage({ ...text("assistant", "Looks good"), stopReason: "stop" } as AppendedMessage);
+    manager.appendMessage({ ...text("user", "expanded skill body"), workspaceInput: { text: "/skill:review" } });
+    manager.appendMessage({ ...text("assistant", "Looks good"), stopReason: "stop" });
     const previousLeaf = manager.getLeafId();
     manager.resetLeaf();
     manager.appendCustomEntry(freshContextType, { previousLeaf });
     manager.appendMessage(text("user", "x".repeat(20_000)));
-    manager.appendMessage({ ...text("assistant", "y".repeat(20_000)), stopReason: "stop" } as AppendedMessage);
+    manager.appendMessage({ ...text("assistant", "y".repeat(20_000)), stopReason: "stop" });
   });
   const reader = createThreadReader({ redact: (value) => value!.replaceAll("secret", "[removed]") as typeof value });
   const read = async (args: Record<string, unknown>) => JSON.parse((await reader.tool.call(args)).content[0].text);

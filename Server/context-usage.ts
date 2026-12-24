@@ -3,7 +3,7 @@
 // its own, and the count a finished compaction left. Both workers (agent-worker.ts for Codex, Claude and Copilot,
 // worker.ts for Pi) send them as `contextUsage` and `contextCompaction` lines; the app keeps the latest of each per
 // thread and shows whichever is newer, as T3 Code's thread context window does.
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent } from "./pi-protocol.ts";
 import type { ContextUsage } from "./agent-adapter.ts";
 import type { WorkerEvent } from "./worker-output.ts";
 
@@ -93,10 +93,10 @@ export function createContextUsageReporter(emit: (event: WorkerEvent) => void) {
  * T3 Code, so none goes out. `minimum` leaves out a count below it.
  */
 export function piContextUsage(
-  session: Pick<AgentSession, "getContextUsage"> | undefined,
+  session: { getContextUsage(): { tokens?: unknown; contextWindow?: unknown } | undefined } | undefined,
   { fallbackUsedTokens, minimum = 0 }: { fallbackUsedTokens?: unknown; minimum?: number } = {}
 ) {
-  let usage: ReturnType<AgentSession["getContextUsage"]>;
+  let usage;
   try {
     usage = session?.getContextUsage?.();
   } catch {
@@ -112,7 +112,7 @@ export function piContextUsage(
  * The reading Pi's streamed reply carries (T3 Code's reportLiveUsage): the message's cumulative usage so far against
  * the model's window, once the reply has counted any tokens.
  */
-export function piLiveContextUsage(event: AgentSessionEvent | undefined, session?: Pick<AgentSession, "model">) {
+export function piLiveContextUsage(event: AgentSessionEvent | undefined, session?: { model?: { contextWindow: number } }) {
   if (event?.type !== "message_update" || event.message?.role !== "assistant") return undefined;
   const usedTokens = tokenCount(event.message.usage?.totalTokens);
   const maxTokens = tokenCount(session?.model?.contextWindow);

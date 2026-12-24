@@ -1,26 +1,80 @@
-import { createToolSearchExtension } from "@earendil-works/pi-coding-agent";
-import { createReadStream, createWriteStream, realpathSync } from "node:fs";
-import { Socket } from "node:net";
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
-import type { Duplex, Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type {
-  AgentToolResult, ExtensionAPI, ExtensionContext, ProviderConfig, ToolDefinition, ToolInfo,
-} from "@earendil-works/pi-coding-agent";
+import { piPipe } from "./pi-pipe.ts";
+import type { PiModel } from "./pi-protocol.ts";
+
+interface ToolInfo {
+  name: string;
+  description: string;
+  exposure?: string;
+  sourceInfo?: { source: string; path?: string };
+}
+
+interface ToolResult {
+  content: unknown[];
+  details?: unknown;
+}
+
+export interface ToolDefinition {
+  name: string;
+  label: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  annotations?: object;
+  exposure?: string;
+  defaultActive?: boolean;
+  executionMode?: string;
+  prepareLoadout?(tools: {
+    registered: { name: string; executionMode?: string }[];
+    getExposure(name: string): string;
+  }): { descriptions: Record<string, string> } | undefined;
+  execute(id: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult>;
+}
+
+interface ExtensionContext {
+  cwd: string;
+  signal?: AbortSignal;
+  abort(): void;
+  isProjectTrusted(): boolean;
+  model?: PiModel;
+  modelRegistry: {
+    runtime?: RuntimeAccess;
+    getApiKeyAndHeaders(model: PiModel): Promise<{ ok: boolean; apiKey?: string }>;
+    isUsingOAuth(model: PiModel): boolean;
+  };
+}
+
+interface HookEvents {
+  session_start: unknown;
+  input: { source: string; text: string; images?: unknown[]; streamingBehavior?: string };
+  before_agent_start: { messageType: string; systemPromptOptions: { appendSystemPrompt?: string; forceSystemPrompt?: string } };
+  message_end: { message: { role: string } };
+  agent_settled: unknown;
+  tool_call: { toolName: string; toolCallId: string; input: unknown };
+  tool_result: ToolResult & { structuredContent?: unknown };
+}
+
+export interface ExtensionAPI {
+  on<K extends keyof HookEvents>(event: K, handler: (event: HookEvents[K], ctx: ExtensionContext) => unknown): void;
+  getActiveTools(): string[];
+  setActiveTools(names: string[]): void;
+  getAllTools(): ToolInfo[];
+  registerTool(tool: ToolDefinition): void;
+  registerProvider(name: string, config: object): void;
+}
 
 type Permission = "supervised" | "autoAcceptEdits" | "auto" | "fullAccess";
 type BridgeMethod = "init" | "approveTool" | "executeTool";
 
-export type PiBridgeTool = Pick<ToolDefinition,
-  "name" | "label" | "description" | "parameters" | "outputSchema" | "promptSnippet" |
-  "promptGuidelines" | "namespace" | "annotations" | "exposure" | "defaultActive">;
+export type PiBridgeTool = Omit<ToolDefinition, "execute" | "prepareLoadout">;
 
 export interface PiBridgeInit {
   permission: Permission;
   tools?: PiBridgeTool[];
   chatInstructions: string;
   quietUntrusted?: boolean;
-  provider?: { name: string; config: ProviderConfig };
+  provider?: { name: string; config: object };
   credentialProvider?: string;
   sharedCredentialProvider?: string;
   redactions?: string[];
@@ -58,14 +112,15 @@ export interface PiBridge {
   onDisconnect?(handler: () => void): void;
 }
 
-export function createPiBridge(...streams: [Duplex] | [Readable, Writable]): PiBridge {
+function openBridge(): PiBridge {
+  const { input, output } = piPipe();
+  const streams = new Set([input, output]);
   let connected = true;
   let nextID = 0;
   let onCommand: (message: WorkerCommand) => void = () => {};
   let onDisconnect: (() => void) | undefined;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  const lines = createInterface({ input: streams[0], crlfDelay: Infinity });
-  const output = streams.length === 1 ? streams[0] : streams[1];
+  const lines = createInterface({ input, crlfDelay: Infinity });
   const disconnect = () => {
     if (!connected) return;
     connected = false;
@@ -154,34 +209,49 @@ function redactWith(secrets: Map<string, string>) {
   };
 }
 
-// The CLI supplies the implementation (including its ranking and activation rules).
-// Only list tools which survived this invocation's --tools / --exclude-tools.
+// Work only with the CLI's filtered tool set. setActiveTools records the
+// selection on this branch and leaves the approval hook in charge of each call.
 function registerToolSearch(pi: ExtensionAPI, init: PiBridgeInit) {
-  createToolSearchExtension()({
-    getActiveTools: () => pi.getActiveTools(),
-    getAllTools: () => pi.getAllTools(),
-    setActiveTools: names => pi.setActiveTools(names),
-    registerTool(definition: ToolDefinition) {
-      pi.registerTool({
-        ...definition, defaultActive: true,
-        prepareLoadout({ registered, getExposure }) {
-          const visible = new Set(registered.filter(tool => getExposure(tool.name) === "deferred").map(tool => tool.name));
-          const catalog = init.toolCatalog?.flatMap(({ server, instructions, names }) => {
-            const prefix = "mcp__" + server + "__";
-            const listed = names.filter(name => visible.has(name)).map(name => name.slice(prefix.length));
-            if (!listed.length) return [];
-            const usage = listed.length === names.length && instructions ? instructions + " " : "";
-            return [usage + prefix + ": " + listed.join(", ")];
-          });
-          if (!catalog?.length) return;
-          return { descriptions: { tool_search: [definition.description, "Search for HiveVibe Code tools by name.", ...catalog].join("\n") } };
-        },
-      });
+  const description = "Search for deferred tools by name or description and load matches for the next call.";
+  pi.registerTool({
+    name: "tool_search", label: "Tool search", description, defaultActive: true, exposure: "model-only",
+    parameters: {
+      type: "object", properties: { query: { type: "string", minLength: 1 }, limit: { type: "integer", minimum: 1 } },
+      required: ["query"],
     },
-  } as ExtensionAPI);
+    prepareLoadout({ registered, getExposure }) {
+      const visible = new Set(registered.filter(tool => getExposure(tool.name) === "deferred").map(tool => tool.name));
+      const catalog = init.toolCatalog?.flatMap(({ server, instructions, names }) => {
+        const prefix = "mcp__" + server + "__";
+        const listed = names.filter(name => visible.has(name)).map(name => name.slice(prefix.length));
+        if (!listed.length) return [];
+        const usage = listed.length === names.length && instructions ? instructions + " " : "";
+        return [usage + prefix + ": " + listed.join(", ")];
+      });
+      if (catalog?.length) return { descriptions: { tool_search: [description, ...catalog].join("\n") } };
+    },
+    async execute(_id, { query, limit = 8 }) {
+      if (typeof query !== "string" || !query.trim() || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) {
+        throw new Error("Provide a search query and a positive integer limit.");
+      }
+      const active = pi.getActiveTools();
+      const terms = [...new Set(query.toLowerCase().trim().split(/\s+/))];
+      const matches = pi.getAllTools().flatMap(tool => {
+        if (active.includes(tool.name) || !["deferred", "codemode"].includes(tool.exposure ?? "")) return [];
+        const name = tool.name.toLowerCase();
+        const description = tool.description.toLowerCase();
+        const score = terms.reduce((sum, term) => sum + (name === term ? 10 : name.includes(term) ? 3 : description.includes(term) ? 1 : 0), 0);
+        return score ? [{ tool, score }] : [];
+      }).sort((a, b) => b.score - a.score).slice(0, limit);
+      const loaded = matches.map(({ tool }) => tool.name);
+      if (loaded.length) pi.setActiveTools([...active, ...loaded]);
+      const text = matches.map(({ tool }) => tool.name + ": " + tool.description).join("\n") || "No matching tools found.";
+      return { content: [{ type: "text", text }], details: { loaded } };
+    },
+  });
 }
 
-type ModelStream = ExtensionContext["modelRegistry"]["streamSimple"];
+type ModelStream = (...args: unknown[]) => AsyncIterable<{ type: string }> & { result(): Promise<unknown> };
 type RuntimeAccess = {
   credentials?: {
     read(id: string, options?: object): Promise<unknown>;
@@ -262,7 +332,7 @@ export async function installPiExtension(pi: ExtensionAPI, bridge: PiBridge, ext
     },
     async execute(toolCallId, args, signal) {
       try {
-        const result = await bridge.request("executeTool", { tool: tool.name, args, toolCallId }, signal) as AgentToolResult<unknown>;
+        const result = await bridge.request("executeTool", { tool: tool.name, args, toolCallId }, signal) as ToolResult;
         if (!Array.isArray(result?.content)) throw new Error("HiveVibe Code returned an invalid tool result.");
         return redact(result);
       } catch (error) {
@@ -278,7 +348,7 @@ export async function installPiExtension(pi: ExtensionAPI, bridge: PiBridge, ext
     bridge.onDisconnect?.(() => {
       try { ctx.abort(); } catch { /* Pi has disposed this session. */ }
     });
-    runtime = (ctx.modelRegistry as unknown as { runtime?: RuntimeAccess }).runtime;
+    runtime = ctx.modelRegistry.runtime;
     // Ambient profiles (e.g. AWS) can carry only provider-scoped environment
     // fields. Do not export these settings to tools started by the CLI.
     if (runtime?.credentials && init.credentialProvider && !initialized) {
@@ -419,13 +489,6 @@ export async function installPiExtension(pi: ExtensionAPI, bridge: PiBridge, ext
 
 const bridgeKey = Symbol.for("hvc.pi-extension.bridge");
 const processBridges = globalThis as typeof globalThis & { [bridgeKey]?: PiBridge };
-
-function openBridge(): PiBridge {
-  if (!process.versions.bun) return createPiBridge(new Socket({ fd: 3, readable: true, writable: true }));
-  // Standalone Pi's Bun can report an inherited Socket as closed. Both streams share the process-owned fd.
-  const options = { fd: 3, autoClose: false };
-  return createPiBridge(createReadStream("", options), createWriteStream("", options));
-}
 
 export default async function hiveVibePiExtension(pi: ExtensionAPI) {
   try {

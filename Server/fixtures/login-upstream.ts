@@ -31,32 +31,20 @@ export function callbackURL(authorizationUrl: string) {
 }
 
 function install() {
-  let listener: Server | undefined;
   const listen = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server;
   Server.prototype.listen = function (this: Server, port: unknown, host: unknown, ...args: unknown[]) {
     assert.equal(typeof port, "number");
     assert(["localhost", "127.0.0.1"].includes(host as string));
-    listener = this;
+    this.once("listening", () => {
+      const callbackFile = process.env.HVC_LOGIN_FIXTURE_CALLBACK_FILE;
+      if (callbackFile) writeFileSync(callbackFile, String((this.address() as AddressInfo).port), { mode: 0o600 });
+    });
     return listen.call(this, 0, "127.0.0.1", ...args);
   };
-  const callbackFile = process.env.HVC_LOGIN_FIXTURE_CALLBACK_FILE;
-  if (callbackFile) {
-    const write = process.stdout.write as (this: unknown, ...args: unknown[]) => boolean;
-    process.stdout.write = function (this: unknown, chunk: unknown, ...args: unknown[]) {
-      const event = JSON.parse(String(chunk));
-      if (event.step === "browser" && listener?.address()) {
-        const callback = callbackURL(event.url);
-        callback.hostname = "127.0.0.1";
-        callback.port = String((listener.address() as AddressInfo).port);
-        writeFileSync(callbackFile, callback.href, { mode: 0o600 });
-      }
-      return write.call(this, chunk, ...args);
-    };
-  }
 
   const log = process.env.HVC_OAUTH_FIXTURE_LOG;
   const record = (name: string) => { if (log) appendFileSync(log, name + "\n"); };
-  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+  const stub = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     switch (url.href) {
       case "https://auth.openai.com/api/accounts/deviceauth/usercode":
@@ -102,6 +90,7 @@ function install() {
         throw new Error("Unexpected fetch in login fixture");
     }
   };
+  Object.defineProperty(globalThis, "fetch", { get: () => stub, set() {} });
 }
 
-if (process.argv[1] && basename(process.argv[1]) === "login.ts") install();
+if (process.argv[1] && ["login.ts", "cli.js"].includes(basename(process.argv[1]))) install();

@@ -140,9 +140,9 @@ export function createDiscovery({workspace, root, loginDirectory, transport, vau
       const [event] = await transport.request("pi-catalog.ts", piEnv, {type: "catalog"},
         (event) => catalogEvent.safeParse(event).success);
       const {providers: entries, modelsConfigWarning: warning, piInstalled: installed} = catalogEvent.parse(event);
+      piInstalled = installed;
       if (!entries?.length) throw new Error("Pi model catalog is unavailable.");
       useCatalog(entries);
-      piInstalled = installed;
       modelsConfigWarning = warning;
       catalogUnavailable = false;
       const temp = `${catalogPath}.${randomUUID()}.tmp`;

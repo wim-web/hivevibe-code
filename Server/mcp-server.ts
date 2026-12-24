@@ -2,10 +2,15 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { validateToolArguments } from "@earendil-works/pi-ai";
-import type { JsonObject } from "@earendil-works/pi-ai";
-import type { ToolAnnotations } from "@earendil-works/pi-mcp";
+import { Ajv } from "ajv";
 import type { McpServerEntry } from "./agent-adapter.ts";
+
+interface ToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
 
 export interface McpToolResult {
   content: { type: "text"; text: string }[];
@@ -43,7 +48,7 @@ interface RpcParams {
   requestId?: string | number;
   protocolVersion?: string;
   name?: unknown;
-  arguments?: JsonObject;
+  arguments?: Record<string, unknown>;
 }
 
 interface RpcMessage {
@@ -76,6 +81,7 @@ export async function startMcpServer(
   { tools, name = mcpServerName, version = "1.0.0", instructions }:
     { tools: McpTool[]; name?: string; version?: string; instructions?: string }
 ): Promise<RunningMcpServer> {
+  const validator = new Ajv({ strict: false, ownProperties: true });
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const token = randomBytes(32).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
@@ -170,16 +176,12 @@ export async function startMcpServer(
     });
   }
 
-  async function run(tool: McpTool, args: JsonObject, signal: AbortSignal) {
-    let input: Record<string, unknown>;
+  async function run(tool: McpTool, args: Record<string, unknown>, signal: AbortSignal) {
     try {
-      input = validateToolArguments({ name: tool.name, description: tool.description, parameters: tool.inputSchema },
-        { type: "toolCall", id: "", name: tool.name, arguments: args });
-    } catch (error) {
-      return toolError((error as Error).message);
-    }
-    try {
-      return await tool.call(input, { signal });
+      if (!validator.validate(tool.inputSchema, args)) {
+        return toolError(`Validation failed for tool "${tool.name}": ${validator.errorsText()}`);
+      }
+      return await tool.call(args, { signal });
     } catch (error) {
       return toolError((error as Error | undefined)?.message || `${tool.name} failed.`);
     }

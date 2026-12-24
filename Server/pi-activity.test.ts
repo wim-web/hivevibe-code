@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage, AgentSessionEvent } from "./pi-protocol.ts";
 import { createPiActivity, piActivityLabel, piThoughtTitle } from "./pi-activity.ts";
 
 test("a Pi tool call is labelled by its command, file or pattern", () => {

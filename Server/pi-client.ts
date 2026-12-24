@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
-import type { AgentSessionEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage, ImageContent, AgentSessionEvent } from "./pi-protocol.ts";
 import { startPiRpc, type PiEvent } from "./pi-rpc.ts";
 import type { createExtensionUI } from "./extension-ui.ts";
 import { sessionCommands, expandSkillChips, type SkillRef } from "./hvc-extension.ts";
-import type { PiBridgeInit } from "./pi-extension.ts";
+import type { PiBridgeInit, ToolDefinition } from "./pi-extension.ts";
 import type { WorkerEvent } from "./worker-output.ts";
 
 interface ClientOptions {
@@ -77,8 +76,7 @@ export function connectPi(options: ClientOptions) {
     const tool = tools.get(params.tool);
     if (method !== "executeTool" || !tool) throw new Error("Unknown tool.");
     // These tools belong to the worker and take no Pi ExtensionContext.
-    return (tool.execute as unknown as (id: string, args: unknown, signal: AbortSignal) => Promise<unknown>)(
-      params.toolCallId, params.args, signal.signal);
+    return tool.execute(params.toolCallId, params.args, signal.signal);
   }
 
   async function extensionUI(event: PiEvent) {

@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { FileAuthStorageBackend } from "./pi-auth.ts";
-import { piProviderConfig } from "./pi-provider-config.ts";
+import { readPiProviders } from "./pi-providers.ts";
 import { findPiKeychainReference, isPiKeychainReference, piKeychainCommand } from "./pi-key-reference.ts";
 
 type ShareStatus = "ok" | "occupied" | "unavailable";
@@ -21,9 +21,7 @@ async function editReference(request: Record<string, unknown>, directory: string
       Object.hasOwn(Object.prototype, provider))) return "unavailable";
 
   if (custom && action === "share") {
-    const { builtinProviders } = await import("@earendil-works/pi-ai/providers/all");
-    const all = new Map(builtinProviders().map(provider => [provider.id, provider]));
-    const mapping = await piProviderConfig(id => all.get(id));
+    const mapping = await readPiProviders({ directory });
     if (mapping.customProviderIds.get(id) !== provider) return "unavailable";
   }
 
