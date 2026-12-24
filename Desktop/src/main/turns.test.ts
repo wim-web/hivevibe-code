@@ -12,7 +12,7 @@ import { WorkspaceStore } from "../workspace/store";
 import { createThread, sidebarRows } from "../threads";
 import { Turns } from "./turns";
 import { remoteCommands } from "./remote";
-import { sessionOptions, type Runtime } from "./connect";
+import { sessionOptions, workerEnvironment, type Runtime } from "./connect";
 import { addFolder, createCommands, newThread, restoreSelection, type SystemActions } from "./projects";
 
 function setup() {
@@ -889,6 +889,31 @@ test("a scratch thread offers scheduling tools when its model and thread allow t
   expect(await scheduling()).toBe(true);
   state.editThread(threadID, thread => { thread.delegatedPermission = "auto"; });
   expect(await scheduling()).toBe(false);
+});
+
+test("CLI launchers receive their login-shell config paths for Codex, Claude and Pi", async () => {
+  await using f = setup();
+  const { state, runtime } = f;
+  const root = state.store.root;
+  const login = { ...runtime.env, LAUNCHER_CONFIG: join(root, "launcher.toml"), TOOL_GLOBAL_CONFIG: join(root, "tools.yaml") };
+  for (const provider of ["codex", "claude", "pi-key:google"]) {
+    const env = workerEnvironment(login, root, { ...state.workspace().model, provider });
+    expect(env.LAUNCHER_CONFIG).toBe(login.LAUNCHER_CONFIG);
+    expect(env.TOOL_GLOBAL_CONFIG).toBe(login.TOOL_GLOBAL_CONFIG);
+  }
+});
+
+test("Pi sessions exclude inline config, project-relative paths and shell credentials", async () => {
+  await using f = setup();
+  const { state, runtime, threadID } = f;
+  Object.assign(runtime.env, {
+    TOOL_CONFIG: "private", OTHER_CONFIG: "./untrusted.yaml", LAUNCHER_TOKEN: "private", GEMINI_API_KEY: "private",
+  });
+  const { env } = await sessionOptions(state, runtime, { threadID });
+  expect(env.TOOL_CONFIG).toBeUndefined();
+  expect(env.OTHER_CONFIG).toBeUndefined();
+  expect(env.LAUNCHER_TOKEN).toBeUndefined();
+  expect(env.GEMINI_API_KEY).toBeUndefined();
 });
 
 test("side-chat permissions respect both the configured and already connected parent", async () => {

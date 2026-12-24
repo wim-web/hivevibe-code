@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { installPiExtension, type PiBridge, type PiBridgeInit } from "./pi-extension.ts";
@@ -109,7 +109,26 @@ test("the Pi extension gates tools and forwards HiveVibe Code results", async ()
   assert.equal((await call("read")).block, true);
 });
 
-test("external Pi loads the extension and accepts an in-memory credential over fd 3", { timeout: 15_000 }, async (t) => {
+test("external Pi loads the extension and accepts an in-memory credential over fd 3", { timeout: 15_000 },
+  (t) => checkExternalPi(t));
+
+test("standalone Pi can use fd 3 when Bun cannot wrap it in a Socket", { timeout: 15_000 }, async (t) => {
+  const preload = `
+    import net from "node:net";
+    import { syncBuiltinESMExports } from "node:module";
+    process.versions.bun = "1.4.4";
+    net.Socket = class extends net.Socket {
+      constructor(options) {
+        if (options?.fd === 3) throw new Error("Socket is closed");
+        super(options);
+      }
+    };
+    syncBuiltinESMExports();
+  `;
+  await checkExternalPi(t, ["--import", "data:text/javascript," + encodeURIComponent(preload)]);
+});
+
+async function checkExternalPi(t: TestContext, nodeArgs: string[] = []) {
   const agentDir = await mkdtemp(join(tmpdir(), "hvc-pi-extension-"));
   t.after(() => rm(agentDir, { recursive: true, force: true }));
   // The distributed extension has no adjacent installation of pi-coding-agent.
@@ -127,10 +146,10 @@ test("external Pi loads the extension and accepts an in-memory credential over f
     });
   };`);
   const child = spawn(process.execPath, [
-    cliPath, "--agent-dir", agentDir, "--mode", "rpc", "--no-session", "--no-mcp",
+    ...nodeArgs, cliPath, "--agent-dir", agentDir, "--mode", "rpc", "--no-session", "--no-mcp",
     "--no-approve", "--offline", "--extension", isolatedExtension, "--extension", inspectPath, "--model", "local/fixture",
   ], { cwd: agentDir, env: { PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
-  t.after(() => { if (child.exitCode === null) child.kill(); });
+  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
   const exited = once(child, "exit");
   let diagnostics = "";
   child.stderr.setEncoding("utf8").on("data", (chunk) => { diagnostics += chunk; });
@@ -181,5 +200,6 @@ test("external Pi loads the extension and accepts an in-memory credential over f
   assert(!active.includes("mcp__fixture__probe"), JSON.stringify(active));
   assert.equal(search.path, isolatedExtension);
   child.stdin.end();
+  sideband.end();
   assert.deepEqual(await exited, [0, null], diagnostics);
-});
+}

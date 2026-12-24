@@ -1,9 +1,9 @@
 import { createToolSearchExtension } from "@earendil-works/pi-coding-agent";
-import { realpathSync } from "node:fs";
+import { createReadStream, createWriteStream, realpathSync } from "node:fs";
 import { Socket } from "node:net";
 import { createInterface } from "node:readline";
+import type { Duplex, Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type { Duplex } from "node:stream";
 import type {
   AgentToolResult, ExtensionAPI, ExtensionContext, ProviderConfig, ToolDefinition, ToolInfo,
 } from "@earendil-works/pi-coding-agent";
@@ -58,24 +58,28 @@ export interface PiBridge {
   onDisconnect?(handler: () => void): void;
 }
 
-export function createPiBridge(stream: Duplex): PiBridge {
+export function createPiBridge(...streams: [Duplex] | [Readable, Writable]): PiBridge {
   let connected = true;
   let nextID = 0;
   let onCommand: (message: WorkerCommand) => void = () => {};
   let onDisconnect: (() => void) | undefined;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  const lines = createInterface({ input: streams[0], crlfDelay: Infinity });
+  const output = streams.length === 1 ? streams[0] : streams[1];
   const disconnect = () => {
     if (!connected) return;
     connected = false;
     for (const { reject } of pending.values()) reject(new Error("HiveVibe Code disconnected."));
     pending.clear();
     lines.close();
-    stream.destroy();
+    for (const stream of streams) stream.destroy();
     onDisconnect?.();
   };
-  stream.on("error", disconnect);
-  stream.on("close", disconnect);
+  for (const stream of streams) {
+    stream.on("error", disconnect);
+    stream.on("close", disconnect);
+  }
+  lines.on("error", disconnect);
   lines.on("close", disconnect);
   lines.on("line", (line) => {
     let message: BridgeReply | WorkerCommand;
@@ -96,7 +100,7 @@ export function createPiBridge(stream: Duplex): PiBridge {
   });
   const send = (message: object) => {
     if (!connected) throw new Error("HiveVibe Code disconnected.");
-    stream.write(JSON.stringify(message) + "\n");
+    output.write(JSON.stringify(message) + "\n");
   };
   return {
     get connected() { return connected; },
@@ -416,9 +420,16 @@ export async function installPiExtension(pi: ExtensionAPI, bridge: PiBridge, ext
 const bridgeKey = Symbol.for("hvc.pi-extension.bridge");
 const processBridges = globalThis as typeof globalThis & { [bridgeKey]?: PiBridge };
 
+function openBridge(): PiBridge {
+  if (!process.versions.bun) return createPiBridge(new Socket({ fd: 3, readable: true, writable: true }));
+  // Standalone Pi's Bun can report an inherited Socket as closed. Both streams share the process-owned fd.
+  const options = { fd: 3, autoClose: false };
+  return createPiBridge(createReadStream("", options), createWriteStream("", options));
+}
+
 export default async function hiveVibePiExtension(pi: ExtensionAPI) {
   try {
-    const bridge = processBridges[bridgeKey] ??= createPiBridge(new Socket({ fd: 3, readable: true, writable: true }));
+    const bridge = processBridges[bridgeKey] ??= openBridge();
     await installPiExtension(pi, bridge, realpathSync(fileURLToPath(import.meta.url)));
   } catch {
     // Pi otherwise reports a load error and continues without the permission hook.
