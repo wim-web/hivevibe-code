@@ -23,7 +23,7 @@ function install() {
   (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
   const log = process.env.HVC_LIMITS_FIXTURE_LOG;
   const record = (name: string) => { if (log) appendFileSync(log, name + "\n"); };
-  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+  const stub = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     const headers = new Headers(init?.headers);
     if (url.href === "https://platform.claude.com/v1/oauth/token") {
@@ -84,6 +84,7 @@ function install() {
     record("unexpected " + url.href);
     throw new Error("Unexpected fetch in the limits fixture.");
   };
+  Object.defineProperty(globalThis, "fetch", { get: () => stub, set() {} });
 }
 
-if (process.argv[1] && basename(process.argv[1]) === "limits.ts") install();
+if (process.argv[1] && ["limits.ts", "cli.js"].includes(basename(process.argv[1]))) install();

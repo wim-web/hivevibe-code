@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archives, releaseBuild } from "./release.mjs";
@@ -27,8 +27,14 @@ try {
   assert.deepEqual(JSON.parse(documents)[0].LSItemContentTypes, ["public.png", "public.jpeg"]);
   assert.deepEqual(readdirSync(output).filter(name => name.endsWith(".zip")), [asset]);
   assert.deepEqual(await verifyBundle(app, build.version, fingerprint), build);
-  assert(!existsSync(join(app, "Contents/Resources/Server/node_modules/@earendil-works/pi-coding-agent")),
-    "The released app must use an external Pi CLI.");
+  assert.deepEqual(globSync("**/node_modules/@{earendil-works,mariozechner}/pi-*", {
+    cwd: join(app, "Contents/Resources"),
+  }), [], "The released app must use an external Pi CLI.");
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    await import("./pi-providers.ts");
+    await import("./pi-extension.ts");
+    await import("./mcp-server.ts");
+  `], { cwd: join(app, "Contents/Resources/Server") });
   await assert.rejects(verifyBundle(app, build.version));
   await assert.rejects(verifyBundle(app, "2020.01.01-1111111", fingerprint));
   console.log("PASS release metadata, P12 signing, reject wrong signer and wrong version");

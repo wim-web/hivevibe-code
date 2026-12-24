@@ -1,5 +1,4 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage, AgentSessionEvent } from "./pi-protocol.ts";
 
 // The argument of each of Pi's own tools that says what a call does.
 const detailKeys: Record<string, string> = {

@@ -57,9 +57,8 @@ export function desktopRuntimePackages(root) {
 export function serverRuntimePackages(root) {
   // Claude uses the user's CLI, and OpenCode's bundled promise client does not use its Effect API.
   const paths = dependencyPaths(root, Object.keys(readJSON(join(root, "package.json")).dependencies), { omit: serverOmissions });
-  const piSDK = "node_modules/@earendil-works/pi-coding-agent";
-  if (paths.some(path => path === piSDK || path.endsWith("/" + piSDK))) {
-    throw new Error("The Pi SDK may only be used by development fixtures. The app runs the user's Pi CLI.");
+  if (paths.some(path => /(?:^|\/)node_modules\/@(?:earendil-works|mariozechner)\/pi-/.test(path))) {
+    throw new Error("Pi packages must stay outside the app. Use the external Pi CLI.");
   }
   return paths;
 }

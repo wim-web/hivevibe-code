@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { piProviderConfig } from "./pi-provider-config.ts";
+import { readPiProviders } from "./pi-providers.ts";
 
 interface CatalogProvider {
   id: string;
@@ -20,18 +21,22 @@ interface CatalogProvider {
 
 interface CatalogReply {
   type: string;
+  piInstalled?: boolean;
   providers: CatalogProvider[];
   modelsConfigWarning?: boolean;
   error?: string;
 }
 
-async function catalog(t: TestContext, request: unknown, config?: string): Promise<CatalogReply> {
+async function catalog(t: TestContext, request: unknown, config?: string, installed = true): Promise<CatalogReply> {
   const root = mkdtempSync(join(tmpdir(), "pi-catalog-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   if (config) writeFileSync(join(root, "models.json"), config);
   const child = spawn(process.execPath, ["./pi-catalog.ts"], {
     cwd: import.meta.dirname,
-    env: { HOME: root, TMPDIR: root, PI_TELEMETRY: "0", HVC_LOGIN_DIR: root, PI_CODING_AGENT_DIR: join(root, "agent") },
+    env: {
+      HVC_PI_BINARY: installed ? fixturePi({ directory: root }).binary : join(root, "missing"),
+      HOME: root, TMPDIR: root, PI_TELEMETRY: "0", HVC_LOGIN_DIR: root, PI_CODING_AGENT_DIR: join(root, "agent"),
+    },
     timeout: 10_000,
     killSignal: "SIGKILL",
   });
@@ -48,8 +53,9 @@ async function catalog(t: TestContext, request: unknown, config?: string): Promi
 }
 
 test("The catalog lists every Pi provider with its sign-in, API key entry, default and models", async (t) => {
-  const { type, providers, error } = await catalog(t, { type: "catalog" });
+  const { type, providers, error, piInstalled } = await catalog(t, { type: "catalog" });
   assert.equal(type, "catalog");
+  assert.equal(piInstalled, true);
   assert.equal(error, undefined);
   const byID = new Map(providers.map((provider): [string, CatalogProvider] => [provider.id, provider]));
   assert(byID.size > 40);
@@ -125,6 +131,11 @@ test("models.json errors leave built-ins available and do not echo the file", as
   }
 });
 
+test("a missing CLI reports its status without falling back to bundled models", async t => {
+  assert.deepEqual(await catalog(t, { type: "catalog" }, undefined, false),
+    { type: "catalog", error: "unavailable", piInstalled: false });
+});
+
 test("The catalog refuses an unknown request", async (t) => {
   assert.deepEqual(await catalog(t, { type: "status" }), { type: "catalog", error: "invalid_request" });
 });
@@ -145,7 +156,13 @@ test("The Pi CLI model snapshot contains only guarded model settings", async t =
     },
   } }));
 
-  const { customProviderIds, modelsConfig, providers, invalid } = await piProviderConfig(() => undefined, root);
+  const previous = process.env.HVC_PI_BINARY;
+  process.env.HVC_PI_BINARY = fixturePi({ directory: root }).binary;
+  t.after(() => {
+    if (previous) process.env.HVC_PI_BINARY = previous;
+    else delete process.env.HVC_PI_BINARY;
+  });
+  const { customProviderIds, modelsConfig, providers, invalid } = await readPiProviders({ directory: root });
   assert.equal(invalid, true);
   assert.deepEqual(Object.keys(modelsConfig), ["my.gateway"]);
   assert(!JSON.stringify(modelsConfig).includes("file-secret"));
@@ -153,6 +170,6 @@ test("The Pi CLI model snapshot contains only guarded model settings", async t =
   assert.equal(modelsConfig["my.gateway"].authHeader, true);
   const [configID] = customProviderIds.keys();
   assert.equal(customProviderIds.get(configID), "my.gateway");
-  assert.deepEqual(providers.get(configID)!.getModels()[0].input, ["text", "image"]);
-  assert.equal(providers.get(configID)!.getModels()[0].maxTokens, 8192);
+  assert.deepEqual(providers.get(configID)!.models[0].input, ["text", "image"]);
+  assert.equal(modelsConfig["my.gateway"].models![0].maxTokens, 8192);
 });

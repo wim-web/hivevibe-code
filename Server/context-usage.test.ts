@@ -4,7 +4,7 @@ import {
   contextCompactionEvent, contextUsageEvent, createContextUsageReporter, piCompaction, piContextUsage,
   piLiveContextUsage, tokenCount,
 } from "./context-usage.ts";
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent } from "./pi-protocol.ts";
 import type { WorkerEvent } from "./worker-output.ts";
 
 type PiSession = NonNullable<Parameters<typeof piContextUsage>[0]> & NonNullable<Parameters<typeof piLiveContextUsage>[1]>;

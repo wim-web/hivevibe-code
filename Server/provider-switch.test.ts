@@ -12,12 +12,12 @@ import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { agentMessagesFile, agentThreadFile } from "./agent-transcript.ts";
 import { agentHistoryType } from "./thread-history.ts";
+import { parseSessionEntries } from "./pi-session.ts";
 import { savedThreadMessages } from "./thread-reader.ts";
 
 // A started thread moves between an agent's program and Pi (thread-history.ts): agent-worker.ts runs a stand-in
 // agent, and worker.ts runs Pi against a local model that answers with the user's own words.
 
-const { parseSessionEntries } = await import("@earendil-works/pi-coding-agent");
 const model = "switch-fixture";
 
 /** A local OpenAI-compatible model. It keeps each request's messages and answers "pi: " and the user's words. */

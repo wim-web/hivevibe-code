@@ -7,12 +7,13 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { SessionManager } from "../Server/pi-session.ts";
+import { fixtureHistory } from "../Server/fixtures/pi-history.ts";
 import { fixturePi } from "./fixtures/pi-cli.mjs";
 
 const serverDir = resolve(process.argv[2] ?? join(import.meta.dirname, "../Server"));
 const root = mkdtempSync(join(tmpdir(), "pi-conversation-fork-"));
 let pi;
-let SessionManager;
 const cwd = join(root, "checkout");
 const sessions = join(root, "sessions");
 const parentID = randomUUID().toUpperCase();
@@ -208,7 +209,6 @@ async function verifyInterruptedForks() {
 
 try {
   pi = fixturePi({ directory: root });
-  ({ SessionManager } = await import(join(pi.packageDir, "dist/index.js")));
   mkdirSync(cwd);
   mkdirSync(sessions);
   server.listen(0, "127.0.0.1");
@@ -243,7 +243,7 @@ try {
   const parentDir = join(sessions, parentID);
   const [parentFileName] = readdirSync(parentDir);
   const parentFile = join(parentDir, parentFileName);
-  const manager = SessionManager.open(parentFile, parentDir, cwd);
+  const manager = fixtureHistory(SessionManager.open(parentFile, parentDir, cwd));
   const duringBranch = SessionManager.open(during.file, join(sessions, during.threadID), cwd).getBranch();
   assert.deepEqual(duringBranch.map(({ id }) => id), manager.getBranch(cutoff.id).map(({ id }) => id));
   const currentLeaf = manager.getLeafId();

@@ -1,55 +1,61 @@
-import {
-  createMcpToolName,
-  McpClient,
-  normalizeMcpInputSchema,
-  StreamableHttpTransport,
-  toMcpModelContent,
-  type McpHttpServerConfig,
-  type Tool,
-  type ToolAnnotations,
-} from "@earendil-works/pi-mcp";
+import { randomUUID } from "node:crypto";
+import type { McpServerEntry } from "./agent-adapter.ts";
+import type { McpTool, McpToolResult } from "./mcp-server.ts";
 
-// Pi's side of an MCP server, like T3 Code's Pi bridge to its t3-code server: the server's tools become Pi tools
-// named `mcp__<server>__<tool>`, as Pi names MCP tools, and each call goes to the server.
+type Tool = Omit<McpTool, "call">;
 
-const hints: (keyof ToolAnnotations)[] = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
-
-/** Connects to `config` (an MCP server entry with `url` and `headers`) and returns its tools as Pi tools. */
-export async function connectMcpTools({ server, config }: { server: string; config: McpHttpServerConfig }) {
-  const client = new McpClient({ name: "hvc-pi", version: "1.0.0" });
-  try {
-    await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers, openGetStream: false }));
-    const tools = await client.listTools();
-    return {
-      server, instructions: client.instructions,
-      tools: tools.map((tool) => piTool(client, server, tool)),
-      close: () => client.close(),
-    };
-  } catch (error) {
-    await client.close().catch(() => {});
-    throw error;
+// The loopback servers in mcp-server.ts return JSON or a single SSE result
+// preceded by keep-alive comments. No sessions, pagination or GET stream.
+export async function connectThreadServer(config: McpServerEntry) {
+  const lifetime = new AbortController();
+  const protocolVersion = "2025-11-25";
+  async function request<T>(method: string, params: object, signal?: AbortSignal): Promise<T> {
+    const id = randomUUID();
+    const response = await fetch(config.url, {
+      method: "POST", redirect: "error",
+      headers: { ...config.headers, "content-type": "application/json", accept: "application/json, text/event-stream",
+        "mcp-protocol-version": protocolVersion },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      signal: AbortSignal.any([lifetime.signal, signal ?? AbortSignal.timeout(15_000)]),
+    });
+    if (!response.ok) throw new Error("HiveVibe Code tool server failed.");
+    const body = await response.text();
+    const data = response.headers.get("content-type") === "text/event-stream"
+      ? body.split("\n").find(line => line.startsWith("data: "))?.slice(6) : body;
+    const reply = JSON.parse(data ?? "");
+    if (reply.id !== id || reply.jsonrpc !== "2.0") throw new Error("Invalid tool response.");
+    if (reply.error) throw new Error(reply.error.message);
+    return reply.result;
   }
+  const info = await request<{ serverInfo: { name: string }; instructions?: string }>("initialize", {
+    protocolVersion, capabilities: {}, clientInfo: { name: "hvc", version: "1.0.0" },
+  });
+  return {
+    ...info,
+    listTools: async () => (await request<{ tools: Tool[] }>("tools/list", {})).tools,
+    // A card can remain open for the whole turn.
+    callTool: (name: string, args: Record<string, unknown>, { signal }: { signal?: AbortSignal } = {}) =>
+      request<McpToolResult>("tools/call", { name, arguments: args }, signal ?? lifetime.signal),
+    close: async () => lifetime.abort(),
+  };
 }
 
-function piTool(client: McpClient, server: string, tool: Tool) {
-  const annotations = Object.fromEntries(hints.flatMap((hint) =>
-    typeof tool.annotations?.[hint] === "boolean" ? [[hint, tool.annotations[hint]]] : []));
+export async function connectMcpTools({ server, config }: { server: string; config: McpServerEntry }) {
+  const client = await connectThreadServer(config);
+  const tools = await client.listTools();
   return {
-    name: createMcpToolName(server, tool.name),
-    label: tool.title ?? `${server}/${tool.name}`,
-    description: tool.description?.trim() || tool.title || `MCP tool ${tool.name} from server ${server}`,
-    parameters: normalizeMcpInputSchema(tool.inputSchema),
-    ...(Object.keys(annotations).length && { annotations }),
-    // A tool that changes something (request_secret hands over a file for a command) finishes before the next starts.
-    ...(annotations.readOnlyHint !== true && { executionMode: "sequential" }),
-    async execute(_toolCallID: string, params: Record<string, unknown> | undefined, signal?: AbortSignal) {
-      // The server's tools keep their own limits: request_secret waits for the user and ends with the turn.
-      const result = await client.callTool(tool.name, params ?? {}, { signal, timeoutMs: 0 });
-      const content = await toMcpModelContent(server, result);
-      if (result.isError && !content.some((block) => block.type === "text" && block.text)) {
-        content.push({ type: "text", text: `MCP tool ${server}/${tool.name} returned an error` });
-      }
-      return { content, details: { server, tool: tool.name }, ...(result.isError && { isError: true }) };
-    },
+    server, instructions: client.instructions, close: client.close,
+    tools: tools.map(tool => ({
+      name: `mcp__${server}__${tool.name}`,
+      label: tool.title ?? `${server}/${tool.name}`,
+      description: tool.description,
+      parameters: tool.inputSchema,
+      annotations: tool.annotations,
+      ...(tool.annotations?.readOnlyHint !== true && { executionMode: "sequential" as const }),
+      async execute(_id: string, params: Record<string, unknown> = {}, signal?: AbortSignal) {
+        const result = await client.callTool(tool.name, params, { signal });
+        return { ...result, details: { server, tool: tool.name } };
+      },
+    })),
   };
 }

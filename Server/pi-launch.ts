@@ -1,9 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
-import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import { piProviderConfig, type SafeProviderConfig } from "./pi-provider-config.ts";
+import type { ThinkingLevel } from "./pi-protocol.ts";
+import { readPiProviders } from "./pi-providers.ts";
+import type { SafeProviderConfig } from "./pi-provider-config.ts";
 import { otherAgentSkillDirs } from "./agent-skills.ts";
 import { isPiKeychainReference, piKeychainCommand } from "./pi-key-reference.ts";
 
@@ -56,7 +56,7 @@ function trust(cwd: string, home: string, fallback: unknown) {
   return fallback === "always";
 }
 
-export async function cliModel(config: PiConfig) {
+export async function cliModel(config: PiConfig, project?: string) {
   const login = config.provider.startsWith("pi:");
   const local = config.provider === "local";
   const id = config.provider.replace(/^pi(?:-key)?:/, "");
@@ -65,25 +65,24 @@ export async function cliModel(config: PiConfig) {
       (!login && !local && !config.provider.startsWith("pi-key:") && !["openai", "anthropic"].includes(config.provider))) {
     throw new Error("Choose a provider and enter a model ID in Settings.");
   }
-  const providers = new Map(builtinProviders().map(provider => [provider.id, provider]));
-  const configured = await piProviderConfig(id => providers.get(id));
-  const provider = configured.providers.get(id) ?? providers.get(id);
-  const name = configured.customProviderIds.get(id) ?? id;
-  const models = provider?.getModels() ?? [];
+  const configured = local ? undefined : await readPiProviders({ project });
+  const provider = configured?.providers.get(id);
+  const name = configured?.customProviderIds.get(id) ?? id;
+  const models = provider?.models ?? [];
   const selected = models.find(model => model.id === config.model);
   if (!local && (!selected || !provider)) {
     throw new Error("This model is unavailable. Check Pi’s models.json and refresh Providers in Settings.");
   }
-  if (login && !provider?.auth?.oauth) throw new Error("This Pi provider has no sign-in.");
-  if (!local && !login && !provider?.auth?.apiKey) throw new Error("This Pi provider has no API key entry.");
+  if (login && !provider?.oauth) throw new Error("This Pi provider has no sign-in.");
+  if (!local && !login && !provider?.apiKey) throw new Error("This Pi provider has no API key entry.");
   const directory = process.env.HVC_LOGIN_DIR ?? process.env.HVC_PI_HOME;
   const authFile = directory && join(directory, "auth.json");
   const stored = authFile && readConfig(authFile)[name];
   const command = piKeychainCommand(process.env.HVC_KEYCHAIN_SERVICE ?? "com.hivevibe.code.model-key", config.provider);
   const shared = !login && !local && command && isPiKeychainReference(stored, command);
   return {
-    name, models, login, provider, selected,
-    definition: local ? localProvider(config) : configured.modelsConfig[name],
+    name, models, login, selected,
+    definition: local ? localProvider(config) : configured?.modelsConfig[name],
     authFile: login && stored?.type === "oauth" ? authFile : undefined, shared: shared ? command : undefined,
   };
 }

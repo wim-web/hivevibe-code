@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -38,12 +39,14 @@ function fixture(t: TestContext) {
   });
 
   function start(provider: string, { method, auth, env }: { method?: string; auth?: string; env?: NodeJS.ProcessEnv } = {}) {
-    const child = spawn(process.execPath, ["--import", "./fixtures/login-upstream.ts", "./login.ts"], {
+    const child = spawn(process.execPath, ["./login.ts"], {
       cwd: import.meta.dirname,
       env: {
         HOME: root, TMPDIR: root, PI_TELEMETRY: "0", PI_CODING_AGENT_DIR: agentDir,
-        HVC_LOGIN_DIR: loginDir, HVC_OAUTH_FIXTURE_LOG: requests,
-        HVC_LOGIN_FIXTURE_CALLBACK_FILE: callbackFile, ...env,
+        HVC_LOGIN_DIR: loginDir, ...env,
+        HVC_PI_BINARY: fixturePi({ directory: root, preload: join(import.meta.dirname, "fixtures/login-upstream.ts"),
+          env: { HVC_OAUTH_FIXTURE_LOG: requests, HVC_LOGIN_FIXTURE_CALLBACK_FILE: callbackFile,
+            HVC_LOGIN_FIXTURE_MODE: env?.HVC_LOGIN_FIXTURE_MODE ?? "" } }).binary,
       },
       timeout: 8_000,
       killSignal: "SIGKILL",
@@ -97,7 +100,7 @@ function loopback(callback: URL) {
   return fetch(callback, { signal: AbortSignal.timeout(3_000), redirect: "error" });
 }
 
-test("ChatGPT sign-in defaults to browser login and saves only its provider after the SDK callback", async (t) => {
+test("ChatGPT sign-in defaults to browser login and saves only its provider after the CLI callback", async (t) => {
   const pi = fixture(t);
   pi.seed(existing);
   const child = pi.start("openai-codex");
@@ -108,9 +111,8 @@ test("ChatGPT sign-in defaults to browser login and saves only its provider afte
   const prompt = await child.receive("prompt");
   assert.equal(prompt.kind, "manual_code");
   child.send({ type: "answer", id: prompt.id + 1, value: "stale-response" });
-  const callback = new URL(readFileSync(pi.callbackFile, "utf8"));
-  assert.equal(callback.pathname, callbackURL(url).pathname);
-  assert.equal(callback.search, callbackURL(url).search);
+  const callback = callbackURL(url);
+  callback.port = readFileSync(pi.callbackFile, "utf8");
   const wrong = new URL(callback);
   wrong.searchParams.set("state", "wrong");
   assert.equal((await loopback(wrong)).status, 400);
@@ -132,7 +134,8 @@ test("Claude browser sign-in completes on the default path without entering a co
   const { url } = await child.receive("browser");
   assert.equal(new URL(url).origin, "https://claude.ai");
   const prompt = await child.receive("prompt");
-  const callback = new URL(readFileSync(pi.callbackFile, "utf8"));
+  const callback = callbackURL(url);
+  callback.port = readFileSync(pi.callbackFile, "utf8");
   assert.equal(callback.searchParams.get("state"), new URL(url).searchParams.get("state"));
   assert.equal((await loopback(callback)).status, 200);
   assert.equal((await child.receive("dismissPrompt")).id, prompt.id);

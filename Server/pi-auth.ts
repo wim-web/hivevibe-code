@@ -3,7 +3,6 @@ import { mkdir, open, readFile, realpath, rename, stat, unlink } from "node:fs/p
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AuthOperationOptions } from "@earendil-works/pi-ai";
 
 const { lock } = createRequire(import.meta.url)("proper-lockfile") as {
   lock(path: string, options: { stale: number; onCompromised(error: Error): void }): Promise<() => Promise<void>>;
@@ -38,7 +37,7 @@ export class FileAuthStorageBackend {
 
   async withLockAsync<T>(
     fn: (current: string | undefined) => { result: T; next?: string } | Promise<{ result: T; next?: string }>,
-    { signal }: AuthOperationOptions = {}
+    { signal }: { signal?: AbortSignal } = {}
   ): Promise<T> {
     signal?.throwIfAborted();
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });

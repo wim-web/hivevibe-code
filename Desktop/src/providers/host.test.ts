@@ -8,7 +8,7 @@ import type { Workspace } from "../domain";
 import type { ProviderRequest } from "./contract";
 import { createProviderHost } from "./host";
 import { piLaunchArguments } from "./launchArguments";
-import { modelSettings, normalizeLocalEndpoint } from "./model";
+import { defaultModelID, modelSettings, normalizeLocalEndpoint } from "./model";
 
 const projectID = "5FBB3313-1627-421C-AC23-149C370EB54F";
 const threadID = "CCB9AB75-6EE6-4C7B-A64D-6DF2971C4980";
@@ -174,7 +174,27 @@ describe("provider host", () => {
     expect(workspace.providers?.codex?.modelOrder).toEqual([second, first]);
   });
 
-  it("discovers CLI options and bundled providers, preserves OAuth identity, and validates model/permission picks", async () => {
+  it("uses a model offered by Pi when a previous default has been retired", () => {
+    expect(defaultModelID("openai", {
+      id: "openai", name: "OpenAI", defaultModel: "available", models: [{id: "available", name: "Available"}],
+    })).toBe("available");
+  });
+
+  it("reports a missing Pi CLI while retaining the cached models and other CLI providers", async () => {
+    const {host, server} = await fixture();
+    await host.refresh();
+    await writeFile(join(server, "pi-catalog.ts"), `
+      process.stdin.once("data", () => console.log(JSON.stringify({type: "catalog", error: "unavailable", piInstalled: false})));
+    `);
+    const list = await host.refresh();
+    expect(list.piInstalled).toBe(false);
+    expect(list.entries.find(entry => entry.id === "pi:openai-codex")).toMatchObject({
+      status: "error", models: [expect.objectContaining({id: "gpt-6.2-sol"})],
+    });
+    expect(list.entries.find(entry => entry.id === "codex")?.status).toBe("ready");
+  });
+
+  it("discovers CLI options and Pi providers, preserves OAuth identity, and validates model/permission picks", async () => {
     const {host, workspace, loginDirectory, root} = await fixture();
     const {entries, addable} = await host.refresh();
     const profile = entries.find(({id}) => id === "pi:openai-codex")?.profiles[0];

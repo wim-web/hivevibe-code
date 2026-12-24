@@ -2,61 +2,42 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { envApiKeyAuth } from "@earendil-works/pi-ai";
-import type { Api, Model, ModelCost, Provider } from "@earendil-works/pi-ai";
-import { ProviderCompatSchema } from "@earendil-works/pi-ai/providers/compat-schema";
-import {
-  ModelCostSchema, ModelInputLimitsSchema, ModelInputModalitySchema, ModelPromptCacheSchema, ThinkingLevelMapSchema,
-} from "@earendil-works/pi-ai/providers/model-schema";
-import { arr, bool, compile, lit, map, num, obj, opt, str, unknown, unsafe } from "@earendil-works/pi-schema";
-import type { Static } from "@earendil-works/pi-schema";
+import { z } from "zod";
+import type { PiProvider } from "./pi-protocol.ts";
 
 const maxFileBytes = 4 * 1024 * 1024;
-const identifier = str({ minLength: 1 });
-const parameters = map(unknown());
+const identifier = z.string().min(1);
+const parameters = z.record(z.string(), z.unknown());
 const modelFields = {
-  name: opt(identifier),
-  reasoning: opt(bool()),
-  thinkingLevelMap: opt(ThinkingLevelMapSchema),
-  input: opt(arr(ModelInputModalitySchema)),
-  inputLimits: opt(ModelInputLimitsSchema),
-  promptCache: opt(ModelPromptCacheSchema),
-  contextWindow: opt(num({ exclusiveMinimum: 0 })),
-  maxTokens: opt(num({ exclusiveMinimum: 0 })),
-  samplingParams: opt(parameters),
-  samplingParamsByThinkingLevel: opt(obj({
-    off: opt(parameters), minimal: opt(parameters), low: opt(parameters), medium: opt(parameters),
-    high: opt(parameters), xhigh: opt(parameters), max: opt(parameters),
-  })),
-  compat: opt(ProviderCompatSchema),
+  name: identifier.optional(),
+  reasoning: z.boolean().optional(),
+  thinkingLevelMap: z.record(z.string(), z.string().nullable()).optional(),
+  input: z.array(z.enum(["text", "image"])).optional(),
+  inputLimits: parameters.optional(),
+  promptCache: parameters.optional(),
+  contextWindow: z.number().positive().optional(),
+  maxTokens: z.number().positive().optional(),
+  samplingParams: parameters.optional(),
+  samplingParamsByThinkingLevel: z.record(z.string(), parameters).optional(),
+  compat: parameters.optional(),
+  cost: parameters.optional(),
 };
-const { required: _, ...partialCost } = ModelCostSchema;
-const providerSchema = obj({
-  name: opt(identifier),
-  baseUrl: opt(identifier),
-  api: opt(identifier),
-  apiKey: opt(identifier),
-  oauth: opt(lit("radius")),
-  headers: opt(map(str())),
-  compat: opt(ProviderCompatSchema),
-  authHeader: opt(bool()),
-  models: opt(arr(obj({
-    ...modelFields, id: identifier, api: opt(identifier), baseUrl: opt(identifier),
-    cost: opt(ModelCostSchema), headers: opt(map(str())),
-  }))),
-  modelOverrides: opt(map(obj({
-    ...modelFields, cost: opt(unsafe<Partial<ModelCost>>(partialCost)), headers: opt(map(str())),
-  }))),
-});
-const checkProvider = compile(providerSchema).check;
-type ProviderConfig = Static<typeof providerSchema>;
 
-type SafeModel = Omit<NonNullable<ProviderConfig["models"]>[number], "headers">;
-type SafeOverride = Omit<NonNullable<ProviderConfig["modelOverrides"]>[string], "headers">;
-export type SafeProviderConfig = Omit<ProviderConfig, "apiKey" | "headers" | "oauth" | "models" | "modelOverrides"> & {
-  models?: SafeModel[];
-  modelOverrides?: Record<string, SafeOverride>;
-};
+// Only project model fields. Pi validates their provider-specific schemas on reload.
+// In particular, never forward auth commands, headers or new top-level fields.
+const providerSchema = z.object({
+  name: identifier.optional(),
+  baseUrl: identifier.optional(),
+  api: identifier.optional(),
+  compat: parameters.optional(),
+  authHeader: z.boolean().optional(),
+  oauth: z.never().optional(),
+  models: z.array(z.object({
+    ...modelFields, id: identifier, api: identifier.optional(), baseUrl: identifier.optional(),
+  })).optional(),
+  modelOverrides: z.record(z.string(), z.object(modelFields)).optional(),
+});
+export type SafeProviderConfig = z.infer<typeof providerSchema>;
 
 const customApis = new Set(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]);
 
@@ -81,7 +62,7 @@ function parseModels(content: string): Record<string, unknown> {
   return parsed.providers;
 }
 
-async function loadModels(path: string) {
+async function loadModels(path: string): Promise<Record<string, unknown>> {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
@@ -103,134 +84,51 @@ async function loadModels(path: string) {
   }
 }
 
-function mergeCompat(base: Model<Api>["compat"], override: SafeModel["compat"]): Model<Api>["compat"] {
-  if (!override) return base;
-  const result: Record<string, unknown> = { ...base, ...override };
-  const baseFields: Record<string, unknown> = { ...base };
-  const overrideFields: Record<string, unknown> = { ...override };
-  for (const key of ["openRouterRouting", "vercelGatewayRouting", "chatTemplateKwargs", "chatTemplateArgs"]) {
-    const earlier = baseFields[key];
-    const later = overrideFields[key];
-    if (objectRecord(earlier) || objectRecord(later)) {
-      result[key] = { ...objectRecord(earlier) && earlier, ...objectRecord(later) && later };
+function configuredProvider(id: string, definition: SafeProviderConfig, base?: PiProvider) {
+  const { api, models } = definition;
+  const endpoint = base ? undefined : customEndpoint(definition.baseUrl);
+  if (base) {
+    if (definition.baseUrl && !base.models.some(model => model.baseUrl === definition.baseUrl)) return;
+    if (api && !base.models.some(model => model.api === api)) return;
+  } else if (!endpoint || !models?.length) return;
+  for (const model of models ?? []) {
+    const modelApi = model.api ?? api;
+    if (base) {
+      if (!base.models.some(entry => (!modelApi || entry.api === modelApi) &&
+          (!model.baseUrl || entry.baseUrl === model.baseUrl))) return;
+    } else if (!customApis.has(modelApi ?? "") || (model.baseUrl && customEndpoint(model.baseUrl)?.href !== endpoint!.href)) {
+      return;
     }
   }
-  return result as Model<Api>["compat"];
-}
-
-function overrideModel(model: Model<Api>, override: SafeOverride): Model<Api> {
-  const { thinkingLevelMap, cost, inputLimits, promptCache, samplingParams, samplingParamsByThinkingLevel, compat, ...fields } = override;
-  const byLevel = { ...model.samplingParamsByThinkingLevel };
-  for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const) {
-    const params = samplingParamsByThinkingLevel?.[level];
-    if (params) byLevel[level] = { ...byLevel[level], ...params };
-  }
-  return {
-    ...model, ...fields,
-    thinkingLevelMap: thinkingLevelMap ? { ...model.thinkingLevelMap, ...thinkingLevelMap } : model.thinkingLevelMap,
-    cost: cost ? { ...model.cost, ...cost } : model.cost,
-    inputLimits: inputLimits ? {
-      ...model.inputLimits, ...inputLimits,
-      images: inputLimits.images ? {
-        ...model.inputLimits?.images, ...inputLimits.images,
-        resize: inputLimits.images.resize ? { ...model.inputLimits?.images?.resize, ...inputLimits.images.resize } : model.inputLimits?.images?.resize,
-      } : model.inputLimits?.images,
-    } : model.inputLimits,
-    promptCache: promptCache ? { ...model.promptCache, ...promptCache } : model.promptCache,
-    samplingParams: samplingParams ? { ...model.samplingParams, ...samplingParams } : model.samplingParams,
-    samplingParamsByThinkingLevel: samplingParamsByThinkingLevel ? byLevel : model.samplingParamsByThinkingLevel,
-    compat: mergeCompat(model.compat, compat),
-  };
-}
-
-type CatalogProvider = Pick<Provider, "id" | "name" | "auth" | "getModels">;
-
-function configuredProvider(id: string, definition: ProviderConfig, base: Provider | undefined) {
-  const { api, compat, authHeader, models, modelOverrides } = definition;
-  if (definition.oauth) return;
-  const baseModels = base?.getModels() ?? [];
-  const endpoint = base ? undefined : customEndpoint(definition.baseUrl);
-  if (base ? definition.baseUrl && !baseModels.some(model => model.baseUrl === definition.baseUrl) :
-      !endpoint || !models?.length) return;
   const baseUrl = endpoint?.href;
   const providerID = base ? id : "custom-" + createHash("sha256").update(id + "\0" + baseUrl).digest("hex").slice(0, 32);
   const name = base?.name ?? `${definition.name ?? id} (${endpoint!.host})`;
-
-  // Keep model metadata, excluding any configured headers, credential values, and OAuth hooks.
-  const config: SafeProviderConfig = {
-    name, baseUrl, api, compat, authHeader: !base && authHeader,
-    models: models?.map(({ headers, ...model }) => model),
-    modelOverrides: modelOverrides && Object.fromEntries(Object.entries(modelOverrides)
-      .map(([key, { headers, ...model }]) => [key, model])),
-  };
-
-  const chatModels = new Map<string, Model<Api>>(baseModels.map(model => [model.id, { ...model, compat: mergeCompat(model.compat, compat) }]));
-  const destinations = new Set(baseModels.map(model => model.api + "\0" + model.baseUrl));
-  for (const model of config.models ?? []) {
-    const { id: modelID, api: modelAPI, baseUrl: modelURL, compat: modelCompat, ...fields } = model;
-    const current = [...chatModels.values()];
-    const selectedAPI = modelAPI ?? api;
-    const defaults = chatModels.get(modelID) ?? current.find(entry => entry.api === selectedAPI) ??
-      current.find(entry => entry.api === "openai-completions") ?? current[0];
-    const modelApi = selectedAPI ?? defaults?.api;
-    const url = modelURL ?? baseUrl ?? defaults?.baseUrl;
-    if (!modelApi || !url || (base ? !destinations.has(modelApi + "\0" + url) :
-        !customApis.has(modelApi) || customEndpoint(url)?.href !== baseUrl)) return;
-    chatModels.set(modelID, {
-      name: modelID, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 16384,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      ...fields, id: modelID, provider: providerID, api: modelApi, baseUrl: url,
-      compat: mergeCompat(mergeCompat(undefined, compat), modelCompat),
-    });
-  }
-  for (const [modelID, override] of Object.entries(config.modelOverrides ?? {})) {
-    const model = chatModels.get(modelID);
-    if (model) chatModels.set(modelID, overrideModel(model, override));
-  }
-  const allChatModels = [...chatModels.values()];
-  const provider: CatalogProvider = {
-    id: providerID, name,
-    auth: base?.auth ?? { apiKey: envApiKeyAuth("API key", []) },
-    getModels: () => allChatModels,
-  };
-  return { provider, config };
+  return { providerID, config: { ...definition, name, baseUrl, authHeader: !base && definition.authHeader } };
 }
 
-interface PiProviderConfig {
-  providers: Map<string, CatalogProvider>;
-  customProviderIds: Map<string, string>;
-  modelsConfig: Record<string, SafeProviderConfig>;
-  invalid?: boolean;
+export async function readPiConfig(directory = process.env.HVC_LOGIN_DIR ?? process.env.HVC_PI_HOME ?? process.env.PI_CODING_AGENT_DIR) {
+  const definitions = new Map<string, SafeProviderConfig>();
+  let invalid = false;
+  if (directory && isAbsolute(directory)) {
+    try {
+      for (const [id, definition] of Object.entries(await loadModels(join(directory, "models.json")))) {
+        const parsed = providerSchema.safeParse(definition);
+        if (!/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(id) || Object.hasOwn(Object.prototype, id) || !parsed.success) {
+          invalid = true;
+        } else definitions.set(id, parsed.data);
+      }
+    } catch { invalid = true; }
+  }
+  return { definitions, invalid };
 }
 
-export async function piProviderConfig(
-  builtin: (id: string) => Provider | undefined,
-  directory = process.env.HVC_LOGIN_DIR ?? process.env.HVC_PI_HOME ?? process.env.PI_CODING_AGENT_DIR,
-): Promise<PiProviderConfig> {
-  const providers = new Map<string, CatalogProvider>();
-  const customProviderIds = new Map<string, string>();
-  const modelsConfig: Record<string, SafeProviderConfig> = Object.create(null);
-  const config = { providers, customProviderIds, modelsConfig };
-  if (!directory || !isAbsolute(directory)) return config;
-  try {
-    let invalid = false;
-    for (const [id, definition] of Object.entries(await loadModels(join(directory, "models.json")))) {
-      if (!/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(id) || Object.hasOwn(Object.prototype, id) || !checkProvider(definition)) {
-        invalid = true;
-        continue;
-      }
-      const accepted = configuredProvider(id, definition, builtin(id));
-      if (accepted) {
-        const provider = accepted.provider;
-        providers.set(provider.id, provider);
-        if (provider.id !== id) customProviderIds.set(provider.id, id);
-        modelsConfig[id] = accepted.config;
-      } else {
-        invalid = true;
-      }
-    }
-    return { ...config, invalid: invalid || undefined };
-  } catch {
-    return { ...config, invalid: true };
+export function piProviderConfig(input: Awaited<ReturnType<typeof readPiConfig>>, builtin: Map<string, PiProvider>) {
+  const accepted = new Map<string, { providerID: string; config: SafeProviderConfig }>();
+  let invalid = input.invalid;
+  for (const [id, definition] of input.definitions) {
+    const provider = configuredProvider(id, definition, builtin.get(id));
+    if (provider) accepted.set(id, provider);
+    else invalid = true;
   }
+  return { accepted, invalid };
 }

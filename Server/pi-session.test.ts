@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseSessionEntries, SessionManager } from "./pi-session.ts";
 import { freshContextType, visibleSessionEntries } from "./thread-history.ts";
+import { fixtureHistory } from "./fixtures/pi-history.ts";
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
+import { startPiRpc } from "./pi-rpc.ts";
 
-const { SessionManager: PiSessionManager } = await import("@earendil-works/pi-coding-agent");
-
-test("starts a Pi session with the thread ID and follows the external writer", (t) => {
+test("starts a Pi session with the thread ID and follows the external writer", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "hvc-pi-session-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const sessionDir = join(cwd, "sessions");
@@ -20,7 +21,7 @@ test("starts a Pi session with the thread ID and follows the external writer", (
   assert.deepEqual(parseSessionEntries(readFileSync(file, "utf8")), [session.getHeader()]);
   assert.throws(() => SessionManager.create(cwd, sessionDir, { id }), { code: "EEXIST" });
 
-  const pi = PiSessionManager.open(file, sessionDir);
+  const pi = fixtureHistory(SessionManager.open(file, sessionDir));
   assert.equal(pi.getSessionId(), id);
   const first = pi.appendMessage({ role: "user", content: "Before /clear", timestamp: Date.now() });
   session.reload();
@@ -31,8 +32,19 @@ test("starts a Pi session with the thread ID and follows the external writer", (
   assert.deepEqual(session.getBranch().map(({ id }) => id), [marker]);
   assert.deepEqual(visibleSessionEntries(session).map(({ id }) => id), [first, marker]);
 
-  const reopened = PiSessionManager.open(file, sessionDir);
-  assert.deepEqual(reopened.buildSessionContext().messages, []);
+  const reopened = fixtureHistory(SessionManager.open(file, sessionDir));
+  // Opening a file in Pi can append a model or thinking-level change.
+  const copy = join(cwd, "snapshot.jsonl");
+  copyFileSync(file, copy);
+  const cli = startPiRpc({
+    cwd, args: ["--session", copy, "--session-dir", sessionDir, "--no-extensions", "--no-mcp", "--no-approve"],
+    env: { HOME: cwd, HVC_PI_BINARY: fixturePi({ directory: cwd }).binary, PI_CODING_AGENT_DIR: join(cwd, "agent"), PI_OFFLINE: "1" },
+    onEvent() {}, onExit() {},
+  });
+  try {
+    assert.equal((await cli.request({ type: "get_state" })).sessionId, id);
+    assert.deepEqual((await cli.request({ type: "get_messages" })).messages, []);
+  } finally { await cli.close(); }
   const second = reopened.appendMessage({ role: "user", content: "After /clear", timestamp: Date.now() });
   session.reload();
   assert.deepEqual(session.getBranch().map(({ id }) => id), [marker, second]);
@@ -99,7 +111,7 @@ test("older linear Pi history stays readable and migrates when appending", (t) =
   assert.equal(readFileSync(file, "utf8"), previous);
   assert.deepEqual(session.getBranch().map((entry) => entry.type === "message" && entry.message.role), ["user", "custom"]);
   const leaf = session.appendCustomEntry("hvc.test");
-  const reopened = PiSessionManager.open(file, cwd);
+  const reopened = SessionManager.open(file, cwd);
   assert.equal(reopened.getHeader()?.version, 3);
   assert.equal(reopened.getLeafId(), leaf);
   assert.equal(reopened.getBranch().length, 3);
@@ -113,7 +125,7 @@ test("the CLI will resume a relocated thread in its current checkout", (t) => {
   const file = original.getSessionFile()!;
   const current = SessionManager.open(file, root, root);
   current.syncWorkingDirectory();
-  const reopened = PiSessionManager.open(file);
+  const reopened = SessionManager.open(file);
   assert.equal(reopened.getSessionId(), original.getSessionId());
   assert.equal(reopened.getCwd(), root);
   assert.equal(reopened.getLeafId(), original.getLeafId());

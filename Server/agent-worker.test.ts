@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { createHistory } from "./fixtures/pi-history.ts";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { agentMessagesFile, agentThreadFile } from "./agent-transcript.ts";
@@ -856,15 +856,14 @@ test("a quoted message stays reference text and never authorizes the source thre
 test("an agent reads an attached Pi thread with read_thread", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const piThread = randomUUID().toUpperCase();
   const piDir = join(home, "sessions", piThread);
   mkdirSync(piDir, { recursive: true });
-  const manager = SessionManager.create(home, piDir, { id: piThread });
+  const manager = createHistory(home, piDir, { id: piThread });
   manager.appendMessage({ role: "user", content: [{ type: "text", text: "Pi question" }], timestamp: Date.now() });
   manager.appendMessage({
     role: "assistant", content: [{ type: "text", text: "Pi answer" }], stopReason: "stop", timestamp: Date.now(),
-  } as AssistantMessage);
+  });
 
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase(), {
@@ -882,15 +881,14 @@ test("an agent reads an attached Pi thread with read_thread", async (t) => {
 test("a merged-back fork leads the agent's prompt, and the transcript keeps the user's words", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "hvc-agent-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   const fork = randomUUID().toUpperCase();
   const forkDir = join(home, "sessions", fork);
   mkdirSync(forkDir, { recursive: true });
-  const manager = SessionManager.create(home, forkDir, { id: fork });
+  const manager = createHistory(home, forkDir, { id: fork });
   manager.appendMessage({ role: "user", content: [{ type: "text", text: "Fork question" }], timestamp: Date.now() });
   manager.appendMessage({
     role: "assistant", content: [{ type: "text", text: "Fork answer" }], stopReason: "stop", timestamp: Date.now(),
-  } as AssistantMessage);
+  });
 
   const worker = startWorker(t, home);
   worker.send(openCommand(home, randomUUID().toUpperCase()));

@@ -46,13 +46,13 @@ beforeEach(() => {
     [foreignPath]: { version: "1.0.0", os: [`!${process.platform}`] },
   };
   const serverDependencies = {
-    "@earendil-works/pi-ai": "1.0.0",
-    "@earendil-works/pi-mcp": "1.0.0",
+    "ajv": "1.0.0",
+    "zod": "1.0.0",
     "proper-lockfile": "1.0.0",
   };
   const serverPackages = {
-    "node_modules/@earendil-works/pi-ai": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } },
-    "node_modules/@earendil-works/pi-mcp": { version: "1.0.0" },
+    "node_modules/ajv": { version: "1.0.0", optionalDependencies: { "unused-agent": "1.0.0" } },
+    "node_modules/zod": { version: "1.0.0" },
     "node_modules/proper-lockfile": { version: "1.0.0" },
     ["node_modules/" + piSdk]: { version: "1.0.0", dev: true },
   };
@@ -102,7 +102,7 @@ test("stages the compiled application and pinned runtime dependencies", () => {
     "app/node_modules/@napi-rs/native-optional/package.json",
     `app/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
     "Server/worker.ts", "Server/provider.ts", "Server/package-lock.json",
-    "Server/node_modules/@earendil-works/pi-ai/package.json", "Server/node_modules/@earendil-works/pi-mcp/package.json",
+    "Server/node_modules/ajv/package.json", "Server/node_modules/zod/package.json",
     "Server/node_modules/proper-lockfile/package.json",
     "Remote/server/server.js", "Remote/client/assets/index.js",
   ]) expect(existsSync(join(resources, path)), path).toBe(true);
@@ -130,3 +130,21 @@ test("rejects dependencies whose installed versions differ from the lock", () =>
   expect(stage).toThrow(/nested@1\.0\.0/);
   expect(existsSync(join(repository, "Test.app"))).toBe(false);
 });
+
+test("keeps Pi SDK packages out of development and production dependency trees", () => {
+  for (const project of ["Server", "Desktop", "Remote"]) {
+    const lock = JSON.parse(readFileSync(join(import.meta.dirname, "../..", project, "package-lock.json"), "utf8"));
+    expect(Object.keys(lock.packages).filter(path => /node_modules\/@(?:earendil-works|mariozechner)\/pi-/.test(path))).toEqual([]);
+  }
+});
+
+test.each(["@earendil-works/pi-ai", "@earendil-works/pi-mcp", "@mariozechner/pi-coding-agent"])(
+  "rejects a nested Pi dependency %s", name => {
+    const lock = JSON.parse(readFileSync(join(repository, "Server/package-lock.json"), "utf8"));
+    const nested = "node_modules/ajv/node_modules/" + name;
+    lock.packages["node_modules/ajv"].dependencies = { [name]: "1.0.0" };
+    lock.packages[nested] = { version: "1.0.0" };
+    write("Server/package-lock.json", lock);
+    dependency("Server", nested);
+    expect(stage).toThrow(/Pi packages must stay outside the app/);
+  });

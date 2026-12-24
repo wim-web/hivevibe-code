@@ -37,10 +37,10 @@ HiveVibe Code は、Mac 上のプロジェクトで AI コーディングエー�
 Pi 経由のモデル（ローカルモデルを含む）を使うには、Mac に [Pi CLI](https://pi.dev/) 1.10.0 以降をインストールします。すでにターミナルや Paseo、T3 Code で使っている場合は、同じ `pi` が PATH にあれば使えます。npm で検証済みの版を入れる場合は Node.js 22.19 以降が必要です。
 
 ```sh
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.11.0
 ```
 
-インストール後は **設定 → プロバイダー → 更新** を押します。Pi CLI がなくても保存済みの会話を読めます。Codex、Claude Code、GitHub Copilot、OpenCode を直接使う場合も Pi CLI は不要です。
+インストール後や Pi CLI の更新後は **設定 → プロバイダー → 更新** を押します。モデル一覧、起動前の確認、ログイン、認証の更新、会話の実行には同じ外部 Pi CLI を使います。Pi CLI がなくても保存済みの会話を読めます。Codex、Claude Code、GitHub Copilot、OpenCode を直接使う場合も Pi CLI は不要です。
 
 ### API キーを他の Pi クライアントと共有する
 
@@ -83,7 +83,7 @@ npm --prefix Desktop run package:mac
 
 ### ヘッドレス検証
 
-テストでは開発用依存関係の Pi CLI を一時ディレクトリから呼び出します。配布版には `pi-coding-agent` を含めません。モデル一覧とログインには `pi-ai`、ツール連携には `pi-mcp` を使用します。
+Pi SDK は開発用、配布用ともに依存関係に含めません。検証スクリプトは npm から固定バージョンの Pi CLI と拡張ローダーを取得し、ハッシュを照合して一時ディレクトリで実行します。初回はネットワーク接続が必要です。
 
 依存パッケージのインストール後、アプリを起動せずに[PR と同じ検証](.github/workflows/verify.yml)を実行できます。
 

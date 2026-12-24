@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
+import { connectThreadServer } from "./mcp-bridge.ts";
 import { startMcpServer } from "./mcp-server.ts";
 import { copyWidgets, createVisualizeTools, piShowWidget, piWidget, visualizeServerName, widgetFolder } from "./visualize-tools.ts";
 import type { Permission } from "./agent-adapter.ts";
@@ -23,8 +23,7 @@ function folder(t: TestContext) {
 async function serve(t: TestContext, options: VisualizeToolsOptions) {
   const server = await startMcpServer({ name: visualizeServerName, tools: createVisualizeTools(options).tools });
   t.after(() => server.close());
-  const client = new McpClient({ name: "another-agent", version: "1.0.0" });
-  await client.connect(new StreamableHttpTransport({ url: server.config.url, headers: server.config.headers }));
+  const client = await connectThreadServer(server.config);
   t.after(() => client.close());
   return { server, client };
 }

@@ -11,7 +11,8 @@ import {
   claudeWindows, codexWindows, copilotWindows
 } from "./limit-windows.ts";
 import { type LimitsFailure, getJSON, LimitsError, limitsFailure } from "./limits-request.ts";
-import type { OAuthCredential, Provider } from "@earendil-works/pi-ai";
+import type { OAuthCredential } from "./pi-protocol.ts";
+import { refreshPiLogin } from "./pi-providers.ts";
 import { FileAuthStorageBackend } from "./pi-auth.ts";
 
 interface LimitsRead {
@@ -20,7 +21,7 @@ interface LimitsRead {
 }
 
 interface ProviderEntry {
-  load?: () => Promise<Provider>;
+  refresh?: boolean;
   read: (credential: OAuthCredential, signal: AbortSignal) => Promise<LimitsRead>;
 }
 
@@ -39,14 +40,8 @@ const endpoints = {
 };
 
 const providers = new Map<string, ProviderEntry>([
-  ["anthropic", {
-    load: async () => (await import("@earendil-works/pi-ai/providers/anthropic")).anthropicProvider(),
-    read: readClaude,
-  }],
-  ["openai-codex", {
-    load: async () => (await import("@earendil-works/pi-ai/providers/openai-codex")).openaiCodexProvider(),
-    read: readCodex,
-  }],
+  ["anthropic", { refresh: true, read: readClaude }],
+  ["openai-codex", { refresh: true, read: readCodex }],
   // Copilot's quota is read with the GitHub token, which Pi stores as the refresh token and never rotates.
   ["github-copilot", { read: readCopilot }],
 ]);
@@ -110,10 +105,9 @@ async function savedCredential(id: string, entry: ProviderEntry, store: FileAuth
     catch { throw new LimitsError("unavailable"); }
     const current = usable(data[id]);
     if (!current) throw new LimitsError("signed_out");
-    if (!entry.load || current.expires > Date.now() + 60_000) return { result: current };
+    if (!entry.refresh || current.expires > Date.now() + 60_000) return { result: current };
     // Refresh as Pi does, under the same lock, so Pi and the workspace keep one rotating refresh token.
-    const oauth = (await entry.load()).auth?.oauth;
-    const updated = await oauth?.refresh(current, signal).catch(() => undefined);
+    const updated = await refreshPiLogin(id, current, signal).catch(() => undefined);
     const next = usable(updated);
     if (!next) throw new LimitsError("sign_in_again");
     return { result: next, next: JSON.stringify({ ...data, [id]: next }, null, 2) };

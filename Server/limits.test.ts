@@ -1,3 +1,4 @@
+import { fixturePi } from "../scripts/fixtures/pi-cli.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -39,6 +40,8 @@ function fixture(t: TestContext) {
       cwd: root,
       env: {
         PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root, PI_CODING_AGENT_DIR: join(root, "agent"),
+        HVC_PI_BINARY: fixturePi({ directory: root, preload: join(import.meta.dirname, "fixtures/limits-upstream.ts"),
+          env: { HVC_LIMITS_FIXTURE_LOG: log } }).binary,
         HVC_LOGIN_DIR: loginDir, HVC_LIMITS_FIXTURE_LOG: log, PI_OFFLINE: "1", PI_TELEMETRY: "0",
       },
       timeout: 10_000,

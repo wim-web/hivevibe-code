@@ -8,11 +8,10 @@ import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { installPiExtension, type PiBridge, type PiBridgeInit } from "./pi-extension.ts";
+import { fixtureCli } from "../scripts/fixtures/pi-cli.mjs";
+import { installPiExtension, type ExtensionAPI, type ToolDefinition, type PiBridge, type PiBridgeInit } from "./pi-extension.ts";
 
 const extensionPath = fileURLToPath(new URL("./pi-extension.ts", import.meta.url));
-const cliPath = fileURLToPath(new URL("./node_modules/.bin/pi", import.meta.url));
 
 function fixture(init: Partial<PiBridgeInit> = {}) {
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -97,7 +96,7 @@ test("the Pi extension gates tools and forwards HiveVibe Code results", async ()
   assert.deepEqual(pi.calls, ["write", "ls"].map((tool) => ({
     method: "approveTool", params: { tool, toolCallId: "call", args: { text: "[Pi login token removed]" } },
   })));
-  const result = await pi.tools.get("bridge_tool")!.execute("call", { value: "fixture" }, undefined, undefined, {} as never);
+  const result = await pi.tools.get("bridge_tool")!.execute("call", { value: "fixture" });
   assert.deepEqual(result, {
     content: [{ type: "text", text: "fixture [Pi login token removed]" }],
     details: { saved: "[Pi login token removed]" },
@@ -131,9 +130,10 @@ test("standalone Pi can use fd 3 when Bun cannot wrap it in a Socket", { timeout
 async function checkExternalPi(t: TestContext, nodeArgs: string[] = []) {
   const agentDir = await mkdtemp(join(tmpdir(), "hvc-pi-extension-"));
   t.after(() => rm(agentDir, { recursive: true, force: true }));
-  // The distributed extension has no adjacent installation of pi-coding-agent.
+  // The distributed extension must load without node_modules.
   const isolatedExtension = join(await realpath(agentDir), "pi-extension.ts");
   await copyFile(extensionPath, isolatedExtension);
+  await copyFile(join(import.meta.dirname, "pi-pipe.ts"), join(agentDir, "pi-pipe.ts"));
   const inspectPath = join(agentDir, "inspect.mjs");
   await writeFile(inspectPath, `export default (pi) => {
     pi.registerCommand("fixture-tools", {
@@ -146,7 +146,7 @@ async function checkExternalPi(t: TestContext, nodeArgs: string[] = []) {
     });
   };`);
   const child = spawn(process.execPath, [
-    ...nodeArgs, cliPath, "--agent-dir", agentDir, "--mode", "rpc", "--no-session", "--no-mcp",
+    ...nodeArgs, fixtureCli(), "--agent-dir", agentDir, "--mode", "rpc", "--no-session", "--no-mcp",
     "--no-approve", "--offline", "--extension", isolatedExtension, "--extension", inspectPath, "--model", "local/fixture",
   ], { cwd: agentDir, env: { PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
   t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
