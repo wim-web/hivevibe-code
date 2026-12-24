@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { account, cloudSettings, effectiveModel, locate, permission, workingDirectory, type Conversation, type ModelSettings, type ToolPermission } from "../domain";
 import type { ProviderHost } from "../providers/host";
@@ -45,7 +45,9 @@ export function workerEnvironment(env: NodeJS.ProcessEnv, root: string, model?: 
   const native = model && agentFamily(model.provider);
   for (const [key, value] of Object.entries(env)) {
     if (/^(HVC_|ELECTRON_|NODE_OPTIONS$|PI_|T3CODE_THREAD_ID$)/.test(key)) continue;
-    if (native || /^(HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|XDG_\w+|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM)$/.test(key)) {
+    // PATH can point to a launcher that needs its config path to locate the CLI.
+    const configPath = key.endsWith("_CONFIG") && value && isAbsolute(value);
+    if (native || configPath || /^(HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|XDG_\w+|GIT_CONFIG_GLOBAL|GIT_CONFIG_NOSYSTEM)$/.test(key)) {
       clean[key] = value;
     }
   }
