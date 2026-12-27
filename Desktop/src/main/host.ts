@@ -213,7 +213,8 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
     chat: async raw => {
       const request = chatRequest.parse(raw);
       if (request.action === "stop" && !request.sideChatID && await tasks.stopChild(request.threadID)) return;
-      return turns.chat(request);
+      await turns.chat(request);
+      if (request.action === "draft") return { draftRevision: snapshot().revision };
     },
     async terminal(request) { return terminal.handle(terminalRequest.parse(request)); },
     async git(value) {

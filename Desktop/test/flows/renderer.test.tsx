@@ -396,6 +396,43 @@ test("the Codex destination menu switches a draft and shows the Cloud destinatio
   });
 }, 20_000);
 
+test("plain typing keeps every character and the caret while desktop autosaves arrive", async () => {
+  await app.chat({ action: "draft", text: "[]", attachments: [] });
+  await waitFor(() => expect(app.thread().composerText).toBe("[]"));
+  await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
+  const field = composer();
+  await act(async () => { field.editor!.commands.setTextSelection(2); });
+  using reconfigure = vi.spyOn(field.editor!, "setOptions");
+  const selection = document.getSelection()!;
+  const english = "quick brown fox";
+  let typed = "";
+  for (const character of english + " 日本語の入力") {
+    await act(async () => {
+      const event = { bubbles: true, inputType: "insertText", data: character };
+      expect(field.dispatchEvent(new KeyboardEvent("keydown", { key: character, bubbles: true, cancelable: true }))).toBe(true);
+      expect(field.dispatchEvent(new InputEvent("beforeinput", { ...event, cancelable: true }))).toBe(true);
+      const node = selection.focusNode as Text;
+      const at = selection.focusOffset;
+      node.insertData(at, character);
+      selection.collapse(node, at + character.length);
+      field.dispatchEvent(new InputEvent("input", event));
+      field.dispatchEvent(new KeyboardEvent("keyup", { key: character, bubbles: true }));
+    });
+    typed += character;
+    if (typed === english) await act(async () => waitFor(() => expect(app.thread().composerText).toBe("[" + typed + "]")));
+    expect(composer()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    expect(field.textContent).toBe("[" + typed + "]");
+    expect(draftText(field)).toBe(field.textContent);
+    expect(selection.isCollapsed).toBe(true);
+    expect(selection.focusOffset).toBe(typed.length + 1);
+  }
+  await act(async () => waitFor(() => expect(app.thread().composerText).toBe("[" + typed + "]")));
+  expect(draftText(field)).toBe("[" + typed + "]");
+  expect(selection.focusOffset).toBe(typed.length + 1);
+  expect(reconfigure).not.toHaveBeenCalled();
+}, 20_000);
+
 test("a saved draft reaches the Server through the mounted renderer and comes back as a saved response", async () => {
   await act(async () => root.render(<DesktopRoot bridge={desktop}/>));
   expect(draftText(composer())).toBe(app.draft);

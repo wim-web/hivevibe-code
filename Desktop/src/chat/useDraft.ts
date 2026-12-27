@@ -20,17 +20,17 @@ function sameDraft(left: Draft, right: Draft) {
     });
 }
 
-interface PendingDraft {
-  invoke: ChatInvoke;
+interface DraftEdit {
   value: Draft;
-  error?: string;
+  write?: { invoke: ChatInvoke; error?: string };
+  revision?: number;
 }
 
 const unfinished = new Map<string, DraftWriter>();
 const visible = new Set<DraftWriter>();
 
 class DraftWriter {
-  private current?: PendingDraft;
+  private current?: DraftEdit;
   private listeners = new Set<() => void>();
   private tail = Promise.resolve();
   private queued?: () => void;
@@ -53,15 +53,15 @@ class DraftWriter {
 
   snapshot = () => this.current;
 
-  private publish(value?: PendingDraft) {
-    this.current = value;
-    if (value) unfinished.set(this.id, this);
+  private publish(edit?: DraftEdit) {
+    this.current = edit;
+    if (edit?.write) unfinished.set(this.id, this);
     else if (unfinished.get(this.id) === this) unfinished.delete(this.id);
     for (const notify of this.listeners) notify();
   }
 
   save = (value: Draft, invoke: ChatInvoke) => {
-    const edit = { value, invoke };
+    const edit = { value, write: { invoke } };
     this.publish(edit);
     clearTimeout(this.timer);
     this.queued = () => {
@@ -71,11 +71,14 @@ class DraftWriter {
       this.tail = this.tail.then(async () => {
         if (edit !== this.current) return;
         try {
-          await invoke({ action: "draft", ...value });
-          if (edit === this.current) this.publish();
+          const result = await invoke({ action: "draft", ...value });
+          // The workspace update can arrive after the write completes. Keep the
+          // editor's value in the same snapshot until the workspace catches up.
+          if (edit === this.current) this.publish({ value, revision: result?.draftRevision });
         } catch (error) {
           if (edit === this.current) {
-            this.publish({ ...edit, error: error instanceof Error ? error.message : t("Could not save the draft.", "下書きを保存できませんでした。") });
+            const message = error instanceof Error ? error.message : t("Could not save the draft.", "下書きを保存できませんでした。");
+            this.publish({ value, write: { invoke, error: message } });
           }
         }
       });
@@ -86,20 +89,27 @@ class DraftWriter {
   };
 
   flush = async (retry = false) => {
-    if (retry && this.current?.error) this.save(this.current.value, this.current.invoke);
+    if (retry && this.current?.write?.error) this.save(this.current.value, this.current.write.invoke);
     let pending;
     do {
       this.queued?.();
       pending = this.tail;
       await pending;
     } while (pending !== this.tail || this.queued);
-    if (this.current?.error) throw new Error(this.current.error);
+    if (this.current?.write?.error) throw new Error(this.current.write.error);
   };
 
-  adopt = () => {
+  adopt = (value?: Draft) => {
     this.queued = undefined;
     clearTimeout(this.timer);
-    this.publish();
+    this.publish(value && { value });
+  };
+
+  reconcile = (edit: DraftEdit, saved: Draft, revision?: number) => {
+    if (this.current !== edit || edit.write) return;
+    // Deleting and retyping can produce the same text as an older snapshot.
+    if (edit.revision !== undefined && revision !== undefined
+      ? revision >= edit.revision : sameDraft(edit.value, saved)) this.publish();
   };
 }
 
@@ -108,36 +118,26 @@ export async function flushComposerEdits(mode: "visible" | "quit" | "retryQuit" 
   await Promise.all([...writers].map(writer => writer.flush(mode === "retryQuit")));
 }
 
-export function useDraft(id: string, saved: Draft, invoke: ChatInvoke) {
+export function useDraft(id: string, saved: Draft, invoke: ChatInvoke, revision?: number) {
   const [writer] = useState(() => unfinished.get(id) ?? new DraftWriter(id));
-  const pending = useSyncExternalStore(writer.subscribe, writer.snapshot, writer.snapshot);
-  const [local, setLocal] = useState<Draft>(() => writer.snapshot()?.value ?? saved);
-  const [overriding, setOverriding] = useState(!!writer.snapshot());
-  const draft = pending?.value ?? (overriding ? local : saved);
+  const edit = useSyncExternalStore(writer.subscribe, writer.snapshot, writer.snapshot);
+  const draft = edit?.value ?? saved;
   const current = useRef(draft);
   current.current = draft;
 
   useEffect(() => {
-    if (!pending && overriding && sameDraft(local, saved)) setOverriding(false);
-  }, [saved, pending, local, overriding]);
-
-  function adopt(value?: Draft) {
-    setOverriding(!!value);
-    if (value) {
-      setLocal(value);
-      current.current = value;
-    }
-  }
+    if (edit) writer.reconcile(edit, saved, revision);
+  }, [writer, edit, saved, revision]);
 
   return {
-    draft, current, saveError: pending?.error, flush: writer.flush,
+    draft, current, saveError: edit?.write?.error, flush: writer.flush,
     save(value: Draft) {
-      adopt(value);
+      current.current = value;
       writer.save(value, invoke);
     },
     adopt(value?: Draft) {
-      writer.adopt();
-      adopt(value);
+      current.current = value ?? saved;
+      writer.adopt(value);
     },
   };
 }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ComposerAttachment, Conversation, Project, ThreadEnvironment, ThreadState, Workspace } from "../domain";
 import type { ProviderEntry } from "../providers/contract";
-import type { ChatAction, ChatRequest } from "./contract";
+import type { ChatAction, ChatRequest, ChatResult } from "./contract";
 import type { ReadBackgroundOutput } from "./BackgroundWork";
 import { QuoteSelection } from "./MessageQuote";
 import { ChatPane } from "./ChatPane";
@@ -17,10 +17,11 @@ export { dispatchChatShortcut, type ChatShortcut } from "./shortcuts";
 
 export interface ChatProps extends MarkdownActions, SuggestionSources {
   workspace: Workspace;
+  revision?: number;
   project: Project;
   thread: Conversation;
   state: ThreadState;
-  invoke: (request: ChatRequest) => Promise<void>;
+  invoke: (request: ChatRequest) => Promise<ChatResult>;
   sideChatID?: string;
   compact?: boolean;
   readOnly?: boolean;
@@ -62,7 +63,7 @@ export interface ChatProps extends MarkdownActions, SuggestionSources {
   onCopy?: (text: string) => Promise<void>;
 }
 
-export type ChatInvoke = (action: ChatAction) => Promise<void>;
+export type ChatInvoke = (action: ChatAction) => Promise<ChatResult>;
 
 export function Chat(props: ChatProps) {
   return <QuoteSelection key={props.sideChatID ? `${props.thread.id}/${props.sideChatID}` : props.thread.id}>

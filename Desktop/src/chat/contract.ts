@@ -114,6 +114,7 @@ export const chatRequest = z.discriminatedUnion("action", [
 ]);
 
 export type ChatRequest = z.infer<typeof chatRequest>;
+export type ChatResult = void | { draftRevision: number };
 export type ChatAction = ChatRequest extends infer Request
   ? Request extends ChatRequest ? Omit<Request, keyof typeof scope> : never
   : never;

@@ -768,6 +768,31 @@ test("the last picked model is pinned before first-send worktree preparation", a
   expect(selected(state.store.load()).thread?.modelSelection).toEqual(picked);
 });
 
+test.each(["main", "side"])("a %s chat keeps the next draft written during connection", async kind => {
+  await using f = setup();
+  const { threadID, state, turns, runtime } = f;
+  const sideChatID = kind === "side" ? newID() : undefined;
+  if (sideChatID) state.editThread(threadID, thread => {
+    thread.isDraft = false;
+    thread.sideChats = [{ id: sideChatID, title: "Side", draft: "", model: state.workspace().model, hasStarted: false }];
+  });
+  const connecting = Promise.withResolvers<void>();
+  const connect = runtime.providers.runtime;
+  runtime.providers.runtime = async (...args) => {
+    await connecting.promise;
+    return connect(...args);
+  };
+  const scope = { threadID, sideChatID, attachments: [] };
+  await turns.chat({ ...scope, action: "send", text: "最初の依頼", mode: "send" });
+  try {
+    await turns.chat({ ...scope, action: "draft", text: "続きの下書き" });
+  } finally { connecting.resolve(); }
+  await turns.whenStopped(sideChatID ?? threadID);
+  expect(state.thread(sideChatID ?? threadID).messages[0]?.text).toBe("最初の依頼");
+  const saved = selected(state.store.load()).thread!;
+  expect(sideChatID ? saved.sideChats?.[0]?.draft : saved.composerText).toBe("続きの下書き");
+});
+
 test("side chats cut at a forkable response and leave prior side-chat references in the main draft", async () => {
   await using f = setup();
   const { threadID, state, turns } = f;

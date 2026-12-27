@@ -92,8 +92,11 @@ describe.runIf(hasLoopback)("headless desktop with a saved workspace and a synth
     await ready();
     expect(app.snapshot().draftListing).toEqual({ id: threadID, title: draft, listed: true });
     expect(app.thread()).toMatchObject({ composerText: draft, composerAttachments: [attachment], isDraft: true });
-    await app.chat({ action: "draft", text: "更新した下書き", attachments: [attachment] });
+    const before = app.snapshot().revision;
+    const saved = await app.chat({ action: "draft", text: "更新した下書き", attachments: [attachment] });
+    expect(saved?.draftRevision).toBeGreaterThan(before);
     await waitFor(() => expect(app.thread().composerText).toBe("更新した下書き"));
+    expect(saved?.draftRevision).toBeLessThanOrEqual(app.snapshot().revision);
     expect(sidebarRows(app.snapshot()).shelves.drafts[0]?.title).toBe(draft);
 
     const text = "更新した下書き";

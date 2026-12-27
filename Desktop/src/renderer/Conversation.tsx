@@ -141,7 +141,7 @@ export function Conversation({ bridge, snapshot, project, thread, device, compac
     !thread.worktreeLaunch && mode !== "newWorktree";
   return <>
     <Chat {...{ workspace, project, thread, state, sideChatID, compact, findMessageID, providerEntries }}
-      invoke={bridge.chat} sendShortcut={device.sendShortcut} followUp={device.followUpBehavior}
+      revision={snapshot.revision} invoke={bridge.chat} sendShortcut={device.sendShortcut} followUp={device.followUpBehavior}
       threadLinkScope={snapshot.threadLinkScope} managedShortcuts background={background} focusComposer={compact ? !!sideChatID : focusComposer}
       onOpenAutomation={onOpenAutomation} onExternalLink={onExternalLink} onFileLink={cloud ? undefined : onFileLink} onThreadLink={openThread}
       onLoadMarkdownImage={cloud ? undefined : onLoadMarkdownImage} onLoadVisualization={cloud ? undefined : onLoadVisualization} onLoadWidget={onLoadWidget}

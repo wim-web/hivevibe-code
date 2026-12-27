@@ -597,7 +597,8 @@ export class Turns {
           if (side) {
             const chat = t.sideChats!.find(s => s.id === side.id)!;
             chat.submissionID = prompt.submissionID;
-            chat.sourceDraft = chat.draft;
+            // The user may already be writing the next message by the time we connect.
+            chat.sourceDraft = before.thread.sideChats?.find(s => s.id === side.id)?.draft;
           } else {
             t.composerSubmission = { id: prompt.submissionID, previousUserMessageID: this.state.thread(id).messages.findLast(m => m.role === "user")?.id };
             if (t.worktreeLaunch) t.worktreeLaunch.stage = "sendPrompt";
