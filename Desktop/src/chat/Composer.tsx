@@ -74,18 +74,21 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const persisted = child
     ? { text: child.draft, attachments: child.attachments ?? [] }
     : { text: thread.composerText ?? "", attachments: thread.composerAttachments ?? [] };
-  const storage = useDraft(sideChatID ?? thread.id, persisted, invoke);
+  const storage = useDraft(sideChatID ?? thread.id, persisted, invoke, chat.revision);
   const [editing, setEditing] = useState<(Draft & { id: string })>();
   const editRef = useRef(editing);
   const activeDraft = () => editRef.current ?? storage.current.current;
   const launch = sideChatID ? undefined : thread.worktreeLaunch;
+  const launched = useRef<{ working: boolean; failure?: string; freshSession: boolean; edited?: boolean }>(undefined);
   const lockedDraft = sideChatID ? !!child?.submissionID : !!(launch || thread.composerSubmission);
+  // The submission ID can arrive after the user has started the next draft.
+  // Keep sending locked until the first message is recorded, but let them keep typing.
+  const lockedEditor = lockedDraft && (!!launch || !launched.current?.edited);
   const sending = useRef(false);
   const [pendingAction, setPendingAction] = useState<"send" | "other">();
   const busy = !!pendingAction;
-  // The composer remounts when the draft heading gives way to the timeline.
   // Keep the recoverable draft in storage, including attachments, until the host records the message.
-  const draft = editing ?? (lockedDraft || pendingAction === "send" ? emptyDraft : storage.draft);
+  const draft = editing ?? (lockedEditor || pendingAction === "send" ? emptyDraft : storage.draft);
   const [importing, setImporting] = useState(false);
   const importCount = useRef(0);
   const [error, setError] = useState("");
@@ -118,7 +121,6 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
   const fileInput = useRef<HTMLInputElement>(null);
   const queueLock = useRef<{ id: string; invoke: ChatInvoke }>(undefined);
   const mounted = useRef(true);
-  const launched = useRef<{ working: boolean; failure?: string; freshSession: boolean }>(undefined);
   const queue = sideChatID ? [] : (thread.queuedMessages ?? []).filter(({ id }) =>
     !state.messages.some(({ queuedID }) => queuedID === id));
   const hasQuestion = !!state.agentQuestions?.length;
@@ -173,7 +175,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     }
     if (pending.working || (state.phase === "failed" && state.error !== pending.failure)) {
       launched.current = undefined;
-      if (hasContent(persisted) && !hasContent(storage.current.current)) {
+      if (!pending.edited && hasContent(persisted) && !hasContent(storage.current.current)) {
         storage.adopt();
         if (pending.freshSession) setFreshSession(true);
       }
@@ -216,7 +218,10 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
       const next = { ...value, id: editRef.current.id };
       editRef.current = next;
       setEditing(next);
-    } else void storage.save(value);
+    } else {
+      if (launched.current) launched.current.edited = true;
+      storage.save(value);
+    }
   }
 
   function updateText(text: string, position: number, references?: ComposerAttachment[]) {
@@ -303,7 +308,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
     }
   }
 
-  async function action(work: () => Promise<void>, kind: "send" | "other" = "other") {
+  async function action(work: () => Promise<unknown>, kind: "send" | "other" = "other") {
     if (sending.current) return;
     sending.current = true;
     setPendingAction(kind);
@@ -595,7 +600,7 @@ export function Composer({ chat, invoke, field, draftLayout, queueHost, onPrevie
         })}
       </div>}
       <PromptEditor field={field} caret={caret} value={draft.text} references={references} commands={state.commands}
-        project={chat.project} readOnly={busy || lockedDraft} label={t("Message", "メッセージ")}
+        project={chat.project} readOnly={busy || lockedEditor} label={t("Message", "メッセージ")}
         placeholder={state.toolApprovals?.length ? t("Waiting for approval…", "承認待ち…")
           : t("Ask anything, @ for files, $ for skills, / for commands", "何でも聞いてください。@ でファイル、$ でスキル、/ でコマンド")}
         controls={trigger ? listbox : undefined} activeOption={trigger && items.length ? listbox + "-" + activeIndex : undefined}

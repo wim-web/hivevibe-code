@@ -249,9 +249,9 @@ export function ChatPane(chat: ChatProps) {
       setActionError(failure instanceof Error ? failure.message : t("Could not dismiss the notice.", "通知を閉じられませんでした。"));
     });
   }
-  const fork = useCallback((id: string, workspace?: ThreadEnvironment) => {
+  const fork = useCallback(async (id: string, workspace?: ThreadEnvironment) => {
     setActionError("");
-    return invoke({ action: "fork", messageID: id, workspace }).catch((failure) => {
+    await invoke({ action: "fork", messageID: id, workspace }).catch((failure) => {
       setActionError(failure instanceof Error ? failure.message : t("Could not fork the conversation.", "会話を分岐できませんでした。"));
     });
   }, [invoke]);
@@ -298,18 +298,10 @@ export function ChatPane(chat: ChatProps) {
         </InputGroupAddon>
       </InputGroup>
     </div>}
-    {hero ? <div className="hvc-chat-hero">
-      <div className="hvc-chat-width">
-        <div className="hvc-chat-draft-heading">
-          {chat.draftHeading ?? <DraftHero project={project} workspace={chat.workspace} />}
-        </div>
-        {footer}
-      </div>
-    </div> : <>
-      <ScrollAreaPrimitive.Root className="hvc-chat-scroll relative min-h-0 min-w-0 flex-1 overflow-hidden"
-        onPointerDownCapture={event => {
-          if (event.target instanceof Element && event.target.closest("[data-slot=scroll-area-scrollbar]")) releaseFollow();
-        }}>
+    {!hero && <ScrollAreaPrimitive.Root className="hvc-chat-scroll relative min-h-0 min-w-0 flex-1 overflow-hidden"
+      onPointerDownCapture={event => {
+        if (event.target instanceof Element && event.target.closest("[data-slot=scroll-area-scrollbar]")) releaseFollow();
+      }}>
       <ScrollAreaPrimitive.Viewport ref={attach} className="hvc-chat-viewport size-full" tabIndex={-1} aria-label={t("Conversation history", "会話履歴")}
         onWheelCapture={event => {
           if (event.deltaY < 0 && event.currentTarget.scrollTop > 0 &&
@@ -347,20 +339,23 @@ export function ChatPane(chat: ChatProps) {
         </div>
       </ScrollAreaPrimitive.Viewport>
       <ScrollBar />
-      </ScrollAreaPrimitive.Root>
-      <div className="hvc-chat-dock">
-        {offBottom && <button type="button" className="icon hvc-chat-latest" title={t("Scroll to latest", "最新のメッセージへ")}
-          aria-label={t("Scroll to latest", "最新のメッセージへ")} onClick={() => { closeFind(); goLatest(); }}>
-          <ArrowDown size={16} />
-        </button>}
-        <div className="hvc-chat-width">
-          {!threadRunning(state) && background && <div className="hvc-chat-composer-banner mb-2">{background}</div>}
-          {work.error && <p className="hvc-chat-action-error" role="alert">{work.error}</p>}
-          {hideComposer && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
-          {footer}
-        </div>
+    </ScrollAreaPrimitive.Root>}
+    {/* Keep the editor, selection and composition alive when the first message appears. */}
+    <div className={hero ? "hvc-chat-hero" : "hvc-chat-dock"}>
+      {!hero && offBottom && <button type="button" className="icon hvc-chat-latest" title={t("Scroll to latest", "最新のメッセージへ")}
+        aria-label={t("Scroll to latest", "最新のメッセージへ")} onClick={() => { closeFind(); goLatest(); }}>
+        <ArrowDown size={16} />
+      </button>}
+      <div className="hvc-chat-width">
+        {hero && <div className="hvc-chat-draft-heading">
+          {chat.draftHeading ?? <DraftHero project={project} workspace={chat.workspace} />}
+        </div>}
+        {!threadRunning(state) && background && <div className="hvc-chat-composer-banner mb-2">{background}</div>}
+        {!hero && work.error && <p className="hvc-chat-action-error" role="alert">{work.error}</p>}
+        {hideComposer && <QuoteBar threadID={thread.id} sideChatID={sideChatID} detached />}
+        {footer}
       </div>
-    </>}
+    </div>
     {work.dialog}
     {preview && <AttachmentPreview item={preview} copy={chat.onCopy} close={() => setPreview(undefined)} />}
     {rewind && <ChatDialog title={rewind.resend ? t("Run this message again?", "このメッセージを再実行しますか？")

@@ -10,7 +10,7 @@ import { Slice } from "@tiptap/pm/model";
 import { EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { COMPOSER_UNDO_GROUP_DELAY, groupUndoByChangeKind, markAsClipboardEdit, markAsCompositionReplace, type ComposerChangeKind } from "./composerUndoGrouping";
-import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from "@tiptap/react";
+import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps, type UseEditorOptions } from "@tiptap/react";
 import { CircleDot, GitPullRequest, MessagesSquare, Paperclip } from "lucide-react";
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
@@ -177,17 +177,17 @@ export function PromptEditor(props: Props) {
   const attachments = useRef(new Map<string, ComposerAttachment>());
   for (const reference of props.references) attachments.current.set(reference.id, reference);
   const composing = useRef(false);
-  const [initial] = useState(() => promptContent(props.value, props.references, skills, props.plainText));
   const lastDraft = useRef<{ text: string; ids: string[] } | undefined>(undefined);
-  const editor = useEditor({
+  // Tiptap reapplies changed options to the live view. Keep the configuration
+  // stable across keystrokes and workspace updates, and read live values via refs.
+  const [options] = useState<UseEditorOptions>(() => ({
     extensions: [
       Document, Paragraph, Text, Token, Limit, ComposerChipSelectionExtension, ComposerUndoGroupingExtension,
       UndoRedo.configure({newGroupDelay: COMPOSER_UNDO_GROUP_DELAY}),
     ],
     injectCSS: false,
     shouldRerenderOnTransaction: false,
-    content: initial,
-    editable: !props.readOnly,
+    content: promptContent(props.value, props.references, skills, props.plainText),
     enableInputRules: false,
     enablePasteRules: false,
     editorProps: {
@@ -227,7 +227,8 @@ export function PromptEditor(props: Props) {
       const { doc, selection } = editor.state;
       latest.current.onSelect?.(promptText(doc), promptText(doc, selection.from).length);
     },
-  }, []);
+  }));
+  const editor = useEditor({ ...options, editable: !props.readOnly });
   useImperativeHandle(props.field, () => editor.view.dom, [editor]);
 
   useLayoutEffect(() => {

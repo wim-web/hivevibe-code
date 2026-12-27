@@ -2,7 +2,8 @@
 
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { editPrompt, draftText } from "../../test/prompt";
-import { act } from "react";
+import { act, startTransition } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Conversation, ModelSettings, Project, ThreadState, Workspace } from "../domain";
@@ -277,6 +278,24 @@ describe("chat composer", () => {
     expect(button("Retry")).toBeTruthy();
   });
 
+  it("keeps a follow-up typed while the first message is connecting", async () => {
+    const first = { ...thread, isDraft: true, composerText: "最初の依頼" };
+    await render({ thread: first });
+    await key(prompt(), "Enter");
+    await render({ thread: first, state: { ...idle, phase: "starting" } });
+    await input(prompt(), "追加の");
+    const running: ThreadState = { ...idle, phase: "running" };
+    await render({ thread: { ...first, composerSubmission: { id: "first" } }, state: running });
+    expect(draftText(prompt())).toBe("追加の");
+    expect(prompt().hasAttribute("aria-readonly")).toBe(false);
+    await act(async () => { prompt().editor!.commands.insertContent("依頼"); });
+    await render({ thread: { ...thread, composerText: "追加の" }, state: { ...running, messages: [
+      { id: "one", role: "user", text: "最初の依頼", submissionID: "first" },
+    ] } });
+    expect(draftText(prompt())).toBe("追加の依頼");
+    expect(calls("send")).toHaveLength(1);
+  });
+
   it("does not flash a stale saved draft while a newer edit is waiting", async () => {
     let release: (() => void) | undefined;
     request.mockImplementation(async (value) => {
@@ -291,6 +310,67 @@ describe("chat composer", () => {
     expect(draftText(prompt())).toBe("");
     await act(async () => { release?.(); });
     expect(calls("draft").at(-1)).toMatchObject({ text: "" });
+  });
+
+  it("keeps the current text when a save completes before React finishes rendering the edit", async () => {
+    const { flushComposerEdits } = await import("./useDraft");
+    await render();
+    const editor = prompt().editor!;
+    await act(async () => {
+      startTransition(() => { editor.commands.insertContent("書きかけ"); });
+      flushSync(() => {});
+      expect(draftText(prompt())).toBe("書きかけ");
+      await flushComposerEdits();
+      flushSync(() => {});
+      expect(draftText(prompt())).toBe("書きかけ");
+      editor.commands.insertContent("の文章");
+    });
+    expect(draftText(prompt())).toBe("書きかけの文章");
+  });
+
+  it("ignores an older deletion when the latest edit matches the original text", async () => {
+    const { flushComposerEdits } = await import("./useDraft");
+    const original = { ...thread, composerText: "文章" };
+    let revision = 10;
+    const invoke = async () => ({ draftRevision: ++revision });
+    await render({ thread: original, revision, invoke });
+    await input(prompt(), "");
+    await input(prompt(), "文章");
+    await act(async () => flushComposerEdits());
+    expect(revision).toBe(12);
+    await render({ thread, revision: 11, invoke });
+    expect(draftText(prompt())).toBe("文章");
+    await render({ thread: original, revision: 12, invoke });
+    await render({ thread: { ...thread, composerText: "別のウィンドウから" }, revision: 13, invoke });
+    expect(draftText(prompt())).toBe("別のウィンドウから");
+  });
+
+  it("keeps the active IME and caret when the timeline appears before the saved draft arrives", async () => {
+    await render({ thread: { ...thread, isDraft: true } });
+    const field = prompt();
+    await input(field, "続きを", 2);
+    expect(calls("draft").at(-1)).toMatchObject({ text: "続きを" });
+    await act(async () => field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    const state: ThreadState = { phase: "running", messages: [{ id: "one", role: "user", text: "Previous" }] };
+    await render({ state });
+    expect(prompt()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    const node = field.querySelector("p")!.firstChild as Text;
+    await act(async () => {
+      node.insertData(2, "のぶん");
+      document.getSelection()!.collapse(node, 5);
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: "のぶん", isComposing: true }));
+    });
+    await render({ thread: { ...thread, composerText: "続きを" }, state });
+    await key(field, "Enter", { isComposing: true });
+    await act(async () => {
+      node.replaceData(2, 3, "の文章");
+      document.getSelection()!.collapse(node, 5);
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "の文章" }));
+    });
+    await act(async () => { field.editor!.commands.insertContent("だけ"); });
+    expect(draftText(field)).toBe("続きの文章だけを");
+    expect(calls("send")).toHaveLength(0);
   });
 
   it("queries file mentions and replaces a partial word at the caret", async () => {

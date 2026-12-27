@@ -1,5 +1,5 @@
 import type { BrowserInvoke, BrowserEvent } from "./browser/contract";
-import type { ChatRequest } from "./chat/contract";
+import type { ChatRequest, ChatResult } from "./chat/contract";
 import type { WorkspaceInvoke } from "./commands";
 import type { Snapshot, ThreadState } from "./domain";
 import type { FileInvoker } from "./files/contract";
@@ -23,7 +23,7 @@ export interface DesktopCommands {
   load: (action?: "retry" | "restore") => Promise<Startup>;
   workspace: WorkspaceInvoke;
   project: ProjectInvoke;
-  chat: (request: ChatRequest) => Promise<void>;
+  chat: (request: ChatRequest) => Promise<ChatResult>;
   terminal: (request: TerminalRequest) => Promise<TerminalResponse>;
   git: GitInvoke;
   github: GithubInvoke;
