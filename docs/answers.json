@@ -1,0 +1,1131 @@
+{
+  "rev": 114,
+  "answers": {
+    "Q01": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q02": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q03": {
+      "choice": "custom",
+      "note": "考慮が必要\nAIが作ったUIは見るだけなのか　指摘ができるならそもそもセッションを共有すべきなのかとか"
+    },
+    "Q04": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q05": {
+      "choice": "custom",
+      "note": "RexのCustom UIの話ですね。設計思想には残っていますが、最終モックと今回の機能選択画面から抜けています。\n\n最初の議論のスレッドで、以下の3つを同じ仕組みで実現すると決めていました。\n\n自分でUIと処理を定義し、標準機能と同じように使える\nAIが作業に応じた専用UIを生成できる\nサイドバーや作業画面そのものを自由に組み替えられる\n例えば、AIが作った「このMacを落としたら止まる仕事一覧」を、気に入ったら常設ツールとして保存できるような体験です。\n\n現在の大改造スレッドでも新規機能として挙がっていますが、既存機能の棚卸しが中心になり、具体化されていません。\n\nアーキテクチャ設計に入る前に詰めるべき重要項目です。 A2UIやAG-UIの採否にも関わります。"
+    },
+    "Q06": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q07": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q08": {
+      "choice": "custom",
+      "note": "リアルタイムは無駄　正規表現なんてもってのほか 送信時にjevとかで判定させてとかならあり得るかもしれない"
+    },
+    "Q09": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q10": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q11": {
+      "choice": "0",
+      "note": ""
+    },
+    "Q12": {
+      "choice": "0",
+      "note": ""
+    },
+    "A01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A07": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T18": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T19": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T21": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P18": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P21": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G07": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M29": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T11": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T13": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T14": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A11": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A13": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A14": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P23": {
+      "choice": "change",
+      "note": ""
+    },
+    "P24": {
+      "choice": "change",
+      "note": ""
+    },
+    "P25": {
+      "choice": "change",
+      "note": ""
+    },
+    "P27": {
+      "choice": "change",
+      "note": ""
+    },
+    "P28": {
+      "choice": "change",
+      "note": ""
+    },
+    "P29": {
+      "choice": "change",
+      "note": ""
+    },
+    "N02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N07": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N12": {
+      "choice": "change",
+      "note": ""
+    },
+    "N13": {
+      "choice": "change",
+      "note": ""
+    },
+    "N14": {
+      "choice": "change",
+      "note": ""
+    },
+    "N15": {
+      "choice": "change",
+      "note": ""
+    },
+    "N17": {
+      "choice": "change",
+      "note": ""
+    },
+    "N19": {
+      "choice": "change",
+      "note": ""
+    },
+    "N20": {
+      "choice": "change",
+      "note": ""
+    },
+    "N24": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N25": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N26": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N29": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "N32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "P07": {
+      "choice": "change",
+      "note": ""
+    },
+    "P08": {
+      "choice": "change",
+      "note": ""
+    },
+    "P09": {
+      "choice": "change",
+      "note": ""
+    },
+    "P10": {
+      "choice": "change",
+      "note": ""
+    },
+    "P11": {
+      "choice": "change",
+      "note": ""
+    },
+    "P12": {
+      "choice": "change",
+      "note": ""
+    },
+    "P13": {
+      "choice": "change",
+      "note": ""
+    },
+    "C01": {
+      "choice": "change",
+      "note": ""
+    },
+    "C02": {
+      "choice": "change",
+      "note": ""
+    },
+    "C03": {
+      "choice": "change",
+      "note": ""
+    },
+    "C06": {
+      "choice": "change",
+      "note": ""
+    },
+    "C07": {
+      "choice": "change",
+      "note": ""
+    },
+    "C08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C11": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C14": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C18": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C19": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C21": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C24": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C26": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C29": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "C32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R18": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R19": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R24": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R25": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R26": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R29": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "R33": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M07": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M11": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M13": {
+      "choice": "change",
+      "note": ""
+    },
+    "M14": {
+      "choice": "change",
+      "note": ""
+    },
+    "M15": {
+      "choice": "change",
+      "note": ""
+    },
+    "M16": {
+      "choice": "change",
+      "note": ""
+    },
+    "M17": {
+      "choice": "change",
+      "note": ""
+    },
+    "M18": {
+      "choice": "change",
+      "note": ""
+    },
+    "M19": {
+      "choice": "change",
+      "note": ""
+    },
+    "M20": {
+      "choice": "change",
+      "note": ""
+    },
+    "M21": {
+      "choice": "change",
+      "note": ""
+    },
+    "M22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M25": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M26": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "M32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T01": {
+      "choice": "change",
+      "note": ""
+    },
+    "T02": {
+      "choice": "change",
+      "note": ""
+    },
+    "T03": {
+      "choice": "change",
+      "note": ""
+    },
+    "T04": {
+      "choice": "change",
+      "note": ""
+    },
+    "T06": {
+      "choice": "change",
+      "note": ""
+    },
+    "T07": {
+      "choice": "change",
+      "note": ""
+    },
+    "T08": {
+      "choice": "change",
+      "note": ""
+    },
+    "T34": {
+      "choice": "keep",
+      "note": ""
+    },
+    "T35": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G13": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G17": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G18": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G19": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G21": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "G26": {
+      "choice": "change",
+      "note": ""
+    },
+    "G27": {
+      "choice": "change",
+      "note": ""
+    },
+    "G28": {
+      "choice": "change",
+      "note": ""
+    },
+    "G29": {
+      "choice": "change",
+      "note": ""
+    },
+    "G31": {
+      "choice": "change",
+      "note": ""
+    },
+    "G32": {
+      "choice": "change",
+      "note": ""
+    },
+    "G33": {
+      "choice": "change",
+      "note": ""
+    },
+    "G34": {
+      "choice": "change",
+      "note": ""
+    },
+    "A27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "A32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D06": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D07": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D08": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D09": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D10": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D11": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D12": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D13": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D14": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D15": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D16": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D19": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D20": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D24": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D30": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D31": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D32": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D33": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D34": {
+      "choice": "keep",
+      "note": ""
+    },
+    "D35": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S01": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S02": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S03": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S04": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S05": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S10": {
+      "choice": "change",
+      "note": ""
+    },
+    "S11": {
+      "choice": "change",
+      "note": ""
+    },
+    "S14": {
+      "choice": "change",
+      "note": ""
+    },
+    "S15": {
+      "choice": "change",
+      "note": ""
+    },
+    "S16": {
+      "choice": "change",
+      "note": ""
+    },
+    "S17": {
+      "choice": "change",
+      "note": ""
+    },
+    "S18": {
+      "choice": "change",
+      "note": ""
+    },
+    "S19": {
+      "choice": "change",
+      "note": ""
+    },
+    "S20": {
+      "choice": "change",
+      "note": ""
+    },
+    "S21": {
+      "choice": "change",
+      "note": ""
+    },
+    "S22": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S23": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S24": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S26": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S27": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S28": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S29": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S34": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S35": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S36": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S37": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S38": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S39": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S41": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S42": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S43": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S44": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S45": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S46": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S47": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S48": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S49": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S50": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S51": {
+      "choice": "keep",
+      "note": ""
+    },
+    "S52": {
+      "choice": "keep",
+      "note": ""
+    }
+  },
+  "submitted": true,
+  "updatedAt": "2026-12-25T22:42:36.761Z"
+}

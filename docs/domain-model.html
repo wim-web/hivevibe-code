@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HVC ドメインモデル</title>
+<style>
+:root{--color-background:#fff;--color-surface:#fff;--color-text:#202631;--color-text-secondary:#565f6e;--color-border:#d7dce5;--color-surface-muted:#f5f7fa;--color-accent:#1858a0;--color-success:#167051;--color-warning:#ad5c18;--font-sans:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",sans-serif;--font-mono:ui-monospace,monospace}
+body{margin:0;background:var(--color-background);color:var(--color-text);font:14px/1.6 var(--font-sans)}
+#hvc-domain-map{max-width:960px;margin:0 auto;padding:clamp(6px,1.5vw,18px);box-sizing:border-box}
+button{cursor:pointer}
+@media(prefers-color-scheme:dark){:root{--color-background:#191b20;--color-surface:#22252d;--color-text:#f0f2f6;--color-text-secondary:#b8c0cb;--color-border:#444b58;--color-surface-muted:#303540;--color-accent:#8ebdff;--color-success:#86d9ac;--color-warning:#f8b56e}}
+@media print{.toggle{display:none!important}#hvc-domain-map{padding:0}}
+</style></head><body>
+<div id="hvc-domain-map" lang="ja">
+  <style>
+    #hvc-domain-map{
+      --ink:var(--color-text,var(--foreground));--mut:var(--color-text-secondary,var(--muted-foreground));
+      --sheet:var(--color-background,var(--background));--surface:var(--color-surface,var(--card));--soft:var(--color-surface-muted,var(--muted));
+      --line:var(--color-border,var(--border));--accent:var(--color-accent,var(--viz-series-1));
+      --edge:color-mix(in srgb,var(--ink) 52%,var(--surface));--frame:color-mix(in srgb,var(--ink) 24%,var(--surface));
+      --focus:color-mix(in srgb,var(--accent) 76%,var(--ink));--selected:color-mix(in srgb,var(--accent) 9%,var(--surface));
+      --done:color-mix(in srgb,var(--color-success,var(--green)) 73%,var(--ink));
+      --ask:color-mix(in srgb,var(--color-warning,var(--orange)) 70%,var(--ink));
+      --notepaper:color-mix(in srgb,var(--soft) 65%,var(--surface));
+      color:var(--ink);font:14px/1.5 var(--font-sans,system-ui);container-type:inline-size;isolation:isolate
+    }
+    #hvc-domain-map *{box-sizing:border-box}
+    #hvc-domain-map [hidden]{display:none!important}
+    #hvc-domain-map .bar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:3px 0 7px;background:var(--sheet);position:sticky;top:0;z-index:3}
+    #hvc-domain-map h3{font-size:16px;line-height:1.35;font-weight:640;margin:0}
+    #hvc-domain-map button{font:inherit;color:inherit}
+    #hvc-domain-map .toggle{display:flex;align-items:center;gap:6px;background:var(--surface);border-radius:9px;border:1px solid var(--frame);padding:6px 10px;font-size:13px;font-weight:520}
+    #hvc-domain-map .toggle:hover{border-color:var(--focus)}
+    #hvc-domain-map .toggle svg{width:16px;height:16px}
+    #hvc-domain-map .legend,#hvc-domain-map .notesKey{display:flex;align-items:center;flex-wrap:wrap;gap:4px 13px}
+    #hvc-domain-map .legend{font-size:12px;color:var(--mut);margin-bottom:9px}
+    #hvc-domain-map .legend span{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
+    #hvc-domain-map .legend b{color:var(--ink);font-weight:600;font-family:var(--font-mono,monospace)}
+    #hvc-domain-map .dot{display:inline-grid;place-items:center;box-sizing:border-box;width:14px;height:14px;flex:none;border:1px solid currentColor;border-radius:50%;font:600 11px/1 var(--font-sans,system-ui)}
+    #hvc-domain-map .yes{color:var(--done)}
+    #hvc-domain-map .open{color:var(--ask)}
+    #hvc-domain-map .diagram{position:relative}
+    #hvc-domain-map .diagram svg{width:100%;height:auto;display:block;overflow:visible}
+    #hvc-domain-map .hits{position:absolute;inset:0}
+    #hvc-domain-map .node{border:0;background:transparent;position:absolute;padding:0;border-radius:10px}
+    #hvc-domain-map .node:hover{box-shadow:inset 0 0 0 1.5px var(--focus)}
+    #hvc-domain-map button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+    #hvc-domain-map .info{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:13px;line-height:1.6}
+    #hvc-domain-map .info p{margin:0}
+    #hvc-domain-map .info strong{font-size:14px;color:var(--focus);margin-right:9px;font-weight:600}
+    #hvc-domain-map .info .explain{display:flex;align-items:flex-start;gap:7px;margin-top:5px}
+    #hvc-domain-map .info .explain i{margin-top:3px}
+    #hvc-domain-map .info .example{margin-top:6px}
+    #hvc-domain-map .example span{color:var(--mut);margin-right:7px}
+    #hvc-domain-map .switch{display:flex;gap:2px;padding:3px;background:var(--soft);border-radius:10px}
+    #hvc-domain-map .switch button{font-weight:500;line-height:1.5;font-size:13px;color:var(--mut);background:transparent;border:1px solid transparent;padding:4px 12px;border-radius:8px}
+    #hvc-domain-map .switch button[aria-pressed=true]{border-color:var(--frame);font-weight:640;background:var(--surface);color:var(--ink);box-shadow:inset 0 -2px var(--focus)}
+    #hvc-domain-map .switch button:hover{color:var(--focus)}
+    #hvc-domain-map .flow::before{content:"";width:21px;border-top:1.5px dashed var(--focus)}
+    @container(max-width:510px){#hvc-domain-map h3{flex-basis:100%;font-size:15px}#hvc-domain-map .switch button{padding-inline:9px}}
+    @container(max-width:335px){#hvc-domain-map .switch button{font-size:12px;padding-inline:6px}#hvc-domain-map .toggle svg{display:none}}
+    @container(max-width:420px){#hvc-domain-map h3{font-size:14px}#hvc-domain-map .toggle{padding:5px 7px;font-size:12px}#hvc-domain-map .legend{column-gap:10px}}
+    @container(max-width:308px){#hvc-domain-map .toggle svg{display:none}}
+    @media(pointer:coarse){#hvc-domain-map .switch button,#hvc-domain-map .toggle{min-height:44px}}
+  </style>
+  <div class="bar">
+    <h3>HVC ドメインモデル</h3>
+    <div class="switch" role="group" aria-label="図の切り替え">
+      <button type="button" class="cursor-interaction" data-mode="overview" aria-pressed="true" aria-controls="hvc-map-diagram">全体図</button>
+      <button type="button" class="cursor-interaction" data-mode="detail" aria-pressed="false" aria-controls="hvc-map-diagram">Thread詳細</button>
+    </div>
+    <button type="button" class="toggle cursor-interaction" aria-expanded="false" aria-controls="hvc-map-diagram hvc-map-info">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"></path><circle cx="12" cy="12" r="3.5"></circle><path class="slash" d="m4 4 16 16" hidden></path></svg>
+      <span>ルールを表示</span>
+    </button>
+  </div>
+  <div class="legend">
+    <span class="one"><b>1 : 1</b> 一対一</span><span><b>0..*</b> 0件以上</span>
+    <span class="flow" hidden>必要に応じて参照</span>
+    <div class="notesKey" hidden><span><i class="dot yes">✓</i>ルール</span></div>
+  </div>
+  <div class="diagram" id="hvc-map-diagram">
+    <svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 460" role="img" aria-label="HVCの相談と作業"></svg>
+    <div class="hits" role="group" aria-label="項目を選んで関係線を強調し、図の下に詳細を表示"></div>
+  </div>
+  <div class="info" id="hvc-map-info" aria-live="polite" aria-atomic="true"></div>
+  <script>
+  (function(){
+    const root=document.getElementById('hvc-domain-map');
+    const toggle=root.querySelector('.toggle'),legend=root.querySelector('.notesKey');
+    const svg=root.querySelector('.diagram svg'),hits=root.querySelector('.hits'),info=root.querySelector('.info');
+    const yes=(short,detail,mini=short)=>({kind:'yes',short,long:detail,mini});
+    const item=(title,sub,desc,notes=[],mini=sub,example='')=>({title,sub,desc,notes,mini,example});
+    const catalog={
+      user:item('User','本人','Assistantに相談するほか、担当PJのCoordinatorにも、個別のThreadにも直接入れる。'),
+      assistant:item('Assistant','本人専属の相談相手','本人専属の相談相手。PJを決める前から相談できる。本人との会話はThreadに残し、必要に応じて担当PJのCoordinatorへ依頼する。',[],'本人専属のAI'),
+      personal:item('Memory','Assistant用','本人専属のAssistantが持つ記憶領域。PJごとのCoordinatorの記憶と区別する。中に入る記録は0件以上。',[
+
+      ]),
+      coordinator:item('Coordinator','PJ専属の相談相手','担当するProjectと、そのPJ用のMemoryを1つずつ持つ。本人との相談をThreadに残す。個別の作業用Threadを調整することもできる。',[
+        yes('PJごとに同じ担当','HarnessやModelを替えても、そのPJのCoordinatorとMemoryは同じまま。','PJごとの担当'),
+        yes('入力中は振り分けない','入力中のリアルタイム判定や正規表現による振り分けは行わない。','入力中は|振り分けない'),
+
+      ],'PJ専属のAI'),
+      memory:item('Memory','Coordinator用','各Coordinatorが持つ担当PJの記憶領域。本人のMessageを根拠に、決定と候補を区別して記録する。記録は0件以上。',[
+        yes('明確な決定は自動記録','AIが本人の発言から抽出し、意思と対象が明確なら再確認を求めず記録する。','明確な決定は|自動記録'),
+        yes('曖昧なら候補に留める','提案や仮の判断を確定事項として扱わない。今回限りの指示でPJの決定を上書きしない。','曖昧なら候補')
+      ],'担当PJ用','「4秒で決定」のあとに「2秒がいいかも」と言っても、2秒は候補のまま。'),
+      agent:item('Agent','作業するAI','相談に答えたり、依頼を受けて作業したりするAI。Assistant、Coordinator、個別のThreadで、それぞれ使うハーネスやモデルを選べる。',[
+        yes('すべてHarnessを介す','すべてのAI実行はハーネスを介する。役割ごとにハーネスを固定しない。','必ずHarnessを|介して動く')
+      ]),
+      harness:item('Harness','Model・Effort','Agentを動かす実行基盤。CodexやClaude Codeをそのまま利用する。選べるModelと指定できるEffortはハーネスやアカウントによる。',[
+
+      ]),
+      project:item('Project','担当するPJ','同じ目的で進める仕事のまとまり。各PJに専属のCoordinatorがいる。リポジトリの登録前にも相談できる。'),
+      thread:item('Thread','一続きの会話','Assistantとの相談、Coordinatorとの相談、個別の作業は、いずれもThreadとして扱う。',[
+
+        yes('AIを替えても会話は続く','ハーネスやモデル、アカウントを替えた後も、同じThreadで以前の発言を読み返して続けられる。','同じ会話を継続'),
+        yes('既読と対応済みを区別','返答が完了して本人が読んでも、自動で対応済みにはしない。本人が開いたタブや一覧の位置も勝手に変えない。','既読と対応済み|を分ける'),
+        yes('保留や復元ができる','期限なしの保留とスヌーズの入口をまとめる。アーカイブしても履歴と作業フォルダを残す。','保留・復元可'),
+
+      ],'一続きの会話','AIの返答は既読。テストは実行中。PRの確認が残っているため本人は未対応。'),
+      message:item('Message','本人やAIの発言','本人またはAIの1つの発言。予約中はThreadに属し、まだTurnに渡っていない。本人の発言はPJの決定を記録するときの出典にもなる。',[
+        yes('割り込みと予約を選べる','既定の送り方を設定でき、送信ごとに今の実行への追加と次の実行への予約を選べる。','割り込み・予約'),
+        yes('分岐と巻き戻しの基点','どの発言から分岐するか、どこまで戻すかを指定できる。','分岐と巻き戻し'),
+
+      ],'1つの発言'),
+      turn:item('Turn','AIの1回の実行','Agentが作業する1回の実行。本人の複数のMessageを受け取って返答を出せる。文脈の圧縮だけなら本人の新しい発言がない場合もある。',[
+        yes('応答と実行の終了を区別','AIの返答が確定したあともテストなどが続く場合がある。失敗や中断も区別する。','返答後も作業が|続く場合あり'),
+        yes('再接続で二重実行しない','再接続や表示の復元だけで依頼やコマンドを再実行しない。','重複実行を防ぐ'),
+
+      ],'AIの1回の実行'),
+      context:item('Context','発言・記憶・資料','今回の依頼、発言の履歴、Memoryに残した決定、作業先の規約や差分など、1回のTurnで使う情報。',[
+
+
+      ],'発言・記憶・資料'),
+      request:item('質問・承認依頼','本人の判断待ち','質問への回答と操作の許可を区別する。本人は未確認の成果も含め、どの会話で自分の判断が必要かをPJごとに確認できる。',[
+        yes('対象ごとに確認','別のThreadや別の対象への許可を、内容を確認せずまとめて与えない。','対象ごとに確認')
+      ],'本人の判断待ち'),
+      repository:item('Repository','Gitリポジトリ','Projectは作業ディレクトリやリポジトリを0件以上扱える。コードの規約やテスト手順は作業先に従う。',[
+
+      ]),
+      diff:item('差分','コードの変更内容','会話に関連する変更を確認し、対象の行や範囲を指して相談できる。',[
+        yes('外す前に差分を確認','依頼外の変更を戻すときは、戻す差分をまず提案し、本人が確認してから反映する。','戻す前に確認')
+      ],'コードの変更'),
+      artifact:item('Artifact','モック・図解・文書','会話から生まれる成果物。会話の中で見たり、本人の操作で別タブに開いて分割したりできる。',[
+        yes('選択だけで送信しない','生成画面での選択だけでは送信や操作の許可にはならない。事前に許可した範囲の操作は使える。','選択だけでは|送信しない'),
+
+      ],'モックや文書'),
+      pr:item('PR','変更提案','Threadに関連づけるGitHub上のプルリクエスト。マージやクローズと、本人による会話の対応済みを区別する。',[
+        yes('全PR終了を確認','PR終了が理由の自動整理では、関連する全PRが終了したことを確認し、下書きや残作業のある会話を残す。','整理前に|全PRを確認')
+      ]),
+      issue:item('Issue','課題','調査や修正の根拠としてThreadに紐づけるGitHubの課題。Issueの状態と本人の対応済みは別々に扱う。')
+    };
+    const screens=Array.from(root.querySelectorAll('[data-mode]'));
+    const subset=(...keys)=>Object.fromEntries(keys.map(key=>[key,catalog[key]]));
+    const overview={
+      ...subset('user','assistant','coordinator','personal','memory','project','repository'),
+      thread:{...catalog.thread,notes:[catalog.thread.notes[2]],example:''},
+      ...subset('artifact','diff','pr','issue')
+    };
+    const detail={
+      user:{...catalog.user,desc:'本人は発言し、返答を読み、質問に答え、操作を許可または却下する。読んだことと、対応を終えたことを区別する。'},
+      request:catalog.request,
+      thread:{...catalog.thread,desc:'どの相談や作業でも、Threadには発言（Message）と実行（Turn）がそれぞれ残る。送信を予約した発言は、まだTurnに渡っていなくてもThreadに属する。',notes:[catalog.thread.notes[0],catalog.thread.notes[1]]},
+      ...subset('agent','harness','message','turn'),
+      memory:{...catalog.memory,sub:'Coordinator用',mini:'Coordinator用',desc:'PJの決定を残すときは、本人の発言を根拠に、該当するCoordinatorのMemoryに記録する。Assistant専用のMemoryは別に扱う。'},
+      context:catalog.context
+    };
+    const descriptions={
+      overview:'本人はAssistant、Coordinator、個別の作業に直接入れる。相談も個別作業もThreadとして扱う。Coordinatorは担当ProjectとMemoryを1つずつ持ち、個別作業のThreadを調整する。',
+      detail:'ThreadはMessageとTurnをそれぞれ持つ。AgentはHarnessを介して実行する。Turnは発言を受け取り、返答する。本人は質問に回答し、承認依頼を判断する。本人の発言がPJの記録の根拠になり、決定をContextから参照できる。'
+    };
+    let mode='overview',nodes=overview,picked='thread',shown=false,prevWidth=0;
+    const buttons={};
+    function save(){
+      window.openai?.setWidgetState?.({modelContent:null,privateContent:{version:5,mode,picked,shown}})?.catch(()=>{});
+    }
+    function switchTo(view,choice='thread'){
+      mode=view==='detail'?'detail':'overview';
+      nodes=mode==='detail'?detail:overview;
+      picked=Object.hasOwn(nodes,choice)?choice:'thread';
+      screens.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+      root.querySelector('.one').hidden=mode==='detail';
+      root.querySelector('.flow').hidden=mode==='overview';
+      svg.setAttribute('aria-label',descriptions[mode]);
+      hits.replaceChildren();
+      for(const key of Object.keys(buttons))delete buttons[key];
+      for(const key of Object.keys(nodes)){
+        const b=document.createElement('button');
+        b.className='node cursor-interaction';b.type='button';b.dataset.key=key;
+        const bridge=key==='thread'&&mode==='overview';
+        b.setAttribute('aria-controls',bridge?'hvc-map-diagram':'hvc-map-info');
+        b.addEventListener('click',()=>{
+          if(bridge){
+            switchTo('detail');
+            screens[1].focus({preventScroll:true});
+          }else{picked=key;update()}
+          save();
+        });
+        hits.append(b);buttons[key]=b;
+      }
+      update();
+    }
+    screens.forEach(b=>b.addEventListener('click',()=>{
+      if(mode===b.dataset.mode)return;
+      switchTo(b.dataset.mode);save()
+    }));
+    function update(){
+      toggle.setAttribute('aria-expanded',String(shown));
+      toggle.querySelector('span').textContent=shown?'ルールを隠す':'ルールを表示';
+      toggle.querySelector('.slash').toggleAttribute('hidden',!shown);
+      legend.hidden=!shown;
+      const n=nodes[picked],p=document.createElement('p'),title=document.createElement('strong');
+      title.textContent=n.title+(n.title==='Memory'?'（'+n.sub+'）':'');
+      p.append(title,n.desc);info.replaceChildren(p);
+      if(shown){
+        for(const note of n.notes){
+          const row=document.createElement('div'),mark=document.createElement('i'),body=document.createElement('p');
+          row.className='explain';mark.className='dot '+note.kind;mark.textContent=note.kind==='yes'?'✓':'?';
+          mark.setAttribute('aria-label',note.kind==='yes'?'ルール':'未決');
+          body.textContent=note.long;row.append(mark,body);info.append(row);
+        }
+      }
+      if(n.example){
+        const eg=document.createElement('p'),label=document.createElement('span');eg.className='example';label.textContent='例';
+        eg.append(label,n.example);info.append(eg);
+      }
+      draw();
+    }
+    toggle.addEventListener('click',()=>{shown=!shown;update();save()});
+    function restore(snapshot){
+      const s=snapshot?.privateContent;
+      shown=s?.version===5&&s.shown===true;
+      if(s?.version===5)switchTo(s.mode,s.picked);
+      else switchTo('overview');
+    }
+    const ink='var(--ink)',mut='var(--mut)',edge='var(--edge)',focus='var(--focus)',frame='var(--frame)',paper='var(--sheet)';
+    function draw(){
+      const w=Math.max(276,Math.round(root.getBoundingClientRect().width)||680);
+      prevWidth=w;
+      const overviewMode=mode==='overview';
+      const mobile=w<555,pad=Math.max(3,(w-900)/2);
+      const usable=w-pad*2;
+      const gap=mobile?(w<340?48:w<440?57:70):Math.min(86,Math.round(usable*.108));
+      const col=(usable-17-2*gap)/3;
+      const shapes=[],links=[],labels=[],areas={};
+      const txt=(x,y,s,size=13,weight=400,fill=ink,anchor='middle')=>'<text x="'+x+'" y="'+y+'" fill="'+fill+'" font-weight="'+weight+'" font-size="'+size+'" text-anchor="'+anchor+'">'+s+'</text>';
+      const rect=(x,y,b,h,f,stroke='none',r=10,sw=1)=>'<rect x="'+x+'" y="'+y+'" width="'+b+'" height="'+h+'" rx="'+r+'" fill="'+f+'" stroke="'+stroke+'" stroke-width="'+sw+'"></rect>';
+      const path=(d,stroke,sw=1,extra='')=>'<path d="'+d+'" fill="none" stroke="'+stroke+'" stroke-width="'+sw+'" stroke-linejoin="round" stroke-linecap="round" '+extra+'></path>';
+      function badge(x,y,kind){
+        const col=kind==='yes'?'var(--done)':'var(--ask)';
+        return '<circle cx="'+x+'" cy="'+y+'" r="6" stroke="'+col+'" fill="var(--surface)"></circle>'+
+          (kind==='yes'?path('M'+(x-2.8)+' '+y+' l1.8 2 3.8 -4.3',col,1.6):txt(x,y+3.9,'?',11.5,670,col));
+      }
+      function noteLines(key,width){
+        if(!shown)return [];
+        const usable=width-(width<123?24:31);
+        const measure=s=>[...s].reduce((sum,c)=>sum+(c.charCodeAt(0)>255?12:7.3),0);
+        return nodes[key].notes.map(note=>{
+          const str=measure(note.short)<=usable?note.short:note.mini;
+          const lines=[];
+          for(const part of str.split('|')){
+            let line='';
+            for(const c of part){
+              if(line&&measure(line+c)>usable){lines.push(line);line=''}
+              line+=c;
+            }
+            if(line)lines.push(line);
+          }
+          return lines;
+        });
+      }
+      function size(key,b=col){
+        const rows=noteLines(key,b);
+        return 48+(rows.length?7+rows.reduce((s,r)=>s+4+15*r.length,0):0);
+      }
+      function box(key,x,y,b=col,minH=0){
+        const n=nodes[key],on=key===picked,mini=b<142;
+        const main=overviewMode&&key==='thread';
+        const rows=noteLines(key,b),s=size(key,b),h=Math.max(minH,s+(main?(w<492?44:31):0)),head=h-s+48;
+        const right=x+b,cx=x+b/2,cy=y+h/2,bottom=y+h;
+        const a=areas[key]={key,x,y,w:b,h,cx,cy,right,bottom};
+        const v=y+head/2,small=b<120,fs=small?12:mini?13:14;
+        const tint=main||key==='memory'||key==='personal'||key==='context'||key==='harness';
+        const body=on?'var(--selected)':tint?'var(--soft)':'var(--surface)';
+        const name=small&&key==='request'?'質問・承認':n.title;
+        const sub=key==='context'&&small?'今回の入力':mini?n.mini:n.sub;
+        shapes.push('<g data-object="'+key+'">',rect(x,y,b,h,body));
+        const role=(key==='assistant'||key==='coordinator'||key==='agent')&&b>=136;
+        if(role){
+          const off=({assistant:34,coordinator:45,agent:22})[key]*(fs/14);
+          shapes.push('<g transform="translate('+(cx-off-4)+' '+(v-8)+')">'+
+            path('M0 -6 5.2 -3 5.2 3 0 6 -5.2 3 -5.2 -3 Z',focus,1.25)+
+            '<circle cx="0" cy="0" r="2" fill="var(--focus)"></circle></g>');
+        }
+        if(main){
+          const thin=w<492;
+          const linkColor=focus;
+          shapes.push(txt(x+13,y+23,'Thread',15,650,linkColor,'start'));
+          if(b>=325)shapes.push(txt(x+80,y+23,'一続きの会話',12,450,mut,'start'));
+          shapes.push(txt(right-26,y+23,'詳細を開く',12,550,linkColor,'end'),path('M'+(right-17)+' '+(y+14)+' l4 5 -4 5',linkColor,1.6));
+          shapes.push(path('M'+(x+1)+' '+(y+36)+' h'+(b-2),frame,1));
+          const lines=thin?[['Assistant','との相談'],['Coordinator','との相談'],['個別の','作業']]:[['Assistantとの相談'],['Coordinatorとの相談'],['個別の作業']];
+          lines.forEach((col,i)=>{
+            if(i)shapes.push(path('M'+(x+i*b/3)+' '+(y+43)+' v'+(head-50),frame,.85));
+            col.forEach((part,j)=>shapes.push(txt(x+(i+.5)*b/3,thin?y+58+16*j:y+62,part,thin?12:13,520)));
+          });
+        }else if(key==='thread'&&head>119){
+          const dy=(head-116)/2;
+          shapes.push(txt(cx,y+dy+17,'Thread',14,650,on?focus:ink),txt(cx,y+dy+34,'一続きの会話',12,410,mut));
+          shapes.push(path('M'+(x+13)+' '+(y+dy+46)+' h'+(b-26),frame,.9));
+          const contexts=b<134?['Assistant相談','Coordinator相談','個別作業']:['Assistantとの相談','Coordinatorとの相談','個別の作業'];
+          contexts.forEach((line,i)=>shapes.push(txt(cx,y+dy+65+i*19,line,12,450)));
+        }else{
+          shapes.push(txt(cx+(role?8:0),v-3,name,fs,650,on?focus:ink),txt(cx,v+14,sub,12,400,mut));
+        }
+        if(rows.length){
+          const top=y+head;
+          shapes.push('<path d="M'+x+' '+top+' H'+right+' V'+(bottom-10)+' q0 10 -10 10 H'+(x+10)+' q-10 0 -10 -10Z" fill="var(--notepaper)"></path>');
+          shapes.push(path('M'+(x+1)+' '+top+' h'+(b-2),frame,.8,'stroke-dasharray="3 3"'));
+          let yy=top+16;
+          const pl=b<123?10:13;
+          rows.forEach((arr,i)=>{
+            shapes.push(badge(x+pl,yy-4,n.notes[i].kind));
+            arr.forEach((line,j)=>shapes.push(txt(x+pl+10,yy+j*15,line,12,410,ink,'start')));
+            yy+=4+arr.length*15;
+          });
+        }
+        shapes.push(rect(x,y,b,h,'none',on?focus:frame,9,on?2:1.12),'</g>');
+        return a;
+      }
+      function arrow(a,b,points,label,x,y,flow=false){
+        const on=(picked===a.key||picked===b.key);
+        const color=on||flow?focus:edge;
+        let d='M'+points[0].join(' ');
+        for(let i=1;i<points.length-1;i++){
+          const [sx,sy]=points[i-1],[px,py]=points[i],[ex,ey]=points[i+1];
+          const r=Math.min(7,Math.hypot(sx-px,sy-py)/2,Math.hypot(ex-px,ey-py)/2);
+          d+=' L'+(px+Math.sign(sx-px)*r)+' '+(py+Math.sign(sy-py)*r)+' Q'+px+' '+py+' '+(px+Math.sign(ex-px)*r)+' '+(py+Math.sign(ey-py)*r);
+        }
+        d+=' L'+points[points.length-1].join(' ');
+        const mark=(flow?'stroke-dasharray="5 4" ':'')+'marker-end="url(#hvc-dm-'+(on||flow?'on':'off')+')"';
+        links.push('<g data-relation="'+a.key+'-'+b.key+'">'+path(d,color,on?1.9:1.35,mark)+'</g>');
+        if(!label)return;
+        const lw=Array.from(label).reduce((n,c)=>n+(c.charCodeAt(0)>255?12:7),6);
+        labels.push(rect(x-lw/2,y-8.5,lw,17,paper,'none',3),txt(x,y+4,label,12,on||flow?550:450,flow?focus:on?ink:mut));
+      }
+      function count(x,y,str='0..*'){labels.push(txt(x,y+4,str,mobile&&gap<55?11.5:12,650,ink))}
+      function across(a,b,y,label,flow=false,many=false){
+        const left=b.x<a.x,x1=left?a.x-1:a.right+1,x2=left?b.right+3:b.x-3;
+        const middle=left?(b.right+a.x)/2:(a.right+b.x)/2;
+        arrow(a,b,[[x1,y],[x2,y]],label,middle,y-11,flow);
+        if(many)count(left?b.right+15:b.x-15,y+13);
+      }
+      function vertical(a,b,x,label,wide=false,many=false,flow=false){
+        const down=a.y<b.y,y1=down?a.bottom+1:a.y-1,y2=down?b.y-3:b.bottom+3;
+        const cy=(y1+y2)/2;
+        arrow(a,b,[[x,y1],[x,y2]],label,x+(wide?label.length*6+9:0),cy,flow);
+        if(many)count(x-20,cy);
+      }
+      function owns(a,b,x){
+        const y=(a.bottom+b.y)/2;
+        arrow(a,b,[[x,a.bottom+1],[x,b.y-3]],'持つ',x+20,y);
+        count(x-21,y,'1 : 1');
+      }
+      function linkThreads(a,co,t,ax,cx,ay,cy){
+        const mid=t.cx,chat=t.x+t.w/6,job=t.right-t.w/6;
+        const y=t.y-27;
+        const ls=mobile?a.x-1:a.x+a.w*.70;
+        const rs=mobile?co.right+1:co.x+co.w*.47;
+        const aa=mobile?[[ls,a.y+27],[ax,a.y+27]]:[[ls,a.bottom+1],[ls,ay],[ax,ay]];
+        const ca=mobile?[[rs,co.y+27],[cx,co.y+27]]:[[rs,co.bottom+1],[rs,cy],[cx,cy]];
+        arrow(a,t,[...aa,[ax,y],[chat,y],[chat,t.y-3]],'相談',mobile?chat:(chat+ax)/2,y-11);
+        arrow(co,t,[...ca,[cx,y-9],[mid,y-9],[mid,t.y-3]],'相談',mid+33,y-9);
+        arrow(co,t,[...ca,[cx,y+1],[job,y+1],[job,t.y-3]],'調整',mobile?job+6:(cx+job)/2,y-10);
+        shapes.push('<circle cx="'+cx+'" cy="'+(y-9)+'" r="2.4" fill="'+(picked==='coordinator'||picked==='thread'?focus:edge)+'"></circle>');
+        count(job-18,t.y-11);
+      }
+      function results(t){
+        const top=t.bottom+39;
+        const small=w<562;
+        if(!small){
+          const midGap=54,g=11,b=(t.w-midGap-g*2)/4;
+          const art=box('artifact',t.x,top,b);
+          const d=box('diff',art.right+g,top,b);
+          const pr=box('pr',d.right+midGap,top,b);
+          const issue=box('issue',pr.right+g,top,b);
+          for(const [q,label] of [[art,'生む'],[d,'参照'],[pr,'関連'],[issue,'関連']])vertical(t,q,q.cx-8,label,true,q!==d);
+          across(pr,d,top+27,'含む');
+        }else{
+          const inset=13,b=(t.w-gap-2*inset)/2;
+          const art=box('artifact',t.x+inset,top,b),d=box('diff',t.right-inset-b,top,b);
+          vertical(t,art,art.cx-9,'生む',true,true);
+          vertical(t,d,d.cx-9,'参照',true);
+          const y=Math.max(art.bottom,d.bottom)+36;
+          const issue=box('issue',art.x,y,b),pr=box('pr',d.x,y,b);
+          vertical(pr,d,d.x+b*.22,'含む');
+          for(const [q,sign] of [[issue,-1],[pr,1]]){
+            const edge=sign<0?t.x+3:t.right-3,px=q.cx+sign*b*.22,knee=y-18;
+            arrow(t,q,[[edge,t.bottom+1],[edge,knee],[px,knee],[px,q.y-3]],'関連',edge-sign*23,knee);
+            count(px-sign*16,y-10);
+          }
+        }
+      }
+      function overviewGraph(){
+        const right=w-pad-2;
+        if(!mobile){
+          const x=pad,m=x+col+gap,r=m+col+gap;
+          const y=25;
+          const user=box('user',m,y,col,56);
+          const a=box('assistant',x,y,col,56),co=box('coordinator',r,y,col,56);
+          across(user,a,y+27,'相談');
+          across(user,co,y+27,'直接相談');
+          const by=Math.max(a.bottom,co.bottom,user.bottom)+23;
+          arrow(a,co,[[a.right-12,a.bottom+1],[a.right-12,by],[co.x+12,by],[co.x+12,co.bottom+3]],'依頼する',user.cx,by);
+          count(co.x-6,by-12);
+          const next=by+60;
+          const personal=box('personal',x,next,col,62);
+          const pj=box('project',m,next,col,56);
+          const mem=box('memory',r,next,col,62);
+          owns(a,personal,x+col*.30);
+          owns(co,mem,r+col*.76);
+          const k=co.x+col*.24,h=by+22;
+          arrow(co,pj,[[k,co.bottom+1],[k,h],[pj.cx,h],[pj.cx,pj.y-3]],'持つ',(k+pj.cx)/2,h);
+          count(pj.cx-22,pj.y-16,'1 : 1');
+          const repo=box('repository',m,pj.bottom+36,col,52);
+          vertical(pj,repo,pj.cx-8,'紐づく',true,true);
+          const t=box('thread',x,Math.max(mem.bottom,personal.bottom,repo.bottom)+59,co.right-x);
+          linkThreads(a,co,t,(a.right+m)/2,(r+pj.right)/2,by+27,by+43);
+          const ux=user.cx+8;
+          arrow(user,t,[[ux,user.y-1],[ux,10],[right,10],[right,t.y+20],[t.right+3,t.y+20]],'個別作業へ直接',user.right+gap*.9,10);
+          results(t);
+        }else{
+          const extra=12,span=usable-15;
+          const left=pad+extra,b=(span-gap-2*extra)/2,r=left+b+gap;
+          const uw=Math.max(145,Math.round(span*.62)),user=box('user',pad+(span-uw)/2,3,uw,50);
+          const y=user.bottom+41;
+          const a=box('assistant',left,y,b,60),co=box('coordinator',r,y,b,60);
+          const ax=Math.max(a.cx,user.x+11),cx=Math.min(co.cx,user.right-11);
+          vertical(user,a,ax-3,'相談');
+          vertical(user,co,cx+3,'直接相談');
+          across(a,co,y+28,'依頼',false,true);
+          const next=Math.max(a.bottom,co.bottom)+43;
+          const personal=box('personal',left,next,b,55),mem=box('memory',r,next,b,55);
+          owns(a,personal,a.cx);owns(co,mem,co.cx+9);
+          const low=Math.max(personal.bottom,mem.bottom)+39;
+          const repo=box('repository',left,low,b,55),pj=box('project',r,low,b,55);
+          const px=co.x+11,via=co.x-gap/2,knee=co.bottom+19;
+          arrow(co,pj,[[px,co.bottom+1],[px,knee],[via,knee],[via,low-19],[pj.cx,low-19],[pj.cx,low-3]],'持つ',via,mem.cy);
+          count(pj.cx-20,low-10,'1 : 1');
+          across(pj,repo,low+25,'紐づく',false,true);
+          const t=box('thread',pad,Math.max(repo.bottom,pj.bottom)+59,span);
+          linkThreads(a,co,t,pad+2,mem.right+10,0,0);
+          arrow(user,t,[[user.right+1,user.cy],[right,user.cy],[right,t.y+19],[t.right+3,t.y+19]],'直接開く',(user.right+right)/2,user.cy-11);
+          results(t);
+        }
+      }
+      function detailGraph(){
+        const side=mobile?14:20,space=mobile?gap:Math.min(154,Math.floor(usable*.18));
+        const b=(usable-space-side*2)/2,x=pad+side,r=x+b+space,mid=r-space/2;
+        const user=box('user',x,3,b,66),req=box('request',r,3,b,66);
+        across(user,req,34,space<70?'回答':mobile?'回答・承認':'回答・承認する');
+        if(space<70)labels.push(txt(mid,50,'承認',12,450,mut));
+        const next=Math.max(user.bottom,req.bottom)+42;
+        const agent=box('agent',r,next,b,61);
+        const harness=box('harness',r,agent.bottom+34,b-(w<320?15:22));
+        const t=box('thread',x,next,b,harness.bottom-next);
+        across(t,agent,next+26,'担当AI');
+        vertical(user,t,user.cx-8,'開く',true);
+        vertical(agent,harness,harness.cx-8,'介す',true);
+        const y=Math.max(harness.bottom,t.bottom)+47;
+        const msg=box('message',x,y,b,92),run=box('turn',r,y,b,92);
+        const userEdge=pad+3,ux=user.x+10;
+        arrow(user,msg,[[ux,user.bottom+1],[ux,next-21],[userEdge,next-21],[userEdge,y+22],[x-3,y+22]],'発言',userEdge+19,y-12);
+        vertical(t,msg,msg.cx-5,'記録',true,true);
+        const tx=t.right-13,rx=run.x+16;
+        arrow(t,run,[[tx,t.bottom+1],[tx,y-23],[rx,y-23],[rx,y-3]],'含む',mid,y-23);
+        count(rx+19,y-12);
+        const ex=agent.right-(w<320?7:9),out=w-pad-3;
+        arrow(agent,run,[[ex,agent.bottom+1],[ex,y-3]],'実行',ex-18,y-24);
+        const qx=req.cx,replyY=req.bottom+19;
+        arrow(run,req,[[run.right+1,run.y+30],[out,run.y+30],[out,replyY],[qx,replyY],[qx,req.bottom+3]],'求める',(qx+out)/2,replyY);
+        const dy=Math.min(msg.h,run.h);
+        across(msg,run,y+dy*.31,space<70?'渡す':'指示を渡す');
+        across(run,msg,y+dy*.78,space<70?'返す':'返答する');
+        const last=Math.max(msg.bottom,run.bottom)+50;
+        const mem=box('memory',x,last,b,72),context=box('context',r,last,b,72);
+        vertical(msg,mem,mem.cx,space<65?'決定の根拠':'本人の発言が決定の根拠');
+        vertical(context,run,context.cx-11,'入力',true);
+        across(mem,context,last+32,space<70?'参照':'決定を参照',true);
+      }
+      if(overviewMode)overviewGraph();else detailGraph();
+      const total=Math.max(...Object.values(areas).map(a=>a.bottom))+3;
+      svg.setAttribute('viewBox','0 0 '+w+' '+total);
+      const defs=[['on',focus],['off',edge]].map(([id,c])=>'<marker id="hvc-dm-'+id+'" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="'+c+'"></path></marker>').join('');
+      svg.innerHTML='<defs>'+defs+'</defs>'+links.join('')+labels.join('')+shapes.join('');
+      for(const [key,b] of Object.entries(buttons)){
+        const a=areas[key],n=nodes[key];
+        if(overviewMode&&key==='thread')b.setAttribute('aria-label','Thread詳細を開く');
+        else b.setAttribute('aria-pressed',String(key===picked));
+        if(!overviewMode||key!=='thread')b.setAttribute('aria-label',n.title+'、'+n.sub+(shown?'。'+n.notes.map(t=>(t.kind==='yes'?'ルール、':'検討中、')+t.long).join('。'):''));
+        Object.assign(b.style,{left:100*a.x/w+'%',width:100*a.w/w+'%',top:100*a.y/total+'%',height:100*a.h/total+'%'});
+      }
+    }
+    restore(window.openai?.widgetState);
+    if(location.hash==='#thread')switchTo('detail');
+    new ResizeObserver(()=>{if(Math.max(276,Math.round(root.getBoundingClientRect().width)||680)!==prevWidth)draw()}).observe(root);
+    window.addEventListener('openai:set_globals',event=>{const state=event.detail?.globals?.widgetState;if(state)restore(state)});
+  })();
+  </script>
+</div>
+
+</body></html>
