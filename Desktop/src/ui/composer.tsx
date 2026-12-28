@@ -2,7 +2,8 @@ import { useState, type RefObject } from 'react'
 import { MAX_INPUT } from '../thread.ts'
 import { Button, TextArea } from './shared/controls.tsx'
 import { Confirmation, MenuItem, Popover } from './shared/floating.tsx'
-import { AgentButton } from './workspace.tsx'
+import { AgentButton } from './agent.tsx'
+import type { Layout } from './layout.ts'
 
 interface ComposerProps {
   input: RefObject<HTMLTextAreaElement | null>
@@ -15,6 +16,11 @@ interface ComposerProps {
   reply?: string
   model: string | null
   error: string
+  overview?: {
+    grouping: Layout['grouping']
+    group: (grouping: Layout['grouping']) => void
+    create: () => void
+  }
 }
 
 export function Composer({
@@ -28,6 +34,7 @@ export function Composer({
   reply,
   model,
   error,
+  overview,
 }: ComposerProps) {
   const [discard, setDiscard] = useState<DOMRect | null>(null)
   const [insertionError, setInsertionError] = useState('')
@@ -55,10 +62,26 @@ export function Composer({
     requestAnimationFrame(() => field.setSelectionRange(cursor, cursor))
   }
   return (
-    <footer className="composer-area">
+    <footer className={overview ? 'composer-area home-composer' : 'composer-area'}>
       {(error || insertionError) && (
         <div className="notice failed" role="alert">
           {error || insertionError}
+        </div>
+      )}
+      {overview && (
+        <div className="grouping" role="group" aria-label="まとめ方">
+          <Button
+            label="プロジェクトごと"
+            icon="hex"
+            aria-pressed={overview.grouping === 'project'}
+            onClick={() => overview.group('project')}
+          />
+          <Button
+            label="あなたの番を先に"
+            icon="me"
+            aria-pressed={overview.grouping === 'me'}
+            onClick={() => overview.group('me')}
+          />
         </div>
       )}
       <div className="composer">
@@ -66,13 +89,17 @@ export function Composer({
           <Popover menu trigger={{ label: '添える', icon: 'plus', size: 18 }} label="入力に添える">
             {(close) => (
               <>
-                <MenuItem
-                  icon="quote"
-                  label="直前の返答を引用"
-                  disabled={!reply || !!stop}
-                  select={() => insert(true)}
-                  close={close}
-                />
+                {overview ? (
+                  <MenuItem icon="plus" label="新しく始める" select={overview.create} close={close} />
+                ) : (
+                  <MenuItem
+                    icon="quote"
+                    label="直前の返答を引用"
+                    disabled={!reply || !!stop}
+                    select={() => insert(true)}
+                    close={close}
+                  />
+                )}
                 <MenuItem
                   icon="code"
                   label="コードブロックを挿入"
@@ -94,12 +121,14 @@ export function Composer({
               </>
             )}
           </Popover>
-          <Button icon="terminal" label="端末" unavailable="このプレビューでは利用できません" />
+          {!overview && (
+            <Button icon="terminal" label="端末" unavailable="このプレビューでは利用できません" />
+          )}
           <TextArea
             ref={input}
             autoFocus
-            aria-label="メッセージ"
-            placeholder={empty ? '何をしますか？' : '続けて伝える'}
+            aria-label={overview ? '一覧から新しい依頼' : 'メッセージ'}
+            placeholder={overview ? '頼む、探す、聞く' : empty ? '何をしますか？' : '続けて伝える'}
             value={draft}
             maxLength={MAX_INPUT}
             onChange={(event) => {
@@ -116,7 +145,7 @@ export function Composer({
               }
             }}
           />
-          <AgentButton model={model} />
+          {!overview && <AgentButton model={model} />}
           <Button icon="mic" label="話す" unavailable="このプレビューでは利用できません" />
           <Button
             label={stop ? '停止' : '送信'}
@@ -127,7 +156,7 @@ export function Composer({
             busy={pending}
             disabled={!stop && !draft.trim()}
             onClick={stop ?? send}
-            hint={stop ? '止める' : '送る'}
+            hint={stop ? '止める' : overview ? '新しい会話に送る' : '送る'}
             shortcut={stop ? 'Esc' : '⏎'}
           />
         </div>

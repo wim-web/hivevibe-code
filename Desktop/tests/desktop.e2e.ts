@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launch, ready, submit, waitForTurn } from './electron.ts'
+import { confirmQuit, launch, ready, submit, waitForTurn } from './electron.ts'
 
 test(
   'one local Thread across send, reload, stop, resend, failure and restart',
@@ -64,6 +64,7 @@ test(
       await submit(page, 'quit')
       await page.getByText('書きかけ').nth(2).waitFor()
       await input.fill('明日の下書き')
+      await confirmQuit(first, page, 1)
     } finally {
       await first.close()
     }

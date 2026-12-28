@@ -25,7 +25,8 @@ test(
         await item(name).click()
       }
       await page.setViewportSize({ width: 390, height: 720 })
-      for (const name of ['端末', '話す', '新しく始める']) {
+      assert.ok(await button('新しく始める').isEnabled())
+      for (const name of ['端末', '話す']) {
         assert.ok(await button(name).isDisabled())
         assert.ok(await button(name).getAttribute('aria-description'))
       }
@@ -60,7 +61,7 @@ test(
       await button('破棄する').click()
       await dialog.waitFor({ state: 'hidden' })
       assert.equal(await input.inputValue(), '')
-      assert.equal((await page.evaluate(() => window.thread.read())).turns.length, 0)
+      assert.equal((await page.evaluate(() => window.thread.read('local'))).turns.length, 0)
 
       await submit(page, '短い相談')
       await waitForTurn(page, 1, 'completed')
@@ -99,6 +100,7 @@ test(
       assert.equal(await page.locator('.thread-tab.handled').count(), 1)
       assert.equal(await input.inputValue(), '> 受信 短い相談\n\n')
       await button('見渡す').click()
+      await button('短い相談').hover()
       await button('片付けたのを戻す').click()
       await button('片付ける').click()
       await button('短い相談').click()

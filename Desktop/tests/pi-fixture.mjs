@@ -61,6 +61,13 @@ async function receive({ type, id, message }) {
     event({ type: 'auto_retry_start', attempt: 1 })
     event({ type: 'message_start', message: { role: 'assistant' } })
   }
+  if (/^hold-[ABC]$/.test(message)) {
+    delta('途中 ' + message)
+    for (let attempt = 0; attempt < 600; attempt++) {
+      if (existsSync('release-' + message)) break
+      await pause(50)
+    }
+  }
   if (message === 'pause' || message === 'quit' || message === 'hang') {
     delta('書きかけ')
     if (message === 'hang') {

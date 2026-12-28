@@ -76,8 +76,13 @@
   --composer-button: 32px;
   --composer-max: 122px;
   --conversation-width: 736px;
+  --overview-width: 1010px;
   --conversation-tail: 62px;
   --bubble-width: 560px;
+  --honey-panel: color-mix(in srgb, var(--hy) 13%, var(--paper));
+  --shadow-window: 0 10px 22px -14px #1a173070;
+  --shadow-card: 0 0 0 1.5px var(--hl), 0 8px 20px -14px #1a173040;
+  --shadow-card-hover: 0 0 0 1.5px var(--hl), 0 14px 28px -16px #1a173066;
   --shadow-menu: 0 0 0 1px var(--line2), 0 18px 44px -18px #1a173080;
   --shadow-dialog: 0 0 0 1px var(--line2), 0 22px 54px -18px #1a1730a6;
   --shadow-field: 0 0 0 1px var(--line2), 0 8px 24px -14px #1a173038;
@@ -92,6 +97,7 @@
   --focus: 0.15s;
   --menu-in: 0.17s;
   --tab-fade: 0.18s;
+  --tab-shift: 220ms;
   --appear: 0.2s;
   --slide: 0.34s;
   --tilt: 0.35s;

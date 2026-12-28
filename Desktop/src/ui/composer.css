@@ -56,3 +56,24 @@
     margin-left: auto;
   }
 }
+.home-composer {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--conversation-width)) minmax(0, 1fr);
+  align-items: end;
+}
+.home-composer .notice {
+  grid-column: 1/-1;
+}
+.grouping {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-6);
+  margin-right: var(--space-8);
+  justify-self: end;
+  border-radius: var(--radius-bubble);
+  background: var(--paper);
+  box-shadow: var(--shadow-field);
+}
+.grouping .button-icon {
+  width: var(--composer-button);
+  height: var(--composer-button);
+}

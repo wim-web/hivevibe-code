@@ -1,8 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, type IpcMainInvokeEvent } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  powerMonitor,
+  type IpcMainInvokeEvent,
+} from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Conversation } from './conversation.ts'
+import { Workspace } from './workspace.ts'
 import { History } from './history.ts'
 import { loadKernel } from './kernel.ts'
 import { piHarness } from './pi.ts'
@@ -17,8 +26,58 @@ mkdirSync(profile, { recursive: true, mode: 0o700 })
 app.setPath('userData', profile)
 
 let window: BrowserWindow | null = null
-let conversation: Conversation | undefined
+let workspace: Workspace | undefined
 let quitting = false
+let promptReady = false
+let promptSerial = 0
+let activePrompt: number | undefined
+
+function finishQuit() {
+  if (!workspace || quitting) return
+  quitting = true
+  void workspace.close().finally(() => {
+    workspace = undefined
+    app.quit()
+  })
+}
+
+function respondToQuit(request: number, stop: boolean) {
+  if (activePrompt === undefined || request !== activePrompt) return
+  activePrompt = undefined
+  if (stop === true) finishQuit()
+}
+
+// The red window button and macOS Quit must both ask before destroying the
+// renderer. Only the host knows about every live job, including closed tabs.
+function requestQuit(event: Electron.Event) {
+  if (!workspace) return
+  event.preventDefault()
+  if (quitting || activePrompt !== undefined) return
+  const count = workspace.runningCount
+  if (!count || !window || window.isDestroyed()) return finishQuit()
+  if (window.isMinimized()) window.restore()
+  window.show()
+  const request = ++promptSerial
+  activePrompt = request
+  if (promptReady && !window.webContents.isCrashed()) {
+    window.webContents.send('quit:request', request)
+    return
+  }
+  // A reload or renderer crash must not silently discard a running job.
+  void dialog
+    .showMessageBox(window, {
+      type: 'warning',
+      buttons: ['キャンセル', '中断して終了'],
+      defaultId: 0,
+      cancelId: 0,
+      message: '実行中の会話が' + count + '件あります',
+      detail: '終了するとPiの処理が止まります。途中の返答は残り、再起動後に「再送」でやり直せます。',
+    })
+    .then(
+      ({ response }) => respondToQuit(request, response === 1),
+      () => respondToQuit(request, false),
+    )
+}
 
 function authorize(event: IpcMainInvokeEvent) {
   if (
@@ -34,7 +93,7 @@ function authorize(event: IpcMainInvokeEvent) {
 function start() {
   const root = join(profile, 'thread')
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const chat = new Conversation(
+  const chat = new Workspace(
     new History(join(root, 'history.sqlite')),
     loadKernel(join(__dirname, 'turn.wasm')),
     piHarness(root),
@@ -42,19 +101,41 @@ function start() {
       if (window && !window.isDestroyed()) window.webContents.send('thread:turn', turn)
     },
   )
-  conversation = chat
+  workspace = chat
 
-  ipcMain.handle('thread:read', (event) => {
+  ipcMain.handle('quit:ready', (event) => {
     authorize(event)
-    return chat.read()
+    promptReady = true
   })
-  ipcMain.handle('thread:send', (event, text, after) => {
+  ipcMain.handle('quit:respond', (event, request, stop) => {
     authorize(event)
-    return chat.send(text, after)
+    respondToQuit(request, stop)
   })
-  ipcMain.handle('thread:stop', (event, id) => {
+
+  ipcMain.handle('thread:list', (event) => {
     authorize(event)
-    return chat.stop(id)
+    return chat.list()
+  })
+  ipcMain.handle('thread:create', (event) => {
+    authorize(event)
+    return chat.create()
+  })
+  ipcMain.handle('thread:read', (event, threadId) => {
+    authorize(event)
+    return chat.read(threadId)
+  })
+  ipcMain.handle('thread:search', (event, query) => {
+    authorize(event)
+    return chat.search(query)
+  })
+  ipcMain.handle('thread:send', (event, threadId, text, after) => {
+    authorize(event)
+    if (activePrompt !== undefined) return { ok: false, error: '終了の確認を閉じてから送信してください。' }
+    return chat.send(threadId, text, after)
+  })
+  ipcMain.handle('thread:stop', (event, threadId, turnId) => {
+    authorize(event)
+    return chat.stop(threadId, turnId)
   })
 
   Menu.setApplicationMenu(
@@ -98,6 +179,18 @@ function start() {
     },
   })
   window = win
+  const resume = () => {
+    if (!win.isDestroyed()) win.webContents.send('system:resume')
+  }
+  powerMonitor.on('resume', resume)
+  win.once('closed', () => powerMonitor.off('resume', resume))
+  win.on('close', requestQuit)
+  const resetPrompt = () => {
+    if (promptReady) activePrompt = undefined
+    promptReady = false
+  }
+  win.webContents.on('did-start-loading', resetPrompt)
+  win.webContents.on('render-process-gone', resetPrompt)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.session.setPermissionRequestHandler((contents, permission, respond) => {
@@ -122,16 +215,7 @@ if (!app.requestSingleInstanceLock()) {
     window?.focus()
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('before-quit', (event) => {
-    if (!conversation) return
-    event.preventDefault()
-    if (quitting) return
-    quitting = true
-    void conversation.close().finally(() => {
-      conversation = undefined
-      app.quit()
-    })
-  })
+  app.on('before-quit', requestQuit)
   app
     .whenReady()
     .then(start)

@@ -47,7 +47,7 @@ try {
     electronVersion: devDependencies.electron,
     appBundleId: 'com.hivevibe.code.thread-preview',
     icon: makeIcon(),
-    out: resolve('../dist'),
+    out: resolve('../dist', version),
     overwrite: true,
     prune: false,
     asar: true,

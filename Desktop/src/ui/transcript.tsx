@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm'
 import { type Turn } from '../thread.ts'
 import { Button, CopyButton } from './shared/controls.tsx'
 import { HandleButton, type Handling } from './handle-button.tsx'
+import { SnoozeButton } from './snooze-button.tsx'
+import type { Decision } from './snooze.ts'
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const block = useRef<HTMLPreElement>(null)
@@ -80,17 +82,24 @@ const Exchange = memo(function Exchange({
 
 export const Transcript = memo(function Transcript({
   turns,
+  position,
   retry,
   pending,
   state,
   markHandled,
+  until,
+  choose,
 }: Handling & {
+  until: number | null
+  choose: (decision: Decision) => boolean
   turns: Turn[]
+  position: { top: number | null }
   retry: (turn: Turn) => void
   pending: boolean
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const pinnedAt = useRef<number | null>(0)
+  const initial = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
   const last = turns.at(-1)
 
@@ -99,6 +108,7 @@ export const Transcript = memo(function Transcript({
     if (!scroller) return
     scroller.scrollTop = scroller.scrollHeight
     pinnedAt.current = scroller.scrollTop
+    position.top = null
     setShowLatest(false)
   }
 
@@ -110,13 +120,21 @@ export const Transcript = memo(function Transcript({
     const bottom = scroller.scrollHeight - scroller.clientHeight
     if (scroller.scrollTop < Math.min(pinnedAt.current, bottom) - 8) {
       pinnedAt.current = null
+      position.top = scroller.scrollTop
       setShowLatest(true)
       return
     }
     jump()
   }
 
-  useLayoutEffect(jump, [last?.id])
+  useLayoutEffect(() => {
+    if (initial.current && position.top !== null) {
+      viewport.current!.scrollTop = position.top
+      pinnedAt.current = null
+      setShowLatest(true)
+    } else jump()
+    initial.current = false
+  }, [last?.id, position])
   useLayoutEffect(followUpdate, [last, state])
   useLayoutEffect(() => {
     const scroller = viewport.current!
@@ -137,6 +155,7 @@ export const Transcript = memo(function Transcript({
           const { scrollHeight, clientHeight, scrollTop } = currentTarget
           const bottom = scrollHeight - clientHeight - scrollTop <= 8
           pinnedAt.current = bottom ? scrollTop : null
+          position.top = bottom ? null : scrollTop
           setShowLatest(!bottom)
         }}
       >
@@ -145,9 +164,18 @@ export const Transcript = memo(function Transcript({
             {turns.map((turn) => (
               <Exchange key={turn.id} turn={turn} canRetry={!pending && turn === last} retry={retry} />
             ))}
-            {state === 'attention' && (
+            {(state === 'attention' || state === 'failed') && (
               <div className="finish">
+                <SnoozeButton choose={choose} />
                 <HandleButton id={last.id} state={state} markHandled={markHandled} />
+              </div>
+            )}
+            {state === 'later' && (
+              <div className="finish">
+                <SnoozeButton choose={choose} deferred until={until} />
+                <Button icon="undo" label="今すぐ戻す" variant="action" onClick={() => choose(null)}>
+                  今すぐ戻す
+                </Button>
               </div>
             )}
           </div>

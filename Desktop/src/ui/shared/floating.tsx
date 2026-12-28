@@ -90,7 +90,7 @@ export function Popover({ trigger, label, menu, children }: PopoverProps) {
                 return
               }
               if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-              if (event.target instanceof HTMLInputElement && ['Home', 'End'].includes(event.key)) return
+              if (event.target instanceof HTMLInputElement) return
               const entries = [...event.currentTarget.querySelectorAll<HTMLElement>('input,button:enabled')]
               if (!entries.length) return
               event.preventDefault()
@@ -136,14 +136,25 @@ export function MenuItem({ close, select, label, ...props }: MenuItemProps) {
 }
 
 interface ConfirmationProps {
-  anchor: DOMRect
+  anchor?: DOMRect
   title: string
   description: string
+  children?: ReactNode
   action: string
+  onCancel?: () => void
   close: () => void
   confirm: () => Promise<void> | void
 }
-export function Confirmation({ anchor, title, description, action, close, confirm }: ConfirmationProps) {
+export function Confirmation({
+  anchor,
+  title,
+  description,
+  children,
+  action,
+  onCancel,
+  close,
+  confirm,
+}: ConfirmationProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const accept = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
@@ -153,6 +164,7 @@ export function Confirmation({ anchor, title, description, action, close, confir
   useLayoutEffect(() => {
     const box = dialog.current!
     box.showModal()
+    if (!anchor) return () => box.close()
     const align = () => {
       const button = accept.current!
       const x = anchor.x + anchor.width / 2 - button.offsetLeft - button.offsetWidth / 2
@@ -170,6 +182,11 @@ export function Confirmation({ anchor, title, description, action, close, confir
       box.close()
     }
   }, [anchor])
+  function cancel() {
+    if (pending) return
+    onCancel?.()
+    close()
+  }
   async function perform() {
     if (pending) return
     setPending(true)
@@ -183,20 +200,21 @@ export function Confirmation({ anchor, title, description, action, close, confir
   }
   return createPortal(
     <dialog
-      className="confirmation"
+      className={anchor ? 'confirmation' : 'confirmation centered'}
       ref={dialog}
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       onCancel={(e) => {
         e.preventDefault()
-        if (!pending) close()
+        cancel()
       }}
     >
       <b id={titleId}>{title}</b>
+      {children}
       <p id={descriptionId}>{description}</p>
       {failed && <div role="alert">操作に失敗しました。もう一度お試しください。</div>}
       <div className="confirmation-actions">
-        <Button label="キャンセル" variant="action" disabled={pending} onClick={close}>
+        <Button label="キャンセル" variant="action" disabled={pending} onClick={cancel}>
           キャンセル
         </Button>
         <Button ref={accept} label={action} variant="danger" busy={pending} onClick={perform}>

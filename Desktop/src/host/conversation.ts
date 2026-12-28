@@ -1,6 +1,6 @@
-import { isActive, MAX_INPUT, type CommandResult, type Thread, type Turn } from '../thread.ts'
+import { isActive, summarize, MAX_INPUT, type CommandResult, type Thread, type Turn } from '../thread.ts'
 import { ConversationError, type Harness } from './harness.ts'
-import type { History } from './history.ts'
+import type { ThreadHistory } from './history.ts'
 import type { Decide, TurnEvent } from './kernel.ts'
 
 const storageError = '会話を保存できませんでした。空き容量と保存先を確認してください。'
@@ -10,7 +10,7 @@ const rejected: CommandResult = {
 }
 
 export class Conversation {
-  private readonly history: History
+  private readonly history: ThreadHistory
   private readonly decide: Decide
   private readonly harness: Harness
   private readonly publish: (turn: Turn) => void
@@ -20,7 +20,7 @@ export class Conversation {
   private unsaved = false
   private closing = false
 
-  constructor(history: History, decide: Decide, harness: Harness, publish: (turn: Turn) => void) {
+  constructor(history: ThreadHistory, decide: Decide, harness: Harness, publish: (turn: Turn) => void) {
     this.history = history
     this.decide = decide
     this.harness = harness
@@ -29,6 +29,14 @@ export class Conversation {
     if (this.last && isActive(this.last)) {
       this.advance(this.last.id, 'stop', { error: '前回の終了時に中断しました。' })
     }
+  }
+
+  get running() {
+    return isActive(this.last)
+  }
+
+  summary() {
+    return summarize(this.history.id, this.history.firstPrompt(), this.history.lastModel(), this.last)
   }
 
   read(): Thread {
@@ -128,6 +136,5 @@ export class Conversation {
     this.closing = true
     if (this.last && isActive(this.last)) this.stop(this.last.id)
     await Promise.all(this.pending)
-    this.history.close()
   }
 }

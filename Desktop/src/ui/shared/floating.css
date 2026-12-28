@@ -62,6 +62,13 @@
 .confirmation::backdrop {
   background: transparent;
 }
+.confirmation.centered {
+  inset: 0;
+  margin: auto;
+}
+.confirmation.centered::backdrop {
+  background: color-mix(in srgb, var(--ink) 15%, transparent);
+}
 .confirmation b {
   font-size: var(--type-title);
 }

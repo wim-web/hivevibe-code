@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { _electron, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { Phase } from '../src/thread.ts'
 
 const executablePath = process.env.HVC_TEST_APP
@@ -23,10 +23,10 @@ export async function ready(page: Page, errors: string[]) {
   await page.getByRole('textbox').waitFor()
 }
 
-export async function waitForTurn(page: Page, id: number, phase: Phase) {
+export async function waitForTurn(page: Page, id: number, phase: Phase, threadId = 'local') {
   const until = Date.now() + 5000
   for (;;) {
-    const last = await page.evaluate(async () => (await window.thread.read()).turns.at(-1))
+    const last = await page.evaluate(async (id) => (await window.thread.read(id)).turns.at(-1), threadId)
     if (last?.id === id && last.phase === phase) return
     if (Date.now() > until) assert.fail('Expected ' + id + ' ' + phase + ', got ' + JSON.stringify(last))
     await delay(20)
@@ -37,4 +37,14 @@ export async function submit(page: Page, text: string) {
   const input = page.getByRole('textbox')
   await input.fill(text)
   await input.press('Enter')
+}
+
+export async function confirmQuit(app: ElectronApplication, page: Page, expected: number) {
+  await app.evaluate(({ app }) => app.quit())
+  const popup = page.getByRole('dialog', { name: '実行中の会話が' + expected + '件あります' })
+  await popup.waitFor()
+  assert.equal(await popup.getByRole('listitem').count(), expected)
+  const done = app.waitForEvent('close', { timeout: 8000 })
+  await popup.getByRole('button', { name: '中断して終了' }).click()
+  await done
 }

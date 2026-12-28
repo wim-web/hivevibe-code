@@ -162,18 +162,6 @@
   font-size: var(--type-control);
   user-select: text;
 }
-.finder {
-  width: min(304px, calc(100vw - 30px));
-}
-.finder p {
-  color: var(--mid);
-  padding: var(--space-9);
-}
-.finder .text-field {
-  height: 40px;
-  padding-inline: var(--space-11);
-}
-
 .thread-row,
 .thread-tabs {
   display: flex;
@@ -181,43 +169,86 @@
   gap: var(--space-3);
   min-width: 0;
 }
+.thread-tabs {
+  position: relative;
+  --left-edge: 0px;
+  --right-edge: 0px;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    var(--ink) var(--left-edge),
+    var(--ink) calc(100% - var(--right-edge)),
+    transparent
+  );
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  height: var(--bar-height);
+  padding-block: var(--space-5);
+}
+.thread-tabs.more-left {
+  --left-edge: var(--space-22);
+}
+.thread-tabs.more-right {
+  --right-edge: var(--space-22);
+}
 .thread-row {
   height: var(--tabs-height);
   padding: 0 var(--space-9) 0 var(--space-7);
   background: var(--paper);
   box-shadow: inset 0 -1px var(--line);
 }
-.thread-tabs {
-  height: var(--bar-height);
-  padding-block: var(--space-5);
-}
 .thread-row > .button-icon {
   margin-top: var(--space-5);
 }
 .thread-tab {
+  flex: 0 1 auto;
+  display: flex;
   position: relative;
+  /* Keep padding outside the flexible content when the strip compresses. */
+  padding-inline: var(--space-4) var(--space-6);
   min-width: 116px;
   max-width: 240px;
   height: var(--icon-button);
-  background: var(--soft2);
-  color: var(--ink);
+  color: var(--sub);
   border-radius: var(--radius-icon);
   font-size: var(--type-control);
-  font-weight: var(--weight-strong);
   transition:
     background var(--tab-fade),
     color var(--tab-fade);
 }
-.thread-tab.attention {
+.thread-tab:hover {
+  background: var(--tap);
+  color: var(--ink);
+}
+.thread-tab.current {
+  background: var(--soft2);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+.thread-tab.attention,
+.thread-tab.failed {
+  background: var(--h1);
+  color: var(--ink);
+  font-weight: var(--weight-label);
+}
+.thread-tab:is(.attention, .failed):hover:not(.current) {
+  background: color-mix(in srgb, var(--hy) 52%, var(--paper));
+}
+.thread-tab.attention.current,
+.thread-tab.failed.current {
   background: var(--hy);
   color: var(--on);
   font-weight: 680;
 }
 .thread-title {
+  flex: 1 1 auto;
+  margin-inline: calc(-1 * var(--space-4)) calc(-1 * var(--space-6));
   padding: 0 var(--space-6) 0 var(--space-4);
-  width: 100%;
   height: 100%;
   border-radius: inherit;
+  touch-action: none;
 }
 .thread-title .ellipsis {
   flex: 1;
@@ -243,9 +274,15 @@
   width: 20px;
   height: 20px;
   border-radius: var(--space-6);
+  opacity: 0;
+}
+.thread-tab:is(:hover, .current, :focus-within) .close-tab {
   opacity: 0.62;
 }
-.close-tab:hover {
+.thread-tab:not(:hover, .current, :focus-within) .ellipsis {
+  mask-image: linear-gradient(90deg, var(--ink) calc(100% - 12px), transparent);
+}
+.thread-tab .close-tab:hover {
   opacity: 1;
   background: var(--tap);
 }
@@ -262,10 +299,10 @@
   border-top-color: var(--ink);
   animation: spin var(--spin) linear infinite;
 }
-.face.handled > svg {
+.face:is(.handled, .later) > svg {
   opacity: 0.5;
 }
-.face.handled i {
+.face:is(.handled, .later) i {
   display: grid;
   place-items: center;
   position: absolute;
@@ -287,64 +324,8 @@
   background: var(--ng);
   border-radius: var(--radius-round);
 }
-.thread-tab.attention .face svg {
+.thread-tab:is(.attention, .failed) .face svg {
   fill: currentColor;
-}
-.overview {
-  width: min(100%, 1010px);
-  margin-inline: auto;
-  padding: var(--space-12) var(--space-14);
-}
-.overview section {
-  padding: var(--space-4) var(--space-12) var(--space-12);
-  border-radius: var(--radius-dialog);
-  background: var(--cell);
-}
-.overview-title {
-  display: flex;
-  width: 100%;
-  height: 37px;
-  padding-inline: var(--space-4);
-  gap: var(--space-8);
-  font-size: var(--type-body);
-  font-weight: var(--weight-strong);
-}
-.overview-title > svg {
-  margin-left: auto;
-  color: var(--mid);
-}
-.thread-pill {
-  max-width: 100%;
-  height: 32px;
-  background: color-mix(in srgb, var(--paper) 78%, transparent);
-  color: var(--sub);
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--line);
-  padding: 0 var(--space-12) 0 var(--space-6);
-  font-size: var(--type-control);
-}
-.overview-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-7);
-}
-.overview-actions .button-action {
-  margin-left: auto;
-}
-.thread-pill.attention {
-  background: var(--hs);
-  box-shadow: inset 0 0 0 1.5px var(--hl);
-  color: var(--ink);
-  font-weight: var(--weight-label);
-}
-.thread-pill.handled {
-  color: var(--mid);
-  background: none;
-}
-.thread-pill:hover {
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line2);
 }
 @media (max-width: 560px) {
   .project-row {
@@ -361,4 +342,33 @@
   .thread-title .ellipsis::after {
     width: 10px;
   }
+}
+
+.thread-tab.moving {
+  opacity: 0.35;
+  outline: 1px dashed var(--sub);
+  outline-offset: -1px;
+}
+.tab-ghost {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 270px;
+  padding: var(--space-7) var(--space-12);
+  border-radius: var(--radius-tab);
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--shadow-toast);
+  translate: -50% 8px;
+  font-size: var(--type-control);
+  font-weight: var(--weight-label);
+}
+body:has(.tab-ghost) {
+  cursor: grabbing;
+}
+body:has(.tab-ghost) .hint {
+  display: none;
 }

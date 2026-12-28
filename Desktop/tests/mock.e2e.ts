@@ -3,8 +3,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import type { Page } from 'playwright-core'
+import type { ElectronApplication, Page } from 'playwright-core'
 import { launch, ready, submit, waitForTurn } from './electron.ts'
+
+const displays = [
+  [900, 'light'],
+  [1100, 'dark'],
+  [899, 'light'],
+  [760, 'dark'],
+  [561, 'light'],
+  [560, 'dark'],
+  [390, 'light'],
+] as const
 
 // Render the tracked original in the same Chromium as the app. The only
 // modifications remove the demo controls outside the simulated product window.
@@ -97,6 +107,29 @@ async function measure(page: Page, reference: boolean, empty: boolean) {
   )
 }
 
+async function openMock(app: ElectronApplication) {
+  const created = app.waitForEvent('window')
+  await app.evaluate(async ({ BrowserWindow }, path) => {
+    const win = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        backgroundThrottling: false,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    })
+    await win.loadFile(path)
+  }, resolve('../docs/hvc-final-mock.html'))
+  const mock = await created
+  mock.setDefaultTimeout(5000)
+  await mock.addStyleTag({
+    content: '#demo{display:none}#hvc{height:100vh;grid-template-rows:minmax(0,1fr)}',
+  })
+  await mock.emulateMedia({ reducedMotion: 'reduce' })
+  return mock
+}
+
 test(
   'single Thread follows the original mock at Mac and compact widths in light and dark',
   { timeout: 30000 },
@@ -126,25 +159,7 @@ test(
           assert.ok(Math.abs(bee * zoom - start) <= 1, 'The bee must stay beside the native window buttons')
         }
       }
-      const created = app.waitForEvent('window')
-      await app.evaluate(async ({ BrowserWindow }, path) => {
-        const win = new BrowserWindow({
-          show: false,
-          webPreferences: {
-            backgroundThrottling: false,
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-          },
-        })
-        await win.loadFile(path)
-      }, resolve('../docs/hvc-final-mock.html'))
-      const mock = await created
-      mock.setDefaultTimeout(5000)
-      await mock.addStyleTag({
-        content: '#demo{display:none}#hvc{height:100vh;grid-template-rows:minmax(0,1fr)}',
-      })
-      await mock.emulateMedia({ reducedMotion: 'reduce' })
+      const mock = await openMock(app)
       await mock.evaluate(() => {
         document.querySelector<HTMLElement>('[data-a="open:sync"]')!.click()
         document.querySelector<HTMLElement>('[data-a="new:hvc"]')!.click()
@@ -157,11 +172,7 @@ test(
       }
       assert.equal(await mock.locator('.lo .tab').count(), 1)
       async function compare(empty: boolean) {
-        for (const [width, scheme] of [
-          [900, 'light'],
-          [1100, 'dark'],
-          [390, 'light'],
-        ] as const) {
+        for (const [width, scheme] of displays) {
           for (const view of [mock, page]) {
             await view.setViewportSize({ width, height: 780 })
             await view.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
@@ -187,6 +198,132 @@ test(
       await waitForTurn(page, 1, 'completed')
       await mock.locator('.pane .talk .a:visible').getByText('わかりました。取りかかります。').waitFor()
       await compare(false)
+      assert.deepEqual(errors, [])
+    } finally {
+      await app.close()
+    }
+  },
+)
+
+async function measureWorkspace(page: Page, reference: boolean, mode: 'tabs' | 'home' | 'windows') {
+  return page.evaluate(
+    ({ reference, mode }) => {
+      function nodes(mock: string, real: string) {
+        const selector = reference ? mock : real
+        const found = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          (e) => e.getClientRects().length,
+        )
+        if (!found.length) throw new Error('Missing visible element ' + selector)
+        return found.map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect()
+          const css = getComputedStyle(el)
+          return { x, y, width, height, radius: css.borderRadius, color: css.backgroundColor }
+        })
+      }
+      if (mode === 'tabs') {
+        const tabs = nodes('#bar .lo .tab', '.thread-tab')
+        const badge = nodes('#bar .bee .cnt', '.bee .count')[0]!
+        const bee = nodes('#bar .bee', '.bee')[0]!
+        return {
+          tabs: tabs.map((t) => ({ ...t, x: t.x - tabs[0]!.x })),
+          add: nodes('#bar .lo>.ib', '.thread-row>.button-icon')[0],
+          badge: { ...badge, x: badge.x - bee.x },
+        }
+      }
+      if (mode === 'home') {
+        const cards = nodes('.tz.me .card', '.your-turn .work-card')
+        const compact = nodes('.tz .pill', '.other-work .thread-pill').find((p) => p.width > 80)!
+        // Approved B puts the arrow in the original clock slot. The clock
+        // keeps the same size and moves one button plus a 1px gap to the left.
+        const clock = nodes('.tz.me .ct .ib', '.your-turn .work-title [aria-label="あとで見る"]')[0]!
+        const snooze = nodes('.tz.me .ct .ib', '.your-turn .work-title .snooze-trigger')[0]!
+        return {
+          cards: cards.slice(0, 2).map(({ x, width, radius, color }) => ({ x, width, radius, color })),
+          cardTop: cards[0]?.y,
+          title: nodes('.tz.me .ph', '.your-turn .overview-title')[0],
+          small: [compact.height, compact.radius],
+          group: nodes('.cw.hm .grp', '.home-composer .grouping')[0],
+          field: nodes('.cw.hm .comp', '.home-composer .composer')[0],
+          input: nodes('.cw.hm textarea', '.home-composer textarea')[0],
+          clock: reference ? { ...clock, x: clock.x - clock.width - 1 } : clock,
+          snooze,
+        }
+      }
+      return {
+        items: nodes('.wins .wn', '.window-item').slice(0, 4),
+        header: nodes('.wins .wh', '.window-title')[0],
+        search: nodes('.cw input[data-k=tq]', '.picker input')[0],
+      }
+    },
+    { reference, mode },
+  )
+}
+
+test(
+  'four-tab strip, attention cards, grouping controls and tab finder follow the mock',
+  { timeout: 40000 },
+  async (t) => {
+    const profile = mkdtempSync(join(tmpdir(), 'hvc-multi-mock-'))
+    t.after(() => rmSync(profile, { force: true, recursive: true }))
+    const app = await launch(profile)
+    try {
+      const errors: string[] = []
+      const page = await app.firstWindow()
+      await ready(page, errors)
+      const mock = await openMock(app)
+      const clickMock = (action: string) =>
+        mock.evaluate((a) => {
+          document.querySelector<HTMLElement>('[data-a="' + a + '"]')!.click()
+        }, action)
+      await clickMock('open:sync')
+      const names = await mock.locator('#bar .lo .tab .el').allTextContents()
+      assert.equal(names.length, 4)
+      for (const [index, name] of names.entries()) {
+        if (index) {
+          await page.getByRole('button', { name: '新しく始める' }).click()
+          await page.getByRole('tab', { name: '新しい会話 ' + (index + 1) }).waitFor()
+        }
+        await submit(page, name)
+        await page.locator('.finish').waitFor()
+        if (index >= 2) await page.getByRole('button', { name: '片付ける', exact: true }).click()
+      }
+      await page.reload()
+      await page.getByRole('tab', { selected: true }).waitFor()
+      for (const mode of ['tabs', 'home', 'windows'] as const) {
+        if (mode !== 'tabs') {
+          await clickMock(mode === 'home' ? 'home' : 'tabs')
+          await page
+            .getByRole('button', { name: mode === 'home' ? '見渡す' : 'ウィンドウで探す', exact: true })
+            .click()
+        }
+        if (mode === 'windows') {
+          // The demo also has open tabs from two unrelated projects. Close them
+          // through the mock so both windows contain the same four tabs.
+          for (let i = 0; i < 8; i++) {
+            const cards = mock.locator('.wins .wn:visible')
+            if ((await cards.count()) <= 4) break
+            await cards
+              .last()
+              .locator('.wh button')
+              .evaluate((el) => (el as HTMLElement).click())
+          }
+          assert.equal(await mock.locator('.wins .wn:visible').count(), 4)
+        }
+        for (const [width, scheme] of displays) {
+          for (const view of [mock, page]) {
+            await view.setViewportSize({ width, height: 780 })
+            await view.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
+            await view.mouse.move(1, 390)
+            await view.evaluate(
+              () =>
+                new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+            )
+          }
+          const actual = await measureWorkspace(page, false, mode)
+          const expected = await measureWorkspace(mock, true, mode)
+          assert.deepEqual(actual, expected, mode + ' ' + width + ' ' + scheme)
+        }
+      }
       assert.deepEqual(errors, [])
     } finally {
       await app.close()

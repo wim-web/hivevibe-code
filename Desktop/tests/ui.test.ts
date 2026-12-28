@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { describeThread } from '../src/ui/thread-state.ts'
-import type { Turn } from '../src/thread.ts'
+import { summarize, type Turn } from '../src/thread.ts'
 
 const files = readdirSync('src/ui', { recursive: true, encoding: 'utf8' })
 
@@ -25,7 +25,7 @@ test('shared tokens own colors and motion durations', () => {
 })
 
 test('attention is independent from running, reading and acknowledging a previous result', () => {
-  assert.deepEqual(describeThread([], null), { name: '新しい会話', state: 'idle', model: null })
+  assert.equal(describeThread(summarize('local', '', ''), null, '', 1).name, '新しい会話')
   const previous: Turn = {
     id: 1,
     prompt: { role: 'user', text: '最初の依頼\n次の行' },
@@ -34,10 +34,17 @@ test('attention is independent from running, reading and acknowledging a previou
     error: null,
     agent: { harness: 'pi', model: 'fixture' },
   }
-  assert.equal(describeThread([previous], null).state, 'attention')
-  assert.equal(describeThread([previous], 1).state, 'handled')
-  assert.equal(describeThread([previous, { ...previous, id: 2, phase: 'answered' }], 1).state, 'running')
-  const updated = describeThread([previous, { ...previous, id: 2 }], 1)
+  const first = summarize('local', previous.prompt.text, null, previous)
+  assert.equal(describeThread(first, null, '', 1).state, 'attention')
+  assert.equal(describeThread(first, 'handled', '', 1).state, 'handled')
+  const answered = summarize('local', previous.prompt.text, null, { ...previous, id: 2, phase: 'answered' })
+  assert.equal(describeThread(answered, null, '', 1).state, 'running')
+  const updated = describeThread(
+    summarize('local', previous.prompt.text, null, { ...previous, id: 2 }),
+    null,
+    '',
+    1,
+  )
   assert.equal(updated.state, 'attention')
   assert.equal(updated.name, '最初の依頼')
 })

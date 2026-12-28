@@ -18,7 +18,8 @@ function database(t: TestContext) {
   return join(dir, 'history.sqlite')
 }
 
-function setup(history = new History(':memory:')) {
+function setup(db = new History(':memory:')) {
+  const history = db.threads()[0]!
   const attempts: (Parameters<Harness['run']>[0] & PromiseWithResolvers<Uint8Array>)[] = []
   const harness: Harness = {
     name: 'pi',
@@ -30,11 +31,21 @@ function setup(history = new History(':memory:')) {
   }
   const updates: Turn[] = []
   const chat = new Conversation(history, decide, harness, (turn) => updates.push(turn))
-  return { attempts, updates, chat, last: () => chat.read().turns.at(-1)! }
+  return {
+    attempts,
+    updates,
+    chat,
+    history,
+    close: async () => {
+      await chat.close()
+      db.close()
+    },
+    last: () => chat.read().turns.at(-1)!,
+  }
 }
 
 test('admission is durable before a run, rejects duplicate sends, and separates reply from completion', async () => {
-  const { chat, attempts, last, updates } = setup()
+  const { chat, attempts, last, updates, close } = setup()
   for (const bad of ['', ' \n\t', 'a'.repeat(MAX_INPUT + 1), 123 as unknown as string]) {
     assert.equal(chat.send(bad, 0).ok, false)
   }
@@ -59,11 +70,11 @@ test('admission is durable before a run, rejects duplicate sends, and separates 
     ['running', 'running', 'answered', 'completed'],
   )
   assert.equal(last().reply?.text, 'final')
-  await chat.close()
+  await close()
 })
 
 test('a late reply, completion and stop for A cannot touch B, even when B is settling', async () => {
-  const { chat, attempts, last } = setup()
+  const { chat, attempts, last, close } = setup()
   chat.send('A', 0)
   const a = attempts[0]!
   a.progress({ type: 'update', text: '途中', model: null })
@@ -90,12 +101,12 @@ test('a late reply, completion and stop for A cannot touch B, even when B is set
   await setImmediate()
   assert.equal(last().phase, 'failed')
   assert.equal(last().error, '接続に失敗しました')
-  await chat.close()
+  await close()
 })
 
 test('only the last successful session survives a failure, an interruption and a restart', async (t) => {
   const path = database(t)
-  const { chat, attempts, last } = setup(new History(path))
+  const { chat, attempts, last, close } = setup(new History(path))
   chat.send('first', 0)
   attempts[0]!.progress({ type: 'reply', text: 'reply', model: 'Pi test' })
   attempts[0]!.resolve(context)
@@ -107,7 +118,7 @@ test('only the last successful session survives a failure, an interruption and a
   chat.send('stop me', 2)
   const waiting = attempts[2]!
   waiting.signal.addEventListener('abort', () => waiting.reject(new Error()))
-  await chat.close()
+  await close()
   const restored = setup(new History(path))
   assert.deepEqual(
     restored.chat.read().turns.map((x) => x.phase),
@@ -119,14 +130,14 @@ test('only the last successful session survives a failure, an interruption and a
   restored.attempts[0]!.resolve(Buffer.from('without reply'))
   await setImmediate()
   assert.equal(restored.last().phase, 'failed')
-  await restored.chat.close()
+  await restored.close()
 })
 
 for (const phase of ['running', 'answered'] as const) {
   test('crash recovery marks ' + phase + ' interrupted without replaying a prompt', async (t) => {
     const path = database(t)
     const original = new History(path)
-    original.save({
+    original.threads()[0]!.save({
       id: 1,
       phase,
       prompt: { role: 'user', text: 'a' },
@@ -135,17 +146,16 @@ for (const phase of ['running', 'answered'] as const) {
       error: null,
     })
     original.close()
-    const { attempts, chat, last } = setup(new History(path))
+    const { attempts, last, close } = setup(new History(path))
     assert.equal(last().phase, 'cancelled')
     assert.equal(last().reply?.text, 'b')
     assert.equal(attempts.length, 0)
-    await chat.close()
+    await close()
   })
 }
 
 test('storage failure blocks dispatch and stops a live run before accepting another', async () => {
-  const history = new History(':memory:')
-  const { chat, last, attempts } = setup(history)
+  const { chat, last, attempts, history, close } = setup()
   const save = history.save.bind(history)
   history.save = () => {
     throw new Error('disk full')
@@ -166,5 +176,5 @@ test('storage failure blocks dispatch and stops a live run before accepting anot
   assert.equal(chat.send('again', 1).ok, true)
   assert.equal(chat.read().turns[0]?.phase, 'failed')
   attempts[1]!.reject(new Error())
-  await chat.close()
+  await close()
 })

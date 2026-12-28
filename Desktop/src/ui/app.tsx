@@ -1,234 +1,425 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { createRoot } from 'react-dom/client'
-import { isActive, type CommandResult, type ThreadBridge, type Turn } from '../thread.ts'
+import type { LifecycleBridge, ThreadBridge, Turn } from '../thread.ts'
 import { Button } from './shared/controls.tsx'
-import { Tooltips } from './shared/floating.tsx'
-import { WorkspaceBar, ThreadOverview } from './workspace.tsx'
-import { describeThread } from './thread-state.ts'
+import { Confirmation, Tooltips } from './shared/floating.tsx'
+import { WorkspaceBar, type Navigation } from './workspace.tsx'
 import { Composer } from './composer.tsx'
 import { Transcript } from './transcript.tsx'
+import { ThreadStore, type Item } from './store.ts'
+import { ThreadOverview, type ThreadActions } from './overview.tsx'
+import { WindowPicker } from './window-picker.tsx'
+import type { Decision } from './snooze.ts'
+import { needsResponse, type ThreadView } from './thread-state.ts'
 
 declare global {
   interface Window {
     thread: ThreadBridge
+    lifecycle: LifecycleBridge
   }
 }
 
-function append(turns: Turn[], turn: Turn) {
-  const last = turns.at(-1)
-  if (!last || last.id < turn.id) return [...turns, turn]
-  if (last.id !== turn.id || !isActive(last)) return turns
-  return [...turns.slice(0, -1), turn]
-}
+const store = new ThreadStore(window.thread, window.localStorage)
 
-function useTranscript() {
-  const [turns, setTurns] = useState<Turn[] | null>(null)
-  const [failed, setFailed] = useState(false)
+interface Position {
+  top: number | null
+  selection?: [number, number]
+}
+type Destination = { id: string; turnId?: number }
+
+function ThreadPanel({
+  item,
+  position,
+  target,
+}: {
+  item: Item
+  position: Position
+  target: Destination | null
+}) {
+  const { view, turns, pending, error } = item
+  const { id, state, model, draft, lastId } = view
+  const input = useRef<HTMLTextAreaElement>(null)
+  const focused = useRef<Destination | null>(null)
   useEffect(() => {
-    let loading = true
-    const early: Turn[] = []
-    const unsubscribe = window.thread.onTurn((turn) => {
-      if (loading) early.push(turn)
-      else setTurns((current) => append(current ?? [], turn))
-    })
-    void window.thread
-      .read()
-      .then((thread) => {
-        loading = false
-        setTurns(early.reduce(append, thread.turns))
-      })
-      .catch(() => setFailed(true))
-    return unsubscribe
-  }, [])
-  return { turns, failed }
+    void store.load(id)
+  }, [id])
+  useLayoutEffect(() => {
+    const el = input.current!
+    if (position.selection) el.setSelectionRange(...position.selection)
+    return () => {
+      position.selection = [el.selectionStart, el.selectionEnd]
+    }
+  }, [position])
+  useLayoutEffect(() => {
+    if (!target || target.id !== id || !turns || focused.current === target) return
+    focused.current = target
+    if (target.turnId) {
+      const el = document.getElementById('turn-' + target.turnId)
+      el?.scrollIntoView({ block: 'center' })
+      el?.focus({ preventScroll: true })
+    } else input.current?.focus({ preventScroll: true })
+  }, [target, turns, id])
+  const markHandled = useCallback(
+    (turn: number | null) => {
+      store.decide(id, lastId, turn === null ? null : 'handled')
+    },
+    [id, lastId],
+  )
+  const choose = useCallback((next: Decision) => store.decide(id, lastId, next), [id, lastId])
+  const retry = useCallback(
+    (turn: Turn) => {
+      void store.retry(id, turn)
+      input.current?.focus()
+    },
+    [id],
+  )
+  function send() {
+    void store.send(id)
+    input.current?.focus()
+  }
+  function stop() {
+    void store.stop(id, lastId)
+    input.current?.focus()
+  }
+  return (
+    <div id="thread" role="tabpanel" aria-label={view.name}>
+      {turns ? (
+        <Transcript
+          turns={turns}
+          position={position}
+          retry={retry}
+          pending={pending}
+          state={state}
+          markHandled={markHandled}
+          until={view.until}
+          choose={choose}
+        />
+      ) : (
+        <div className="empty">
+          {error ? (
+            <Button variant="action" icon="retry" label="再読み込み" onClick={() => void store.load(id)}>
+              再読み込み
+            </Button>
+          ) : (
+            <span role="status" aria-label="会話を読込中" className="spinner" />
+          )}
+        </div>
+      )}
+      <Composer
+        input={input}
+        draft={draft}
+        edit={(value, requireSave) => store.edit(id, value, requireSave)}
+        send={send}
+        stop={state === 'running' ? stop : undefined}
+        pending={pending}
+        empty={lastId === 0}
+        model={model}
+        reply={turns?.at(-1)?.reply?.text}
+        error={error}
+      />
+    </div>
+  )
 }
 
-function readLocal(key: string) {
-  try {
-    return localStorage.getItem(key) ?? ''
-  } catch {
-    return ''
-  }
+function QuitConfirmation({ items, tabs }: { items: Item[]; tabs: string[] }) {
+  const [request, setRequest] = useState<number | null>(null)
+  useEffect(() => window.lifecycle.onQuitRequest(setRequest), [])
+  if (request === null) return null
+  const active = items.filter((item) => item.view.state === 'running')
+  return (
+    <Confirmation
+      title={active.length ? '実行中の会話が' + active.length + '件あります' : 'すべての実行が終わりました'}
+      description={
+        active.length
+          ? '終了するとPiの処理が止まります。途中の返答と下書きは残ります。再起動後に「再送」でやり直せます。'
+          : 'アプリを終了しますか？'
+      }
+      action={active.length ? '中断して終了' : '終了する'}
+      onCancel={() => {
+        void window.lifecycle.respondToQuit(request, false)
+      }}
+      close={() => setRequest(null)}
+      confirm={() => window.lifecycle.respondToQuit(request, true)}
+    >
+      {!!active.length && (
+        <ul className="quit-list" aria-label="実行中の会話">
+          {active.map(({ view }) => (
+            <li key={view.id}>
+              <span className="ellipsis">{view.name}</span>
+              {!tabs.includes(view.id) && <small>タブは閉じています</small>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Confirmation>
+  )
+}
+
+function SnoozeTimer({ views, nav, muted }: { views: ThreadView[]; nav: Navigation; muted: boolean }) {
+  const [returned, setReturned] = useState<ThreadView[]>([])
+  const next = views.reduce((at, view) => Math.min(at, view.until ?? Infinity), Infinity)
+  useEffect(() => {
+    if (!Number.isFinite(next)) return
+    let timer: number
+    function check() {
+      window.clearTimeout(timer)
+      const remaining = next - Date.now()
+      if (remaining > 0) {
+        // Wall time can change while asleep. Recheck on focus and bound long timers.
+        timer = window.setTimeout(check, Math.min(60_000, remaining))
+        return
+      }
+      const ready = store.wakeDue()
+      if (ready.length) setReturned(ready)
+    }
+    check()
+    const unsubscribe = window.lifecycle.onResume(check)
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.clearTimeout(timer)
+      unsubscribe()
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [next])
+  useEffect(() => {
+    if (!returned.length) return
+    const timer = setTimeout(() => setReturned([]), 6000)
+    return () => clearTimeout(timer)
+  }, [returned])
+  if (muted || !returned.length) return null
+  const active = returned.filter((entry) =>
+    views.some((t) => t.id === entry.id && t.lastId === entry.lastId && needsResponse(t)),
+  )
+  if (!active.length) return null
+  const single = active.length === 1 ? active[0] : null
+  return (
+    <div className="toast" role="status">
+      <span className="ellipsis">{single ? single.name : active.length + '件'}</span>が戻りました
+      <Button
+        variant="plain"
+        label="開く"
+        onClick={() => {
+          setReturned([])
+          if (single) nav.open(single.id, single.lastId)
+          else nav.showOverview()
+        }}
+      >
+        開く
+      </Button>
+    </div>
+  )
 }
 
 function App() {
-  const { turns, failed } = useTranscript()
-  const last = turns?.at(-1)
-  const active = isActive(last)
-  const input = useRef<HTMLTextAreaElement>(null)
-  const [draft, setDraft] = useState(() => readLocal('draft'))
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
-  const [overview, setOverview] = useState(false)
-  const [handled, setHandled] = useState(() => Number(readLocal('handled')) || null)
-  const [undo, setUndo] = useState<number | null>(null)
-  const busy = useRef(false)
-  const thread = useMemo(() => describeThread(turns ?? [], handled), [turns, handled])
-  const showOverview = useCallback(() => setOverview(true), [])
-
-  function edit(value: string, requireSave = false) {
-    try {
-      if (value) localStorage.setItem('draft', value)
-      else localStorage.removeItem('draft')
-    } catch (reason) {
-      if (requireSave) throw reason
-      setError('下書きを保存できませんでした。')
-    }
-    setDraft(value)
-  }
-
-  const markHandled = useCallback((id: number | null) => {
-    try {
-      if (id === null) localStorage.removeItem('handled')
-      else localStorage.setItem('handled', String(id))
-      setHandled(id)
-      setUndo(id)
-    } catch {
-      setError('対応状況を保存できませんでした。')
-    }
-  }, [])
-
-  const open = useCallback((id?: number) => {
-    setOverview(false)
-    requestAnimationFrame(() => {
-      if (id) {
-        const target = document.getElementById('turn-' + id)
-        target?.scrollIntoView({ block: 'center' })
-        target?.focus({ preventScroll: true })
-      } else input.current?.focus({ preventScroll: true })
-    })
-  }, [])
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const { items, layout, undo, loading, failed, creating, error, homeDraft } = snapshot
+  const [windows, setWindows] = useState(false)
+  const [target, setTarget] = useState<Destination | null>(null)
+  const homeInput = useRef<HTMLTextAreaElement>(null)
+  const positions = useRef(new Map<string, Position>())
+  useEffect(() => store.connect(), [])
   useEffect(() => {
-    if (undo === null) return
-    if (last?.id !== undo) {
-      setUndo(null)
-      return
-    }
-    const timer = setTimeout(() => setUndo(null), 6000)
+    if (!undo) return
+    const timer = setTimeout(() => store.dismissUndo(), 6000)
     return () => clearTimeout(timer)
-  }, [undo, last?.id])
+  }, [undo])
+  const nav = useMemo<Navigation>(
+    () => ({
+      open(id, turnId) {
+        setWindows(false)
+        setTarget({ id, turnId })
+        store.open(id)
+      },
+      close(id) {
+        setTarget(null)
+        store.close(id)
+        if (!store.getSnapshot().layout.tabs.length) setWindows(false)
+      },
+      move(id, index) {
+        store.move(id, index)
+      },
+      create() {
+        setWindows(false)
+        setTarget(null)
+        void store.create()
+      },
+      showOverview() {
+        setWindows(false)
+        setTarget(null)
+        store.overview()
+      },
+      toggleWindows() {
+        setTarget(null)
+        setWindows((active) => !active)
+      },
+    }),
+    [],
+  )
+  const actions = useMemo<ThreadActions>(
+    () => ({
+      open: nav.open,
+      stop: (id, turnId) => {
+        void store.stop(id, turnId)
+      },
+      decide: (id, turnId, decision) => store.decide(id, turnId, decision),
+    }),
+    [nav],
+  )
+  const views = useMemo(() => items.map((item) => item.view), [items])
+  const byId = new Map(items.map((item) => [item.view.id, item]))
+  const tabs = layout.tabs.map((id) => byId.get(id)!.view)
+  const selected = layout.selected ? byId.get(layout.selected) : undefined
+  function resume() {
+    const id = layout.selected ?? layout.closed.at(-1) ?? views[0]?.id
+    if (id) nav.open(id)
+    else nav.create()
+  }
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
-      if (event.key === 'Escape' && overview) open()
-      if (!event.metaKey || event.altKey || event.ctrlKey) return
-      if (event.shiftKey && event.key.toLowerCase() === 'a') {
-        event.preventDefault()
-        document.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Meta+Shift+A"]')?.click()
-      }
       if (
-        event.target instanceof HTMLInputElement ||
-        (event.target instanceof HTMLTextAreaElement && event.target.value)
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        document.querySelector('dialog[open]')
       )
         return
-      if (event.key === 'ArrowUp') {
-        event.preventDefault()
-        setOverview(true)
+      const key = event.key.toLowerCase()
+      const command = event.metaKey && !event.altKey && !event.ctrlKey
+      const { tabs, selected, overview } = layout
+      let action: (() => void) | undefined
+      if (key === 'escape' && windows) action = nav.toggleWindows
+      else if (key === 'escape' && overview && selected) action = () => nav.open(selected)
+      else if (event.ctrlKey && key === 'tab' && tabs.length) {
+        const index = selected ? tabs.indexOf(selected) : 0
+        action = () => nav.open(tabs[(index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length]!)
+      } else if (command) {
+        if (key === 'n' && !event.shiftKey) action = nav.create
+        else if (key === 'w' && !event.shiftKey && selected && !overview && !windows)
+          action = () => nav.close(selected)
+        else if (key === 't' && event.shiftKey)
+          action = () => {
+            setWindows(false)
+            setTarget(null)
+            store.reopen()
+          }
+        else if (key === 'a' && event.shiftKey) action = nav.toggleWindows
+        else if (
+          key === 'arrowup' &&
+          !(event.target instanceof HTMLInputElement) &&
+          !(event.target instanceof HTMLTextAreaElement && event.target.value)
+        )
+          action = nav.showOverview
+        else if (/^[1-9]$/.test(key)) {
+          const id = tabs[Number(key) - 1]
+          if (id) action = () => nav.open(id)
+        } else if (
+          key === 'z' &&
+          !event.shiftKey &&
+          undo &&
+          !(event.target instanceof HTMLInputElement) &&
+          !(event.target instanceof HTMLTextAreaElement && event.target.value)
+        )
+          action = () => store.undo()
       }
-      if (event.key === 'z' && undo !== null && last?.id === undo) {
+      if (action) {
         event.preventDefault()
-        markHandled(null)
+        if (!event.repeat) action()
       }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [overview, open, undo, last?.id, markHandled])
+  }, [nav, layout, windows, undo])
 
-  const execute = useCallback(async (command: () => Promise<CommandResult>, sent?: string) => {
-    if (busy.current) return
-    busy.current = true
-    setPending(true)
-    setError('')
-    try {
-      const result = await command()
-      if (!result.ok) setError(result.error)
-      else if (sent !== undefined && input.current?.value === sent) edit('')
-    } catch {
-      setError('アプリとの接続が切れました。画面を再読み込みしてください。')
-    } finally {
-      busy.current = false
-      setPending(false)
-      input.current?.focus()
-    }
-  }, [])
-
-  const retry = useCallback(
-    (turn: Turn) => {
-      if (turn.phase === 'failed' || turn.phase === 'cancelled') {
-        void execute(() => window.thread.send(turn.prompt.text, turn.id))
-      }
-    },
-    [execute],
-  )
-
-  function send() {
-    if (!active && draft.trim()) void execute(() => window.thread.send(draft, last?.id ?? 0), draft)
-  }
-  function stop() {
-    if (active && last) void execute(() => window.thread.stop(last.id))
-  }
-
+  if (failed)
+    return (
+      <div className="empty" role="alert">
+        会話を読み込めませんでした。
+        <Button icon="retry" variant="action" label="再読み込み" onClick={() => location.reload()}>
+          再読み込み
+        </Button>
+      </div>
+    )
+  if (loading) return null
+  if (selected && !positions.current.has(selected.view.id))
+    positions.current.set(selected.view.id, { top: null })
   return (
     <>
       <WorkspaceBar
-        thread={thread}
-        turns={turns ?? []}
-        overview={overview}
-        open={open}
-        showOverview={showOverview}
+        threads={views}
+        resume={resume}
+        tabs={tabs}
+        selected={selected?.view}
+        overview={layout.overview}
+        windows={windows}
+        creating={creating}
+        nav={nav}
       />
-      {failed ? (
-        <div className="empty" role="alert">
-          会話を読み込めませんでした。
-          <Button icon="retry" variant="action" label="再読み込み" onClick={() => location.reload()}>
-            再読み込み
-          </Button>
+      {windows ? (
+        <WindowPicker
+          threads={views}
+          tabs={tabs}
+          current={layout.selected}
+          actions={actions}
+          close={nav.close}
+          resume={resume}
+        />
+      ) : layout.overview || !selected ? (
+        <div className="overview-page">
+          <ThreadOverview
+            key={layout.grouping}
+            threads={views}
+            grouping={layout.grouping}
+            actions={actions}
+            resume={resume}
+          />
+          <Composer
+            input={homeInput}
+            draft={homeDraft}
+            edit={(value, requireSave) => store.edit(null, value, requireSave)}
+            send={() => {
+              if (homeDraft.trim()) void store.create(true)
+            }}
+            pending={creating}
+            empty
+            model={null}
+            error=""
+            overview={{ grouping: layout.grouping, group: (g) => store.group(g), create: nav.create }}
+          />
         </div>
       ) : (
-        turns && (
-          <>
-            {overview && (
-              <ThreadOverview thread={thread} open={open} lastId={last?.id} markHandled={markHandled} />
-            )}
-            <div id="thread" role="tabpanel" aria-label={thread.name} hidden={overview}>
-              <Transcript
-                turns={turns}
-                retry={retry}
-                pending={pending}
-                state={thread.state}
-                markHandled={markHandled}
-              />
-              <Composer
-                input={input}
-                draft={draft}
-                edit={edit}
-                send={send}
-                stop={active ? stop : undefined}
-                pending={pending}
-                empty={!last}
-                model={thread.model}
-                reply={last?.reply?.text}
-                error={error}
-              />
-            </div>
-          </>
-        )
+        <ThreadPanel
+          key={selected.view.id}
+          item={selected}
+          position={positions.current.get(selected.view.id)!}
+          target={target}
+        />
       )}
-      {undo && undo === last?.id && (
+      {error && (
+        <div className="save-error" role="alert">
+          {error}
+        </div>
+      )}
+      {undo && (
         <div className="toast" role="status">
-          片付けました
-          <Button
-            variant="plain"
-            label="取り消す"
-            icon="undo"
-            shortcut="⌘Z"
-            onClick={() => markHandled(null)}
-          >
+          {undo.label}
+          <Button variant="plain" label="取り消す" icon="undo" shortcut="⌘Z" onClick={() => store.undo()}>
             取り消す
           </Button>
         </div>
       )}
       <Tooltips />
+      <SnoozeTimer views={views} nav={nav} muted={!!undo} />
+      <QuitConfirmation items={items} tabs={layout.tabs} />
     </>
   )
 }

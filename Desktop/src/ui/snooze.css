@@ -1,0 +1,114 @@
+.snooze-options {
+  display: grid;
+  gap: var(--space-11);
+  width: min(286px, calc(100vw - 26px));
+  padding: var(--space-10);
+  font-size: var(--type-ui);
+}
+.snooze-options b {
+  font-size: var(--type-body);
+}
+.snooze-quick,
+.snooze-entry,
+.snooze-switch,
+.snooze-extra {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.snooze-quick .button {
+  flex: auto;
+  padding: 0 var(--space-8);
+}
+.snooze-entry {
+  min-width: 0;
+}
+.snooze-entry .button {
+  flex: none;
+}
+.snooze-entry .text-field {
+  padding-inline: var(--space-7);
+  border-radius: var(--radius-icon);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: var(--type-control);
+  font-variant-numeric: tabular-nums;
+}
+.snooze-entry .text-field:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--bl);
+}
+.snooze-entry .text-field[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 1px var(--ng);
+}
+.snooze-switch {
+  padding: var(--space-3);
+  gap: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--soft);
+}
+.snooze-switch .button {
+  flex: auto;
+  border-radius: var(--radius-small);
+  min-height: 26px;
+  padding-inline: var(--space-8);
+  color: var(--sub);
+  font-size: var(--type-control);
+}
+.snooze-switch .button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 1px 3px var(--line2);
+  font-weight: var(--weight-label);
+}
+.snooze-switch .button:hover {
+  color: var(--ink);
+}
+.snooze-extra {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-9);
+  justify-content: space-between;
+}
+.snooze-extra .button {
+  font-size: var(--type-control);
+  color: var(--sub);
+  padding: var(--space-4);
+  border-radius: var(--radius-small);
+}
+.snooze-extra .button:hover,
+.snooze-trigger.compact:hover,
+.wake-now:hover {
+  color: var(--ink);
+  background: var(--tap);
+}
+.snooze-error {
+  color: var(--ng);
+  font-size: var(--type-small);
+}
+.snooze-trigger.compact,
+.wake-now {
+  height: 26px;
+  flex: none;
+  white-space: nowrap;
+  padding-inline: var(--space-6);
+  color: var(--sub);
+  font-size: var(--type-small);
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-pill);
+}
+.pill-group.deferred {
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.pill-group.deferred .thread-pill {
+  box-shadow: none;
+  padding-right: var(--space-6);
+}
+.pill-group.deferred .snooze-trigger.compact {
+  background: var(--soft);
+}
+.pill-group.deferred .snooze-trigger.compact:hover {
+  background: var(--soft2);
+}
+.pill-group.deferred .wake-now {
+  margin-right: var(--space-3);
+}

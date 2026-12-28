@@ -1,6 +1,6 @@
 # HiveVibe Code 刷新資料
 
-[最初のプレビュー版を起動・検証する](../Desktop/README.md)
+[複数のThreadを使うプレビュー版を起動・検証する](../Desktop/README.md)
 
 [一式を開く](index.html)　[最終モック](hvc-final-mock.html)　[ドメインモデル](domain-model.html)　[回答表](answers.xlsx)　[回答原本](answers.json)　[技術構成と採用理由](architecture.md)
 

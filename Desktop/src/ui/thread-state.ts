@@ -1,23 +1,55 @@
-import { isActive, type Turn } from '../thread.ts'
+import type { ThreadId, ThreadSummary } from '../thread.ts'
+import { deadline, type Decision } from './snooze.ts'
 
-export type ThreadState = 'idle' | 'running' | 'attention' | 'handled' | 'failed'
+export type ThreadState = 'idle' | 'running' | 'attention' | 'handled' | 'later' | 'failed'
+export type { Decision } from './snooze.ts'
+
 export interface ThreadView {
+  id: ThreadId
   name: string
   state: ThreadState
   model: string | null
+  lastId: number
+  prompt: string
+  preview: string
+  draft: string
+  until: number | null
 }
 
-export function describeThread(turns: Turn[], handled: number | null): ThreadView {
-  const last = turns.at(-1)
-  const title = turns[0]?.prompt.text.trim().split('\n', 1)[0] ?? '新しい会話'
-  const chars = Array.from(title)
+export function needsResponse(thread: ThreadView) {
+  return thread.state === 'attention' || thread.state === 'failed'
+}
+
+export function describeThread(
+  summary: ThreadSummary,
+  decision: Decision,
+  draft: string,
+  number: number,
+): ThreadView {
+  const title = summary.firstPrompt.split('\n', 1)[0]
+  const chars = Array.from(title?.slice(0, 54) ?? '')
+  const name = chars.length > 26 ? chars.slice(0, 25).join('') + '…' : title
   let state: ThreadState = 'idle'
-  if (isActive(last)) state = 'running'
-  else if (last?.phase === 'completed') state = last.id === handled ? 'handled' : 'attention'
-  else if (last?.phase === 'failed') state = 'failed'
+  if (summary.phase === 'running' || summary.phase === 'answered') state = 'running'
+  else if (summary.phase === 'completed' || summary.phase === 'failed') {
+    state =
+      decision === 'handled'
+        ? 'handled'
+        : decision
+          ? 'later'
+          : summary.phase === 'completed'
+            ? 'attention'
+            : 'failed'
+  }
   return {
-    name: chars.length > 26 ? chars.slice(0, 25).join('') + '…' : title,
+    id: summary.id,
+    name: name || (number === 1 ? '新しい会話' : '新しい会話 ' + number),
+    lastId: summary.lastId,
     state,
-    model: turns.findLast((turn) => turn.agent.model)?.agent.model ?? null,
+    model: summary.model,
+    preview: summary.preview,
+    prompt: summary.latestPrompt,
+    draft,
+    until: state === 'later' ? deadline(decision) : null,
   }
 }

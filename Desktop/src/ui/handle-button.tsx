@@ -12,7 +12,7 @@ export function HandleButton({
   markHandled,
   compact,
 }: Handling & { id: number; compact?: boolean }) {
-  if (state !== 'attention' && state !== 'handled') return null
+  if (state !== 'attention' && state !== 'failed' && state !== 'handled') return null
   const handled = state === 'handled'
   const label = handled ? '片付けたのを戻す' : '片付ける'
   return (

@@ -2,6 +2,9 @@
 @import './shared/controls.css';
 @import './shared/floating.css';
 @import './workspace.css';
+@import './overview.css';
+@import './snooze.css';
+@import './window-picker.css';
 @import './transcript.css';
 @import './composer.css';
 
@@ -45,7 +48,9 @@ strong {
   display: none !important;
 }
 #root,
-#thread {
+#thread,
+.overview-page,
+.picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
@@ -56,7 +61,9 @@ strong {
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
-#thread {
+#thread,
+.overview-page,
+.picker {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 .empty {
@@ -79,6 +86,35 @@ strong {
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
+}
+.quit-list {
+  display: grid;
+  gap: var(--space-6);
+  max-height: min(24vh, 180px);
+  overflow-y: auto;
+  padding: var(--space-9) var(--space-12);
+  background: var(--soft);
+  border-radius: var(--radius-control);
+}
+.quit-list li {
+  display: flex;
+  gap: var(--space-8);
+  font-size: var(--type-ui);
+  align-items: center;
+}
+.quit-list li::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--hy);
+}
+.quit-list small {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--type-hint);
+  color: var(--sub);
 }
 .toast {
   position: fixed;
@@ -151,4 +187,18 @@ strong {
     animation: none !important;
     transition: none !important;
   }
+}
+.save-error {
+  position: absolute;
+  z-index: 8;
+  bottom: 84px;
+  left: 50%;
+  translate: -50%;
+  max-width: 90%;
+  padding: var(--space-7) var(--space-11);
+  font-size: var(--type-ui);
+  color: var(--ng);
+  background: var(--paper);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-field);
 }
