@@ -1,0 +1,85 @@
+.popover,
+.confirmation,
+.hint {
+  position: fixed;
+  z-index: 10;
+  margin: 0;
+  inset: auto;
+  border: none;
+  color: var(--ink);
+  background: var(--paper);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.popover {
+  min-width: min(176px, calc(100vw - 16px));
+  width: max-content;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 62px);
+  padding: var(--space-5);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  animation: appear var(--menu-in) var(--ez);
+}
+.popover hr {
+  border: 0;
+  height: 1px;
+  background: var(--line);
+  margin: var(--space-5) var(--space-8);
+}
+.popover:focus {
+  outline: none;
+}
+.hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-7);
+  padding: var(--space-4) var(--space-9);
+  border-radius: var(--space-8);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--type-hint);
+  line-height: 1.5;
+  pointer-events: none;
+  z-index: 20;
+  animation: fade var(--press);
+}
+.hint kbd {
+  font: 11px var(--mono);
+  opacity: 0.65;
+}
+.confirmation[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-11);
+  width: 300px;
+  padding: var(--space-14);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--shadow-dialog);
+  animation: appear var(--appear) var(--sp);
+}
+.confirmation::backdrop {
+  background: transparent;
+}
+.confirmation b {
+  font-size: var(--type-title);
+}
+.confirmation p {
+  color: var(--sub);
+  font-size: var(--type-ui);
+}
+.confirmation [role='alert'] {
+  color: var(--ng);
+}
+.confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-7);
+}
+.confirmation-actions .button {
+  height: 35px;
+  padding: 0 var(--space-15);
+  font-size: var(--type-ui);
+  border-radius: var(--radius-tab);
+}

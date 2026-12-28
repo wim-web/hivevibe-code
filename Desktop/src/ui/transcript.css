@@ -1,0 +1,213 @@
+main {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.viewport {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
+.viewport:focus-visible {
+  outline: none;
+}
+.transcript,
+.exchange {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--message-gap);
+  font-size: var(--type-body);
+  line-height: var(--leading-chat);
+}
+.transcript {
+  --message-gap: var(--space-18);
+  max-width: var(--conversation-width);
+  margin: 0 auto;
+  padding: var(--space-20) var(--space-20) var(--conversation-tail);
+}
+.exchange:focus {
+  outline: none;
+}
+.exchange:focus-visible {
+  outline: 2px solid var(--bl);
+  outline-offset: 3px;
+  border-radius: var(--radius-dialog);
+}
+.exchange:last-of-type {
+  animation: arrive var(--slide) var(--ez);
+}
+.prompt,
+.reply {
+  position: relative;
+  min-width: 0;
+  display: grid;
+  user-select: text;
+}
+:is(.reply, .prompt, .code-block):hover > .copy {
+  opacity: 1;
+}
+.prompt {
+  justify-self: end;
+  max-width: min(84%, var(--bubble-width));
+  padding: var(--space-7) var(--space-14) var(--space-8);
+  background: var(--soft2);
+  border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-small) var(--radius-bubble);
+  white-space: pre-wrap;
+  line-height: 1.7;
+  gap: var(--space-5);
+}
+.prompt > .copy {
+  right: 100%;
+  bottom: var(--space-4);
+}
+.reply {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-11);
+  text-wrap: pretty;
+}
+.reply > .copy {
+  top: 100%;
+  left: -6px;
+  height: 18px;
+}
+.reply > :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.08em;
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+.reply > h1 {
+  font-size: 1.28em;
+}
+.reply > h2 {
+  font-size: 1.17em;
+}
+.reply > :first-child {
+  margin-top: 0;
+}
+.reply :is(ul, ol) {
+  padding-left: 1.6em;
+}
+.reply li::marker {
+  color: var(--mid);
+}
+.reply li + li {
+  margin-top: 3px;
+}
+.reply blockquote {
+  border-left: 3px solid var(--line2);
+  padding-inline-start: 12px;
+}
+.reply hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line2);
+}
+.table {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  font-size: var(--type-ui);
+}
+td,
+th {
+  text-align: left;
+  padding: 5px 10px;
+  border: 1px solid var(--line2);
+}
+th {
+  background: var(--soft);
+  white-space: nowrap;
+}
+td code {
+  white-space: nowrap;
+}
+code {
+  font: var(--type-small) var(--mono);
+  background: var(--soft2);
+  border-radius: 5px;
+  padding: var(--space-1) var(--space-5);
+}
+.code-block {
+  position: relative;
+}
+.code-block .copy {
+  right: 6px;
+  top: 6px;
+  background: var(--soft);
+}
+pre {
+  overflow-x: auto;
+  padding: 12px 40px 12px 14px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+pre code {
+  padding: 0;
+  background: none;
+}
+
+.dots {
+  display: inline-flex;
+  gap: var(--space-4);
+  padding: var(--space-5) 0;
+}
+.dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--mid);
+  animation: pulse var(--pulse) infinite;
+}
+.dots i:nth-child(2) {
+  animation-delay: var(--hover);
+}
+.dots i:nth-child(3) {
+  animation-delay: calc(2 * var(--hover));
+}
+.finish {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-2);
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  font-size: var(--type-control);
+  color: var(--mid);
+  line-height: var(--leading);
+}
+.notice.failed {
+  color: var(--ng);
+}
+.retry {
+  color: var(--ink);
+  flex: none;
+}
+.button.latest {
+  position: absolute;
+  bottom: 24px;
+  left: calc(50% - var(--space-15));
+  border-radius: var(--radius-round);
+  background: var(--paper);
+  box-shadow: var(--shadow-field);
+}
+.latest:enabled:hover {
+  background: var(--soft);
+}
+@media (max-width: 560px) {
+  .transcript {
+    --message-gap: var(--space-16);
+    padding: var(--space-16) var(--space-15) 58px;
+  }
+  .prompt {
+    max-width: 88%;
+  }
+}
+@media (max-width: 430px) {
+  .transcript {
+    padding: var(--space-14) var(--space-13) var(--bar-height);
+  }
+}

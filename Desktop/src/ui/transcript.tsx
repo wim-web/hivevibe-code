@@ -1,0 +1,166 @@
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { type Turn } from '../thread.ts'
+import { Button, CopyButton } from './shared/controls.tsx'
+import { HandleButton, type Handling } from './handle-button.tsx'
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const block = useRef<HTMLPreElement>(null)
+  return (
+    <div className="code-block">
+      <pre ref={block}>{children}</pre>
+      <CopyButton label="コードをコピー" text={() => block.current?.textContent ?? ''} />
+    </div>
+  )
+}
+
+const markdown: Components = {
+  pre: CodeBlock,
+  table: ({ children }) => (
+    <div className="table">
+      <table>{children}</table>
+    </div>
+  ),
+  // Generated Markdown is passive. Never fetch an image or navigate the app from a reply.
+  img: ({ alt }) => alt || null,
+  a: ({ href, children }) => (
+    <span>
+      {children}
+      {href && children !== href && <>（{href}）</>}
+    </span>
+  ),
+  input: ({ checked }) => (checked ? '☑ ' : '☐ '),
+}
+
+const Exchange = memo(function Exchange({
+  turn,
+  canRetry,
+  retry,
+}: {
+  turn: Turn
+  canRetry: boolean
+  retry: (turn: Turn) => void
+}) {
+  const interrupted = turn.phase === 'failed' || turn.phase === 'cancelled'
+  return (
+    <article className="exchange" id={'turn-' + turn.id} tabIndex={-1}>
+      <div className="prompt" aria-label="あなた">
+        {turn.prompt.text}
+        <CopyButton label="依頼をコピー" text={() => turn.prompt.text} />
+      </div>
+      {turn.reply && (
+        <div className="reply" aria-label="Piの返答">
+          <Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdown}>
+            {turn.reply.text}
+          </Markdown>
+          <CopyButton label="返答をコピー" text={() => turn.reply?.text ?? ''} />
+        </div>
+      )}
+      {!turn.reply && turn.phase === 'running' && (
+        <span className="dots" role="status" aria-label="返答を待っています">
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
+      {interrupted && (
+        <div className={'notice ' + turn.phase} role={turn.phase === 'failed' ? 'alert' : 'status'}>
+          <span>{turn.error || '停止しました'}</span>
+          {canRetry && (
+            <Button label="再送" variant="action" icon="retry" className="retry" onClick={() => retry(turn)}>
+              再送
+            </Button>
+          )}
+        </div>
+      )}
+    </article>
+  )
+})
+
+export const Transcript = memo(function Transcript({
+  turns,
+  retry,
+  pending,
+  state,
+  markHandled,
+}: Handling & {
+  turns: Turn[]
+  retry: (turn: Turn) => void
+  pending: boolean
+}) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const pinnedAt = useRef<number | null>(0)
+  const [showLatest, setShowLatest] = useState(false)
+  const last = turns.at(-1)
+
+  function jump() {
+    const scroller = viewport.current
+    if (!scroller) return
+    scroller.scrollTop = scroller.scrollHeight
+    pinnedAt.current = scroller.scrollTop
+    setShowLatest(false)
+  }
+
+  function followUpdate() {
+    const scroller = viewport.current
+    if (!scroller || pinnedAt.current === null) return
+    // A delta can render after the user moves up but before Chromium dispatches scroll.
+    // Allow for a shorter final reply clamping the previous position to the new bottom.
+    const bottom = scroller.scrollHeight - scroller.clientHeight
+    if (scroller.scrollTop < Math.min(pinnedAt.current, bottom) - 8) {
+      pinnedAt.current = null
+      setShowLatest(true)
+      return
+    }
+    jump()
+  }
+
+  useLayoutEffect(jump, [last?.id])
+  useLayoutEffect(followUpdate, [last, state])
+  useLayoutEffect(() => {
+    const scroller = viewport.current!
+    const observer = new ResizeObserver(followUpdate)
+    observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <main>
+      <div
+        ref={viewport}
+        className="viewport"
+        aria-label="会話履歴"
+        role="log"
+        aria-live="off"
+        onScroll={({ currentTarget }) => {
+          const { scrollHeight, clientHeight, scrollTop } = currentTarget
+          const bottom = scrollHeight - clientHeight - scrollTop <= 8
+          pinnedAt.current = bottom ? scrollTop : null
+          setShowLatest(!bottom)
+        }}
+      >
+        {last ? (
+          <div className="transcript">
+            {turns.map((turn) => (
+              <Exchange key={turn.id} turn={turn} canRetry={!pending && turn === last} retry={retry} />
+            ))}
+            {state === 'attention' && (
+              <div className="finish">
+                <HandleButton id={last.id} state={state} markHandled={markHandled} />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="empty">
+            <img alt="HiveVibe Code" src="bee.svg" width="64" height="64" />
+          </div>
+        )}
+      </div>
+      <span className="voice" role="status">
+        {last?.phase === 'completed' && '返答が届きました'}
+      </span>
+      {showLatest && <Button icon="down" label="最新の発言へ" className="latest" onClick={jump} />}
+    </main>
+  )
+})

@@ -1,0 +1,58 @@
+.composer-area {
+  position: relative;
+  z-index: 4;
+  padding: var(--space-2) var(--space-14) var(--space-13);
+  display: grid;
+  justify-items: center;
+}
+.composer-area::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-18)) 0 100%;
+  background: linear-gradient(transparent, var(--paper));
+  pointer-events: none;
+}
+.composer-area .notice {
+  width: 100%;
+  max-width: var(--conversation-width);
+  padding: 0 var(--space-6) var(--space-10);
+}
+.composer {
+  width: 100%;
+  min-width: 0;
+  max-width: var(--conversation-width);
+  border-radius: var(--radius-bubble);
+  background: var(--paper);
+  box-shadow: var(--shadow-field);
+  transition: box-shadow var(--focus);
+}
+.composer:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  padding: var(--space-6);
+}
+.composer-row .button-icon {
+  width: var(--composer-button);
+  height: var(--composer-button);
+}
+@media (max-width: 560px) {
+  .composer-area {
+    padding: var(--space-2) var(--space-9) var(--space-22);
+  }
+}
+@media (max-width: 355px) {
+  .composer-row {
+    flex-wrap: wrap;
+  }
+  .composer-row .text-area {
+    order: -1;
+    flex: 1 0 100%;
+  }
+  .composer-row .agent {
+    margin-left: auto;
+  }
+}

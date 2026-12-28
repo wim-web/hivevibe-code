@@ -1,0 +1,101 @@
+/* HVC's shared visual language. A generated view can import this file on its own. */
+:root {
+  color-scheme: light dark;
+  --paper: var(--color-background, light-dark(#fff, #19191d));
+  --ink: var(--color-text, light-dark(#21232b, #f2f2f5));
+  --mid: var(--color-text-secondary, light-dark(#6f727f, #a3a3af));
+  --sub: color-mix(in srgb, var(--mid) 55%, var(--ink));
+  --soft: color-mix(in srgb, var(--ink) 4.5%, var(--paper));
+  --soft2: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  --line: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  --line2: color-mix(in srgb, var(--ink) 17%, var(--paper));
+  --tap: color-mix(in srgb, var(--ink) 7%, transparent);
+  --cell: color-mix(in srgb, #ffb300 4.5%, color-mix(in srgb, var(--ink) 2.6%, var(--paper)));
+  --hy: #ffcc43;
+  --on: #252332;
+  --hs: color-mix(in srgb, var(--hy) 18%, var(--paper));
+  --hl: color-mix(in srgb, var(--hy) 78%, var(--ink) 4%);
+  --oc: light-dark(#8f5206, #ffd27a);
+  --h1: light-dark(
+    color-mix(in srgb, var(--hy) 38%, var(--paper)),
+    color-mix(in srgb, var(--hy) 25%, var(--paper))
+  );
+  --ok: color-mix(in srgb, var(--color-success, light-dark(#0f7d57, #66d9a8)) 92%, var(--ink));
+  --ng: color-mix(in srgb, var(--color-danger, light-dark(#bd3535, #ff8a8a)) 90%, var(--ink));
+  --bl: light-dark(#4353c9, #9fb0ff);
+  --claude: #db7653;
+
+  --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, 'Hiragino Sans', system-ui, sans-serif);
+  --mono: var(--font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
+  --type-base: 13.5px;
+  --type-body: 14px;
+  --type-ui: 13px;
+  --type-control: 12.5px;
+  --type-small: 12px;
+  --type-hint: 11.5px;
+  --type-title: 15px;
+  --weight-label: 600;
+  --weight-strong: 640;
+  --leading: 1.6;
+  --leading-chat: 1.85;
+  --leading-input: 22px;
+
+  --space-1: 1px;
+  --space-2: 2px;
+  --space-3: 3px;
+  --space-4: 4px;
+  --space-5: 5px;
+  --space-6: 6px;
+  --space-7: 7px;
+  --space-8: 8px;
+  --space-9: 9px;
+  --space-10: 10px;
+  --space-11: 11px;
+  --space-12: 12px;
+  --space-13: 13px;
+  --space-14: 14px;
+  --space-15: 15px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --space-22: 22px;
+
+  --radius-small: 5px;
+  --radius-icon: 9px;
+  --radius-control: 10px;
+  --radius-tab: 11px;
+  --radius-panel: 15px;
+  --radius-bubble: 17px;
+  --radius-dialog: 19px;
+  --radius-round: 50%;
+  --radius-pill: 99px;
+  --bar-height: 40px;
+  --tabs-height: 41px;
+  --icon-button: 30px;
+  --action-height: 31px;
+  --composer-button: 32px;
+  --composer-max: 122px;
+  --conversation-width: 736px;
+  --conversation-tail: 62px;
+  --bubble-width: 560px;
+  --shadow-menu: 0 0 0 1px var(--line2), 0 18px 44px -18px #1a173080;
+  --shadow-dialog: 0 0 0 1px var(--line2), 0 22px 54px -18px #1a1730a6;
+  --shadow-field: 0 0 0 1px var(--line2), 0 8px 24px -14px #1a173038;
+  --shadow-field-focus:
+    0 0 0 1.5px color-mix(in srgb, var(--ink) 55%, var(--paper)), 0 10px 28px -14px #1a173050;
+  --shadow-toast: 0 14px 30px -12px #0007;
+
+  --ez: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sp: linear(0, 0.36 12%, 0.86 26%, 1.04 38%, 1.06 46%, 1.02 60%, 0.996 78%, 1);
+  --press: 0.12s;
+  --hover: 0.14s;
+  --focus: 0.15s;
+  --menu-in: 0.17s;
+  --tab-fade: 0.18s;
+  --appear: 0.2s;
+  --slide: 0.34s;
+  --tilt: 0.35s;
+  --pulse: 1.1s;
+  --spin: 1.5s;
+  --busy: 0.8s;
+}
