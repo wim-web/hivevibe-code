@@ -1,6 +1,6 @@
 # HiveVibe Code 刷新資料
 
-[一式を開く](index.html)　[最終モック](hvc-final-mock.html)　[ドメインモデル](domain-model.html)　[回答表](answers.xlsx)　[回答原本](answers.json)
+[一式を開く](index.html)　[最終モック](hvc-final-mock.html)　[ドメインモデル](domain-model.html)　[回答表](answers.xlsx)　[回答原本](answers.json)　[技術構成と採用理由](architecture.md)
 
 **採用内容の判断では、本人の回答とその後の明示的な決定を優先する。** モックは操作を確認するための原版。たとえばアーカイブ後も作業フォルダを残す。モックに現れない機能も、非表示を理由に廃止しない。
 
