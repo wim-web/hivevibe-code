@@ -316,7 +316,7 @@ function receiptText(result: StructuredReceipt): string {
       const detail = result.context.trim()
       switch (result.intent) {
         case 'status':
-          return detail || '進み具合は元の依頼から確認できます。'
+          return detail || '作業の進み具合を確認できませんでした。'
         case 'correct':
           return detail
             ? '訂正を受け取りました。\n\n' + detail

@@ -50,7 +50,7 @@ function SnoozeOptions({
   }
   return (
     <div className="snooze-options">
-      <b>「あなたの番」に戻す時間</b>
+      <b>スヌーズを解除する時間</b>
       <div className="snooze-quick">
         <Button label="15分後" variant="action" onClick={() => schedule(after(15, 'minutes'))}>
           15分後
@@ -179,12 +179,12 @@ function SnoozeOptions({
 export function SnoozeButton({
   until = null,
   deferred = false,
-  placement = 'reply',
+  placement,
   choose,
 }: {
   until?: number | null
   deferred?: boolean
-  placement?: 'reply' | 'card' | 'pill'
+  placement: 'report' | 'card' | 'pill'
   choose: Choose
 }) {
   const title = until === null ? 'スヌーズ' : formatTime(until)
@@ -199,13 +199,13 @@ export function SnoozeButton({
           className: 'snooze-trigger',
         }
       : {
-          variant: compact ? 'plain' : 'action',
+          variant: compact ? 'plain' : until === null ? 'icon' : 'action',
           className: compact ? 'snooze-trigger compact' : 'snooze-trigger',
           label: until === null ? 'スヌーズ' : 'スヌーズを変更',
-          hint: until === null ? '「あなたの番」に戻す時間を選ぶ' : title + 'に戻ります。時刻を変更',
+          hint: until === null ? 'スヌーズの時間を選ぶ' : title + 'に戻ります。時刻を変更',
           icon: compact ? undefined : 'clock',
           size: 14,
-          children: title,
+          children: compact || until !== null ? title : undefined,
         }
   return (
     <Popover label="スヌーズ" trigger={trigger}>

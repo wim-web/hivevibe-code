@@ -23,7 +23,6 @@ import type { DelegationView } from '../delegation.ts'
 import { ThreadStore, type Item } from './store.ts'
 import { ThreadOverview, type ThreadActions } from './overview.tsx'
 import { WindowPicker } from './window-picker.tsx'
-import type { Decision } from './snooze.ts'
 import { PhoneContext, usePhone, useDevice } from './device.ts'
 import { areaOf, isChat, needsResponse, projectIndex, type ThreadView } from './thread-state.ts'
 
@@ -51,14 +50,14 @@ function ThreadPanel({
   item,
   position,
   target,
-  actions,
+  open,
   delegations,
   openSettings,
 }: {
   item: Item
   position: Position
   target: Destination | null
-  actions: ThreadActions
+  open: ThreadActions['open']
   delegations?: DelegationView
   openSettings: (route: SettingsRoute) => void
 }) {
@@ -94,13 +93,6 @@ function ThreadPanel({
     } else if (readOnly) historyLabel.current?.focus({ preventScroll: true })
     else if (!phone) input.current?.focus({ preventScroll: true })
   }, [target, turns, id, phone, readOnly])
-  const markHandled = useCallback(
-    (turn: number | null) => {
-      store.decide(id, lastId, turn === null ? null : 'handled')
-    },
-    [id, lastId],
-  )
-  const choose = useCallback((next: Decision) => store.decide(id, lastId, next), [id, lastId])
   const retry = useCallback(
     (turn: Turn) => {
       void store.retry(id, turn)
@@ -135,15 +127,11 @@ function ThreadPanel({
           delegation={
             !readOnly && delegations ? { view: delegations, threadId: id, command: store.respond } : undefined
           }
-          actions={actions}
+          open={open}
           readOnly={readOnly}
           position={position}
           retry={retry}
           pending={pending}
-          state={state}
-          markHandled={markHandled}
-          until={view.until}
-          choose={choose}
         />
       ) : (
         <div className="empty">
@@ -589,7 +577,7 @@ function App() {
                   item={selected}
                   position={positions.current.get(selected.view.id)!}
                   target={target}
-                  actions={actions}
+                  open={actions.open}
                   delegations={snapshot.delegations}
                   openSettings={openSettings}
                 />

@@ -33,11 +33,11 @@ const activityLabels: Record<TaskActivity, string> = {
 const reportTitles: Record<ReportView['kind'], string> = {
   partial: '一部の作業を中止しました',
   completed: '完了報告',
-  failed: '依頼が失敗しました',
-  cancelled: '依頼を停止しました',
+  failed: '作業に失敗しました',
+  cancelled: '作業を停止しました',
   question: '確認したいこと',
   approval: '操作の承認',
-  unknown: '依頼の結果を確認できません',
+  unknown: '作業の結果を確認できません',
 }
 
 export function ReportInbox({
@@ -77,9 +77,9 @@ export function ReportInbox({
   return (
     <Popover
       end
-      label="依頼の報告"
+      label="作業の報告"
       trigger={{
-        label: '依頼の報告',
+        label: '作業の報告',
         icon: 'bell',
         className: 'report-inbox',
         children: count ? <span className="count">{count}</span> : undefined,
@@ -152,6 +152,7 @@ function Report({
   }, [command, id, read])
 
   const settled = kind !== 'question' && kind !== 'approval'
+  const deferred = response === 'later'
   const waiting = active && response === 'open'
   function choose(value: Decision) {
     if (value === null) command({ kind: 'reopen', id })
@@ -162,10 +163,32 @@ function Report({
   }
   return (
     <section id={'report-' + id} tabIndex={-1} className="delegation-report" aria-labelledby={titleId}>
-      <h2 className="delegation-heading" id={titleId} ref={heading}>
-        {kind === 'approval' && waiting ? '操作の承認が必要です' : reportTitles[kind]}
-        {!read && <span className="delegation-unread">未読</span>}
-      </h2>
+      <div className="delegation-report-header">
+        <h2 className="delegation-heading" id={titleId} ref={heading}>
+          {kind === 'approval' && waiting ? '操作の承認が必要です' : reportTitles[kind]}
+          {!read && <span className="delegation-unread">未読</span>}
+        </h2>
+        {settled && (
+          <div className="delegation-actions">
+            {response === 'handled' ? (
+              <>
+                <span className="delegation-hint">対応済み</span>
+                <Button label="対応済みを取り消す" icon="undo" size={15} onClick={() => choose(null)} />
+              </>
+            ) : (
+              <>
+                {deferred && until === undefined && <span className="delegation-hint">あとで見る</span>}
+                <SnoozeButton placement="report" choose={choose} until={until} deferred={deferred} />
+                {deferred ? (
+                  <Button label="今すぐ戻す" icon="undo" size={15} onClick={() => choose(null)} />
+                ) : (
+                  <Button label="対応済みにする" icon="check" size={15} onClick={() => choose('handled')} />
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
       <div className="reply delegation-text">{children}</div>
       {report.unverified?.length ? (
         <div className="delegation-hint">
@@ -188,61 +211,45 @@ function Report({
           </Button>
         </div>
       )}
-      {settled && (
-        <div className="delegation-actions">
-          {response === 'handled' ? (
-            <>
-              <span className="delegation-hint">対応済み</span>
-              <Button label="対応済みを取り消す" variant="action" icon="undo" onClick={() => choose(null)}>
-                対応済みを取り消す
-              </Button>
-            </>
-          ) : (
-            <>
-              {response === 'later' && until === undefined && (
-                <span className="delegation-hint">あとで見る</span>
-              )}
-              <SnoozeButton choose={choose} until={until} deferred={response === 'later'} />
-              {response === 'later' ? (
-                <Button label="今すぐ戻す" variant="action" icon="undo" onClick={() => choose(null)}>
-                  今すぐ戻す
-                </Button>
-              ) : (
-                <Button
-                  label="対応済みにする"
-                  variant="action"
-                  icon="check"
-                  onClick={() => choose('handled')}
-                >
-                  対応済みにする
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      )}
     </section>
   )
 }
 
-export function DelegationRequest({
-  request,
+type WorkView = Pick<RequestView, 'id' | 'origin' | 'tasks' | 'reports' | 'active'> & {
+  recovery?: 'reconcile' | 'resume'
+}
+
+export function visibleDelegationWork(
+  { id, origin, tasks, reports, active, stopping, paused, pendingInput }: RequestView,
+  resumeInReceipt: boolean,
+): WorkView | undefined {
+  let recovery: WorkView['recovery']
+  if (active) {
+    if (stopping) recovery = 'reconcile'
+    else if ((paused || pendingInput) && !resumeInReceipt) recovery = 'resume'
+  }
+  if (tasks.length || reports.length || recovery) return { id, origin, tasks, reports, active, recovery }
+}
+
+export function DelegatedWork({
+  work: { id, tasks, reports, active, recovery },
   approvals,
   command,
   open,
   renderText,
 }: {
-  request: RequestView
+  work: WorkView
   approvals: ApprovalView[]
   command: Command
   open: Open
   renderText: (text: string) => ReactNode
 }) {
+  const recoveryLabel = recovery === 'reconcile' ? '停止状況を確認' : '状況を確認して再開'
   return (
-    <div className="delegation-request">
-      {!!request.tasks.length && (
-        <div className="delegation-tasks" role="group" aria-label="依頼先">
-          {request.tasks.map(({ threadId, title, role, activity }) => {
+    <div className="delegated-work">
+      {!!tasks.length && (
+        <div className="delegation-tasks" role="group" aria-label="関連する作業">
+          {tasks.map(({ threadId, title, role, activity }) => {
             const label = roles[role]
             return (
               <Button
@@ -262,14 +269,14 @@ export function DelegationRequest({
           })}
         </div>
       )}
-      {request.reports.map((report) => {
+      {reports.map((report) => {
         const target = report.target
         const approval = approvals.find((item) => item.id === report.id && item.threadId === target)
         return (
           <Report
             key={report.id}
             report={report}
-            active={request.active}
+            active={active}
             command={command}
             openTarget={target ? () => open(target, approval?.turnId) : undefined}
           >
@@ -277,51 +284,16 @@ export function DelegationRequest({
           </Report>
         )
       })}
-      {request.active && (
-        <div className="delegation-status">
-          <span className="delegation-hint" role="status">
-            {request.stopping
-              ? '停止を確認中です'
-              : request.pendingInput
-                ? '未確認の発言があります。報告を保留しています。'
-                : request.pendingTarget
-                  ? '追記の対象を確認しています'
-                  : request.paused
-                    ? '依頼を保留しています'
-                    : request.reports.some((r) => r.kind === 'question' && r.response === 'open')
-                      ? '回答を待っています'
-                      : '依頼は進行中です'}
-          </span>
-          {(request.paused || request.pendingInput) && !request.stopping && (
-            <Button
-              label="状況を確認して再開"
-              icon="retry"
-              variant="action"
-              onClick={() => command({ kind: 'resume', id: request.id })}
-            >
-              状況を確認して再開
-            </Button>
-          )}
-          {request.stopping ? (
-            <Button
-              label="停止状況を確認"
-              icon="retry"
-              variant="action"
-              onClick={() => command({ kind: 'reconcile', id: request.id })}
-            >
-              停止状況を確認
-            </Button>
-          ) : (
-            <Button
-              label="依頼を停止"
-              variant="action"
-              icon="stop"
-              size={14}
-              onClick={() => command({ kind: 'stop', id: request.id })}
-            >
-              依頼を停止
-            </Button>
-          )}
+      {recovery && (
+        <div className="delegation-actions">
+          <Button
+            label={recoveryLabel}
+            icon="retry"
+            variant="action"
+            onClick={() => command({ kind: recovery, id })}
+          >
+            {recoveryLabel}
+          </Button>
         </div>
       )}
     </div>

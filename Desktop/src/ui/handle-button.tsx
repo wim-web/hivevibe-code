@@ -1,17 +1,15 @@
 import { Button } from './shared/controls.tsx'
 import type { ThreadState } from './thread-state.ts'
 
-export interface Handling {
-  state: ThreadState
-  markHandled: (id: number | null) => void
-}
-
 export function HandleButton({
   id,
   state,
   markHandled,
-  compact,
-}: Handling & { id: number; compact?: boolean }) {
+}: {
+  id: number
+  state: ThreadState
+  markHandled: (id: number | null) => void
+}) {
   if (state !== 'attention' && state !== 'failed' && state !== 'handled') return null
   const handled = state === 'handled'
   const label = handled ? '片付けたのを戻す' : '片付ける'
@@ -24,8 +22,6 @@ export function HandleButton({
       variant="action"
       hint={handled ? label : '対応済みにする'}
       onClick={() => markHandled(handled ? null : id)}
-    >
-      {!compact && label}
-    </Button>
+    />
   )
 }

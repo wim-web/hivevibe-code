@@ -4,7 +4,6 @@ import type { DelegationCommand, DelegationView } from '../src/delegation.ts'
 import type { Turn } from '../src/thread.ts'
 import { Composer } from '../src/ui/composer.tsx'
 import { PhoneContext, useDevice } from '../src/ui/device.ts'
-import type { ThreadActions } from '../src/ui/overview.tsx'
 import { Transcript } from '../src/ui/transcript.tsx'
 
 type Destination = { id: string; turnId?: number }
@@ -44,13 +43,9 @@ function Fixture() {
     target?.scrollIntoView({ block: 'center' })
     target?.focus({ preventScroll: true })
   }, [destination])
-  const actions: ThreadActions = {
-    open(id, turnId) {
-      bridge.opened.push({ id, turnId })
-      setDestination({ id, turnId })
-    },
-    decide: () => true,
-    stop: () => {},
+  function open(id: string, turnId?: number) {
+    bridge.opened.push({ id, turnId })
+    setDestination({ id, turnId })
   }
   return (
     <PhoneContext.Provider value={phone}>
@@ -60,13 +55,9 @@ function Fixture() {
           key={destination.id}
           turns={turns}
           position={position}
-          actions={actions}
+          open={open}
           retry={() => {}}
           pending={false}
-          state="attention"
-          markHandled={() => {}}
-          until={null}
-          choose={() => true}
           delegation={{ view, threadId: destination.id, command: (action) => bridge.commands.push(action) }}
         />
         <Composer

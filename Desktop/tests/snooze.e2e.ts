@@ -70,7 +70,8 @@ test(
       assert.equal(await page.getByRole('textbox').inputValue(), '別の会話の下書き')
       await page.locator('.toast').getByRole('button', { name: '開く' }).click()
       await page.getByRole('tab', { name: '確認してほしいこと', selected: true }).waitFor()
-      await button(page, '片付ける').waitFor()
+      await page.getByText('返答が届きました').waitFor()
+      assert.equal(await button(page, '片付ける').count(), 0)
       assert.equal(
         readFileSync(join(profile, 'thread', 'workspace', 'requests'), 'utf8').trim(),
         JSON.stringify('確認してほしいこと'),
@@ -96,6 +97,7 @@ test(
       await page.setViewportSize({ width: 390, height: 360 })
       await submit(page, 'テスト予定の確認')
       await waitForTurn(page, 1, 'completed')
+      await button(page, '見渡す').click()
       await button(page, 'スヌーズ').click()
       const panel = page.getByRole('dialog', { name: 'スヌーズ' })
       const input = panel.getByRole('spinbutton')
@@ -118,8 +120,6 @@ test(
       await button(page, '設定').click()
       stored = (await page.evaluate(() => localStorage.getItem('handled')))!
       assert.equal(stored, 'snooze:1:' + new Date('2042-05-10T14:25').getTime())
-      await button(page, '見渡す').click()
-      await button(page, 'スヌーズを変更').waitFor()
       await button(page, 'スヌーズを変更').click()
       const rect = await panel.boundingBox()
       assert.ok(
@@ -170,13 +170,19 @@ test(
       await page.clock.install({ time: new Date('2031-04-20T10:30:00') })
       await submit(page, '画面の確認')
       await waitForTurn(page, 1, 'completed')
+      await button(page, '見渡す').click()
       await button(page, 'スヌーズ').click()
       await button(page, '1時間後').click()
       await button(page, 'スヌーズを変更').waitFor()
+      await button(page, '画面の確認').click()
+      await page.getByText('返答が届きました').waitFor()
+      assert.equal(await button(page, 'スヌーズを変更').count(), 0)
+      assert.equal(await button(page, '今すぐ戻す').count(), 0)
       await page.clock.setSystemTime(new Date('2031-04-20T13:10:00'))
       assert.equal(await page.locator('.bee .count').count(), 0)
       await app.evaluate(({ powerMonitor }) => powerMonitor.emit('resume'))
-      await button(page, '片付ける').waitFor()
+      await page.locator('.bee .count').waitFor()
+      assert.equal(await button(page, '片付ける').count(), 0)
       assert.equal(await page.locator('.bee .count').textContent(), '1')
       assert.equal(await page.evaluate(() => localStorage.getItem('handled')), null)
       assert.equal(await page.locator('.exchange').count(), 1)

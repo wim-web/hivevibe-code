@@ -178,13 +178,6 @@ pre code {
   font-size: var(--type-ui);
 }
 
-.finish {
-  display: flex;
-  gap: var(--space-7);
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  padding-top: var(--space-2);
-}
 .notice {
   display: flex;
   align-items: center;

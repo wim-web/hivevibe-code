@@ -132,7 +132,6 @@ export function ThreadPill({
       <HandleButton
         id={thread.lastId}
         state={thread.state}
-        compact
         markHandled={(value) => actions.decide(thread.id, thread.lastId, value === null ? null : 'handled')}
       />
     </div>
@@ -187,7 +186,6 @@ function ThreadCard({ thread, actions }: { thread: ThreadView; actions: ThreadAc
           <HandleButton
             id={thread.lastId}
             state={thread.state}
-            compact
             markHandled={() => actions.decide(thread.id, thread.lastId, 'handled')}
           />
           {phone && snooze}

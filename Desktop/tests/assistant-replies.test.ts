@@ -25,6 +25,7 @@ test('a submitted handoff or correction always has a visible, non-final response
     const reply = present({ hvc: 'change', requestId: 'r', intent, context: '' })
     assert.ok(reply.trim(), intent)
     assert.doesNotMatch(reply, /完了|成功|実行中/)
+    if (intent === 'status') assert.doesNotMatch(reply, /元の依頼/)
   }
   const correction = present({
     hvc: 'change',

@@ -1,4 +1,4 @@
-.delegation-request {
+.delegated-work {
   display: grid;
   gap: var(--space-10);
   min-width: 0;
@@ -46,17 +46,17 @@
 }
 .delegation-tasks,
 .delegation-actions,
-.delegation-status {
+.delegation-report-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6);
 }
-.delegation-status {
-  justify-content: space-between;
-}
 .delegation-actions {
   justify-content: flex-end;
+}
+.delegation-report-header .delegation-actions {
+  margin-inline-start: auto;
 }
 .button.delegation-task {
   max-width: 100%;
@@ -118,7 +118,10 @@
   font: var(--type-small)/var(--leading) var(--mono);
 }
 @media (max-width: 560px) {
-  :is(.delegation-tasks, .delegation-actions, .delegation-status) .button {
+  :is(.delegation-tasks, .delegation-actions) .button {
     min-height: 44px;
+  }
+  .delegation-report-header .button-icon {
+    min-width: 44px;
   }
 }

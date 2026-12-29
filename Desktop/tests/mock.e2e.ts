@@ -316,8 +316,14 @@ test(
           await page.getByRole('tab', { name: '新しい会話 ' + (index + 1) }).waitFor()
         }
         await submit(page, name)
-        await page.locator('.finish').waitFor()
-        if (index >= 2) await page.getByRole('button', { name: '片付ける', exact: true }).click()
+        await page.getByText('返答が届きました').waitFor()
+        if (index >= 2) {
+          await page.getByRole('button', { name: '見渡す', exact: true }).click()
+          const open = page.getByRole('button', { name, exact: true })
+          const card = page.getByRole('article').filter({ has: open })
+          await card.getByRole('button', { name: '片付ける', exact: true }).click()
+          await open.click()
+        }
       }
       await page.reload()
       await page.getByRole('tab', { selected: true }).waitFor()

@@ -160,7 +160,9 @@ for (const phone of [false, true]) {
       assert.equal(await button('拒否する').count(), 0)
       assert.equal(await page.getByText('返答が届きました', { exact: true }).count(), 0)
       assert.equal(await button('片付ける').count(), 0)
-      assert.equal(await page.locator('#turn-13').getByText('回答を待っています').count(), 1)
+      const log = page.getByRole('log')
+      assert.equal(await log.getByRole('button', { name: /停止/ }).count(), 0)
+      assert.equal(await log.getByText('回答を待っています').count(), 0)
       assert.ok(await fits())
 
       await page.getByRole('textbox', { name: 'メッセージ' }).fill('JPEG の例も追加してください')
@@ -200,11 +202,9 @@ for (const phone of [false, true]) {
       })
 
       await navigate('origin')
-      await button('依頼を停止').click()
-      assert.deepEqual(await lastAction(), { kind: 'stop', id: 'review' })
-
+      await button('レビュー「添付の確認」を開く').waitFor()
       const result = page.getByRole('region', { name: /完了報告/ })
-      const problem = page.getByRole('region', { name: /依頼が失敗しました/ })
+      const problem = page.getByRole('region', { name: /作業に失敗しました/ })
       assert.equal(
         await page
           .locator('#turn-12')
@@ -226,7 +226,15 @@ for (const phone of [false, true]) {
       await page.waitForFunction(() =>
         window.delegationFixture.commands.some(({ kind, id }) => kind === 'read' && id === 'readme-result'),
       )
-      await result.getByRole('button', { name: '対応済みにする', exact: true }).click()
+      const handle = result.getByRole('button', { name: '対応済みにする', exact: true })
+      const defer = result.getByRole('button', { name: 'スヌーズ', exact: true })
+      const body = await result.getByText('PNG と JPEG', { exact: true }).boundingBox()
+      for (const action of [handle, defer]) {
+        const bounds = await action.boundingBox()
+        assert.ok(body && bounds && bounds.y + bounds.height <= body.y)
+        assert.equal(await action.innerText(), '')
+      }
+      await handle.click()
       assert.deepEqual(await lastAction(), { kind: 'handled', id: 'readme-result' })
       const handled = next.requests[0]!.reports[0]!
       next.revision++
@@ -257,7 +265,9 @@ for (const phone of [false, true]) {
         .getByRole('button', { name: /作業「README.md.*を開く/ })
         .click()
       assert.equal((await opened())?.id, 'work')
-      await button('片付ける').waitFor()
+      await page.getByText('別の依頼', { exact: true }).waitFor()
+      assert.equal(await button('片付ける').count(), 0)
+      assert.equal(await button('スヌーズ').count(), 0)
       assert.equal(await button('許可する').count(), 0)
       const awaiting = structuredClone(fresh)
       const source = { threadId: 'origin', turnId: 12, messageId: 'follow-up' }
@@ -393,10 +403,10 @@ for (const phone of [false, true])
       })
       const button = (name: string | RegExp) =>
         page.getByRole('button', { name, exact: typeof name === 'string' })
-      await button('依頼の報告').waitFor()
+      await button('作業の報告').waitFor()
       assert.equal(await editor.inputValue(), '別件の下書き')
       assert.equal(await page.locator('.delegation-report').count(), 0)
-      await button('依頼の報告').click()
+      await button('作業の報告').click()
       await button(/^完了報告\s+README/).click()
       const result = page.locator('#turn-1 #report-result')
       await result.waitFor()
@@ -411,6 +421,54 @@ for (const phone of [false, true])
       assert.deepEqual(errors, [])
     },
   )
+
+test('clarification looks like a normal reply and only interrupted work offers recovery', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'ja-JP', reducedMotion: 'reduce' })
+  page.setDefaultTimeout(3500)
+  const request = {
+    id: 'internal',
+    origin: { threadId: 'origin', turnId: 1 },
+    active: true,
+    tasks: [],
+    reports: [],
+  }
+  const view: DelegationView = { revision: 1, requests: [request], approvals: [] }
+  const state: DelegationFixture = {
+    ...fixture,
+    initial: view,
+    threads: { origin: [turn(1, 'README を確認して', 'どのプロジェクトですか？')] },
+  }
+  await page.addInitScript((s) => (window.delegationFixture = s), state)
+  await page.goto(pathToFileURL(join(output, 'index.html')).href)
+  const log = page.getByRole('log')
+  await log.getByText('どのプロジェクトですか？').waitFor()
+  assert.deepEqual((await log.innerText()).split(/\n+/), ['README を確認して', 'どのプロジェクトですか？'])
+  await page.getByText('返答が届きました').waitFor()
+
+  const update = async (next: DelegationView['requests'][number]) => {
+    view.revision++
+    view.requests = [next]
+    await page.evaluate((s) => window.delegationFixture.replace!(s), view)
+  }
+  await update({
+    ...request,
+    tasks: [{ threadId: 'work', role: 'work', title: 'README の確認', activity: 'running' }],
+  })
+  await log.getByRole('button', { name: '作業「README の確認」を開く' }).waitFor()
+  assert.equal(await log.getByRole('button', { name: /停止|再開/ }).count(), 0)
+  assert.doesNotMatch(await log.innerText(), /依頼/)
+
+  await update({ ...request, paused: true })
+  await log.getByRole('button', { name: '状況を確認して再開' }).click()
+  await update({ ...request, stopping: true })
+  await log.getByRole('button', { name: '停止状況を確認' }).click()
+  assert.deepEqual(await page.evaluate(() => window.delegationFixture.commands), [
+    { kind: 'resume', id: 'internal' },
+    { kind: 'reconcile', id: 'internal' },
+  ])
+})
 
 test('an earlier blank handoff and a deferred correction show status at the affected input with a working recovery action', async (t) => {
   const browser = await chromium.launch({ headless: true })
@@ -460,13 +518,14 @@ test('an earlier blank handoff and a deferred correction show status at the affe
   }
   await page.addInitScript((s) => (window.delegationFixture = s), state)
   await page.goto(pathToFileURL(join(output, 'index.html')).href)
-  await page.locator('#turn-2').getByText('元の依頼に追記しました。').waitFor()
+  await page.locator('#turn-2').getByText('元の発言に追記しました。').waitFor()
   await page.locator('#turn-3').getByRole('alert').waitFor()
   await page
     .locator('#turn-5')
     .getByText(/追記は保留/)
     .waitFor()
   assert.equal(await page.getByText('返答が届きました').count(), 0)
+  assert.equal(await page.getByRole('button', { name: /再開/ }).count(), 1)
   if (process.env.HVC_UI_CAPTURE)
     await page.screenshot({ path: join(process.env.HVC_UI_CAPTURE, 'assistant-pending.png') })
   await page.locator('#turn-5').getByRole('button', { name: '未反映の発言を確認して再開' }).click()
