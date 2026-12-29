@@ -3,7 +3,7 @@ import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { RtcConfig } from "../../../Remote/src/shared/rtc";
+import type { OwnerRtcConfig } from "../../../Remote/src/shared/rtc";
 import { t } from "../i18n";
 import { cloudflareCli } from "./cloudflareCli";
 import { CloudflareSetupError, rtcConfig } from "./contract";
@@ -21,7 +21,8 @@ const deployment = z.strictObject({
 });
 type Deployment = z.infer<typeof deployment>;
 
-async function prepare(cwd: string, remote: string, client: string, record: Deployment) {
+async function prepare(cwd: string, remote: string, client: string, record: Deployment,
+  turn: Extract<Deployment["turn"], { kind: "created" }>) {
   const root = join(cwd, ".cloudflare/output/v1");
   const dir = join(root, "workers/default");
   await mkdir(join(dir, "bundle"), { recursive: true });
@@ -33,10 +34,13 @@ async function prepare(cwd: string, remote: string, client: string, record: Depl
   await writeFile(join(dir, "worker.config.json"), JSON.stringify({
     name: record.name, compatibilityDate: "2026-05-01", workersDev: true, previewUrls: false,
     manifest: { type: "complete", mainModule: "worker.mjs", modules: { "worker.mjs": { type: "esm" } } },
-    env: { ASSETS: { type: "assets" }, HVC_HOST_TOKEN: { type: "secret" } },
+    env: { ASSETS: { type: "assets" }, HVC_HOST_TOKEN: { type: "secret" },
+      HVC_TURN_ID: { type: "secret" }, HVC_TURN_SECRET: { type: "secret" } },
     assets: { runWorkerFirst: true }, exports: { Signaling: { type: "durable-object", storage: "sqlite" } },
   }));
-  await writeFile(join(cwd, "secret.json"), JSON.stringify({ HVC_HOST_TOKEN: record.hostToken }), { mode: 0o600 });
+  await writeFile(join(cwd, "secret.json"), JSON.stringify({
+    HVC_HOST_TOKEN: record.hostToken, HVC_TURN_ID: turn.turnID, HVC_TURN_SECRET: turn.turnSecret,
+  }), { mode: 0o600 });
 }
 
 function setupError(reason: unknown) {
@@ -59,13 +63,14 @@ function setupError(reason: unknown) {
 }
 
 export function cloudflareSetup(node: string, remote: string, client: string, run = cloudflareCli) {
-  return async ({ account, vault, previous, signal, progress, choose }: CloudflareOptions): Promise<RtcConfig> => {
+  return async ({ account, vault, previous, signal, progress, choose }: CloudflareOptions): Promise<OwnerRtcConfig> => {
     const key = account + ".setup";
     const cwd = await mkdtemp(join(tmpdir(), "hvc-cloudflare-"));
     try {
       const saved = await vault.get(key);
       let record = saved ? deployment.parse(JSON.parse(saved)) : undefined;
-      if (previous && (!record || record.hostToken !== previous.hostToken ||
+      if (previous && (!record || record.hostToken !== previous.hostToken || record.turn.kind !== "created" ||
+          previous.turnID !== record.turn.turnID || previous.turnSecret !== record.turn.turnSecret ||
           !previous.origin.startsWith("https://" + record.name + "."))) throw new Error("accounts");
       signal.throwIfAborted();
       const cli = run(node, join(remote, "node_modules/cf/bin/cf"), cwd, signal);
@@ -83,14 +88,6 @@ export function cloudflareSetup(node: string, remote: string, client: string, ru
           hostToken: randomBytes(32).toString("hex"), turn: { kind: "new" } });
         await vault.set(key, JSON.stringify(record));
       }
-      progress({ kind: "publishing" });
-      await prepare(cwd, remote, client, record);
-      signal.throwIfAborted();
-      const origin = await cli.deploy(accountID, record.name);
-      if (previous && origin !== previous.origin) throw new Error("deploy");
-      signal.throwIfAborted();
-      if (previous) return previous;
-
       if (record.turn.kind !== "created") {
         progress({ kind: "turn" });
         // A key's secret is returned only once.
@@ -107,6 +104,12 @@ export function cloudflareSetup(node: string, remote: string, client: string, ru
         record.turn = { kind: "created", ...rtcConfig.pick({ turnID: true, turnSecret: true }).parse(issued) };
         await vault.set(key, JSON.stringify(record));
       }
+      signal.throwIfAborted();
+      progress({ kind: "publishing" });
+      await prepare(cwd, remote, client, record, record.turn);
+      signal.throwIfAborted();
+      const origin = await cli.deploy(accountID, record.name);
+      if (previous && origin !== previous.origin) throw new Error("deploy");
       signal.throwIfAborted();
       return { origin, hostToken: record.hostToken, turnID: record.turn.turnID, turnSecret: record.turn.turnSecret };
     } catch (error) {

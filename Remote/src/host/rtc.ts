@@ -4,13 +4,18 @@ import { digest, randomSecret, seal, sealingKey, secretPattern, signalLimit, uns
   type RtcConfig, type FromPeer, type ToPeer } from "../shared/rtc";
 import { threadIDPattern, type AppEvent } from "../shared/protocol";
 
+class AccessRevoked extends Error {}
+
 export async function cloudflareIce(config: RtcConfig, signal: AbortSignal, request = fetch): Promise<RTCIceServer[]> {
-  const response = await request("https://rtc.live.cloudflare.com/v1/turn/keys/" +
-    encodeURIComponent(config.turnID) + "/credentials/generate-ice-servers", {
+  const direct = "turnID" in config;
+  const url = direct ? "https://rtc.live.cloudflare.com/v1/turn/keys/" +
+    encodeURIComponent(config.turnID) + "/credentials/generate-ice-servers" : config.origin + "/macs/ice";
+  const response = await request(url, {
     method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    headers: { Authorization: "Bearer " + config.turnSecret, "Content-Type": "application/json" },
-    body: JSON.stringify({ ttl: 3600 }),
+    headers: { Authorization: "Bearer " + (direct ? config.turnSecret : config.hostToken), "Content-Type": "application/json" },
+    body: direct ? JSON.stringify({ ttl: 3600 }) : undefined,
   });
+  if (!direct && response.status === 403) throw new AccessRevoked();
   if (!response.ok) throw new Error("TURN credentials unavailable");
   const result = await response.json() as { iceServers: RTCIceServer | RTCIceServer[] };
   const ice: RTCIceServer[] = [];
@@ -36,6 +41,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
   credentials = cloudflareIce }: Options) {
   const controller = new AbortController();
   const { signal } = controller;
+  const member = "role" in config;
   let socket: WebSocket | undefined;
   let invite: string | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -43,7 +49,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
   let cached: { ice: RTCIceServer[]; until: number } | undefined;
   const peers = new Map<string, ReturnType<typeof peer>>();
 
-  const state = (state: "ready" | "offline" | "turnFailed") => emit({ type: "rtcState", state });
+  const state = (state: Extract<AppEvent, { type: "rtcState" }>["state"]) => emit({ type: "rtcState", state });
   async function ice() {
     if (cached && cached.until > Date.now()) return cached.ice;
     const servers = await credentials(config, signal);
@@ -154,7 +160,8 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
   async function start() {
     try {
       await ice();
-    } catch {
+    } catch (error) {
+      if (!signal.aborted && error instanceof AccessRevoked) return state("revoked");
       if (!signal.aborted) { state("turnFailed"); restart(); }
       return;
     }
@@ -173,19 +180,23 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       if (Date.now() - last > 55_000 || ws.readyState !== 1) return lost();
       ws.send("ping");
     }, 25_000);
-    function lost() {
+    function lost(code?: number) {
       clearInterval(interval);
       if (socket !== ws) return;
       socket = undefined;
       ws.close();
-      for (const p of peers.values()) if (!p.ready()) p.close();
+      if (member) cached = undefined;
+      for (const p of peers.values()) if (member || !p.ready()) p.close();
+      if (!signal.aborted && member && code === 4003) return state("revoked");
       if (!signal.aborted) { state("offline"); restart(); }
     }
-    ws.onclose = ws.onerror = lost;
+    ws.onclose = event => lost(event.code);
+    ws.onerror = () => lost();
     ws.onmessage = ({ data }) => {
       if (ws !== socket || typeof data !== "string" || data.length > signalLimit) return;
       last = Date.now();
       if (data === "pong") return;
+      if (member && data === "revoked") return lost(4003);
       if (data === "ready") {
         backoff = 1000;
         state("ready");

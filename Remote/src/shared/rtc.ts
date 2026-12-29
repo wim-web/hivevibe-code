@@ -1,11 +1,19 @@
 // Only the Chromium peer owns the RTCPeerConnection. Signaling, authorization and
 // HTTP stay in the remote process. Messages between those processes are bounded.
-export interface RtcConfig {
+export interface OwnerRtcConfig {
   origin: string;
   hostToken: string;
   turnID: string;
   turnSecret: string;
 }
+
+export interface MemberRtcConfig {
+  origin: string;
+  hostToken: string;
+  role: "member";
+}
+
+export type RtcConfig = OwnerRtcConfig | MemberRtcConfig;
 
 export type ToPeer =
   | { op: "offer"; ice: RTCIceServer[] }

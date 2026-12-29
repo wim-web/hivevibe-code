@@ -53,7 +53,7 @@ export const port = z.number().int().min(1).max(65535);
 
 const eventSchema = z.union([
   z.discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("rtcState"), state: z.enum(["ready", "offline", "turnFailed"]) }),
+    z.strictObject({ type: z.literal("rtcState"), state: z.enum(["ready", "offline", "turnFailed", "revoked"]) }),
     z.strictObject({ type: z.literal("rtcPeer"), id: uuid, packet: z.discriminatedUnion("op", [
       z.strictObject({ op: z.literal("offer"), ice: z.array(z.object({
         urls: z.array(z.string().regex(/^(?:stun:stun|turns?:turn)\.cloudflare\.com:/)),

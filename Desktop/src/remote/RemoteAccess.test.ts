@@ -1,5 +1,6 @@
 import { build } from "esbuild";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -41,16 +42,18 @@ async function fixture() {
 
 afterEach(async () => {
   await Promise.all(created.splice(0).map((host) => host.terminate()));
+  vi.unstubAllGlobals();
 });
 
 describe("Cloudflare setup", () => {
   const config = {
-    origin: "https://mac.example.workers.dev", hostToken: "h".repeat(64), turnID: "fixture-key-id", turnSecret: "t".repeat(64),
+    origin: `https://hvc-remote-${"a".repeat(24)}.account-name.workers.dev`, hostToken: "h".repeat(64), turnID: "fixture-key-id", turnSecret: "t".repeat(64),
   };
   const login = { kind: "login", url: "https://dash.cloudflare.com/oauth2/device", code: "FIXT-URES" } as const;
   const accounts = [{ id: "personal", name: "Personal" }, { id: "company", name: "Company" }];
 
-  async function setupFixture(setupCloudflare: NonNullable<RemoteAccessOptions["setupCloudflare"]>) {
+  async function setupFixture(setupCloudflare: NonNullable<RemoteAccessOptions["setupCloudflare"]>,
+    extra?: Partial<Pick<RemoteAccessOptions, "clock" | "nodePath" | "entry" | "peerFactory">>) {
     const root = await fixture();
     const entries = new Map<string, string>();
     const vault = {
@@ -61,7 +64,7 @@ describe("Cloudflare setup", () => {
     };
     const options: RemoteAccessOptions = {
       root, nodePath: "/no-server", entry: "/no-server-entry", snapshot: () => makeSnapshot(root),
-      perform: async () => ({ ok: true }), vault, setupCloudflare, peerFactory: () => { throw new Error("Server should be off"); },
+      perform: async () => ({ ok: true }), vault, setupCloudflare, peerFactory: () => { throw new Error("Server should be off"); }, ...extra,
     };
     const make = () => {
       const access = new RemoteAccess(options);
@@ -184,6 +187,197 @@ describe("Cloudflare setup", () => {
     await access.invoke({ type: "setupCloudflare", update: true });
     expect(setup).toHaveBeenCalledTimes(3);
     expect(access.status()).toMatchObject({ rtcOrigin: config.origin, rtcManaged: undefined, cloudflareError: undefined });
+  });
+
+  test("the owner approves and revokes the exact request, and the guest stores only its own credential", async () => {
+    const ownerFixture = await setupFixture(async () => config);
+    await ownerFixture.access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(ownerFixture.access.status().rtcManaged).toBe(true));
+    const ownerPath = join(ownerFixture.root, "remote-access.json");
+    const savedOwner = JSON.parse(await readFile(ownerPath, "utf8"));
+    await ownerFixture.access.terminate();
+    await writeFile(ownerPath, JSON.stringify({ ...savedOwner, enabled: true }));
+    const owner = ownerFixture.make();
+    const setup = vi.fn(async () => config);
+    const guest = await setupFixture(setup);
+    const registration = (await guest.access.invoke({ type: "beginMacEnrollment", origin: config.origin + "/", name: "研究の Mac 🐈" })).macEnrollment!;
+    expect(registration).toMatchObject({ origin: config.origin, step: "waiting", registration: { name: "研究の Mac 🐈" } });
+    expect(registration.registration.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(guest.entries.size).toBe(0);
+    expect((await guest.access.invoke({ type: "setEnabled", enabled: true })).enabled).toBe(false);
+    const another = config.origin.replace("account-name", "other-account");
+    expect((await guest.access.invoke({ type: "beginMacEnrollment", origin: another, name: "Changed" })).macEnrollment).toEqual(registration);
+
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ macs: [] }))
+      .mockResolvedValueOnce(Response.json({ macs: [registration.registration] }))
+      .mockResolvedValueOnce(Response.json({ id: registration.registration.id }))
+      .mockResolvedValueOnce(Response.json({ macs: [] }));
+    vi.stubGlobal("fetch", fetcher);
+    const finish = { type: "finishMacEnrollment", id: registration.registration.id };
+    await guest.access.invoke({ ...finish, id: "d".repeat(64) });
+    expect(fetcher).not.toHaveBeenCalled();
+    await guest.access.invoke(finish);
+    await vi.waitFor(() => expect(guest.access.status().macEnrollmentError).toContain("owner to approve"));
+    const firstHeaders = new Headers(fetcher.mock.calls[0]![1]!.headers);
+    const hostToken = firstHeaders.get("Authorization")!.slice("Bearer ".length);
+    const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+    expect(hostToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(registration.registration.id).toBe(sha256(sha256(hostToken)));
+    expect(fetcher.mock.calls[0]).toEqual([config.origin + "/macs/check", expect.objectContaining({ method: "POST", redirect: "error", credentials: "omit" })]);
+    expect(guest.entries.size).toBe(0);
+    expect(guest.access.status().macEnrollment).toEqual(registration);
+
+    expect((await owner.invoke({ type: "listMacs" })).macs).toEqual([]);
+    expect((await owner.invoke({ type: "approveMac", registration: registration.registration })).macs).toEqual([registration.registration]);
+    const [approvalURL, approvalOptions] = fetcher.mock.calls[2]!;
+    expect(approvalURL).toBe(config.origin + "/macs/approve");
+    expect(new Headers(approvalOptions!.headers).get("Authorization")).toBe(`Bearer ${config.hostToken}`);
+    expect(JSON.parse(String(approvalOptions!.body))).toEqual(registration.registration);
+    await guest.access.invoke(finish);
+    await vi.waitFor(() => expect(guest.access.status().rtcRole).toBe("member"));
+    expect(fetcher.mock.calls[3]).toEqual([config.origin + "/macs/check", expect.objectContaining({ headers: { Authorization: `Bearer ${hostToken}` } })]);
+    expect(guest.entries.size).toBe(1);
+    expect(JSON.parse([...guest.entries.values()][0]!)).toEqual({ role: "member", origin: config.origin, hostToken });
+    expect(guest.access.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false, macEnrollment: undefined, devices: [] });
+    const settings = await readFile(join(guest.root, "remote-access.json"), "utf8");
+    for (const secret of [hostToken, sha256(hostToken), config.hostToken, config.turnSecret]) {
+      expect([settings, JSON.stringify(guest.access.status()), JSON.stringify(registration), JSON.stringify(owner.status())].join("\n")).not.toContain(secret);
+    }
+
+    await guest.access.terminate();
+    const reloaded = guest.make();
+    reloaded.start();
+    expect(reloaded.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false });
+    await reloaded.invoke({ type: "setupCloudflare", update: true });
+    await reloaded.invoke({ type: "setupCloudflare", update: false });
+    await expect(reloaded.invoke({ type: "listMacs" })).rejects.toThrow("Mac that set up this Worker");
+    await expect(reloaded.invoke({ type: "approveMac", registration: registration.registration })).rejects.toThrow();
+    await expect(reloaded.invoke({ type: "revokeMac", id: registration.registration.id })).rejects.toThrow();
+    expect(setup).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect((await owner.invoke({ type: "revokeMac", id: registration.registration.id })).macs).toEqual([]);
+    expect(fetcher.mock.calls[4]![0]).toBe(config.origin + "/macs/revoke");
+    expect(JSON.parse(String(fetcher.mock.calls[4]![1]!.body))).toEqual({ id: registration.registration.id });
+    expect(owner.status().enabled).toBe(true);
+    await reloaded.invoke({ type: "forgetRtc" });
+    expect(guest.entries.size).toBe(0);
+    expect(reloaded.status()).toMatchObject({ rtcRole: undefined, rtcOrigin: undefined });
+  });
+
+  test("rejects malformed requests, cancels late replies, and expires an unsaved key", async () => {
+    let now = Date.now();
+    const { access, entries } = await setupFixture(async () => config, { clock: () => now });
+    const begin = { type: "beginMacEnrollment", origin: config.origin, name: "Guest Mac" };
+    for (const origin of [config.origin.replace("https:", "http:"), config.origin.replace("//", "//user@"),
+      config.origin + ":443", config.origin + "/path", config.origin + "/?query", config.origin + "#fragment",
+      config.origin.replace(".account-name", ".-invalid"), config.origin.replace(".account-name", ".nested.account"), "https://other.workers.dev"]) {
+      await expect(access.invoke({ ...begin, origin })).rejects.toThrow();
+    }
+    for (const name of ["", "  ", "Bad\u2028name", "Invisible\u200Fname", "🐈".repeat(65)]) {
+      await expect(access.invoke({ ...begin, name })).rejects.toThrow();
+    }
+    await expect(access.invoke({ ...begin, hostToken: "untrusted-extra-field" })).rejects.toThrow();
+    const response = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(response.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const first = (await access.invoke(begin)).macEnrollment!;
+    await access.invoke({ type: "finishMacEnrollment", id: first.registration.id });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await access.invoke({ type: "cancelMacEnrollment", id: first.registration.id });
+    expect(fetcher.mock.calls[0]![1]!.signal?.aborted).toBe(true);
+    expect(access.status().macEnrollment).toBeUndefined();
+
+    const second = (await access.invoke(begin)).macEnrollment!;
+    expect(first.registration.id).not.toBe(second.registration.id);
+    response.resolve(Response.json({ id: first.registration.id }));
+    now = second.expiresAt;
+    await access.invoke({ type: "finishMacEnrollment", id: second.registration.id });
+    expect(access.status().macEnrollment).toBeUndefined();
+    expect(access.status().macEnrollmentError).toContain("expired");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(entries.size).toBe(0);
+  });
+
+  test("rejects mismatched or redirected responses and rolls back failed settings saves", async () => {
+    const { access, entries, root } = await setupFixture(async () => config);
+    const enrollment = (await access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Mac" })).macEnrollment!;
+    const finish = { type: "finishMacEnrollment", id: enrollment.registration.id };
+    const redirected = Object.defineProperty(Response.json({ id: enrollment.registration.id }), "redirected", { value: true });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(redirected)
+      .mockResolvedValueOnce(Response.json({ id: "0".repeat(64) }))
+      .mockResolvedValueOnce(Response.json({ id: enrollment.registration.id }));
+    vi.stubGlobal("fetch", fetcher);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await access.invoke(finish);
+      await vi.waitFor(() => expect(access.status().macEnrollmentError).toContain("Could not verify"));
+      expect(entries.size).toBe(0);
+    }
+    await mkdir(join(root, "remote-access.json"));
+    await access.invoke(finish);
+    await vi.waitFor(() => expect(access.status().macEnrollmentError).toContain("settings folder is writable"));
+    expect(access.status()).toMatchObject({ enabled: false, rtcOrigin: undefined, rtcRole: undefined, macEnrollment: enrollment });
+    expect(entries.size).toBe(0);
+  });
+
+  test("offers a Worker update for older owners and keeps response errors private", async () => {
+    const { access } = await setupFixture(async () => config);
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().rtcManaged).toBe(true));
+    const registration = { id: "b".repeat(64), name: "Guest Mac" };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ macs: [] }))
+      .mockResolvedValueOnce(new Response(config.turnSecret, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ macs: [{ ...registration, name: config.hostToken }] }))
+      .mockRejectedValueOnce(new Error(config.hostToken));
+    vi.stubGlobal("fetch", fetcher);
+    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBe(true);
+    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBe(true);
+    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBeUndefined();
+    await expect(access.invoke({ type: "approveMac", registration })).rejects.toThrow("registration was revoked");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(access.invoke({ type: "listMacs" })).rejects.toThrow("Could not manage Macs on this Worker. Try again.");
+    }
+    expect(access.status().macs).toEqual([]);
+  });
+
+  test("loads the member from Keychain on explicit enable and tears down pairing when access is revoked", async () => {
+    const entry = join(await fixture(), "member-rtc.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      const lines = createInterface({ input: process.stdin });
+      lines.on("line", line => {
+        const request = JSON.parse(line);
+        if (request.type === "configure" && request.rtc?.role === "member" && !request.rtc.turnID && !request.rtc.turnSecret) {
+          console.log(JSON.stringify({ type: "rtcState", state: "ready" }));
+        }
+        if (request.type === "pairing" && request.invitation?.length === 43) {
+          console.log(JSON.stringify({ type: "rtcState", state: "revoked" }));
+        }
+      });
+      lines.on("close", () => process.exit(0));
+    `);
+    const peer = { close: vi.fn(), send: vi.fn() };
+    const { access, make } = await setupFixture(async () => config, { entry, nodePath: process.execPath, peerFactory: () => peer });
+    const enrollment = (await access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Mac" })).macEnrollment!;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: enrollment.registration.id })));
+    await access.invoke({ type: "finishMacEnrollment", id: enrollment.registration.id });
+    await vi.waitFor(() => expect(access.status().rtcRole).toBe("member"));
+    await access.terminate();
+    const reloaded = make();
+    reloaded.start();
+    expect(reloaded.status().phase).toEqual({ kind: "off" });
+    await reloaded.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(reloaded.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    const pairing = (await reloaded.invoke({ type: "startPairing" })).pairing;
+    expect(pairing?.code).toMatch(/^\d{8}$/);
+    expect(pairing?.address).toMatch(/\/#hvc=[0-9a-f]{64}\.[\w-]{43}$/);
+    await vi.waitFor(() => expect(reloaded.status().phase).toEqual({ kind: "problem", problem: { kind: "rtcRevoked" } }));
+    expect(reloaded.status()).toMatchObject({ pairing: undefined, openPages: 0 });
+    expect(peer.close).toHaveBeenCalledOnce();
   });
 });
 

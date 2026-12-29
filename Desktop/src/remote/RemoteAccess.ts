@@ -13,13 +13,15 @@ import { notificationKinds, type AppCommand, type AppEvent, type AppUpdate, type
 import type { Snapshot } from "../domain";
 import { t } from "../i18n";
 import { repository } from "../update/release";
-import type { FromPeer, RtcConfig, ToPeer } from "../../../Remote/src/shared/rtc";
+import type { FromPeer, MemberRtcConfig, OwnerRtcConfig, RtcConfig, ToPeer } from "../../../Remote/src/shared/rtc";
 import type { CredentialVault } from "../providers/credentials";
-import { CloudflareSetupError, rtcConfig, remoteRequest, type CloudflareSetup, type CloudflareStep,
+import { CloudflareSetupError, managedWorkerOrigin, memberRtcConfig, rtcConfig, remoteRequest, type CloudflareSetup, type CloudflareStep,
+  type MacEnrollment, type MacRegistration,
   type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
 import { RemoteTailscale } from "./RemoteTailscale";
 import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
+import { checkMac, macIDForToken, MacEnrollmentError, manageMacs, type ManageMacsRequest } from "./macEnrollment";
 import { pushKinds, pushSubscription } from "./pushSubscription";
 import { device, port, serverEvent } from "./serverEvents";
 import { remoteThread } from "./threadRows";
@@ -35,6 +37,7 @@ const settingsSchema = z.object({
   mode: z.enum(["tailscale", "webrtc"]).default("tailscale"),
   rtcOrigin: z.string().optional(),
   rtcManaged: z.boolean().optional(),
+  rtcRole: z.literal("member").optional(),
   enabled: z.boolean().nullish().transform((value) => value ?? false),
   port: port.nullish().transform((value) => value ?? undefined),
   served: z.object({ httpsPort: port, localPort: port }).nullish().transform((value) => value ?? undefined),
@@ -46,10 +49,13 @@ type RequestEvent = Extract<AppEvent, { id: string; device: string }>;
 type Result = Extract<AppCommand, { type: "result" }>;
 const fileName = "remote-access.json";
 const pairingLifetime = 300_000;
+const macEnrollmentLifetime = 10 * 60_000;
 const steadyRun = 10_000;
 const maxRestarts = 5;
 const timestamp = (milliseconds: number) => (milliseconds - Date.UTC(2001, 0, 1)) / 1000;
 const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
+const keychainError = () => new CloudflareSetupError(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
+const expiredMacEnrollment = () => t("The registration request expired. Create a new one.", "登録リクエストの有効期限が切れました。新しく作成してください。");
 
 function loadSettings(root: string): Settings {
   try {
@@ -81,13 +87,21 @@ export interface CloudflareOptions {
   choose: (accounts: { id: string; name: string }[]) => Promise<string>;
   vault: CredentialVault;
   account: string;
-  previous?: RtcConfig;
+  previous?: OwnerRtcConfig;
 }
 
 interface CloudflareAttempt {
   state: CloudflareSetup;
   controller: AbortController;
   choose?: { resolve: (id: string) => void; reject: (error: unknown) => void };
+  finished?: Promise<void>;
+}
+
+interface MacEnrollmentAttempt {
+  state: MacEnrollment;
+  config: MemberRtcConfig;
+  controller: AbortController;
+  expiry: NodeJS.Timeout;
   finished?: Promise<void>;
 }
 
@@ -118,7 +132,7 @@ export interface RemoteAccessOptions extends FeedOptions {
   onChange?: () => void;
   vault?: CredentialVault;
   peerFactory?: PeerFactory;
-  setupCloudflare?: (options: CloudflareOptions) => Promise<RtcConfig>;
+  setupCloudflare?: (options: CloudflareOptions) => Promise<OwnerRtcConfig>;
   findTailscale?: () => RemoteTailscale | undefined;
   clock?: () => number;
 }
@@ -129,6 +143,11 @@ export class RemoteAccess {
   private editingRtc = false;
   private cloudflare?: CloudflareAttempt;
   private cloudflareError?: string;
+  private macEnrollment?: MacEnrollmentAttempt;
+  private macEnrollmentError?: string;
+  private macs?: MacRegistration[];
+  private macsUpgradeRequired?: boolean;
+  private readonly macsController = new AbortController();
   private phase: RemotePhase = { kind: "off" };
   private pairing?: RemotePairing;
   private pairingNotice?: "attempts";
@@ -158,6 +177,9 @@ export class RemoteAccess {
     return {
       mode: this.settings.mode, rtcOrigin: this.settings.rtcOrigin,
       rtcManaged: this.settings.rtcManaged, cloudflareAvailable: Boolean(this.options.setupCloudflare && this.options.vault && this.options.peerFactory),
+      rtcRole: this.settings.rtcRole, macEnrollmentAvailable: Boolean(this.options.vault && this.options.peerFactory),
+      macEnrollment: this.macEnrollment?.state, macEnrollmentError: this.macEnrollmentError,
+      macs: this.macs, macsUpgradeRequired: this.macsUpgradeRequired,
       cloudflareSetup: this.cloudflare?.state, cloudflareError: this.cloudflareError,
       enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
       pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
@@ -189,7 +211,15 @@ export class RemoteAccess {
     if (this.cloudflare && request.type === "setupCloudflare") {
       throw new Error(t("Setup is already in progress on this Mac.", "この Mac では設定が進行中です。"));
     }
-    if (this.editingRtc || this.cloudflare) return this.status();
+    if (request.type === "cancelMacEnrollment" || request.type === "finishMacEnrollment") {
+      const attempt = this.macEnrollment;
+      if (attempt?.state.registration.id === request.id && attempt.state.step !== "saving") {
+        if (request.type === "cancelMacEnrollment") this.clearMacEnrollment(attempt);
+        else this.finishMacEnrollment(attempt);
+      }
+      return this.status();
+    }
+    if (this.editingRtc || this.cloudflare || this.macEnrollment) return this.status();
     switch (request.type) {
       case "transport":
         if (this.settings.enabled) break;
@@ -199,9 +229,17 @@ export class RemoteAccess {
       case "setupCloudflare":
         this.beginCloudflare(request.update);
         break;
+      case "beginMacEnrollment":
+        this.beginMacEnrollment(request.origin, request.name);
+        break;
+      case "listMacs":
+      case "approveMac":
+      case "revokeMac":
+        await this.updateMacs(request);
+        break;
       case "saveRtc":
       case "forgetRtc": {
-        if (this.settings.enabled) break;
+        if (this.settings.enabled || (request.type === "saveRtc" && this.settings.rtcRole === "member")) break;
         const { vault, peerFactory } = this.options;
         if (!vault || !peerFactory) throw new Error(t("WebRTC is unavailable here.", "この環境では WebRTC を利用できません。"));
         this.editingRtc = true;
@@ -214,10 +252,14 @@ export class RemoteAccess {
             await vault.remove(this.rtcAccount + ".setup");
             await vault.remove(this.rtcAccount);
             delete this.settings.rtcOrigin;
+            delete this.settings.rtcRole;
             this.settings.devices = this.settings.devices.filter(device => !device.webrtc);
           }
           delete this.settings.rtcManaged;
           this.cloudflareError = undefined;
+          this.macEnrollmentError = undefined;
+          this.macs = undefined;
+          this.macsUpgradeRequired = undefined;
           this.save();
         } catch {
           throw new Error(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
@@ -302,7 +344,7 @@ export class RemoteAccess {
       const subscription = device.push;
       if (!subscription || (device.pushKinds && !device.pushKinds.includes(kind))) continue;
       if (device.pushThisDeviceOnly && device.id !== remoteDeviceID) continue;
-      void this.push(subscription, { kind, threadID, projectName }).catch(error => {
+      void this.push(subscription, { kind, threadID, projectName, ...(device.webrtc && { device: device.id }) }).catch(error => {
         // A late response must never turn off a replacement subscription.
         if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)
             && device.push === subscription && this.settings.devices.includes(device)) {
@@ -313,7 +355,8 @@ export class RemoteAccess {
     }
   }
 
-  private async push(subscription: BrowserSubscription, alert: { kind: NotificationKind; threadID: string; projectName?: string } | { kind: "enabled" }) {
+  private async push(subscription: BrowserSubscription, alert: { kind: NotificationKind; threadID: string; projectName?: string; device?: string }
+    | { kind: "enabled"; device?: string }) {
     const keys = this.settings.vapid;
     if (!keys) throw new Error("missing push key");
     // Phones with the previous service worker still read the heading from appName.
@@ -333,11 +376,12 @@ export class RemoteAccess {
     const kinds = update.kinds ?? entry.pushKinds ?? [...notificationKinds];
     const thisDeviceOnly = update.thisDeviceOnly ?? entry.pushThisDeviceOnly ?? false;
     const push = subscription === undefined ? entry.push : subscription ?? undefined;
-    const result = { push: { publicKey: keys.publicKey, enabled: Boolean(push), kinds, thisDeviceOnly } };
+    const result = { push: { publicKey: keys.publicKey, enabled: Boolean(push), kinds, thisDeviceOnly,
+      ...(entry.webrtc && this.settings.rtcRole === "member" && { perMac: true }) } };
     if (subscription === undefined && update.kinds === undefined && update.thisDeviceOnly === undefined) return result;
     if (subscription) {
       try {
-        await this.push(subscription, { kind: "enabled" });
+        await this.push(subscription, { kind: "enabled", ...(entry.webrtc && { device: id }) });
       } catch {
         return { error: "push" };
       }
@@ -364,14 +408,126 @@ export class RemoteAccess {
     this.terminated = true;
     const cloudflare = this.cloudflare;
     if (cloudflare) this.cancelCloudflare(cloudflare);
+    const enrollment = this.macEnrollment;
+    if (enrollment && enrollment.state.step !== "saving") this.clearMacEnrollment(enrollment);
+    this.macsController.abort();
     const closed = this.closeServer();
     this.setPhase({ kind: "off" });
-    await Promise.all([closed, this.removeServe(), cloudflare?.finished]);
+    await Promise.all([closed, this.removeServe(), cloudflare?.finished, enrollment?.finished]);
+  }
+
+  private beginMacEnrollment(origin: string, name: string): void {
+    if (this.settings.enabled || this.settings.rtcOrigin) return;
+    if (!this.options.vault || !this.options.peerFactory) {
+      throw new Error(t("WebRTC is unavailable here.", "この環境では WebRTC を利用できません。"));
+    }
+    const hostToken = randomBytes(32).toString("hex");
+    const registration = { id: macIDForToken(hostToken), name };
+    const expire = () => {
+      if (this.macEnrollment !== attempt || attempt.state.step === "saving") return;
+      this.clearMacEnrollment(attempt, expiredMacEnrollment());
+    };
+    const attempt: MacEnrollmentAttempt = {
+      config: { role: "member", origin, hostToken },
+      state: { origin, registration, expiresAt: this.clock() + macEnrollmentLifetime, step: "waiting" },
+      controller: new AbortController(), expiry: setTimeout(expire, macEnrollmentLifetime).unref(),
+    };
+    this.macEnrollment = attempt;
+    this.macEnrollmentError = undefined;
+    this.publish();
+  }
+
+  private clearMacEnrollment(attempt: MacEnrollmentAttempt, error?: string): void {
+    clearTimeout(attempt.expiry);
+    attempt.controller.abort();
+    this.macEnrollment = undefined;
+    this.macEnrollmentError = error;
+    this.publish();
+  }
+
+  private finishMacEnrollment(attempt: MacEnrollmentAttempt): void {
+    if (attempt.state.step !== "waiting") return;
+    attempt.state = { ...attempt.state, step: "checking" };
+    this.macEnrollmentError = undefined;
+    attempt.finished = this.runMacEnrollment(attempt);
+    this.publish();
+  }
+
+  private async runMacEnrollment(attempt: MacEnrollmentAttempt): Promise<void> {
+    const { config, controller: { signal } } = attempt;
+    const { registration, expiresAt } = attempt.state;
+    const expired = () => {
+      if (this.clock() < expiresAt) return false;
+      this.clearMacEnrollment(attempt, expiredMacEnrollment());
+      return true;
+    };
+    const vault = this.options.vault!;
+    try {
+      if (expired()) return;
+      await checkMac(config, registration.id, signal);
+      if (signal.aborted || expired()) return;
+      const saved = await vault.get(this.rtcAccount).catch(() => { throw keychainError(); });
+      if (signal.aborted || expired()) return;
+      attempt.state = { ...attempt.state, step: "saving" };
+      this.publish();
+      await this.persistRtc(vault, config, {
+        ...this.settings, mode: "webrtc", rtcOrigin: config.origin, rtcRole: "member", rtcManaged: undefined,
+      }, saved);
+      this.cloudflareError = undefined;
+      this.clearMacEnrollment(attempt);
+    } catch (error) {
+      if (signal.aborted || expired()) return;
+      attempt.state = { ...attempt.state, step: "waiting" };
+      this.macEnrollmentError = error instanceof CloudflareSetupError ? error.message
+        : error instanceof MacEnrollmentError && error.kind === "denied"
+          ? t("Ask the owner to approve this request, then try again.", "所有者にこのリクエストの承認を依頼してから再試行してください。")
+          : error instanceof MacEnrollmentError && error.kind === "upgrade"
+            ? t("Ask the owner to update their Worker, then try again.", "所有者に Worker の更新を依頼してから再試行してください。")
+            : t("Could not verify Mac registration with this Worker. Try again.", "この Worker で Mac の登録を確認できませんでした。再試行してください。");
+      this.publish();
+    }
+  }
+
+  private async updateMacs(request: ManageMacsRequest): Promise<void> {
+    const { vault } = this.options;
+    const origin = managedWorkerOrigin.safeParse(this.settings.rtcOrigin);
+    if (!vault || !this.settings.rtcManaged || this.settings.rtcRole || !origin.success) {
+      throw new Error(t("Manage Macs on the Mac that set up this Worker.", "この Worker を設定した Mac で管理してください。"));
+    }
+    this.editingRtc = true;
+    const { signal } = this.macsController;
+    try {
+      let config: OwnerRtcConfig;
+      try {
+        config = rtcConfig.parse(JSON.parse(await vault.get(this.rtcAccount) ?? "null"));
+        if (config.origin !== origin.data) throw keychainError();
+      } catch {
+        throw keychainError();
+      }
+      signal.throwIfAborted();
+      const macs = await manageMacs(config, request, signal);
+      signal.throwIfAborted();
+      this.macs = macs;
+      this.macsUpgradeRequired = undefined;
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof MacEnrollmentError && error.kind === "upgrade") {
+        this.macs = undefined;
+        this.macsUpgradeRequired = true;
+      } else if (error instanceof MacEnrollmentError && error.kind === "revoked") {
+        throw new Error(t("This registration was revoked. Ask the other Mac to create a new request.",
+          "この登録は取り消されました。相手の Mac で新しいリクエストを作成してください。"));
+      } else if (error instanceof CloudflareSetupError) throw error;
+      else throw new Error(t("Could not manage Macs on this Worker. Try again.", "この Worker で Mac を管理できませんでした。再試行してください。"));
+    } finally {
+      this.editingRtc = false;
+      this.publish();
+    }
   }
 
   private beginCloudflare(update: boolean): void {
     const { setupCloudflare, vault, peerFactory } = this.options;
-    if (this.settings.enabled) return;
+    if (this.settings.enabled || this.settings.rtcRole === "member") return;
     if (!setupCloudflare || !vault || !peerFactory) {
       throw new Error(t("Cloudflare setup is unavailable here.", "この環境では Cloudflare を設定できません。"));
     }
@@ -403,11 +559,10 @@ export class RemoteAccess {
   private async runCloudflare(attempt: CloudflareAttempt, setup: NonNullable<RemoteAccessOptions["setupCloudflare"]>,
     vault: CredentialVault, update: boolean): Promise<void> {
     const { signal } = attempt.controller;
-    const keychainError = () => new CloudflareSetupError(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
     try {
       signal.throwIfAborted();
       let saved: string | undefined;
-      let previous: RtcConfig | undefined;
+      let previous: OwnerRtcConfig | undefined;
       if (update) {
         try {
           saved = await vault.get(this.rtcAccount);
@@ -443,23 +598,10 @@ export class RemoteAccess {
       }
       const next: Settings = { ...this.settings, mode: "webrtc", rtcOrigin: config.origin, rtcManaged: true };
       this.cloudflareStep(attempt, { kind: "saving" });
-      try {
-        await vault.set(this.rtcAccount, JSON.stringify(config));
-      } catch {
-        throw keychainError();
-      }
-      try {
-        saveSettings(this.options.root, next);
-      } catch {
-        if (saved === undefined) await vault.remove(this.rtcAccount);
-        else await vault.set(this.rtcAccount, saved);
-        throw new CloudflareSetupError(t(
-          "Could not save remote access settings. Check that the settings folder is writable and try again.",
-          "リモートアクセス設定を保存できませんでした。設定フォルダに書き込めることを確認して再試行してください。",
-        ));
-      }
-      this.settings = next;
-      this.saveError = undefined;
+      await this.persistRtc(vault, config, next, saved);
+      this.macEnrollmentError = undefined;
+      this.macs = undefined;
+      this.macsUpgradeRequired = undefined;
     } catch (error) {
       if (!signal.aborted) this.cloudflareError = error instanceof CloudflareSetupError ? error.message : t(
         "Cloudflare setup could not finish. Try again.", "Cloudflare の設定を完了できませんでした。もう一度お試しください。",
@@ -470,6 +612,30 @@ export class RemoteAccess {
       this.cloudflare = undefined;
       this.publish();
     }
+  }
+
+  private async persistRtc(vault: CredentialVault, config: RtcConfig, next: Settings, previous: string | undefined) {
+    try {
+      await vault.set(this.rtcAccount, JSON.stringify(config));
+    } catch {
+      throw keychainError();
+    }
+    try {
+      saveSettings(this.options.root, next);
+    } catch {
+      try {
+        if (previous === undefined) await vault.remove(this.rtcAccount);
+        else await vault.set(this.rtcAccount, previous);
+      } catch {
+        throw keychainError();
+      }
+      throw new CloudflareSetupError(t(
+        "Could not save remote access settings. Check that the settings folder is writable and try again.",
+        "リモートアクセス設定を保存できませんでした。設定フォルダに書き込めることを確認して再試行してください。",
+      ));
+    }
+    this.settings = next;
+    this.saveError = undefined;
   }
 
   private publish(): void {
@@ -598,7 +764,7 @@ export class RemoteAccess {
       if (!vault || !peerFactory || !this.settings.rtcOrigin) return failed();
       const value = await vault.get(this.rtcAccount);
       if (this.server !== server) return;
-      const config = rtcConfig.parse(JSON.parse(value ?? "null"));
+      const config = (this.settings.rtcRole === "member" ? memberRtcConfig : rtcConfig).parse(JSON.parse(value ?? "null"));
       if (config.origin !== this.settings.rtcOrigin) return failed();
       server.phoneKey = createHash("sha256").update(config.hostToken).digest("hex");
       server.peer = peerFactory((id, packet) => this.send(server, { type: "rtcPeer", id, packet }), failed);
@@ -619,6 +785,10 @@ export class RemoteAccess {
       case "rtcState":
         if (!server.peer || !this.settings.rtcOrigin) break;
         if (event.state === "ready") this.setPhase({ kind: "ready", address: this.settings.rtcOrigin });
+        else if (event.state === "revoked") {
+          this.closeServer();
+          this.setPhase({ kind: "problem", problem: { kind: "rtcRevoked" } });
+        }
         else if (!this.openPages) this.setPhase({ kind: "problem", problem: {
           kind: event.state === "turnFailed" ? "rtcTurn" : "rtcOffline",
         } });

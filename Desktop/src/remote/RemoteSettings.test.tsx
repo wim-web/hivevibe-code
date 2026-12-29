@@ -112,3 +112,114 @@ it("sets up Cloudflare from the off state and guides approval and account select
   }
   expect(invoke).toHaveBeenLastCalledWith({ type: "cancelCloudflare", attempt });
 });
+
+const macOrigin = `https://hvc-remote-${"1".repeat(24)}.personal.workers.dev`;
+const mac = { id: "a1b2c3d4e5f6" + "0".repeat(52), name: "Office Mac" };
+const fingerprint = "A1B2-C3D4-E5F6";
+const rtcOff: RemoteResponse = {
+  enabled: false, mode: "webrtc", phase: { kind: "off" }, openPages: 0, devices: [], cloudflareAvailable: true, macEnrollmentAvailable: true,
+};
+
+function macSettingsFixture(invoke: (request: RemoteRequest) => Promise<RemoteResponse>) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const copy = vi.fn();
+  const open = vi.fn();
+  return {
+    host, copy, open,
+    draw: (response: RemoteResponse) => act(async () => {
+      root.render(<RemoteSettings invoke={invoke} response={response} machineName={mac.name} writeClipboard={copy} openExternal={open} />);
+    }),
+    button: (name: string) => Array.from(host.querySelectorAll("button")).find(el => el.textContent === name),
+    async input(selector: string, value: string) {
+      const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      const prototype = field.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    },
+    async clear() {
+      await act(async () => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+it("copies a public registration request, waits for the owner and leaves access off", async () => {
+  const awaiting: RemoteResponse = { ...rtcOff, macEnrollment: { origin: macOrigin, registration: mac, expiresAt: Date.now() + 600_000, step: "waiting" } };
+  const member: RemoteResponse = { ...rtcOff, rtcOrigin: macOrigin, rtcRole: "member" };
+  const invoke = vi.fn(async (request: RemoteRequest) => request.type === "beginMacEnrollment" ? awaiting : member);
+  const { host, copy, open, draw, button, input, clear } = macSettingsFixture(invoke);
+  const click = (name: string) => act(async () => button(name)!.click());
+  try {
+    await draw(rtcOff);
+    await click("Register this Mac");
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="off"]:not([type="url"])')?.value).toBe(mac.name);
+    await input('input[type="url"]', macOrigin + "/extra");
+    expect(button("Create registration request")?.disabled).toBe(true);
+    await input('input[type="url"]', macOrigin + "/");
+    await click("Create registration request");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "beginMacEnrollment", origin: macOrigin, name: mac.name });
+    await draw(awaiting);
+    expect(host.textContent).toContain(macOrigin);
+    expect(host.textContent).toContain(fingerprint);
+    expect(host.textContent).toContain("Expires in ");
+    expect(host.querySelector('[role="switch"]')?.hasAttribute("data-disabled")).toBe(true);
+    expect(button("Set up Cloudflare")).toBeUndefined();
+    await click("Copy registration request");
+    expect(copy).toHaveBeenCalledExactlyOnceWith(JSON.stringify(mac));
+    await click("Finish registration");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "finishMacEnrollment", id: mac.id });
+    expect(open).not.toHaveBeenCalled();
+
+    await draw(member);
+    expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(button("Manage Macs")).toBeUndefined();
+    expect(button("Update Worker")).toBeUndefined();
+    expect(button("Advanced settings")).toBeUndefined();
+    await click("Remove registration");
+    expect(host.textContent).toContain("Remove the keys and phone pairings from this Mac?");
+    await click("Remove registration");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "forgetRtc" });
+  } finally {
+    await clear();
+  }
+});
+
+it("the owner compares the pasted fingerprint and can revoke access even with remote access on", async () => {
+  const owner: RemoteResponse = { ...rtcOff, enabled: true, rtcOrigin: macOrigin, rtcManaged: true, phase: { kind: "ready", address: macOrigin } };
+  const invoke = vi.fn(async (_request: RemoteRequest) => owner);
+  const { host, copy, draw, button, input, clear } = macSettingsFixture(invoke);
+  const click = (name: string) => act(async () => button(name)!.click());
+  try {
+    await draw(owner);
+    await click("Copy Worker URL");
+    expect(copy).toHaveBeenCalledExactlyOnceWith(macOrigin);
+    await click("Manage Macs");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "listMacs" });
+    await input("textarea", JSON.stringify({ ...mac, hostToken: "unexpected" }));
+    expect(button("Approve Mac")).toBeUndefined();
+    await input("textarea", JSON.stringify(mac));
+    expect(host.textContent).toContain(fingerprint);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await click("Approve Mac");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "approveMac", registration: mac });
+    await draw({ ...owner, macs: [mac] });
+    await click("Revoke");
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await click("Revoke access");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "revokeMac", id: mac.id });
+    await draw({ ...owner, macsUpgradeRequired: true });
+    expect(host.textContent).toContain("Update the Worker to manage Macs.");
+    expect(button("Approve Mac")).toBeUndefined();
+
+    await draw({ ...owner, rtcManaged: undefined, rtcRole: "member", phase: { kind: "problem", problem: { kind: "rtcRevoked" } } });
+    expect(host.textContent).toContain("The owner revoked access for this Mac.");
+    expect(button("Manage Macs")).toBeUndefined();
+    expect(button("Pair a device")?.disabled).toBe(true);
+  } finally {
+    await clear();
+  }
+});

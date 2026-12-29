@@ -15,6 +15,31 @@ export const rtcConfig = z.strictObject({
   turnSecret: z.string().trim().regex(/^[\w.-]{16,512}$/),
 });
 
+export const managedWorkerOrigin = z.string().trim().max(120)
+  .regex(/^https:\/\/hvc-remote-[0-9a-f]{24}\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev\/?$/)
+  .transform(value => value.replace(/\/$/, ""));
+
+const macID = z.string().length(64).regex(/^[0-9a-f]+$/);
+export const macName = z.string().max(128).refine(name => name.trim().length > 0
+  && [...name].length <= 64 && !/[\p{C}\u2028\u2029]/u.test(name));
+export const macRegistration = z.strictObject({ id: macID, name: macName });
+export type MacRegistration = z.infer<typeof macRegistration>;
+
+export const memberRtcConfig = z.strictObject({
+  role: z.literal("member"), origin: managedWorkerOrigin, hostToken: macID,
+});
+
+export function macFingerprint(id: string) {
+  return [id.slice(0, 4), id.slice(4, 8), id.slice(8, 12)].join("-").toUpperCase();
+}
+
+export interface MacEnrollment {
+  origin: string;
+  registration: MacRegistration;
+  expiresAt: number;
+  step: "waiting" | "checking" | "saving";
+}
+
 export const remoteRequest = z.discriminatedUnion("type", [
   stateRequest,
   z.strictObject({ type: z.literal("transport"), mode: z.enum(["tailscale", "webrtc"]) }),
@@ -23,6 +48,12 @@ export const remoteRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("setupCloudflare"), update: z.boolean() }),
   z.strictObject({ type: z.literal("chooseCloudflareAccount"), attempt: cloudflareAttemptID, id: z.string().regex(/^[\w-]{1,128}$/) }),
   z.strictObject({ type: z.literal("cancelCloudflare"), attempt: cloudflareAttemptID }),
+  z.strictObject({ type: z.literal("beginMacEnrollment"), origin: managedWorkerOrigin, name: macName }),
+  z.strictObject({ type: z.literal("finishMacEnrollment"), id: macID }),
+  z.strictObject({ type: z.literal("cancelMacEnrollment"), id: macID }),
+  z.strictObject({ type: z.literal("listMacs") }),
+  z.strictObject({ type: z.literal("approveMac"), registration: macRegistration }),
+  z.strictObject({ type: z.literal("revokeMac"), id: macID }),
   z.strictObject({ type: z.literal("setEnabled"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("startPairing") }),
@@ -46,7 +77,7 @@ export type CloudflareSetup = {
 export class CloudflareSetupError extends Error {}
 
 export type RemoteProblem =
-  | { kind: "rtcSetup" | "rtcOffline" | "rtcTurn" }
+  | { kind: "rtcSetup" | "rtcOffline" | "rtcTurn" | "rtcRevoked" }
   | { kind: "tailscaleMissing" | "tailscaleStopped" | "httpsDisabled" | "portsTaken" }
   | { kind: "tailscaleFailed" | "serverFailed"; detail: string };
 
@@ -72,6 +103,12 @@ export interface RemoteResponse {
   mode?: "tailscale" | "webrtc";
   rtcOrigin?: string;
   rtcManaged?: boolean;
+  rtcRole?: "member";
+  macEnrollmentAvailable?: boolean;
+  macEnrollment?: MacEnrollment;
+  macEnrollmentError?: string;
+  macs?: MacRegistration[];
+  macsUpgradeRequired?: boolean;
   cloudflareAvailable?: boolean;
   cloudflareSetup?: CloudflareSetup;
   cloudflareError?: string;

@@ -144,6 +144,59 @@ test("limits TURN requests to Cloudflare and never passes the long-lived secret 
   await expect(cloudflareIce(config, new AbortController().signal, async () => Response.json({ iceServers: [] }))).rejects.toThrow();
 });
 
+test("a second Mac gets temporary ICE credentials from the shared Worker using only its own key", async () => {
+  const member = { role: "member", origin, hostToken: "1".repeat(64) } as const;
+  const request = vi.fn(async () => Response.json({ iceServers: ice }));
+  expect(await cloudflareIce(member, new AbortController().signal, request)).toEqual(ice);
+  expect(request).toHaveBeenCalledWith(origin + "/macs/ice", expect.objectContaining({
+    method: "POST", redirect: "error", headers: expect.objectContaining({ Authorization: "Bearer " + member.hostToken }),
+  }));
+});
+
+test("a withdrawn Mac cannot open signaling or repeatedly request TURN", async () => {
+  const { hub, respond } = await fixture();
+  const member = { role: "member", origin, hostToken: "1".repeat(64) } as const;
+  const request = vi.fn(async () => new Response(null, { status: 403 }));
+  const connect = vi.fn<() => WebSocket>();
+  const emit = vi.fn();
+  const host = startRtc({ config: member, hub, respond, connect, emit,
+    credentials: (cfg, signal) => cloudflareIce(cfg, signal, request) });
+  cleanup.push(host.close);
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcState", state: "revoked" }));
+  expect(connect).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledOnce();
+});
+
+test.each(["message", "close"])("revocation by %s closes the added Mac’s open peer", async event => {
+  const { hub, respond } = await fixture();
+  const member = { role: "member", origin, hostToken: "2".repeat(64) } as const;
+  const ws = { send: vi.fn(), close: vi.fn(), readyState: 1 } as unknown as WebSocket;
+  const emit = vi.fn();
+  const host = startRtc({ config: member, hub, respond, emit, connect: () => ws, credentials: async () => ice });
+  cleanup.push(host.close);
+  const ticket = randomSecret();
+  host.pairing(ticket);
+  await vi.waitFor(() => expect(ws.onmessage).toBeTypeOf("function"));
+  const id = crypto.randomUUID();
+  const receive = (data: string) => ws.onmessage!.call(ws, new MessageEvent("message", { data: JSON.stringify({ id, data }) }));
+  receive("join");
+  const challenge = JSON.parse(vi.mocked(ws.send).mock.calls[0]![0] as string).data;
+  const key = await sealingKey(await digest(ticket));
+  const nonce = randomSecret();
+  receive("invite:" + await seal(key, "hello:" + challenge, nonce));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "offer", ice } }));
+  host.receive(id, { op: "offer", sdp: "offer" });
+  await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+  receive(await seal(key, "answer:" + challenge + ":" + nonce, "answer"));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "answer", sdp: "answer" } }));
+  host.receive(id, { op: "open" });
+  emit.mockClear();
+  if (event === "message") ws.onmessage!.call(ws, new MessageEvent("message", { data: "revoked" }));
+  else ws.onclose!.call(ws, new CloseEvent("close", { code: 4003 }));
+  expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "close" } });
+  expect(emit).toHaveBeenCalledWith({ type: "rtcState", state: "revoked" });
+});
+
 test("concurrent calls share a single dial and recovery never replays a failed write", async () => {
   vi.stubGlobal("location", new URL(origin));
   const request = vi.fn(async () => Response.json({ ok: true })).mockRejectedValueOnce(new Error("offline"));

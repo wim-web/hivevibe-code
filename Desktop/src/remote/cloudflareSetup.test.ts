@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, vi } from "vitest";
@@ -37,23 +37,32 @@ function fixture() {
   return { setup, options, values, cli, run, controller };
 }
 
-test("the bundled Worker and current phone assets deploy together with a private host token", async () => {
+test("the Worker receives the host and TURN credentials only as secrets on setup and update", async () => {
   const { setup, options, cli, run } = fixture();
   let secret = "";
-  cli.deploy.mockImplementationOnce(async (id, name) => {
+  cli.deploy.mockImplementation(async (id, name) => {
     expect(id).toBe(accountID);
-    const [node, tool, cwd] = run.mock.calls[0]!;
+    const [node, tool, cwd] = run.mock.calls.at(-1)!;
     const dir = join(cwd, ".cloudflare/output/v1/workers/default");
     expect(readFileSync(join(dir, "bundle/worker.mjs"), "utf8")).toBe(readFileSync(join(remote, "worker/worker.mjs"), "utf8"));
     expect(readFileSync(join(dir, "assets/index.html"), "utf8")).toContain("data-hvc-rtc");
-    expect(readFileSync(join(dir, "worker.config.json"), "utf8")).not.toContain(turn.turnSecret);
-    secret = JSON.parse(readFileSync(join(cwd, "secret.json"), "utf8")).HVC_HOST_TOKEN;
+    const manifest = readFileSync(join(dir, "worker.config.json"), "utf8");
+    const file = join(cwd, "secret.json");
+    const secrets = JSON.parse(readFileSync(file, "utf8"));
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    secret = secrets.HVC_HOST_TOKEN;
     expect(secret).toMatch(/^[a-f0-9]{64}$/);
+    expect(secrets).toEqual({ HVC_HOST_TOKEN: secret, HVC_TURN_ID: turn.turnID, HVC_TURN_SECRET: turn.turnSecret });
+    for (const key of Object.keys(secrets)) {
+      expect(JSON.parse(manifest).env[key]).toEqual({ type: "secret" });
+      expect(manifest).not.toContain(secrets[key]);
+    }
     const { stdout, stderr } = await promisify(execFile)(node!, [tool!, "deploy", "--prebuilt", "--secrets-file", "secret.json", "--dry-run"], {
       cwd, env: { HOME: cwd, XDG_CONFIG_HOME: cwd, NO_COLOR: "1", CI: "1", CF_TELEMETRY_DISABLED: "1" },
     });
     expect(stdout + stderr).toContain("HVC_HOST_TOKEN");
     expect(stdout + stderr).not.toContain(secret);
+    expect(stdout + stderr).not.toContain(turn.turnSecret);
     return "https://" + name + ".my-account.workers.dev";
   });
   const first = await setup(options);
@@ -64,6 +73,7 @@ test("the bundled Worker and current phone assets deploy together with a private
   expect(cli.createTurn).toHaveBeenCalledWith(accountID, cli.deploy.mock.calls[0]![1]);
   const next = await setup({ ...options, previous: first });
   expect(next).toEqual(first);
+  expect(secret).toBe(first.hostToken);
   expect(cli.deploy).toHaveBeenCalledTimes(2);
   expect(cli.deploy.mock.calls[1]).toEqual(cli.deploy.mock.calls[0]);
   expect(cli.createTurn).toHaveBeenCalledOnce();
@@ -75,7 +85,7 @@ test("retry after a deployment failure reuses the same Worker without creating e
   cli.deploy.mockRejectedValueOnce(new Error("CLI output with secret values"));
   await expect(setup(options)).rejects.toBeInstanceOf(CloudflareSetupError);
   expect(existsSync(run.mock.calls[0]![2])).toBe(false);
-  expect(cli.createTurn).not.toHaveBeenCalled();
+  expect(cli.createTurn).toHaveBeenCalledOnce();
   const result = await setup(options);
   expect(result.turnID).toBe(turn.turnID);
   expect(cli.deploy.mock.calls[1]).toEqual(cli.deploy.mock.calls[0]);
