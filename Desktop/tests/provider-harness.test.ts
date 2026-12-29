@@ -13,7 +13,7 @@ import { providerVault } from '../src/host/provider-vault.ts'
 import type { AgentOpenOptions, TurnInput } from '../src/host/agents/agent-adapter.ts'
 import type { ProviderRuntime } from '../src/host/providers.ts'
 import type { ProviderKind } from '../src/providers.ts'
-import type { Turn } from '../src/thread.ts'
+import type { AgentTelemetry, Turn } from '../src/thread.ts'
 import type { Selection } from '../src/settings.ts'
 
 type Input = Parameters<Harness['run']>[0]
@@ -564,3 +564,52 @@ test('a private turn and a late revoke cannot take over the public thread', asyn
   assert.equal(f.opened[2]!.session, 'native-thread-1')
   await f.harness.close!()
 })
+
+test('reused native sessions isolate per-turn subagents, usage and compaction while keeping context windows', async (t) => {
+  const f = await scenario(t, 'codex')
+  f.policy()
+  f.input.threadId = 'telemetry-thread'
+  const seen: Array<{ turn: number; type: 'update' | 'reply'; telemetry?: AgentTelemetry }> = []
+  let currentTurn = 1
+  f.input.progress = (p) => {
+    seen.push({ turn: currentTurn, type: p.type, telemetry: p.telemetry })
+  }
+  f.setAnswer(async (_text, options) => {
+    if (currentTurn === 1) {
+      options.host.contextWindow('beta', 1000)
+      options.host.subagent({ nativeId: 'child-1', status: 'running', title: 'Turn 1 child' })
+      options.host.subagent({ nativeId: 'child-1', status: 'completed', title: 'Turn 1 child', result: 'Done' })
+      options.host.contextUsage({ usedTokens: 400 })
+      options.host.contextCompaction(200, { beforeTokens: 400 })
+      return 'turn 1 answer'
+    }
+    options.host.contextUsage({ usedTokens: 120 })
+    return 'turn 2 answer'
+  })
+  f.input.session = await f.harness.run(f.input)
+  currentTurn = 2
+  f.input.prompt = '2回目の確認'
+  f.input.session = await f.harness.run(f.input)
+  assert.equal(f.opened.length, 1)
+  const turn2Events = seen.filter((e) => e.turn === 2)
+  assert.deepEqual(
+    turn2Events.flatMap((e) => e.telemetry?.subagents.map((s) => s.nativeId) ?? []),
+    [],
+  )
+  assert.deepEqual(
+    turn2Events.map((e) => e.telemetry?.compaction).filter(Boolean),
+    [],
+  )
+  assert.deepEqual(
+    turn2Events.map((e) => e.telemetry?.usage?.usedTokens).filter((n) => n !== undefined && n !== 120),
+    [],
+  )
+  const turn1Reply = seen.find((e) => e.turn === 1 && e.type === 'reply')
+  assert.equal(turn1Reply?.telemetry?.subagents.length, 1)
+  assert.equal(turn1Reply?.telemetry?.usage?.usedTokens, 400)
+  const turn2Last = turn2Events.at(-1)?.telemetry
+  assert.deepEqual(turn2Last?.contextWindows, { beta: 1000 })
+  assert.equal(turn2Last?.usage?.usedTokens, 120)
+  await f.harness.close!()
+})
+

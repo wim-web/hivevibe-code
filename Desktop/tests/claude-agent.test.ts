@@ -293,3 +293,40 @@ test('revoking an open Claude session stops an active turn and its process', asy
   assert.equal(f.pids.length, 1)
   assert.throws(() => process.kill(f.pids[0]!, 0), { code: 'ESRCH' })
 })
+
+test('Claude readOnly uses default permission mode across every configured permission and launch flag', async (t) => {
+  const cases: Array<Partial<AgentOpenOptions>> = [
+    { permission: 'supervised' },
+    { permission: 'autoAcceptEdits' },
+    { permission: 'auto' },
+    { permission: 'fullAccess' },
+    { permission: 'supervised', runtime: { launchArgs: '--permission-mode=auto' } },
+    { permission: 'supervised', runtime: { launchArgs: '--dangerously-skip-permissions' } },
+  ]
+  for (const extra of cases) {
+    const f = fixture(t)
+    const session = await f.start({
+      readOnly: true,
+      ...extra,
+      ...(extra.runtime && {
+        runtime: {
+          binaryPath: join(f.home, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
+          namedClaude: true,
+          home: f.config,
+          env: {
+            HOME: f.home,
+            PATH: dirname(process.execPath) + ':/bin:/usr/bin',
+            CLAUDE_TEST_LOG: join(f.home, 'protocol.jsonl'),
+          },
+          ...extra.runtime,
+        },
+      }),
+    })
+    await session.turn(turn('run shell'))
+    await session.close()
+    const args: string[] = f.events().find((e) => e.args).args
+    const mode = args.find((arg) => arg.startsWith('--permission-mode='))
+    assert.equal(mode, '--permission-mode=default')
+  }
+})
+

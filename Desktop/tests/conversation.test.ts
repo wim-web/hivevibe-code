@@ -413,3 +413,51 @@ test('telemetry-only updates reach the opened conversation and survive the next 
   a.resolve(context)
   await close()
 })
+
+test('completed turns keep settled telemetry without live background tasks and reload it from history', async (t) => {
+  const path = database(t)
+  const { chat, attempts, last, close } = setup(new History(path))
+  chat.send('inspect', 0)
+  const a = attempts[0]!
+  a.progress({
+    type: 'update',
+    text: '',
+    model: 'codex',
+    telemetry: {
+      subagents: [
+        {
+          nativeId: 'child-1',
+          status: 'completed',
+          title: 'Subtask',
+          result: 'Passed',
+          messages: [{ id: 'm1', role: 'assistant', text: 'Passed' }],
+        },
+      ],
+      backgroundTasks: [{ id: 'bg-1', kind: 'command', label: 'Running check', startedAt: 1 }],
+      contextWindows: { codex: 1000 },
+      usage: { usedTokens: 400, maxTokens: 1000 },
+      compaction: { beforeTokens: 700, afterTokens: 300 },
+    },
+  })
+  a.progress({ type: 'reply', text: 'done', model: 'codex' })
+  a.resolve(context)
+  await setImmediate()
+  const finished = last()
+  assert.equal(finished.phase, 'completed')
+  const readTelemetry = (turn: Turn) =>
+    (turn as Turn & { telemetry?: NonNullable<Turn['live']>['telemetry'] }).telemetry ?? turn.live?.telemetry
+  assert.equal(readTelemetry(finished)?.subagents[0]?.nativeId, 'child-1')
+  assert.deepEqual(readTelemetry(finished)?.backgroundTasks, [])
+  assert.deepEqual(readTelemetry(finished)?.usage, { usedTokens: 400, maxTokens: 1000 })
+  assert.deepEqual(readTelemetry(finished)?.compaction, { beforeTokens: 700, afterTokens: 300 })
+  await close()
+
+  const reopened = new History(path)
+  t.after(() => reopened.close())
+  const persisted = reopened.threads()[0]!.read().turns[0]!
+  assert.equal(readTelemetry(persisted)?.subagents[0]?.nativeId, 'child-1')
+  assert.deepEqual(readTelemetry(persisted)?.backgroundTasks, [])
+  assert.deepEqual(readTelemetry(persisted)?.usage, { usedTokens: 400, maxTokens: 1000 })
+  assert.deepEqual(readTelemetry(persisted)?.compaction, { beforeTokens: 700, afterTokens: 300 })
+})
+
