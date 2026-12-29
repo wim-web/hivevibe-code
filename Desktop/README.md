@@ -32,8 +32,6 @@ open "dist/0.4.0/HiveVibe Code Thread Preview-darwin-arm64/HiveVibe Code Thread 
 
 ## 操作
 
-前版の[図解で確認する10の操作](../output/pdf/HiveVibe-Code-0.3.1-guide.pdf)では、A・B・Cの3つの会話を例に、操作する場所と操作後の画面を示します。
-
 ### 一覧とチャット
 
 ハチは全体、フォルダは各プロジェクトです。最初はハチの一覧が開きます。
