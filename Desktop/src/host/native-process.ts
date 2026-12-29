@@ -26,7 +26,7 @@ interface Running {
   signal: AbortSignal
 }
 
-export function cancelled() {
+function cancelled() {
   return new DOMException('停止しました。', 'AbortError')
 }
 
@@ -41,7 +41,7 @@ export function nativeEnv(source: NodeJS.ProcessEnv = cliEnvironment()) {
   )
 }
 
-export function homePath(path: string, env: NodeJS.ProcessEnv) {
+function homePath(path: string, env: NodeJS.ProcessEnv) {
   const home = env.HOME || homedir()
   return path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path
 }
@@ -191,15 +191,4 @@ export async function runNative<T>(options: Command, consume: (run: Running) => 
     active.delete(stop)
     if (!active.size) process.removeListener('exit', terminateAll)
   }
-}
-
-export async function stdoutText(stdout: Readable, label: string) {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of stdout as AsyncIterable<Buffer>) {
-    size += chunk.length
-    if (size > outputLimit) throw new ConversationError(label + 'の応答が大きすぎます。')
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks).toString('utf8')
 }

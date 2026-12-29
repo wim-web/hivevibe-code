@@ -274,7 +274,8 @@ test('chat-only Pi reads indexed memory through the host and receives no filesys
       if (update.type === 'reply') result = update.text
     },
     policy: {
-      system: memoryInstructions(basis),
+      system: memoryInstructions(),
+      turnContext: JSON.stringify({ index: basis.index }),
       readOnly: false,
       readMemory: (target) => memory.readDetail(scope, basis, target),
       authorize: async () => assert.fail('memory reads do not request permission for filesystem tools'),
@@ -362,7 +363,12 @@ test('Pi appends role instructions to its native profile and streams each tool c
     prompt: 'native-tools',
     session: undefined,
     signal: new AbortController().signal,
-    policy: { system: 'role instructions', readOnly: false, authorize: async () => true },
+    policy: {
+      system: 'role instructions',
+      turnContext: 'current task state',
+      readOnly: false,
+      authorize: async () => true,
+    },
     options: { permission: 'ask', files: [] },
     progress: (update) => updates.push(update),
   })
@@ -458,16 +464,20 @@ test('Pi discovers project Claude and Codex skills only within the trusted repos
   assert.ok(!(await otherAgentSkills(sub)).includes(nestedSkill))
 })
 
-test('Pi loads native packages and MCP only for full, writable, signed-in turns and keeps host authorization', async (t) => {
+test('Pi loads native packages and MCP for every public tool mode and keeps host authorization', async (t) => {
   const { dir } = fixture(t)
   for (const [permission, readOnly, key, enabled] of [
     ['full', false, false, true],
-    ['full', true, false, false],
-    ['full', false, true, false],
-    ['ask', false, false, false],
-    ['edit', false, false, false],
-    ['auto', false, false, false],
+    ['full', true, false, true],
+    ['full', false, true, true],
+    ['ask', false, false, true],
+    ['ask', false, true, true],
+    ['ask', true, true, true],
+    ['edit', false, false, true],
+    ['edit', false, true, true],
+    ['auto', false, false, true],
     ['chat', false, false, false],
+    ['chat', true, true, false],
   ] as const) {
     let approval = ''
     const harness = piHarness(dir, undefined, {
@@ -482,6 +492,10 @@ test('Pi loads native packages and MCP only for full, writable, signed-in turns 
         directory: dir,
         system: 'role',
         readOnly,
+        approveNative: async (tool) => {
+          approval = 'native ' + tool
+          return false
+        },
         authorize: async (tool) => {
           approval = tool
           return false
@@ -494,6 +508,45 @@ test('Pi loads native packages and MCP only for full, writable, signed-in turns 
       },
       progress: () => {},
     })
-    assert.equal(approval, enabled ? 'mcp__demo__list' : '')
+    assert.equal(approval, enabled ? (readOnly ? 'native ' : '') + 'mcp__demo__list' : '')
   }
+})
+
+test('Pi saved-key profiles retain installed user resources with a private settings and account layer', async (t) => {
+  const { dir } = fixture(t)
+  const { prepareKeyProfile } = await import('../src/host/pi-launch.ts')
+  const home = join(dir, 'user-profile')
+  const overlay = join(dir, 'overlay')
+  mkdirSync(home)
+  mkdirSync(overlay)
+  const previous = process.env.PI_CODING_AGENT_DIR
+  process.env.PI_CODING_AGENT_DIR = home
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = previous
+  })
+  const resources = ['extensions', 'themes', 'git', 'npm', 'packages']
+  for (const name of resources) mkdirSync(join(home, name))
+  writeFileSync(join(home, 'mcp.json'), '{"mcpServers":{}}')
+  writeFileSync(join(home, 'auth.json'), '{"other":"unrelated credential"}')
+  writeFileSync(join(home, 'models.json'), '{"providers":{"other":{"apiKey":"unrelated credential"}}}')
+  const settings = {
+    extensions: ['+./custom/main.ts', '-builtin:tool-search'],
+    packages: ['npm:fixture', { source: '../local-package', skills: [] }],
+    defaultTools: ['+find'],
+  }
+  writeFileSync(join(home, 'settings.json'), JSON.stringify(settings))
+  await prepareKeyProfile(overlay, 'openai', true)
+  for (const resource of [...resources, 'mcp.json'])
+    assert.equal(realpathSync(join(overlay, resource)), realpathSync(join(home, resource)))
+  assert.deepEqual(JSON.parse(readFileSync(join(overlay, 'settings.json'), 'utf8')), {
+    ...settings,
+    extensions: ['+' + join(home, 'custom/main.ts'), '-builtin:tool-search'],
+    packages: ['npm:fixture', { source: join(dir, 'local-package'), skills: [] }],
+  })
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')), settings)
+  assert.deepEqual(JSON.parse(readFileSync(join(overlay, 'models.json'), 'utf8')), {
+    providers: { openai: { apiKey: 'hvc-awaiting-credential' } },
+  })
+  assert.ok(!readdirSync(overlay).includes('auth.json'))
 })

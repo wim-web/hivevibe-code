@@ -136,7 +136,7 @@ interface ConnectOptions extends Pick<JsonRpcOptions, "onNotification" | "onRequ
   runtime?: AgentRuntime;
   spawned?: AgentOpenOptions["spawned"];
   signal?: AbortSignal;
-  readOnly?: boolean;
+  privateTurn?: boolean;
   cwd?: string;
   found?: { path: string; folders: string[] };
   timeoutMs?: number;
@@ -333,7 +333,7 @@ interface ThreadParams {
   model: string;
   config: Record<string, unknown>;
   sandbox?: string;
-  approvalPolicy?: string;
+  approvalPolicy?: ReturnType<typeof turnPermissions>["approvalPolicy"];
   ephemeral?: boolean;
   isolatedDynamicTools?: boolean;
   dynamicTools?: unknown[];
@@ -417,6 +417,11 @@ function errorCode(info: unknown) {
   return object(info) ? Object.keys(info)[0] : undefined;
 }
 
+const appApprovals = { granular: {
+  mcp_elicitations: true, request_permissions: false, rules: false, sandbox_approval: false,
+  skill_approval: false,
+} };
+
 /** The approval policy, reviewer and sandbox every turn carries for T3 Code's permission modes. */
 export function turnPermissions(permission: string) {
   const workspace = { type: "workspaceWrite" };
@@ -430,10 +435,7 @@ export function turnPermissions(permission: string) {
     case "fullAccess":
       return {
         // `never` also rejects browser and app access prompts before HiveVibe Code sees them.
-        approvalPolicy: { granular: {
-          mcp_elicitations: true, request_permissions: false, rules: false, sandbox_approval: false,
-          skill_approval: false,
-        } },
+        approvalPolicy: appApprovals,
         approvalsReviewer: "user",
         sandboxPolicy: { type: "dangerFullAccess" },
       };
@@ -461,14 +463,14 @@ export function findCodex({ binaryPath, cwd, env }: { binaryPath?: string; cwd?:
 
 /** Starts `codex app-server` and completes the initialize handshake. */
 async function connect(
-  { runtime = {}, cwd, found, onNotification, onRequest, onClose, spawned, signal, readOnly, timeoutMs = initializeTimeout }: ConnectOptions
+  { runtime = {}, cwd, found, onNotification, onRequest, onClose, spawned, signal, privateTurn, timeoutMs = initializeTimeout }: ConnectOptions
 ) {
   signal?.throwIfAborted();
   const env = runtime.env ?? process.env;
   const { path, folders } = found ?? findCodex({ binaryPath: runtime.binaryPath, cwd, env });
   // T3 unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
   const args = ["app-server", "-c", "thread_unload_delay_secs=0", ...launchArguments(runtime.launchArgs)];
-  if (readOnly) {
+  if (privateTurn) {
     for (const feature of ["plugins", "apps", "hooks", "browser_use", "browser_use_external", "computer_use",
       "image_generation", "multi_agent", "multi_agent_v2", "skill_mcp_dependency_install", "memories", "goals"]) {
       args.push("-c", `features.${feature}=false`);
@@ -478,12 +480,15 @@ async function connect(
   }
   const extra = runtime.home ? { CODEX_HOME: expandHome(runtime.home, env) } : {};
   const childEnv = agentEnvironment({ env, folders, extra });
+  function abort() { void rpc.close(); }
   const rpc = new JsonRpcProcess({
-    path, args, cwd, env: childEnv, label: "Codex app-server", onNotification, onRequest, onClose,
+    path, args, cwd, env: childEnv, label: "Codex app-server", onNotification, onRequest,
+    onClose(error) {
+      signal?.removeEventListener("abort", abort);
+      onClose?.(error);
+    },
   });
   const pid = rpc.start();
-  const abort = () => { void rpc.close(); };
-  const finishOpening = () => signal?.removeEventListener("abort", abort);
   signal?.addEventListener("abort", abort, { once: true });
   try {
     if (pid !== undefined) spawned?.(pid);
@@ -497,9 +502,8 @@ async function connect(
       if ((error as JsonRpcError).rpcCode !== -32600 || !/already initialized/i.test((error as JsonRpcError).message)) throw error;
     }
     await rpc.notify("initialized");
-    return { rpc, path, env: childEnv, initialized: initialized ?? {}, finishOpening };
+    return { rpc, path, env: childEnv, initialized: initialized ?? {} };
   } catch (error) {
-    finishOpening();
     await rpc.close();
     signal?.throwIfAborted();
     throw error;
@@ -1102,7 +1106,8 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
   const privateTurn = options.privateTurn === true;
   const readOnly = privateTurn || options.readOnly === true;
   const policy = readOnly
-    ? { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } }
+    ? { approvalPolicy: privateTurn ? "never" : appApprovals, approvalsReviewer: "user",
+      sandboxPolicy: { type: "readOnly", networkAccess: !privateTurn } }
     : turnPermissions(permission);
   let codexEffort: string | undefined = toCodexEffort[effort!];
   // The chosen speed and cyber access program, sent with every turn once the catalog shows the model offers them.
@@ -1404,7 +1409,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
   }
 
   const approve = (tool: string, lines: string[], reason?: string) => oneCard(async () =>
-    !readOnly && running() ? await host.approve({ tool, details: lines.join("\n"), ...(reason && { reason }) }) === true : false);
+    running() ? await host.approve({ tool, details: lines.join("\n"), ...(reason && { reason }) }) === true : false);
 
   async function onRequest(method: string, params: RequestParams = {}) {
     switch (method) {
@@ -1415,7 +1420,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         if (fullAccess && !network && !list(params.proposedNetworkPolicyAmendments).length && running()) {
           return { decision: "accept" };
         }
-        const allowed = await approve("bash", [
+        const allowed = !readOnly && await approve("bash", [
           text(params.command) ?? "(command not shown)",
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
           ...(network ? [`network ${network.protocol ?? ""} ${network.host ?? ""}`.trimEnd()] : []),
@@ -1425,7 +1430,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
       }
       case "item/fileChange/requestApproval": {
         // The request names the fileChange item Codex announced just before it.
-        const allowed = await approve("edit", [
+        const allowed = !readOnly && await approve("edit", [
           ...(text(params.reason) ? [params.reason!.trim(), ""] : []),
           ...(text(params.grantRoot) ? [`write ${params.grantRoot}`] : []),
           ...changeDetails(active?.items.get(params.itemId!)?.changes, cwd),
@@ -1434,7 +1439,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
       }
       case "item/permissions/requestApproval": {
         const lines = permissionLines(params.permissions);
-        const allowed = lines.length > 0 && await approve(permissionTool(lines), [
+        const allowed = !readOnly && lines.length > 0 && await approve(permissionTool(lines), [
           ...lines,
           ...(text(params.cwd) ? [`cwd ${params.cwd}`] : []),
           ...(text(params.reason) ? ["", params.reason!.trim()] : []),
@@ -1443,11 +1448,12 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
       }
       case "mcpServer/elicitation/request": {
         // App access such as Computer Use asks through its MCP server.
-        if (readOnly) return { action: "cancel" };
+        if (privateTurn) return { action: "cancel" };
         const acceptance = elicitationAcceptance(params);
         if (acceptance.action !== "accept" || !running()) return { action: "cancel" };
-        if (fullAccess) return acceptance;
-        const allowed = await approve(elicitationApp(params), [
+        if (permission === "fullAccess") return acceptance;
+        const allowed = await approve("app access", [
+          elicitationApp(params),
           text(params.message) ?? "Codex asks for access to an app.",
           ...(text(params.serverName) ? ["", `MCP server: ${params.serverName}`] : []),
         ]);
@@ -1502,8 +1508,8 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     }
   }
 
-  const { rpc, env, initialized, finishOpening } = await connect({
-    runtime, cwd, onNotification, onRequest, onClose, readOnly, spawned: options.spawned, signal: options.signal,
+  const { rpc, env, initialized } = await connect({
+    runtime, cwd, onNotification, onRequest, onClose, privateTurn, spawned: options.spawned, signal: options.signal,
   });
   let summary = "auto";
   let supportsImages = true;
@@ -1536,12 +1542,9 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     }
 
     options.signal?.throwIfAborted();
-    if (readOnly && !privateTurn && !userConfig) {
-      throw new AgentError("unavailable", "Could not read the configured Codex tools for a read-only conversation.");
-    }
-    const threadConfig: Record<string, unknown> = Object.fromEntries((privateTurn ? [] : mcp ?? []).filter((server) => !readOnly || server.name === "hvc_memory").filter((server) => typeof server?.url === "string" && server.url)
+    const threadConfig: Record<string, unknown> = Object.fromEntries((privateTurn ? [] : mcp ?? []).filter((server) => typeof server?.url === "string" && server.url)
       .map(mcpEntry));
-    if (readOnly && userConfig?.mcp_servers) {
+    if (privateTurn && userConfig?.mcp_servers) {
       // Codex merges MCP tables, so each inherited server needs an explicit override.
       threadConfig.mcp_servers = Object.fromEntries(Object.keys(userConfig.mcp_servers).map((name) => [name, { enabled: false }]));
     }
@@ -1555,11 +1558,11 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         (!Array.isArray(allowedSearch) || allowedSearch.includes("live"))) {
       threadConfig.web_search = "live";
     }
-    const chrome = !readOnly && userConfig && requirements && chromeBanner(userConfig, requirements.requirements, initialized.codexHome, env);
+    const chrome = !privateTurn && userConfig && requirements && chromeBanner(userConfig, requirements.requirements, initialized.codexHome, env);
     if (chrome) threadConfig["mcp_servers.node_repl.env.NODE_REPL_JS_BANNER"] = chrome;
     threadParams = {
       cwd, model, config: threadConfig,
-      ...(readOnly && { sandbox: "read-only", approvalPolicy: "never" }),
+      ...(readOnly && { sandbox: "read-only", approvalPolicy: policy.approvalPolicy }),
       ...(privateTurn ? {
         ephemeral: true, isolatedDynamicTools: true, dynamicTools: [], environments: [], selectedCapabilityRoots: [],
         baseInstructions: "Respond to the user's request using the supplied context.",
@@ -1579,13 +1582,9 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         threadId = undefined;
         lost = true;
       }
-      if (threadId && options.instructions) {
-        // A resumed Codex thread keeps its original developer message in model-visible history.
-        await rpc.call("thread/inject_items", {
-          threadId,
-          items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: options.resumeInstructions ?? options.instructions }] }],
-        }, { timeoutMs: requestTimeout, signal: options.signal });
-      }
+      // A resumed Codex thread keeps its original developer message in model-visible history.
+      const instructions = options.resumeInstructions ?? options.instructions;
+      if (threadId && instructions) await injectDeveloper(instructions, options.signal);
     }
   } catch (error) {
     await rpc.close();
@@ -1596,8 +1595,13 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     }
     options.signal?.throwIfAborted();
     throw error;
-  } finally {
-    finishOpening();
+  }
+
+  function injectDeveloper(value: string, signal?: AbortSignal) {
+    return rpc.call("thread/inject_items", {
+      threadId,
+      items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: value }] }],
+    }, { timeoutMs: requestTimeout, signal });
   }
 
   async function resumeThread() {
@@ -1629,8 +1633,8 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
     skills,
     get lostSession() { return lost; },
 
-    async turn({ text: prompt, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
-      if (closed) throw new AgentError("closed", "The Codex connection was closed.");
+    async turn({ text: prompt, context, images = [], mentions, onText, onActivity, signal }: TurnInput): Promise<TurnResult> {
+      if (rpc.stopped) throw rpc.stopped;
       if (active) throw new AgentError("busy", "Codex is still working on the previous message.");
       function begin(priorProgress = "") {
         const run = { signal, onText, onActivity, text: "", priorProgress, pendingReports: new Set<string>(),
@@ -1660,6 +1664,8 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         if (signal?.aborted) return { text: "" };
         if (!threadId) await (starting ??= startThread(signal).finally(() => { starting = undefined; }));
         if (signal?.aborted) return { text: "" };
+        if (context) await injectDeveloper(context, signal);
+        if (signal?.aborted) return { text: "" };
         const params = {
           threadId,
           cwd,
@@ -1678,7 +1684,7 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
         };
         let input: { input: unknown[]; toolOutput?: unknown } = { input: userInput(codexSkillMentionText(prompt, mentions), images) };
         for (;;) {
-          const response = await rpc.call<{ turn?: TurnRecord } | undefined>("turn/start", { ...params, ...input }, { timeoutMs: requestTimeout });
+          const response = await rpc.call<{ turn?: TurnRecord } | undefined>("turn/start", { ...params, ...input }, { timeoutMs: requestTimeout, signal });
           const turn = response?.turn;
           if (typeof turn?.id === "string" && !run.turnId && !run.ended) bind(run, turn.id);
           if (["completed", "failed", "interrupted"].includes(turn?.status!)) endTurn(run, turn);
@@ -1719,7 +1725,12 @@ export async function open(options: AgentOpenOptions, overrides: Record<string, 
           run = begin(progressSoFar(run));
         }
       } catch (error) {
-        if (signal?.aborted) return result();
+        if (signal?.aborted) {
+          if (run.turnId) await run.done;
+          // Without a turn ID the server may already be working, but cannot accept turn/interrupt.
+          else await rpc.close();
+          return result();
+        }
         if (run.text || previousCursor) return result((error as Error).message);
         throw error;
       } finally {

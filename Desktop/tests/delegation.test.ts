@@ -453,6 +453,33 @@ test('a confined inspection command follows the permission selected for read-onl
   assert.equal(await authorize('full'), true)
   assert.equal(await authorize('full', false), false)
   assert.equal(await authorize('chat'), false)
+  assert.equal(
+    await s.workflow.operations.authorize(
+      attempt,
+      'chat',
+      true,
+      'app access',
+      project,
+      command,
+      () => true,
+      'native',
+    ),
+    false,
+  )
+  const native = s.workflow.operations.authorize(
+    attempt,
+    'full',
+    true,
+    'app access',
+    project,
+    command,
+    () => true,
+    'native',
+  )
+  const app = s.workflow.view().approvals[0]!
+  assert.equal(app.tool, 'app access')
+  assert.ok(s.workflow.command({ kind: 'approve', id: app.id, threadId: attempt.threadId, allow: false }).ok)
+  assert.equal(await native, false)
   for (const permission of ['ask', 'edit'] as const) {
     const waiting = authorize(permission)
     const approval = s.workflow.view().approvals[0]!
@@ -462,23 +489,8 @@ test('a confined inspection command follows the permission selected for read-onl
     )
     assert.equal(await waiting, true)
   }
-  const pending = Promise.withResolvers<boolean>()
-  let reviews = 0
-  const reviewed = s.workflow.operations.authorize(
-    attempt,
-    'auto',
-    true,
-    'inspect',
-    project,
-    command,
-    () => true,
-    async ({ originals }) => {
-      reviews++
-      assert.deepEqual(originals, ['READMEのテスト手順を確認して'])
-      return pending.promise
-    },
-  )
-  assert.equal(reviews, 1)
+  const pending = authorize('auto')
+  assert.equal(s.workflow.view().approvals.length, 1)
   s.submit('対象を変更')
   s.finish('assistant', {
     hvc: 'change',
@@ -486,8 +498,7 @@ test('a confined inspection command follows the permission selected for read-onl
     intent: 'correct',
     context: '対象を変更',
   })
-  pending.resolve(true)
-  assert.equal(await reviewed, false)
+  assert.equal(await pending, false)
   assert.deepEqual(s.workflow.view().approvals, [])
 })
 

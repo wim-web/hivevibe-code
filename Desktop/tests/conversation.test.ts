@@ -272,7 +272,11 @@ test('settlement rejects an answered turn whose current reply has become blank',
 test('scoped progress reaches an open or reopened transcript while the final decision stays private', async () => {
   const { chat, attempts, updates, last, history, close } = setup()
   const projected: string[] = []
-  const decision = '{"memory":{"private":"private-decision"},"hvc":"answer","text":"調査しました。"}'
+  const decision = JSON.stringify({
+    memory: [{ text: 'private-decision } "quoted"' }],
+    hvc: 'answer',
+    text: '調査しました。',
+  })
   chat.send('調査して', 0, undefined, {
     policy: { system: 'private-policy', readOnly: true, authorize: async () => false },
     admitted() {},
@@ -292,11 +296,24 @@ test('scoped progress reaches an open or reopened transcript while the final dec
   assert.equal(last().agent.model, 'codex')
   assert.equal(history.latest()?.live, undefined)
   assert.equal(history.latest()?.reply, null)
-  for (const suffix of ['{', decision.slice(0, 36), '`', '``', '```json\n' + decision]) {
-    attempt.progress({ type: 'update', text: text + '\n\n' + suffix, model: 'codex' })
-    assert.equal(last().live?.text, text)
-    assert.equal(last().live?.activity, undefined)
-    assert.equal(last().reply, null)
+  for (const sample of [
+    '呼び出しは { value } を返します。',
+    '```ts\nconst f = () => {\n  return { ok: true }\n}\n```\n続きです。',
+    '~~~sh\n{ echo test; }\n~~~',
+    '```json\n{"nested": {"text": "} \\\""}}\n```',
+    '{"settings":true}\n\nこの設定を使います。',
+  ]) {
+    const markdown = text + '\n\n' + sample
+    attempt.progress({ type: 'update', text: markdown, model: 'codex' })
+    assert.equal(last().live?.text, markdown)
+  }
+  for (const envelope of [decision, '```json\n' + decision + '\n```']) {
+    for (let length = 1; length <= envelope.length; length++) {
+      attempt.progress({ type: 'update', text: text + '\n\n' + envelope.slice(0, length), model: 'codex' })
+      assert.equal(last().live?.text, text)
+      assert.equal(last().live?.activity, undefined)
+      assert.equal(last().reply, null)
+    }
   }
   attempt.progress({ type: 'reply', text: decision, model: 'codex' })
   assert.deepEqual(projected, [])
@@ -380,5 +397,19 @@ test('native questions belong to one live turn and request, expose only question
   chat.stop(1)
   assert.deepEqual(await third, { status: 'cancelled' })
   run.resolve(context)
+  await close()
+})
+
+test('telemetry-only updates reach the opened conversation and survive the next text delta', async () => {
+  const { chat, attempts, last, updates, close } = setup()
+  chat.send('inspect', 0)
+  const a = attempts[0]!
+  const telemetry = { subagents: [], backgroundTasks: [], contextWindows: {}, usage: { usedTokens: 40 } }
+  a.progress({ type: 'update', text: '', model: null, telemetry })
+  assert.deepEqual(updates.at(-1)?.live?.telemetry, telemetry)
+  a.progress({ type: 'update', text: 'working', model: null })
+  assert.deepEqual(last().live?.telemetry, telemetry)
+  a.progress({ type: 'reply', text: 'done', model: null })
+  a.resolve(context)
   await close()
 })

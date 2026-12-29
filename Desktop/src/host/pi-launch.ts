@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isRecord } from './pi-rpc.ts'
 
 const piHome = () => resolve(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'))
@@ -24,6 +24,12 @@ export async function prepareKeyProfile(dir: string, provider: string, tools: bo
   if (!tools) return
   const home = piHome()
   for (const name of [
+    'extensions',
+    'themes',
+    'mcp.json',
+    'npm',
+    'git',
+    'packages',
     'skills',
     'prompts',
     'AGENTS.override.md',
@@ -38,8 +44,24 @@ export async function prepareKeyProfile(dir: string, provider: string, tools: bo
     const source = join(home, name)
     if (existsSync(source)) await symlink(source, join(dir, name))
   }
-  const { defaultTools, defaultProjectTrust } = await readSettings(join(home, 'settings.json'))
-  await writeFile(join(dir, 'settings.json'), JSON.stringify({ defaultTools, defaultProjectTrust }), {
+  const settings = await readSettings(join(home, 'settings.json'))
+  // Relative resources resolve beside the user's settings, including local package sources.
+  function resource(value: unknown): unknown {
+    if (typeof value !== 'string' || !value || value.startsWith('!')) return value
+    const marker = /^[+-]/.exec(value)?.[0] ?? ''
+    const path = value.slice(marker.length)
+    if (!path || isAbsolute(path) || /^(?:~|[a-z][a-z0-9+.-]*:|git@)/i.test(path)) return value
+    return marker + resolve(home, path)
+  }
+  for (const name of ['extensions', 'skills', 'prompts', 'themes']) {
+    if (Array.isArray(settings[name])) settings[name] = settings[name].map(resource)
+  }
+  if (Array.isArray(settings.packages)) {
+    settings.packages = settings.packages.map((entry) =>
+      isRecord(entry) ? { ...entry, source: resource(entry.source) } : resource(entry),
+    )
+  }
+  await writeFile(join(dir, 'settings.json'), JSON.stringify(settings), {
     mode: 0o600,
   })
 }

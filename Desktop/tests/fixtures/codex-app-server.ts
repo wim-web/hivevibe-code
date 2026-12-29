@@ -5,6 +5,7 @@ const log = (data: unknown) => appendFileSync(process.env.CODEX_TEST_LOG!, JSON.
 const send = (data: unknown) => process.stdout.write(JSON.stringify(data) + '\n')
 const requests = new Map<number, (result: unknown) => void>()
 let next = 10_000
+let turnNumber = 0
 async function ask(method: string, params: unknown) {
   const id = next++
   send({ id, method, params })
@@ -41,9 +42,23 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       })
     case 'thread/resume':
       return reply({ thread: { id: params.threadId } })
+    case 'turn/interrupt':
+      reply({})
+      return send({
+        method: 'turn/completed',
+        params: { ...params, turn: { id: params.turnId, status: 'interrupted' } },
+      })
     case 'turn/start': {
-      reply({ turn: { id: 'turn-1', status: 'inProgress' } })
-      const at = { threadId: params.threadId, turnId: 'turn-1' }
+      const turnId = 'turn-' + ++turnNumber
+      if (process.env.CODEX_TEST_ANNOUNCE_ONLY) {
+        return send({
+          method: 'turn/started',
+          params: { threadId: params.threadId, turn: { id: turnId, status: 'inProgress' } },
+        })
+      }
+      reply({ turn: { id: turnId, status: 'inProgress' } })
+      if (process.env.CODEX_TEST_WAIT_FIRST && turnNumber === 1) return
+      const at = { threadId: params.threadId, turnId }
       const item = (type: string, details: object) =>
         send({ method: 'item/completed', params: { ...at, item: { type, ...details } } })
       item('agentMessage', { id: 'progress', phase: 'commentary', text: 'Working.' })
@@ -57,7 +72,11 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         ...at,
         permissions: { network: { enabled: true } },
       })
-      const app = await ask('mcpServer/elicitation/request', { ...at, message: 'Allow access?' })
+      const app = await ask('mcpServer/elicitation/request', {
+        ...at,
+        serverName: 'research-service',
+        message: 'Allow access?',
+      })
       const questions = await ask('item/tool/requestUserInput', {
         ...at,
         questions: [{ id: 'q1', question: 'Continue?' }],
@@ -75,7 +94,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       })
       return send({
         method: 'turn/completed',
-        params: { ...at, turn: { id: 'turn-1', status: 'completed' } },
+        params: { ...at, turn: { id: turnId, status: 'completed' } },
       })
     }
     default:

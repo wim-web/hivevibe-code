@@ -5,6 +5,7 @@ import { type Turn } from '../thread.ts'
 import type { DelegationCommand, DelegationView } from '../delegation.ts'
 import type { ThreadActions } from './overview.tsx'
 import { DelegatedWork, DelegationApproval, visibleDelegationWork } from './delegation.tsx'
+import { AgentActivity } from './agent-telemetry.tsx'
 import { AgentQuestion, type SubmitAnswer } from './agent-question.tsx'
 import { Icon } from './shared/icons.tsx'
 import { Button, CopyButton } from './shared/controls.tsx'
@@ -148,6 +149,7 @@ const Exchange = memo(function Exchange({
         ) : (
           <WorkStatus live={turn.live} approval={!!approvals} />
         ))}
+      {turn.live?.telemetry && <AgentActivity telemetry={turn.live.telemetry} model={turn.agent.model} />}
       {interrupted && !work && (
         <div className={'notice ' + turn.phase} role={turn.phase === 'failed' ? 'alert' : 'status'}>
           <span>{turn.error || '停止しました'}</span>

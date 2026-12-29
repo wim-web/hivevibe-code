@@ -22,6 +22,27 @@ export interface PendingQuestion {
 }
 export type QuestionValues = (string | string[])[] | null
 
+export interface AgentTelemetry {
+  subagents: {
+    nativeId: string
+    status: import('./host/agents/provider-subagents.ts').SubagentStatus
+    title?: string
+    model?: string
+    effort?: string
+    activity?: string
+    result?: string
+    messages: { id: string; role: 'user' | 'assistant'; text: string }[]
+  }[]
+  backgroundTasks: Pick<
+    import('./host/agents/agent-adapter.ts').BackgroundTask,
+    'id' | 'kind' | 'label' | 'startedAt'
+  >[]
+  contextWindows: Record<string, number>
+  usage?: import('./host/agents/agent-adapter.ts').ContextUsage
+  compaction?: import('./host/agents/agent-adapter.ts').CompactionDetails & { afterTokens?: number }
+  resumeCompactionDismissed?: boolean
+}
+
 export interface Turn {
   id: number
   relay?: { requestId: string; from: 'assistant' | 'coordinator' | 'system' }
@@ -30,7 +51,13 @@ export interface Turn {
   prompt: Message<'user'>
   reply: Message<'assistant'> | null
   phase: Phase
-  live?: { startedAt: number; text?: string; activity?: string; question?: PendingQuestion }
+  live?: {
+    startedAt: number
+    text?: string
+    activity?: string
+    question?: PendingQuestion
+    telemetry?: AgentTelemetry
+  }
   error: string | null
 }
 

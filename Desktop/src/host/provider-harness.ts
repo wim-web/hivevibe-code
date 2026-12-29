@@ -3,15 +3,12 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { agentCall, decodeAgentSession, encodeAgentSession } from './agent-call.ts'
 import { ConversationError, type Harness } from './harness.ts'
-import { nativeReply } from './native.ts'
-import { openSession, sessionTurn, type OpenSession } from './session-agent.ts'
-import { openCodeSession } from './native-opencode.ts'
+import { openSession, NativeSessions, type OpenSession } from './session-agent.ts'
 import { piHarness, type ConfirmTool } from './pi.ts'
 import { piKeyEnvironment, type ProviderRuntime, type createProviders } from './providers.ts'
 import { agentKind } from '../providers.ts'
-import { modelKey, offeredPermissions, type Attachment, type Selection } from '../settings.ts'
+import { modelKey, validModelOptions, type Attachment, type Selection } from '../settings.ts'
 import { isRecord } from './pi-rpc.ts'
-import { directReviewContext, reviewOperation } from './owner-scope.ts'
 
 type Input = Parameters<Harness['run']>[0]
 type Inventory = Pick<ReturnType<typeof createProviders>, 'current' | 'list' | 'runtime'> & {
@@ -83,7 +80,10 @@ export function providerHarness(
   confirm: ConfirmTool,
   open: OpenSession = openSession,
 ): Harness {
+  const sessions = new NativeSessions(open)
   const harness: Harness = {
+    release: (id) => sessions.release(id),
+    close: () => sessions.close(),
     name: 'pi',
     current: providers.current,
     generation: providers.generation,
@@ -117,6 +117,7 @@ export function providerHarness(
       const defaultEffort = entry.kind === 'claude' && selection.effort === 'off'
       if (
         !model ||
+        !validModelOptions(model, selection) ||
         (!defaultEffort && !model.levels.includes(selection.effort)) ||
         (selection.fast && !model.supportsFast)
       )
@@ -144,20 +145,6 @@ export function providerHarness(
             (options.permission === 'edit' && ['read', 'grep', 'ls', 'find', 'write', 'edit'].includes(tool))
           )
             return true
-          if (
-            options.permission === 'auto' &&
-            offeredPermissions(selection.provider).includes('auto') &&
-            (await reviewOperation(
-              harness,
-              undefined,
-              selection,
-              directReviewContext(input.prompt, input.history?.().at(-1)),
-              signal,
-              directory,
-              { tool, target: directory, content },
-            ))
-          )
-            return current()
           return current() && (await confirm(tool, directory + '\n' + content)) && current()
         },
       }
@@ -170,8 +157,8 @@ export function providerHarness(
               '\n\n今回の発言\n'
           : ''
       }
-      if (entry.kind === 'codex' || entry.kind === 'claude') {
-        return sessionTurn(
+      if (entry.kind !== 'pi' && entry.kind !== 'local') {
+        return sessions.turn(
           { ...input, options },
           {
             family: entry.kind,
@@ -180,12 +167,13 @@ export function providerHarness(
             directory,
             selection,
             policy: effectivePolicy,
-            open,
+            generation,
             current,
             handoff: transfer,
           },
         )
       }
+      if (input.threadId && options.permission !== 'chat') await sessions.release(input.threadId)
       if (entry.kind === 'pi') {
         const pi = piHarness(root, confirm, { binary: runtime.binary, args: runtime.args, credential })
         const identity = createHash('sha256')
@@ -212,22 +200,12 @@ export function providerHarness(
       }
       const images = options.files.filter((f) => f.type.startsWith('image/'))
       if (images.length) {
-        if (entry.kind !== 'local' || !entry.preferences.images)
+        if (!entry.preferences.images)
           throw new ConversationError(
             'この接続先では画像を送信できません。画像に対応する接続先を選択してください。',
           )
         options.files = options.files.filter((f) => !f.type.startsWith('image/'))
       }
-      const nativeTools =
-        (entry.kind === 'copilot' || entry.kind === 'opencode') &&
-        !runtime.endpoint &&
-        options.permission === 'full' &&
-        !effectivePolicy.readOnly
-      const mode = nativeTools
-        ? 'full'
-        : entry.kind === 'opencode' && options.permission !== 'chat'
-          ? 'search'
-          : undefined
       return agentCall(
         {
           ...input,
@@ -238,38 +216,10 @@ export function providerHarness(
         {
           root,
           selection,
-          tools: !nativeTools && (entry.kind !== 'local' || !!entry.preferences.tools),
-          reply: async (text, onStart) => {
+          tools: !!entry.preferences.tools,
+          reply: (text, onStart) => {
             verify()
-            if (entry.kind === 'local') return localReply(runtime, selection, text, onStart, signal, images)
-            if (entry.kind === 'opencode' && runtime.endpoint) {
-              if (!/^[\w.-]+\/[\w][\w./:+-]*$/.test(selection.id))
-                throw new ConversationError('OpenCode のモデルは「接続先/モデル」で指定してください。')
-              return openCodeSession({
-                base: runtime.endpoint,
-                password: runtime.key,
-                selection,
-                signal,
-                text,
-                onStart,
-              })
-            }
-            if (nativeTools && policy?.nativeStarted) {
-              const access = new AbortController()
-              return nativeReply({
-                runtime,
-                selection,
-                text,
-                directory,
-                mode,
-                signal: AbortSignal.any([signal, access.signal]),
-                onStart: (pid) => {
-                  onStart(pid)
-                  policy.nativeStarted?.(() => access.abort())
-                },
-              })
-            }
-            return nativeReply({ runtime, selection, text, signal, directory, onStart, mode })
+            return localReply(runtime, selection, text, onStart, signal, images)
           },
         },
       )

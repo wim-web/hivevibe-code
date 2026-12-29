@@ -82,7 +82,6 @@ interface RpcOptions {
   args?: string[]
   toolArgs?: string[]
   nativeResources?: boolean
-  nativeExtensions?: boolean
   spawned?(pid: number): void
   signal: AbortSignal
   receive: (event: RecordValue, send: (command: RecordValue) => boolean) => 'done' | void
@@ -98,7 +97,6 @@ export function runRpc({
   args = [],
   toolArgs = ['--no-tools'],
   nativeResources = false,
-  nativeExtensions = false,
   spawned,
   binary = process.env.HVC_PI_BINARY || 'pi',
   credential,
@@ -123,10 +121,16 @@ export function runRpc({
       '--offline',
       ...toolArgs,
       ...args,
-      ...(nativeExtensions ? [] : ['--no-mcp', '--no-extensions']),
       ...(nativeResources
         ? []
-        : ['--no-skills', '--no-context-files', '--no-prompt-templates', '--no-approve']),
+        : [
+            '--no-mcp',
+            '--no-extensions',
+            '--no-skills',
+            '--no-context-files',
+            '--no-prompt-templates',
+            '--no-approve',
+          ]),
     ],
     {
       cwd,

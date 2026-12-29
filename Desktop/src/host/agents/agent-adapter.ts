@@ -131,6 +131,7 @@ export interface Mentions {
 }
 
 export interface TurnInput {
+  context?: string;
   text: string;
   images?: TurnImage[];
   mentions?: Mentions;

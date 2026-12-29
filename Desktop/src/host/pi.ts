@@ -59,10 +59,11 @@ export function piHarness(
   return {
     name: 'pi',
     async run({ prompt, session, signal: parentSignal, progress, options, scope, policy: run }) {
-      const nativeExtensions = options?.permission === 'full' && !run?.readOnly && !runtime?.credential
-      const revoke = nativeExtensions ? new AbortController() : undefined
+      const { permission = 'chat', selection, files = [] } = options ?? {}
+      const tools = permission !== 'chat'
+      const revoke = tools ? new AbortController() : undefined
       const signal = revoke ? AbortSignal.any([parentSignal, revoke.signal]) : parentSignal
-      const extensionId = nativeExtensions ? 'hvc-' + randomUUID() : undefined
+      const extensionId = tools ? 'hvc-' + randomUUID() : undefined
       const dir = await mkdtemp(join(cwd, 'run-'))
       const file = resolve(dir, 'thread.jsonl')
       let model: string | null = null
@@ -104,23 +105,21 @@ export function piHarness(
 
       try {
         if (session) await writeFile(file, session, { mode: 0o600 })
-        const { permission = 'chat', selection, files = [] } = options ?? {}
         const args: string[] = [...(runtime?.args ?? [])]
-        const tools = permission !== 'chat'
         const inspect = tools && !!run?.readOnly && process.platform === 'darwin'
         const scopedTools = [
           ...(tools && run?.readOnly ? ['read', 'grep', 'find', 'ls'] : []),
           ...(inspect ? ['inspect'] : []),
           ...(run?.readMemory ? [memoryReadTool] : []),
         ]
-        const toolArgs =
-          tools && !run?.readOnly
-            ? run?.readMemory
-              ? ['--tools', '+' + memoryReadTool]
-              : []
-            : scopedTools.length
-              ? ['--tools', scopedTools.join(',')]
-              : ['--no-tools']
+        const toolArgs = tools
+          ? [
+              ...(scopedTools.length ? ['--tools', scopedTools.map((name) => '+' + name).join(',')] : []),
+              ...(run?.readOnly ? ['--exclude-tools', 'bash,powershell,edit,write'] : []),
+            ]
+          : scopedTools.length
+            ? ['--tools', scopedTools.join(',')]
+            : ['--no-tools']
         if (runtime?.credential) {
           if (!selection) throw new ConversationError('認証するモデルを選び直してください。')
           await prepareKeyProfile(dir, selection.provider, tools)
@@ -128,7 +127,7 @@ export function piHarness(
         const project = scope && scope.role !== 'assistant' ? scope.project : undefined
         const role =
           scope?.role === 'assistant' ? 'Assistant' : scope?.role === 'coordinator' ? 'Coordinator' : null
-        if (role)
+        if (role && !run?.system)
           args.push(
             '--append-system-prompt',
             role === 'Assistant'
@@ -145,7 +144,15 @@ export function piHarness(
           const path = join(dir, 'policy.mjs')
           await writeFile(
             path,
-            policy(permission, fast, run, inspect, runtime?.credential && selection?.provider, extensionId),
+            policy(
+              permission,
+              fast,
+              run,
+              inspect,
+              runtime?.credential && selection?.provider,
+              extensionId,
+              path,
+            ),
             { mode: 0o600 },
           )
           args.push('-e', path)
@@ -178,7 +185,6 @@ export function piHarness(
           credential: runtime?.credential,
           toolArgs,
           nativeResources: tools,
-          nativeExtensions,
           spawned: run?.spawned,
           args,
           file,
@@ -222,7 +228,7 @@ export function piHarness(
                 }
               }
               if (
-                nativeExtensions &&
+                tools &&
                 ['select', 'editor'].includes(String(record.method)) &&
                 typeof record.id === 'string'
               )
@@ -239,8 +245,11 @@ export function piHarness(
                 )
                   respond(false)
                 else if (extensionId && !record.title.startsWith(extensionId + ':')) {
-                  void confirmTool?.(record.title, record.message).then(respond, () => respond(false))
-                  if (!confirmTool) respond(false)
+                  const approval = run?.approveNative
+                    ? run.approveNative(record.title, record.message, signal)
+                    : confirmTool?.(record.title, record.message)
+                  if (approval) void approval.then(respond, () => respond(false))
+                  else respond(false)
                 } else if (run) {
                   void run
                     .authorize(
@@ -253,7 +262,7 @@ export function piHarness(
                     .then(respond, () => respond(false))
                 } else if (confirmTool)
                   void confirmTool(
-                    String(record.title),
+                    extensionId ? record.title.slice(extensionId.length + 1) : record.title,
                     workingDirectory + '\n' + String(record.message),
                   ).then(respond, () => respond(false))
                 else respond(false)

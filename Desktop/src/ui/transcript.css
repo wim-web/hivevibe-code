@@ -190,6 +190,26 @@ pre code {
   font-size: var(--type-ui);
   line-height: var(--leading);
 }
+.agent-telemetry {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+  color: var(--mid);
+  font-size: var(--type-ui);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.agent-telemetry:empty {
+  display: none;
+}
+.native-child summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.native-child p {
+  margin: var(--space-6) 0 0 var(--space-14);
+  white-space: pre-wrap;
+}
 .work-elapsed {
   padding: var(--space-4) var(--space-4) var(--space-8);
   border-bottom: 1px solid var(--line2);

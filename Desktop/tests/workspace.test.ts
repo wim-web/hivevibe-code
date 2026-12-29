@@ -223,8 +223,9 @@ test('a projectless Assistant and a confirmed Coordinator task survive a real SQ
   const work = next.runs[1]!
   assert.equal(work.scope?.role, 'task')
   assert.deepEqual(work.options?.files, files)
-  assert.match(work.policy!.system, /添付をテスト。編集は禁止/)
-  assert.doesNotMatch(work.policy!.system, /DeepSeek/)
+  assert.match(work.policy!.turnContext!, /添付をテスト。編集は禁止/)
+  assert.doesNotMatch(work.policy!.turnContext!, /DeepSeek/)
+  assert.doesNotMatch(work.policy!.system, /添付をテスト。編集は禁止|DeepSeek/)
   assert.equal(work.policy!.readOnly, true)
   await next.finish(
     1,

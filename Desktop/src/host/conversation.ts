@@ -11,6 +11,7 @@ import {
 import { LiveQuestions } from './live-questions.ts'
 import type { ThreadHistory } from './history.ts'
 import type { Decide, TurnEvent } from './kernel.ts'
+import { possibleControlObject } from './proposals.ts'
 
 const storageError = '会話を保存できませんでした。空き容量と保存先を確認してください。'
 const rejected: CommandResult = {
@@ -19,8 +20,33 @@ const rejected: CommandResult = {
 }
 
 function publicProgress(text: string) {
-  const boundary = text.search(/\{|```|~~~|(?:^|\n)[ \t]*(?:`{1,2}|~{1,2})$/)
-  return (boundary < 0 ? text : text.slice(0, boundary)).trimEnd()
+  let fence: { start: number; body: number; marker: string; json: boolean } | undefined
+  for (const line of text.matchAll(/^[ \t]*(`+|~+|\{)([^\r\n]*)/gm)) {
+    const marker = line[1]!
+    const info = line[2]!.trim().toLowerCase()
+    const end = line.index + line[0].length
+    if (fence) {
+      if (!info && marker[0] === fence.marker[0]) {
+        const closed = marker.length >= fence.marker.length
+        if (
+          (closed || end === text.length) &&
+          fence.json &&
+          !text.slice(end).trim() &&
+          possibleControlObject(text.slice(fence.body, line.index))
+        )
+          return text.slice(0, fence.start).trimEnd()
+        if (closed) fence = undefined
+      }
+    } else if (marker === '{') {
+      if (possibleControlObject(text.slice(line.index))) return text.slice(0, line.index).trimEnd()
+    } else if (marker.length >= 3) {
+      if (end === text.length && 'json'.startsWith(info)) return text.slice(0, line.index).trimEnd()
+      fence = { start: line.index, body: end, marker, json: !info || info === 'json' }
+    } else if (!info && end === text.length) return text.slice(0, line.index).trimEnd()
+  }
+  if (fence?.json && possibleControlObject(text.slice(fence.body)))
+    return text.slice(0, fence.start).trimEnd()
+  return text
 }
 
 export interface Invocation {
@@ -138,6 +164,7 @@ export class Conversation {
     let uncertain = false
     try {
       const context = await this.harness.run({
+        threadId: this.history.id,
         prompt: turn.prompt.text,
         history: () => this.read().turns.filter((t) => t.id < id && t.phase === 'completed'),
         options: turn.options,
@@ -163,12 +190,14 @@ export class Conversation {
             const live = {
               ...this.last.live,
               activity: event.activity,
+              ...(event.telemetry && { telemetry: event.telemetry }),
               text: invocation ? publicProgress(text) || undefined : undefined,
             }
             if (!invocation && (this.last.reply?.text !== reply?.text || this.last.agent.model !== model))
               this.advance(id, type, { live, reply, agent })
             else if (
               this.last.live.activity !== live.activity ||
+              this.last.live.telemetry !== live.telemetry ||
               this.last.live.text !== live.text ||
               this.last.agent.model !== model
             )
@@ -247,5 +276,6 @@ export class Conversation {
     this.closing = true
     if (this.last && isActive(this.last)) this.stop(this.last.id)
     await Promise.all(this.pending)
+    await this.harness.release?.(this.history.id)
   }
 }

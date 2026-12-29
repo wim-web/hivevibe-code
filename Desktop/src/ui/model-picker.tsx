@@ -344,32 +344,65 @@ export function ModelPicker({
             )}
           </div>
         </div>
-        {current && descriptor && descriptor.levels.length > 1 && (
+        {current && descriptor && (descriptor.levels.length > 1 || !!descriptor.options?.length) && (
           <section className="reasoning">
-            <div className="reason-heading">
-              <span>{phone ? 'Effort' : 'Reasoning'}</span>
-              <small className="ellipsis">
-                {composer ? inlineModelName(descriptor.name) : descriptor.name}
-              </small>
-            </div>
-            <div role="radiogroup" aria-label="Effort" className="levels">
-              {descriptor.levels.map((level) => (
-                <Button
-                  variant="plain"
-                  role="radio"
-                  key={level}
-                  label={levelName(level)}
-                  aria-checked={level === current.effort}
-                  onClick={() => pick({ ...current, effort: level })}
-                >
-                  <span>{levelName(level)}</span>
-                  {level === descriptor.effort && (!phone || current.effort !== level) && (
-                    <small>デフォルト</small>
-                  )}
-                  {!phone && current.effort === level && <Icon name="check" size={14} />}
-                </Button>
-              ))}
-            </div>
+            {descriptor.levels.length > 1 && (
+              <>
+                <div className="reason-heading">
+                  <span>{phone ? 'Effort' : 'Reasoning'}</span>
+                  <small className="ellipsis">
+                    {composer ? inlineModelName(descriptor.name) : descriptor.name}
+                  </small>
+                </div>
+                <div role="radiogroup" aria-label="Effort" className="levels">
+                  {descriptor.levels.map((level) => (
+                    <Button
+                      variant="plain"
+                      role="radio"
+                      key={level}
+                      label={levelName(level)}
+                      aria-checked={level === current.effort}
+                      onClick={() => pick({ ...current, effort: level })}
+                    >
+                      <span>{levelName(level)}</span>
+                      {level === descriptor.effort && (!phone || current.effort !== level) && (
+                        <small>デフォルト</small>
+                      )}
+                      {!phone && current.effort === level && <Icon name="check" size={14} />}
+                    </Button>
+                  ))}
+                </div>
+              </>
+            )}
+            {descriptor.options?.map((option) => {
+              const selected = current.modelOptions?.[option.id] ?? option.currentValue
+              const entries =
+                option.type === 'select'
+                  ? option.choices.map((choice) => ({ value: choice.id, label: choice.label }))
+                  : [
+                      { value: 'true', label: 'オン' },
+                      { value: 'false', label: 'オフ' },
+                    ]
+              return (
+                <div className="model-option" key={option.id}>
+                  <span>{option.label}</span>
+                  <Select
+                    label={option.label}
+                    value={selected === undefined ? '' : String(selected)}
+                    options={entries}
+                    onChange={(value) =>
+                      pick({
+                        ...current,
+                        modelOptions: {
+                          ...current.modelOptions,
+                          [option.id]: option.type === 'boolean' ? value === 'true' : value,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              )
+            })}
           </section>
         )}
       </div>

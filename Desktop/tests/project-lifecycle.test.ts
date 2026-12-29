@@ -201,7 +201,7 @@ test('relink and detach preserve identity, settings, sessions, and read-only his
   assert.equal(restarted.read(snapshot).turns[0]?.prompt.text, 'Imported history')
   assert.equal(restarted.roleSettings().projects[original]?.coordinator?.instructions, 'Keep this')
   assert.equal(restarted.send(assistant.id, 'Which project is now linked?', 1).ok, true)
-  const current = JSON.parse(runs.at(-1)!.policy!.system.split('\n').at(-1)!)
+  const current = JSON.parse(runs.at(-1)!.policy!.turnContext!)
   assert.equal(current.projects.find((item: { project: string }) => item.project === original).folder, moved)
   await finishLast('Current folder verified')
   assert.equal(restarted.send(task.id, 'Continue same task', 1).ok, true)

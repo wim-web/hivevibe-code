@@ -227,7 +227,17 @@
 .favorite.starred {
   opacity: 1;
 }
+.model-option {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-12);
+}
+.model-option .select-trigger {
+  min-width: 0;
+  max-width: 100%;
+}
 .reasoning {
+  overflow-y: auto;
   flex: 0 0 192px;
   border-left: 1px solid var(--line);
 }

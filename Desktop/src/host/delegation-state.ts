@@ -204,7 +204,7 @@ export interface Ledger {
 export interface Execution {
   attempt: Attempt
   prompt: string
-  context: unknown
+  context: object
   readOnly: boolean
   files: Attachment[]
   options?: SendOptions

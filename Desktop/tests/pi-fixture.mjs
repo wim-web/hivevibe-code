@@ -75,6 +75,17 @@ async function receive({ type, id, message, value, confirmed }) {
       extension.default({
         on: (name, callback) => hooks.set(name, callback),
         registerTool: (tool) => tools.set(tool.name, tool),
+        getAllTools: () => [
+          ...['read', 'edit', 'write', 'bash', 'find', 'grep', 'ls'].map((name) => ({
+            name,
+            sourceInfo: { source: 'builtin' },
+          })),
+          ...Array.from(tools.keys(), (name) => ({
+            name,
+            sourceInfo: { path: args[args.indexOf('-e') + 1] },
+          })),
+          { name: 'mcp__demo__list', sourceInfo: { source: 'builtin' } },
+        ],
       })
       let installedCredential = false
       await hooks.get('session_start')(
@@ -260,7 +271,13 @@ async function receive({ type, id, message, value, confirmed }) {
       assert.ok(!args.includes(flag), flag)
     assert.ok(!args.includes('--tools'))
     const systemPromptOptions = { appendSystemPrompt: 'native instructions', selectedTools: ['grep'] }
-    assert.equal(hooks.get('before_agent_start')({ systemPrompt: 'base', systemPromptOptions }), undefined)
+    const result = hooks.get('before_agent_start')({
+      messageType: 'user',
+      systemPrompt: 'base',
+      systemPromptOptions,
+    })
+    assert.ok(result.message.content.includes('current task state'))
+    assert.equal(result.message.display, false)
     assert.equal(systemPromptOptions.appendSystemPrompt, 'native instructions\n\nrole instructions')
     delta('途中')
     event({ type: 'tool_execution_start', toolName: 'read', args: { path: 'README' } })
@@ -271,7 +288,7 @@ async function receive({ type, id, message, value, confirmed }) {
     assert.ok(inspect)
     assert.deepEqual(
       new Set(args[args.indexOf('--tools') + 1].split(',')),
-      new Set(['read', 'find', 'grep', 'ls', 'inspect']),
+      new Set(['+read', '+find', '+grep', '+ls', '+inspect']),
     )
     assert.equal((await hooks.get('tool_call')({ toolName: 'bash' }, {})).block, true)
     assert.equal(await hooks.get('tool_call')({ toolName: 'inspect' }, {}), undefined)
@@ -286,10 +303,17 @@ async function receive({ type, id, message, value, confirmed }) {
     assert.equal(args[args.indexOf('--tools') + 1], 'hvc_read_memory')
     assert.ok(args.includes('--no-mcp') && args.includes('--no-extensions'))
     const systemPromptOptions = { appendSystemPrompt: 'base' }
-    hooks.get('before_agent_start')({ systemPrompt: 'base', systemPromptOptions })
-    const system = systemPromptOptions.appendSystemPrompt
-    assert.match(system, /inbox-filters/)
-    assert.doesNotMatch(system, /FULL NOTE BODY|OTHER SCOPE BODY/)
+    const context = hooks.get('before_agent_start')({
+      messageType: 'user',
+      systemPrompt: 'base',
+      systemPromptOptions,
+    })
+    assert.doesNotMatch(
+      systemPromptOptions.appendSystemPrompt,
+      /inbox-filters|FULL NOTE BODY|OTHER SCOPE BODY/,
+    )
+    assert.match(context.message.content, /inbox-filters/)
+    assert.doesNotMatch(context.message.content, /FULL NOTE BODY|OTHER SCOPE BODY/)
     const gate = hooks.get('tool_call')
     for (const toolName of ['read', 'bash', 'edit', 'write'])
       assert.equal((await gate({ toolName }, {})).block, true)

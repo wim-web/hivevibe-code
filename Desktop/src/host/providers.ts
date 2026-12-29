@@ -32,7 +32,9 @@ import {
   model,
   nativeHome,
   piKeyEnvironment,
+  probeAgentCatalog,
   record,
+  signIn,
 } from './provider-discovery.ts'
 
 export { piKeyEnvironment } from './provider-discovery.ts'
@@ -325,6 +327,10 @@ export function createProviders({
   let listRevision = 0
   const versions = new Map<string, number>()
   const claudeCatalogs = new Map<string, { binary: string; home: string; models: Promise<Model[]> }>()
+  const agentCatalogs = new Map<
+    string,
+    { binary?: string; endpoint?: string; task: ReturnType<typeof probeAgentCatalog>; complete: boolean }
+  >()
   const generation = (id: string) => versions.get(id) ?? 0
   let mutation = Promise.resolve<unknown>(undefined)
 
@@ -421,21 +427,55 @@ export function createProviders({
       preferences: structuredClone(preferences),
     }
     if (family) {
-      if (family === 'opencode' && preferences.endpoint) {
-        const models = orderedModels(id, [], preferences)
-        return {
-          ...base,
-          models,
-          status: !enabled ? 'disabled' : keyError || !models.length ? 'error' : 'ready',
-          detail:
-            keyError ??
-            (models.length
-              ? '送信時にサーバーのバージョンと操作権限を確認します。'
-              : '「接続先/モデル」の形式でサーバーのモデル ID を追加してください。'),
-        }
-      }
-      const binary = await binaryFor(family, preferences)
+      const endpoint = family === 'opencode' ? preferences.endpoint : undefined
+      const binary = endpoint ? undefined : await binaryFor(family, preferences)
       const directory = homeFor(family, preferences)
+      if (family === 'copilot' || family === 'opencode') {
+        const baseEntry = {
+          ...base,
+          models: [],
+          signInCommand: binary ? signIn(family, binary, directory) : undefined,
+        }
+        if (!enabled) return { ...baseEntry, status: 'disabled' }
+        if (keyError) return { ...baseEntry, status: 'error', detail: keyError }
+        if (!endpoint && !binary)
+          return { ...baseEntry, status: 'missing', detail: name + ' の実行ファイルを検出できません。' }
+        if (purpose === 'initial')
+          return { ...baseEntry, status: 'checking', detail: 'モデルを確認しています…' }
+        let cached = agentCatalogs.get(id)
+        if (!cached || cached.binary !== binary || cached.endpoint !== endpoint) {
+          const discover = async () => {
+            const slot = credentialSlot(id, preferences)
+            const password = slot && keySaved ? await vault.get(slot).catch(() => undefined) : undefined
+            if (keySaved && !password)
+              return { status: 'error' as const, detail: '保存済みの認証情報を読み込めません。', models: [] }
+            return probeAgentCatalog(family, {
+              cwd: home,
+              provider: id,
+              runtime: {
+                binaryPath: binary,
+                home: directory,
+                launchArgs: preferences.args,
+                serverUrl: endpoint,
+                serverPassword: password,
+                env,
+              },
+            })
+          }
+          const item = {
+            binary,
+            endpoint,
+            complete: false,
+            task: discover().finally(() => {
+              item.complete = true
+            }),
+          }
+          agentCatalogs.set(id, item)
+          cached = item
+        }
+        const reported = await cached.task
+        return { ...baseEntry, ...reported, models: orderedModels(id, reported.models, preferences) }
+      }
       const native = await inspectNative(id, family, binary, directory, env, home)
       const status = !enabled ? 'disabled' : keyError ? 'error' : native.status
       let detail = keyError ?? native.detail
@@ -553,7 +593,10 @@ export function createProviders({
   }
 
   function list(refresh = false) {
-    if (refresh) claudeCatalogs.clear()
+    if (refresh) {
+      claudeCatalogs.clear()
+      for (const [id, entry] of agentCatalogs) if (entry.complete) agentCatalogs.delete(id)
+    }
     return inventory('catalog', refresh)
   }
 
@@ -715,6 +758,7 @@ export function createProviders({
         ) {
           versions.set(change.id, generation(change.id) + 1)
           claudeCatalogs.delete(change.id)
+          agentCatalogs.delete(change.id)
           onBindingChanged?.()
         }
         return { ok: true, list: await list(), selected }

@@ -37,8 +37,7 @@ import { ConversationError, UnconfirmedStart, type Harness, type RunPolicy } fro
 import type { History, ProjectRecord, ThreadHistory } from './history.ts'
 import type { Kernel } from './kernel.ts'
 import { ScopedMemory, memoryInstructions, type MemorySnapshot } from './memory.ts'
-import { reviewOperation } from './owner-scope.ts'
-import { decisionPrompt, displayReply, parseProposal, type Proposal } from './proposals.ts'
+import { roleInstructions, displayReply, parseProposal, type Proposal } from './proposals.ts'
 import { ProjectError } from './projects.ts'
 
 interface WorkspaceOptions {
@@ -256,6 +255,12 @@ export class Workspace {
     }
     this.db.registerProject(project, record, false)
     this.projects.set(project, record)
+    if (record.detached || record.display.folder !== existing.display.folder) {
+      for (const [id, chat] of this.conversations) {
+        if (chat.scope && chat.scope.role !== 'assistant' && chat.scope.project === project)
+          void this.harness.release?.(id)
+      }
+    }
   }
 
   private projectInProgress(project: string) {
@@ -487,21 +492,22 @@ export class Workspace {
         !finished.signal.aborted &&
         !this.closing &&
         latest.permission === current.permission &&
+        latest.instructions === current.instructions &&
         JSON.stringify(latest.selection) === JSON.stringify(current.selection) &&
         latest.workFolder === current.workFolder
       )
     }
     const policy: RunPolicy = {
-      turnContext: JSON.stringify(job.context),
-      system: decisionPrompt(
+      turnContext: JSON.stringify(snapshot ? { ...job.context, index: snapshot.index } : job.context),
+      system: roleInstructions(
         a.purpose,
-        job.context,
         current.instructions,
-        snapshot && memoryInstructions(snapshot, !draft),
+        snapshot && memoryInstructions(permission !== 'chat'),
+        job.readOnly && permission !== 'chat',
       ),
       directory,
       readOnly: job.readOnly,
-      ...(memory && snapshot?.entries.length
+      ...(memory && snapshot
         ? {
             readMemory: (target: unknown) =>
               stillBound() && !finished.signal.aborted
@@ -516,12 +522,13 @@ export class Workspace {
       approveNative: (tool, details, signal) =>
         this.delegation.operations.authorize(
           a,
-          permission === 'chat' ? 'chat' : 'ask',
+          permission,
           job.readOnly,
           tool,
           directory ?? 'Assistant',
           details || tool,
           () => currentSettings() && !signal.aborted,
+          'native',
         ),
       started: (steer) =>
         hooks.started(
@@ -541,8 +548,7 @@ export class Workspace {
               return steer(instruction, receipt)
             }),
         ),
-      authorize: async (tool, target, content, signal, activeModel) => {
-        const model = selection ?? activeModel
+      authorize: async (tool, target, content, signal) => {
         const allowed = await this.delegation.operations.authorize(
           a,
           permission,
@@ -551,18 +557,6 @@ export class Workspace {
           target,
           content,
           () => currentSettings() && !signal.aborted,
-          permission === 'auto' && model && offeredPermissions(model.provider).includes('auto')
-            ? (request) =>
-                reviewOperation(
-                  this.harness,
-                  scope,
-                  model,
-                  request,
-                  AbortSignal.any([signal, finished.signal]),
-                  directory,
-                  { tool, target, content },
-                )
-            : undefined,
         )
         if (allowed && a.workId && (tool === 'write' || tool === 'edit')) {
           const path = JSON.parse(content)?.path
@@ -694,7 +688,11 @@ export class Workspace {
         ...Array.from(this.drafts.values(), (d) => d.done),
       ])
     } finally {
-      this.db.close()
+      try {
+        await this.harness.close?.()
+      } finally {
+        this.db.close()
+      }
     }
   }
 }

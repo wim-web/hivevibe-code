@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test, type TestContext } from 'node:test'
 import {
-  memoryInstructions,
   ScopedMemory,
   type MemoryChange,
   type MemorySnapshot,
@@ -77,8 +76,8 @@ test('Coordinator and task share an index and Markdown details across host reloa
     readDetail(reopened, otherProject, reopened.read(otherProject), key, 1).text,
     '6 seconds in beta.',
   )
-  assert.match(memoryInstructions(restored), /通知の表示時間/)
-  assert.doesNotMatch(memoryInstructions(restored), /4秒|personal timer|seconds in beta/)
+  assert.match(restored.index, /通知の表示時間/)
+  assert.doesNotMatch(restored.index, /4秒|personal timer|seconds in beta/)
 })
 
 test('a candidate is separate and every change to an active note requires reading its detail', (t) => {
@@ -124,7 +123,7 @@ test('a candidate is separate and every change to an active note requires readin
   assert.equal(readDetail(memory, task, corrected, key, 3).text, '6 seconds')
   const forgotten = save(task, [...forget], corrected)
   assert.deepEqual(forgotten.entries, [])
-  assert.doesNotMatch(memoryInstructions(forgotten), /notifications|6 seconds/)
+  assert.doesNotMatch(forgotten.index, /notifications|6 seconds/)
   assert.deepEqual(memory.readDetail(task, corrected, { key, version: 3 }), { ok: false, reason: 'conflict' })
 })
 
@@ -238,7 +237,7 @@ test('a failed detail write leaves every published note readable at its old revi
 test('the index gives the model a topic without injecting the note body', (t) => {
   const { memory, save } = fixture(t)
   save(task, [{ action: 'decide', key: 'notification-duration', text: 'Synthetic private body' }])
-  const prompt = memoryInstructions(memory.read(coordinator))
+  const prompt = memory.read(coordinator).index
   assert.match(prompt, /notification-duration/)
   assert.doesNotMatch(prompt, /Synthetic private body/)
 })

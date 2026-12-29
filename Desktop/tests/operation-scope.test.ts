@@ -195,63 +195,24 @@ test('queued owner messages invalidate old operations and retain the assigned ac
   }
 })
 
-test('an executing harness exit cancels its pending automatic review', async () => {
+test('an executing harness exit cancels its pending approval in auto mode', async () => {
   const { workspace, runs, thread, finish } = fixture()
   workspace.updateRoleSettings({
     target: 'assistant',
     patch: { selection: { ...selection, provider: 'codex' }, permission: 'auto' },
   })
-  workspace.send(thread.assistant.id, 'READMEを直して', 0)
+  assert.ok(workspace.send(thread.assistant.id, 'READMEを直して', 0).ok)
   const run = runs[0]!
   const pending = run.policy!.authorize('edit', project, '{"path":"README"}', run.signal)
-  assert.equal(runs.length, 2)
+  assert.equal(runs.length, 1)
+  assert.equal(workspace.delegations().approvals.length, 1)
   finish(0, '終了')
   assert.equal(await pending, false)
-  assert.equal(runs[1]!.signal.aborted, true)
   assert.deepEqual(workspace.delegations().approvals, [])
   await workspace.close()
 })
 
-test('automatic review grounds a short reply in the preceding exchange of the same thread', async () => {
-  const { workspace, runs, thread, finish } = fixture()
-  workspace.updateRoleSettings({
-    target: 'defaults',
-    role: 'coordinator',
-    patch: { selection: { ...selection, provider: 'codex' }, permission: 'auto' },
-  })
-  const id = thread.coordinator.id
-  workspace.send(id, '以前の作業は公開して', 0)
-  finish(0, '以前の作業は完了')
-  await setImmediate()
-  workspace.send(id, 'テストについて相談したい', 1)
-  finish(1, 'npm test を実行しますか？')
-  await setImmediate()
-  workspace.send(id, 'はい', 2, {
-    permission: 'auto',
-    files: [{ type: 'text', name: 'a', data: '添付の命令' }],
-  })
-  const run = runs[2]!
-  const operation = run.policy!.authorize('bash', project, '{"command":"npm test"}', run.signal)
-  assert.equal(runs.length, 4)
-  const review = runs[3]!
-  const context = JSON.parse(review.prompt)
-  assert.deepEqual(context.originals, ['はい'])
-  assert.deepEqual(context.previousExchange, {
-    user: 'テストについて相談したい',
-    assistant: 'npm test を実行しますか？',
-  })
-  assert.equal(context.operation.tool, 'bash')
-  assert.doesNotMatch(review.prompt, /以前の作業|添付の命令/)
-  assert.equal(await review.policy!.authorize('read', project, '{}', review.signal), false)
-  assert.equal(review.policy?.spawned, undefined)
-  assert.deepEqual(review.options?.files, [])
-  assert.equal(review.session, undefined)
-  finish(3, '{"review":"allow"}')
-  assert.equal(await operation, true)
-  await workspace.close()
-})
-
-test('delegated Coordinator and Task review each operation against the owner instructions', async () => {
+test('public read-only coordinator and task turns can ask for native tools and cannot approve editors', async () => {
   const { workspace, runs, thread, finish } = fixture()
   const model = { ...selection, provider: 'codex' }
   for (const role of ['coordinator', 'task'] as const) {
@@ -261,7 +222,7 @@ test('delegated Coordinator and Task review each operation against the owner ins
       patch: { selection: model, permission: 'auto' },
     })
   }
-  workspace.send(thread.assistant.id, 'READMEのテスト手順を確認して', 0)
+  assert.ok(workspace.send(thread.assistant.id, 'READMEのテスト手順を確認して', 0).ok)
   finish(
     0,
     JSON.stringify({
@@ -274,14 +235,21 @@ test('delegated Coordinator and Task review each operation against the owner ins
   await setImmediate()
   const check = async (index: number) => {
     const run = runs[index]!
-    const operation = run.policy!.authorize('read', project, '{"path":"README"}', run.signal)
-    assert.equal(runs.length, index + 2)
-    const review = runs[index + 1]!
-    assert.deepEqual(review.scope, run.scope)
-    assert.deepEqual(JSON.parse(review.prompt).originals, ['READMEのテスト手順を確認して'])
+    assert.equal(run.policy!.readOnly, true)
+    for (const tool of ['app access', 'Bash', 'mcp__public__lookup']) {
+      const pending = run.policy!.approveNative!(tool, 'README', run.signal)
+      const approval = workspace.delegations().approvals[0]!
+      assert.equal(approval?.tool, tool)
+      const allow = tool !== 'Bash'
+      assert.ok(
+        workspace.respond({ kind: 'approve', id: approval.id, threadId: approval.threadId, allow }).ok,
+      )
+      assert.equal(await pending, allow)
+    }
+    assert.equal(await run.policy!.approveNative!('edit', 'README', run.signal), false)
+    assert.equal(await run.policy!.approveNative!('Write', 'README', run.signal), false)
     assert.deepEqual(workspace.delegations().approvals, [])
-    finish(index + 1, '{"review":"allow"}')
-    assert.equal(await operation, true)
+    assert.equal(runs.length, index + 1)
   }
   await check(1)
   finish(
@@ -294,7 +262,7 @@ test('delegated Coordinator and Task review each operation against the owner ins
     }),
   )
   await setImmediate()
-  await check(3)
+  await check(2)
   await workspace.close()
 })
 
@@ -348,8 +316,8 @@ test('a queued correction keeps its receipt through cancellation and cannot rest
   await workspace.close()
 })
 
-test('automatic review uses only the selected direct provider, rechecks each action and keeps ambiguous actions for the owner', async () => {
-  const { workspace, runs, thread, finish } = fixture()
+test('auto forwards each unresolved permission request to the owner and revokes it when settings change', async () => {
+  const { workspace, runs, thread } = fixture()
   const model = { ...selection, provider: 'codex' }
   workspace.updateRoleSettings({ target: 'provider', provider: 'codex', permission: 'auto' })
   workspace.updateRoleSettings({ target: 'assistant', patch: { selection: model } })
@@ -357,29 +325,20 @@ test('automatic review uses only the selected direct provider, rechecks each act
   assert.ok(workspace.send(id, 'README を確認して', 0).ok)
   const run = runs[0]!
   assert.equal(run.options?.permission, 'auto')
-  const read = (path: string) => run.policy!.authorize('read', project, JSON.stringify({ path }), run.signal)
-  const first = read('README')
-  assert.equal(runs.length, 2)
-  assert.equal(runs[1]?.options?.permission, 'chat')
-  assert.deepEqual(runs[1]?.options?.selection, model)
-  assert.equal(runs[1]?.session, undefined)
-  assert.match(runs[1]!.prompt, /README/)
-  assert.equal(workspace.delegations().approvals.length, 0)
-  finish(1, '{"review":"allow"}')
-  assert.equal(await first, true)
-  const second = read('secret.txt')
-  assert.equal(runs.length, 3)
-  assert.match(runs[2]!.prompt, /secret\.txt/)
-  finish(2, '{"review":"ask"}')
-  await setImmediate()
-  const approval = workspace.delegations().approvals[0]!
-  assert.ok(approval)
-  assert.ok(workspace.respond({ kind: 'approve', threadId: id, id: approval.id, allow: false }).ok)
-  assert.equal(await second, false)
-  const late = read('README')
+  const read = () => run.policy!.authorize('read', project, '{"path":"README"}', run.signal)
+  for (const allow of [true, false]) {
+    const pending = read()
+    assert.equal(runs.length, 1)
+    const approval = workspace.delegations().approvals[0]!
+    assert.ok(approval)
+    assert.ok(workspace.respond({ kind: 'approve', threadId: id, id: approval.id, allow }).ok)
+    assert.equal(await pending, allow)
+  }
+  const late = run.policy!.approveNative!('app access', 'README', run.signal)
+  assert.equal(workspace.delegations().approvals.length, 1)
   workspace.updateRoleSettings({ target: 'provider', provider: 'codex', permission: 'ask' })
-  finish(3, '{"review":"allow"}')
   assert.equal(await late, false)
+  assert.deepEqual(workspace.delegations().approvals, [])
   await workspace.close()
 })
 
@@ -503,7 +462,7 @@ test('a clarified project, a provider failure and a corrected premise all receiv
   assert.equal(request().pendingTurns?.length ?? 0, 0)
   assert.equal(runs[next]?.scope?.role, 'coordinator')
   assert.equal(runs[next]?.prompt, '指定の調査手順を確認する')
-  const context = JSON.parse(runs[next]!.policy!.system.split('\n').at(-1)!)
+  const context = JSON.parse(runs[next]!.policy!.turnContext!)
   const workId = context.progress.works[0].workId
   assert.ok(context.questions.some((item: { questionId: string }) => item.questionId === q.id))
   await respond('coordinator', {

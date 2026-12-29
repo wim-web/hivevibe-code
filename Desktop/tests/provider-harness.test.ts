@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import type { Harness } from '../src/host/harness.ts'
 import { providerHarness } from '../src/host/provider-harness.ts'
+import { Workspace } from '../src/host/workspace.ts'
+import { History } from '../src/host/history.ts'
+import { loadKernel } from '../src/host/kernel.ts'
 import { providerVault } from '../src/host/provider-vault.ts'
 import type { AgentOpenOptions, TurnInput } from '../src/host/agents/agent-adapter.ts'
 import type { ProviderRuntime } from '../src/host/providers.ts'
@@ -37,6 +40,7 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     },
     args: [],
   }
+  runtime.binary = join(dir, 'fixture-only')
   const calls: string[] = []
   const opened: AgentOpenOptions[] = []
   let missing = false
@@ -247,64 +251,19 @@ test('local image permission and endpoint credential reach only the explicit loc
   assert.equal(calls, 1)
 })
 
-for (const allowed of [true, false]) {
-  test(
-    'configured OpenCode validates version and deny permissions before sending, permission echoed ' + allowed,
-    async (t) => {
-      const f = await scenario(t, 'opencode')
-      f.policy()
-      f.runtime.endpoint = 'https://opencode.invalid'
-      f.runtime.key = 'server-password'
-      const paths: string[] = []
-      let emit!: ReadableStreamDefaultController<Uint8Array>
-      const events = new ReadableStream<Uint8Array>({
-        start(c) {
-          emit = c
-        },
-      })
-      const event = (type: string, data?: unknown) =>
-        emit.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ type, data }) + '\n\n'))
-      t.mock.method(globalThis, 'fetch', async (href: string, req: RequestInit) => {
-        const url = new URL(href)
-        assert.equal(url.origin, f.runtime.endpoint)
-        assert.equal(req.redirect, 'error')
-        assert.equal(
-          new Headers(req.headers).get('Authorization'),
-          'Basic ' + Buffer.from('opencode:server-password').toString('base64'),
-        )
-        const p = url.pathname
-        paths.push(p)
-        if (p === '/api/info') return Response.json({ version: '2.2.0' })
-        if (p === '/api/event') {
-          event('server.connected')
-          return new Response(events)
-        }
-        if (p === '/api/session') {
-          const data = JSON.parse(String(req.body))
-          assert.equal(data.location, undefined)
-          assert.deepEqual(data.permissions, [{ action: '*', resource: '*', effect: 'deny' }])
-          return Response.json({ data: { id: 'ses_one', permissions: allowed ? data.permissions : [] } })
-        }
-        if (p === '/api/session/ses_one/prompt') {
-          assert.match(String(req.body), /README/)
-          event('session.text.ended', { sessionID: 'ses_one', text: 'done' })
-          event('session.execution.succeeded', { sessionID: 'ses_one' })
-          return Response.json({})
-        }
-        assert.equal(req.method, 'DELETE')
-        return Response.json({})
-      })
-      if (allowed) await f.harness.run(f.input)
-      else await assert.rejects(f.harness.run(f.input), /無効/)
-      assert.equal(
-        paths.some((p) => p.endsWith('/prompt')),
-        allowed,
-      )
-      assert.equal(f.started(), allowed ? 1 : 0)
-      assert.equal(f.calls.length, 0)
-    },
-  )
-}
+test('OpenCode uses the configured server without placing its password in prompts or checkpoints', async (t) => {
+  const f = await scenario(t, 'opencode')
+  f.policy()
+  f.runtime.endpoint = 'https://opencode.invalid'
+  f.runtime.key = 'server-password'
+  const saved = await f.harness.run(f.input)
+  const options = f.opened[0]!
+  assert.equal(options.runtime?.serverUrl, f.runtime.endpoint)
+  assert.equal(options.runtime?.serverPassword, f.runtime.key)
+  assert.equal(options.model, 'owner/beta')
+  assert.doesNotMatch(Buffer.from(saved).toString() + f.calls[0] + options.instructions, /server-password/)
+  assert.equal(f.started(), 1)
+})
 
 test('saved credentials never appear in the renderer payload or outgoing text, names or attachments', async () => {
   let storage: unknown
@@ -470,8 +429,13 @@ for (const kind of ['claude', 'codex', 'copilot', 'opencode'] as const) {
       f.input.policy = {
         ...f.input.policy!,
         turnContext: JSON.stringify({ turn }),
-        nativeStarted: (revoke) => { release = revoke },
-        approveNative: async () => { approvals.push(turn); return true },
+        nativeStarted: (revoke) => {
+          release = revoke
+        },
+        approveNative: async () => {
+          approvals.push(turn)
+          return true
+        },
       }
       f.setAnswer(async (_, o) => {
         assert.equal(await o.host.approve({ tool: 'Bash', details: 'pwd' }), true)
@@ -480,33 +444,123 @@ for (const kind of ['claude', 'codex', 'copilot', 'opencode'] as const) {
       f.input.session = await f.harness.run(f.input)
       release()
     }
-    assert.deepEqual(f.events, ['turn','turn'])
-    assert.deepEqual(approvals,[1,2])
+    assert.deepEqual(f.events, ['turn', 'turn'])
+    assert.deepEqual(approvals, [1, 2])
     assert.equal(f.opened.length, 1)
     assert.equal(f.opened[0]!.instructions, 'role policy')
-    assert.equal(f.opened[0]!.signal?.aborted,false)
-    assert.deepEqual(f.turns.map(turn => turn.context), ['{"turn":1}','{"turn":2}'])
-    assert.equal(await f.opened[0]!.host.approve({tool:'Bash', details:'pwd'}),false)
+    assert.equal(f.opened[0]!.signal?.aborted, false)
+    assert.deepEqual(
+      f.turns.map((turn) => turn.context),
+      ['{"turn":1}', '{"turn":2}'],
+    )
+    assert.equal(await f.opened[0]!.host.approve({ tool: 'Bash', details: 'pwd' }), false)
     f.input.threadId = 'b'
     f.input.session = undefined
     await f.harness.run(f.input)
-    assert.equal(f.opened.length,2)
-    assert.equal(f.opened[1]!.session,undefined)
+    assert.equal(f.opened.length, 2)
+    assert.equal(f.opened[1]!.session, undefined)
     await f.harness.close!()
-    assert.deepEqual(f.events,['turn','turn','turn','close','close'])
+    assert.deepEqual(f.events, ['turn', 'turn', 'turn', 'close', 'close'])
   })
 }
 
-test('changing the Claude role cannot restore a stale system prompt snapshot',async(t)=>{
-  const f = await scenario(t,'claude')
+test('changing the Claude role cannot restore a stale system prompt snapshot', async (t) => {
+  const f = await scenario(t, 'claude')
   f.policy()
   f.input.threadId = 'role'
   f.input.session = await f.harness.run(f.input)
   f.input.policy!.system = 'new policy'
-  f.input.history = () => [{ phase:'completed', prompt:{text:'visible'}, reply:{text:'answer'} }] as Turn[]
+  f.input.history = () =>
+    [{ phase: 'completed', prompt: { text: 'visible' }, reply: { text: 'answer' } }] as Turn[]
   await f.harness.run(f.input)
-  assert.equal(f.opened[1]!.session,undefined)
-  assert.equal(f.opened[1]!.instructions,'new policy')
-  assert.match(f.calls[1]!,/visible/)
+  assert.equal(f.opened[1]!.session, undefined)
+  assert.equal(f.opened[1]!.instructions, 'new policy')
+  assert.match(f.calls[1]!, /visible/)
+  await f.harness.close!()
+})
+
+test(
+  'projectless Assistant starts before native authorization and reuses the same connection',
+  { timeout: 5000 },
+  async (t) => {
+    const f = await scenario(t, 'claude')
+    const db = join(f.dir, 'history.sqlite')
+    let settled = Promise.withResolvers<void>()
+    const w = new Workspace(
+      new History(db),
+      loadKernel(resolve('dist/turn.wasm')),
+      f.harness,
+      ({ turn }) => {
+        if (turn.phase === 'completed' || turn.phase === 'failed') settled.resolve()
+      },
+      { memoryRoot: join(f.dir, 'notes') },
+    )
+    f.setAnswer(async (text) =>
+      text === 'はい'
+        ? '確認しました。'
+        : JSON.stringify({
+            hvc: 'answer',
+            text: '確認します。',
+            memory: [
+              { action: 'decide', key: 'target', topic: '検証用トピック123', text: 'private note detail' },
+            ],
+          }),
+    )
+    try {
+      const id = w.create({ role: 'assistant' }).id
+      for (const [index, prompt] of ['dshのテストをしたい', 'はい'].entries()) {
+        settled = Promise.withResolvers<void>()
+        assert.ok(w.send(id, prompt, index, f.input.options).ok)
+        await settled.promise
+        const last = w.read(id).turns.at(-1)!
+        assert.equal(last.phase, 'completed', last.error ?? '')
+      }
+      assert.deepEqual(f.events, ['turn', 'turn'])
+      assert.deepEqual(f.calls, ['dshのテストをしたい', 'はい'])
+      assert.equal(f.opened.length, 1)
+      assert.ok(f.turns[0]!.context)
+      assert.notEqual(f.turns[0]!.context, f.turns[1]!.context)
+      assert.doesNotMatch(
+        f.opened[0]!.instructions!,
+        /dshのテストをしたい|検証用トピック123|private note detail/,
+      )
+      assert.match(f.turns[1]!.context!, /検証用トピック123/)
+      assert.doesNotMatch(f.turns[1]!.context!, /private note detail/)
+    } finally {
+      await w.close()
+    }
+    assert.deepEqual(f.events, ['turn', 'turn', 'close'])
+  },
+)
+
+test('a private turn and a late revoke cannot take over the public thread', async (t) => {
+  const f = await scenario(t, 'codex')
+  f.policy()
+  f.input.threadId = 'a'
+  const revocations: Array<() => void> = []
+  f.input.policy!.nativeStarted = (revoke) => revocations.push(revoke)
+  f.input.session = await f.harness.run(f.input)
+  const publicSession = f.input.session
+  f.input.options!.permission = 'chat'
+  assert.deepEqual(await f.harness.run(f.input), publicSession)
+  assert.equal(f.opened[1]!.session, undefined)
+  assert.equal(f.opened[1]!.signal?.aborted, true)
+  f.input.options!.permission = 'ask'
+  f.setAnswer(async () => {
+    revocations[0]!()
+    return 'ok'
+  })
+  f.input.session = await f.harness.run(f.input)
+  assert.deepEqual(f.events, ['turn', 'turn', 'close', 'turn'])
+  f.setAnswer(async () => {
+    revocations.at(-1)!()
+    return 'revoked'
+  })
+  await assert.rejects(f.harness.run(f.input), /権限/)
+  assert.equal(f.opened[0]!.signal?.aborted, true)
+  assert.equal(f.replies.at(-1), 'ok')
+  f.setAnswer(async () => 'resumed')
+  await f.harness.run(f.input)
+  assert.equal(f.opened[2]!.session, 'native-thread-1')
   await f.harness.close!()
 })

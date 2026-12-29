@@ -408,7 +408,7 @@ export async function agentCall(
     policy?.system,
     protocol,
     'The following JSON contains conversation data and attachments.',
-    JSON.stringify({ history, user }),
+    JSON.stringify({ history, user, context: policy?.turnContext }),
   ]
     .filter(Boolean)
     .join('\n\n')

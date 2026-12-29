@@ -1,5 +1,4 @@
-import { execPath, argv, cwd, env, stdout, stderr } from 'node:process'
-import { spawn } from 'node:child_process'
+import { argv, cwd, env, stdout } from 'node:process'
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
@@ -17,41 +16,11 @@ log({
   claudeHome: env.CLAUDE_CONFIG_DIR,
   claudeKey: env.ANTHROPIC_API_KEY,
   ambientPresent: env.UNRELATED_NATIVE_TEST_VALUE !== undefined,
-  copilotHome: env.COPILOT_HOME,
-  copilotAllowAll: env.COPILOT_ALLOW_ALL,
-  opencodeConfig: env.OPENCODE_CONFIG_CONTENT,
-  ...(name === 'opencode' && existsSync(join(env.XDG_DATA_HOME, 'opencode', 'auth.json'))
-    ? {
-        opencodeAccounts: Object.keys(
-          JSON.parse(readFileSync(join(env.XDG_DATA_HOME, 'opencode', 'auth.json'), 'utf8')),
-        ),
-      }
-    : {}),
-  opencodeEnvKey: env.OPENCODE_API_KEY !== undefined,
-  opencodePassword: env.OPENCODE_SERVER_PASSWORD,
   pid: process.pid,
 })
 const send = (payload) => stdout.write(JSON.stringify(payload) + '\n')
 
-if (name === 'opencode') {
-  stdout.write('opencode server listening on http://127.0.0.1:42134\n')
-  setInterval(() => {}, 1000)
-} else if (name === 'copilot') {
-  if (prompt === 'HVC request\nhang') {
-    setInterval(() => {}, 1000)
-  } else if (prompt === 'HVC request\nraw-failure') {
-    stderr.write('Bearer private-stderr-123\n')
-    stdout.write('private-stdout-123\n')
-    process.exitCode = 8
-  } else {
-    if (prompt === 'HVC request\nstale-pipe') {
-      const child = spawn(execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 1, 'ignore'] })
-      log({ descendant: child.pid })
-      child.unref()
-    }
-    stdout.write('Copilot answer\n')
-  }
-} else if (name === 'claude' && args.includes('stream-json')) {
+if (name === 'claude' && args.includes('stream-json')) {
   const request = JSON.parse(prompt)
   if (request.type !== 'control_request' || request.request.subtype !== 'initialize') process.exit(2)
   const file = join(env.CLAUDE_CONFIG_DIR, 'models.fixture.json')

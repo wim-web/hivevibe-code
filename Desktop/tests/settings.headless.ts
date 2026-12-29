@@ -93,6 +93,18 @@ const fixtureProviders: Providers = {
           levels: ['off'],
           fast: false,
           supportsFast: false,
+          options: [
+            {
+              id: 'variant',
+              label: 'Reasoning',
+              type: 'select',
+              currentValue: 'default',
+              choices: [
+                { id: 'default', label: 'Default' },
+                { id: 'deep', label: 'Deep' },
+              ],
+            },
+          ],
         },
       ],
     },
@@ -291,6 +303,10 @@ for (const phone of [false, true]) {
       const search = page.getByRole('combobox', { name: 'モデルを検索' })
       await search.fill(model)
       await activate(page.getByRole('option', { name: model, exact: true }))
+      if (model === 'Beta') {
+        await press(/^Reasoning\s/)
+        await activate(option('Deep'))
+      }
       if (fast) {
         await activate(page.getByRole('radio', { name: 'High' }))
         await activate(page.getByRole('radio', { name: 'Fast' }))
@@ -469,6 +485,7 @@ for (const phone of [false, true]) {
     assert.equal(await folder.inputValue(), '')
     await applyModel('作業スレッド のモデルを選択', 'Beta')
     assert.equal(settings.projects[first]?.task?.selection?.id, 'fixture-beta')
+    assert.deepEqual(settings.projects[first]?.task?.selection?.modelOptions, { variant: 'deep' })
     if (process.env.HVC_SETTINGS_SCREENSHOTS)
       await page.screenshot({
         path: fileURLToPath(

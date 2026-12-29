@@ -1,10 +1,11 @@
-import type { Scope, Turn } from '../thread.ts'
+import type { AgentTelemetry, Scope, Turn } from '../thread.ts'
 import type { Question, QuestionResult } from './agents/agent-adapter.ts'
 import type { Permission, Selection, SendOptions } from '../settings.ts'
 import type { MemoryReadResult } from './memory.ts'
 export interface Progress {
   type: 'update' | 'reply'
   text: string
+  telemetry?: AgentTelemetry
   activity?: string
   questions?: string
   model: string | null
@@ -40,7 +41,10 @@ export interface Harness {
   readonly name: 'pi'
   current?(): Selection | undefined
   generation?(id: string): number
+  release?(threadId: string): Promise<void>
+  close?(): Promise<void>
   run(input: {
+    threadId?: string
     ask?(questions: Question[], signal?: AbortSignal): Promise<QuestionResult>
     history?: () => Turn[]
     prompt: string

@@ -44,6 +44,7 @@ const missingConversation = "No conversation found with session ID:";
 // T3 Code's ClaudeConversationNotFoundError.
 const conversationNotFound = "Claude Code could not find this conversation to resume. Send the message again to " +
   "continue in a new Claude session with this thread's history.";
+const editTools = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const permissionModes: Record<string, string | undefined> = {
   supervised: "default", autoAcceptEdits: "acceptEdits", auto: "auto", fullAccess: "bypassPermissions",
 };
@@ -286,7 +287,10 @@ interface QueryHandle {
 interface Turn {
   uuid: string;
   prompts: Set<string>;
-  steers: Map<string, { text: string; interrupt: boolean }>;
+  steers: Map<string, {
+    text: string; interrupt: boolean;
+    accept(lateResult: boolean): void; reject(): void; uncertain(): void;
+  }>;
   segments: string[];
   blocks: Map<number | undefined, number>;
   streamed: Set<string | undefined>;
@@ -304,7 +308,6 @@ interface Turn {
   usageLimits?: Map<string, string>;
   cursor?: string;
   failureHint?: string;
-  beforeSteer?: string;
   held?: ClaudeMessage;
   result?: ClaudeMessage;
   live?: QueryHandle;
@@ -584,10 +587,8 @@ export function forkClaudeSession({ session, cursor, cwd, env }: ForkRequest) {
  */
 export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides = {}): Promise<AgentSession> {
   options.signal?.throwIfAborted();
-  const { cwd, model, effort, modelOptions, permission, host } = options;
-  const protectedTools = options.privateTurn ? [] : options.readOnly ? ["Read", "Glob", "Grep", "AskUserQuestion"] : undefined;
-  const mcp = options.privateTurn ? undefined : options.readOnly
-    ? options.mcp?.filter(server => server.name === "hvc_memory") : options.mcp;
+  const { cwd, model, effort, modelOptions, permission, host, privateTurn, readOnly } = options;
+  const mcp = privateTurn ? undefined : options.mcp;
   const selection = compileClaudeSelection({ model, effort, modelOptions });
   const runtime = options.runtime ?? {};
   const sdk: ClaudeSdk = { query: sdkQuery as ClaudeSdk["query"], resolveSettings: sdkResolveSettings, forkSession: forkClaudeSession, ...overrides };
@@ -600,7 +601,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
   const userHome = runtime.env?.HOME || homedir();
   const configHome = claudeHome(env, userHome);
 
-  const saved = options.privateTurn ? undefined : options.session;
+  const saved = privateTurn ? undefined : options.session;
   let sessionID = saved ?? randomUUID();
   // Whether Claude Code may already hold the conversation, so the next query resumes it. A new session holds one
   // once it took a message: only then is it saved for the thread, so a thread that reopens before its first message
@@ -653,7 +654,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
 
   // The skills Claude Code loads here, read again for each message as T3 Code does, so a new one works at once.
   function skills() {
-    if (protectedTools) return [];
+    if (privateTurn) return [];
     try {
       return discoverClaudeSkills({
         cwd, home: runtime.home?.trim() ? configHome : undefined, env: runtime.env ?? process.env, userHome,
@@ -671,12 +672,13 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
 
   async function permissionPolicy(): Promise<Policy> {
     if (policy) return policy;
-    if (protectedTools) return policy = { mode: "dontAsk", downgraded: false };
+    if (privateTurn) return policy = { mode: "dontAsk", downgraded: false };
     const flags = launch.flags;
     const skip = "dangerously-skip-permissions" in flags &&
       [null, "true"].includes(flags["dangerously-skip-permissions"]);
     let mode = typeof flags["permission-mode"] === "string" ? flags["permission-mode"]
       : skip ? "bypassPermissions" : permissionModes[permission] ?? "default";
+    if (readOnly && mode === "bypassPermissions") mode = "default";
     let downgraded = false;
     if (mode === "bypassPermissions") {
       const availability = await bypassAvailability({
@@ -695,7 +697,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     toolName: string, input: Record<string, unknown>,
     { signal, toolUseID, agentID, decisionReason, matchedAskRule, title, description }: Parameters<CanUseTool>[2]
   ): Promise<PermissionResult> {
-    if (protectedTools && !protectedTools.includes(toolName) && !(mcp?.length && toolName === "mcp__hvc_memory__hvc_read_memory")) {
+    if (privateTurn || (readOnly && editTools.includes(toolName))) {
       return { behavior: "deny", message: "This tool is unavailable for this turn.", toolUseID };
     }
     const turn = current;
@@ -798,11 +800,10 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     readAutoCompactWindow();
     // The chosen Fast Mode, Ultracode and Thinking go over the --settings launch argument, as in T3 Code, and so does
     // the instance's Auto-compact after.
-    const settings = claudeQuerySettings(protectedTools ? undefined : launchSettings, selection.settings, runtime.autoCompactWindow);
-    const flags = protectedTools
+    const settings = claudeQuerySettings(privateTurn ? undefined : launchSettings, selection.settings, runtime.autoCompactWindow);
+    const flags = privateTurn
       ? { "safe-mode": null, restricted: null, "no-chrome": null, "disable-slash-commands": null }
-      : { ...extraArgs };
-    if (options.instructions) Object.assign(flags, { "system-prompt-snapshot": "off" });
+      : extraArgs;
     const instructions = [append, options.instructions].filter(Boolean).join("\n\n");
     const input = inputQueue();
     const handle = {
@@ -824,17 +825,18 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       forwardSubagentText: true,
       promptSuggestions: false,
       pathToClaudeCodeExecutable: program.path,
-      env: protectedTools ? restrictedEnvironment(env, configHome, launchSettings) : env,
+      env: privateTurn ? restrictedEnvironment(env, configHome, launchSettings) : env,
       // The --append-system-prompt launch arguments, then what HiveVibe Code adds.
       systemPrompt: { type: "preset", preset: "claude_code", append: withChatInstructions(instructions) },
-      tools: protectedTools ?? { type: "preset", preset: "claude_code" },
-      settingSources: protectedTools ? [] : ["user", "project", "local"],
-      ...(protectedTools && { strictMcpConfig: true, mcpServers: {}, allowedTools: protectedTools.filter(tool => tool !== "AskUserQuestion") }),
-      ...(mcp?.length && { allowedTools: [...(protectedTools ?? []).filter(tool => tool !== "AskUserQuestion"), ...mcp.map(({ name }) => `mcp__${name}__*`)] }),
-      ...(options.privateTurn ? { persistSession: false } : resume ? { resume: sessionID } : { sessionId: sessionID }),
-      ...(protectedTools ? { settings: { ...settings, disableAllHooks: true } } : settings && { settings }),
-      ...(!protectedTools && directories.length && { additionalDirectories: directories }),
-      ...(!protectedTools && plugins.length && { plugins: plugins.map((path) => ({ type: "local", path })) }),
+      tools: privateTurn ? [] : { type: "preset", preset: "claude_code" },
+      settingSources: privateTurn ? [] : ["user", "project", "local"],
+      ...(privateTurn && { strictMcpConfig: true, mcpServers: {} }),
+      ...(readOnly && !privateTurn && { disallowedTools: editTools }),
+      ...(mcp?.length && { allowedTools: mcp.map(({ name }) => `mcp__${name}__*`) }),
+      ...(privateTurn ? { persistSession: false } : resume ? { resume: sessionID } : { sessionId: sessionID }),
+      ...(privateTurn ? { settings: { ...settings, disableAllHooks: true } } : settings && { settings }),
+      ...(!privateTurn && directories.length && { additionalDirectories: directories }),
+      ...(!privateTurn && plugins.length && { plugins: plugins.map((path) => ({ type: "local", path })) }),
       ...(Object.keys(flags).length && { extraArgs: flags }),
       spawnClaudeCodeProcess: (spawnOptions) => {
         const signal = options.signal ? AbortSignal.any([spawnOptions.signal, options.signal]) : spawnOptions.signal;
@@ -863,7 +865,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
           if (options.onFileChange && Array.isArray(message.message?.content)) {
             for (const block of message.message.content) {
               if (message.type === "assistant" && block.type === "tool_use" && block.id &&
-                  ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(block.name ?? "")) {
+                  editTools.includes(block.name ?? "")) {
                 const path = block.input?.file_path ?? block.input?.notebook_path;
                 if (typeof path === "string") pendingEdits.set(block.id, path);
               } else if (message.type === "user" && block.type === "tool_result" && block.tool_use_id) {
@@ -968,7 +970,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
 
   /** The turn's message is on its way to the query `handle`: Claude Code keeps the conversation from here on. */
   function claimSession(handle: QueryHandle) {
-    if (options.privateTurn) return;
+    if (privateTurn) return;
     resumable = true;
     if (!handle.resumed) lost = false;
     if (!unsaved) return;
@@ -1110,7 +1112,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       const name = String(message.error ?? "error").replaceAll("_", " ");
       watchRequest(turn, `Claude kept retrying after an API ${name} and got nothing for ${minutes(requestBudget)}. ` +
         "The API or a gateway in front of it is not responding.");
-    } else if (message.parent_tool_use_id == null && message.type !== "rate_limit_event" &&
+    } else if (!(turn.held && turn.steers.size) && message.parent_tool_use_id == null && message.type !== "rate_limit_event" &&
                // Background tasks from earlier turns keep reporting while the root's request hangs.
                !(system?.startsWith("task_") && !(system === "task_started" && (message.spawn_depth ?? 1) <= 1))) {
       clearTimeout(turn.requestWatch);
@@ -1215,6 +1217,11 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     return task?.state === "notified" || task?.state === "delivered";
   }
 
+  function waitForSteer(turn: Turn, message: ClaudeMessage) {
+    turn.held = message;
+    watchRequest(turn, "Claude did not confirm receiving the steer after the preceding request finished.");
+  }
+
   function receiveResult(turn: Turn, message: ClaudeMessage, echoed: string[]) {
     const notification = message.origin?.kind === "task-notification";
     const completed = notification && isFinishedTask(turn.tasks.get(message.origin.runId));
@@ -1237,7 +1244,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     // A priority "now" prompt can end the previous SDK turn before Claude starts reading it.
     if ((message.terminal_reason === "aborted_tools" || message.terminal_reason === "aborted_streaming") &&
         [...turn.steers.values()].some(steer => steer.interrupt)) {
-      turn.held = message;
+      waitForSteer(turn, message);
       return;
     }
     const failure = resultError(message, turn.failureHint);
@@ -1247,18 +1254,16 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     const pendingTasks = hasBackgroundTasks(turn);
     // The result identifies the task Claude answered. Earlier unlabelled text may belong to other tasks.
     const hasReply = turn.segments.some((segment) => segment.trim());
-    // The result of the preceding request can repeat text already recorded before a pending steer.
-    const replay = !taskReply && turn.steers.size && typeof message.result === "string" && turn.beforeSteer?.endsWith(message.result);
-    if (!replay && !error && !turn.compacts && typeof message.result === "string" && message.result.trim() &&
+    if (!error && !turn.compacts && typeof message.result === "string" && message.result.trim() &&
         ((taskReply && turn.waitingForTasks) || (pendingTasks && !hasReply))) {
       turn.segments.push(message.result);
       turn.emitText();
     }
-    turn.result = replay ? undefined : message;
+    turn.result = message;
     if (!error && pendingTasks) turn.waitingForTasks = true;
     // Claude answers a steer it has not read yet as its next turn, whose result then ends this one.
     if (!error && turn.steers.size && (echoed.length || taskReply)) {
-      turn.held = message;
+      waitForSteer(turn, message);
       return;
     }
     if (error || !pendingTasks) turn.finish(error ? { error } : {});
@@ -1271,15 +1276,20 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       ? { uuid: message.command_uuid, state: message.state } : undefined;
     const accepted = lifecycle ? (lifecycle.state === "started" ? [lifecycle.uuid] : []) : echoed;
     for (const uuid of accepted) {
-      if (!turn.steers.delete(uuid)) continue;
+      const steer = turn.steers.get(uuid);
+      if (!steer) continue;
+      turn.steers.delete(uuid);
+      steer.accept(message.type === "result");
+      if (turn.held) clearTimeout(turn.requestWatch);
       turn.held = undefined;
-      turn.beforeSteer = undefined;
       turn.waitingForTasks = false;
     }
     if (lifecycle && (["cancelled", "discarded", "refused"] as OptionalName[]).includes(lifecycle.state) && turn.steers.has(lifecycle.uuid)) {
-      const text = turn.steers.get(lifecycle.uuid)!.text;
+      const steer = turn.steers.get(lifecycle.uuid)!;
+      steer.reject();
       turn.steers.delete(lifecycle.uuid);
-      host.notice("warning", `Claude did not read your steer. Resend it if needed: "${text}"`);
+      if (turn.held && !turn.steers.size) clearTimeout(turn.requestWatch);
+      host.notice("warning", `Claude did not read your steer. Resend it if needed: "${steer.text}"`);
       if (!turn.steers.size && (turn.held || turn.waitingForTasks) && !hasBackgroundTasks(turn)) turn.finish({});
       else if (!turn.steers.size && turn.waitingForTasks) turn.onBackground?.();
     }
@@ -1326,6 +1336,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     turn.stopping = true;
     clearTimeout(turn.requestWatch);
     const unread = [...turn.steers.values()];
+    for (const steer of unread) steer.uncertain();
     turn.steers.clear();
     const handle = turn.live;
     if (handle && !handle.ended) {
@@ -1341,7 +1352,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
     turn.finish?.(outcome);
   }
 
-  async function turn({ text, images = [], mentions, onText, onBackground, onActivity, signal }: TurnInput): Promise<TurnResult> {
+  async function turn({ text, context: turnContext, images = [], mentions, onText, onBackground, onActivity, signal }: TurnInput): Promise<TurnResult> {
     if (closed) return { text: "", error: "This conversation is closed." };
     if (options.signal) signal = AbortSignal.any([options.signal, signal]);
     // What the worker read before it put this turn's prompt together.
@@ -1414,6 +1425,8 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
         run.finish = (outcome) => {
           if (run.done) return;
           run.done = true;
+          for (const steer of run.steers.values()) steer.uncertain();
+          run.steers.clear();
           clearTimeout(run.requestWatch);
           signal?.removeEventListener("abort", abort);
           const finalText = !run.compacts && !outcome.error && typeof run.result?.result === "string" && run.result.result.trim()
@@ -1425,7 +1438,7 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
         // Claude Code said its conversation is gone since the query was handed to this turn.
         if (handle.missing && handle.resumed) return run.finish({ error: conversationNotFound });
         claimSession(handle);
-        handle.input.push(userMessage(text, images, { uuid: run.uuid, skills: skillsByName(), mentions }));
+        handle.input.push(userMessage(text, images, { uuid: run.uuid, skills: skillsByName(), mentions, context: turnContext }));
         if (handle.ended) run.finish({ error: endedError(handle) });
       });
     } finally {
@@ -1448,15 +1461,31 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
       if (!run || run.done || run.stopping || !handle || handle.ended || live !== handle) return false;
       const uuid = randomUUID();
       run.prompts.add(uuid);
-      run.steers.set(uuid, { text, interrupt });
+      const receipt = Promise.withResolvers<boolean>();
+      const preceding = run.reply();
+      const prefix = [...run.segments];
+      run.steers.set(uuid, {
+        text, interrupt,
+        accept(lateResult) {
+          receipt.resolve(true);
+          if (!onAccepted?.(lateResult ? preceding : run.reply())) return;
+          if (!lateResult) {
+            run.resetReply(!interrupt);
+          } else {
+            // Older CLIs may first echo the steer on its result, after streaming the new reply.
+            for (const [i, segment] of prefix.entries()) {
+              if (run.segments[i]?.startsWith(segment)) run.segments[i] = run.segments[i]!.slice(segment.length);
+            }
+            run.result = undefined;
+            run.emitText();
+          }
+        },
+        reject: () => receipt.resolve(false),
+        uncertain: () => receipt.reject(new Error("Claude did not confirm receiving the steer.")),
+      });
       // Ordinary steers wait for running tools. Only an explicit interruption may cancel them.
       handle.input.push(userMessage(text, images, { uuid, priority: interrupt ? "now" : "next", skills: skillsByName(), mentions }));
-      const preceding = run.reply();
-      if (onAccepted?.(preceding)) {
-        if (preceding) run.beforeSteer = preceding;
-        run.resetReply(!interrupt);
-      }
-      return true;
+      return receipt.promise;
     },
     // T3 Code's stopSubagent: Claude Code stops the one task and reports it as stopped.
     async stopSubagent(nativeId: string) {
@@ -2045,15 +2074,16 @@ async function bypassAvailability(
  */
 export function userMessage(
   text: string, images: TurnImage[] = [],
-  { uuid, priority, skills, mentions }: {
-    uuid?: string; priority?: "now" | "next" | "later"; skills?: Map<string, ClaudeSkill>; mentions?: Mentions;
+  { uuid, priority, skills, mentions, context }: {
+    uuid?: string; priority?: "now" | "next" | "later"; skills?: Map<string, ClaudeSkill>; mentions?: Mentions; context?: string;
   } = {}
 ): ClaudeUserMessage {
   const dispatch = skills ? planClaudeSkillDispatch(text, skills, mentions) : undefined;
   const texts = dispatch ? [dispatch.leadingText, dispatch.commandText].filter(Boolean) as string[] : text ? [text] : [];
-  const content = images.length || dispatch
+  const content = images.length || dispatch || context
     ? [
       ...images.map(({ mimeType, data }) => ({ type: "image", source: { type: "base64", media_type: mimeType, data } })),
+      ...(context ? [{ type: "text", text: context }] : []),
       ...texts.map((value) => ({ type: "text", text: value })),
     ]
     : text;

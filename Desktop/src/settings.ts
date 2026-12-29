@@ -22,11 +22,17 @@ export interface Selection {
   id: string
   effort: string
   fast: boolean
+  modelOptions?: Record<string, string | boolean>
 }
+export type ModelOption = { id: string; label: string } & (
+  | { type: 'boolean'; currentValue?: boolean }
+  | { type: 'select'; choices: { id: string; label: string }[]; currentValue?: string }
+)
 export interface Model extends Selection {
   name: string
   levels: string[]
   supportsFast: boolean
+  options?: ModelOption[]
 }
 export interface Catalog {
   models: Model[]
@@ -64,16 +70,43 @@ export function validProviderId(input: unknown): input is string {
   return typeof input === 'string' && /^[\w.-]+$/.test(input)
 }
 
+function optionRecord(input: unknown): input is NonNullable<Selection['modelOptions']> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false
+  const prototype = Object.getPrototypeOf(input)
+  if (prototype !== Object.prototype && prototype !== null) return false
+  return Object.entries(input).every(
+    ([key, value]) =>
+      key.length > 0 &&
+      !Object.hasOwn(Object.prototype, key) &&
+      key !== 'prototype' &&
+      (typeof value === 'boolean' || typeof value === 'string'),
+  )
+}
+
+export function validModelOptions(model: Model, selection: Selection) {
+  return (
+    selection.modelOptions === undefined ||
+    (optionRecord(selection.modelOptions) &&
+      Object.entries(selection.modelOptions).every(([key, value]) => {
+        const option = model.options?.find((entry) => entry.id === key)
+        return option?.type === 'boolean'
+          ? typeof value === 'boolean'
+          : option?.type === 'select' && option.choices.some((choice) => choice.id === value)
+      }))
+  )
+}
+
 export function validSelection(input: unknown): input is Selection {
   if (!input || typeof input !== 'object') return false
-  const { provider, id, effort, fast } = input as Selection
+  const { provider, id, effort, fast, modelOptions } = input as Selection
   return (
     validProviderId(provider) &&
     typeof id === 'string' &&
     /^[\w][\w./:+-]*$/.test(id) &&
     typeof effort === 'string' &&
     /^(off|minimal|low|medium|high|xhigh|max)$/.test(effort) &&
-    typeof fast === 'boolean'
+    typeof fast === 'boolean' &&
+    (modelOptions === undefined || optionRecord(modelOptions))
   )
 }
 

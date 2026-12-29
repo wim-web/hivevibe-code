@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseProposal } from '../src/host/proposals.ts'
+import { parseProposal, roleInstructions } from '../src/host/proposals.ts'
 
 test('only a whole role-appropriate decision can route a submitted message', () => {
   const transfer = {
@@ -32,8 +32,43 @@ test('only a whole role-appropriate decision can route a submitted message', () 
   }
 })
 
+test('ordinary Markdown passes through each reporting role without inventing verification', () => {
+  const markdown = '## 結果\n\n```ts\nconst example = { value: 1 }\n```\n'
+  for (const role of ['assistant', 'coordinator', 'task', 'plan', 'final'] as const) {
+    assert.deepEqual(parseProposal(role, markdown), { hvc: 'answer', text: markdown })
+  }
+  for (const role of ['work', 'review'] as const) {
+    assert.deepEqual(parseProposal(role, markdown), {
+      hvc: 'work',
+      status: 'complete',
+      text: markdown,
+      checked: '',
+      unverified: '',
+    })
+  }
+  assert.deepEqual(parseProposal('summary', markdown), { hvc: 'summary', text: markdown })
+  assert.throws(() => parseProposal('assess', markdown))
+  const example = '{"hvc":"answer","text":"例"}\n\n上記の JSON を使います。'
+  assert.deepEqual(parseProposal('assistant', example), { hvc: 'answer', text: example })
+  assert.deepEqual(parseProposal('assistant', '~~~json\n{"hvc":"answer","text":"応答"}\n~~~'), {
+    hvc: 'answer',
+    text: '応答',
+  })
+})
+
+test('role instructions distinguish Markdown replies from state changes', () => {
+  const instructions = roleInstructions('assistant', '非公開の設定', '記憶の索引')
+  assert.match(instructions, /Markdown/)
+  assert.match(instructions, /非公開の設定/)
+  assert.match(instructions, /記憶の索引/)
+  assert.match(instructions, /"hvc":"delegate"/)
+  assert.doesNotMatch(instructions, /直接の返事は \{/)
+  const review = roleInstructions('review')
+  assert.match(review, /Markdown/)
+  assert.match(review, /findings/)
+})
+
 test('work reports need evidence, approvals cannot be issued by a model, and a choice needs impacts', () => {
-  assert.throws(() => parseProposal('work', 'できました'))
   assert.throws(() =>
     parseProposal(
       'work',

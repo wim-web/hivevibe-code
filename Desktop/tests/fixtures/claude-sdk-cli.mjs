@@ -24,9 +24,27 @@ for await (const line of createInterface({ input: process.stdin })) {
       response: { subtype: 'success', request_id: frame.request_id, response: {} },
     })
   } else if (frame.type === 'user') {
+    const previous = prompt
     prompt = frame
-    record({ prompt: frame.message.content })
-    if (frame.message.content === 'wait') {
+    record({ prompt: frame.message.content, priority: frame.priority })
+    const text = Array.isArray(frame.message.content)
+      ? frame.message.content.at(-1)?.text
+      : frame.message.content
+    if (text === 'reject steer' || text === 'unconfirmed steer') {
+      write({
+        type: 'result',
+        subtype: 'success',
+        result: 'Original reply',
+        user_message_uuids: [previous.uuid],
+      })
+      if (text === 'reject steer')
+        write({ type: 'command_lifecycle', state: 'discarded', command_uuid: frame.uuid })
+      continue
+    }
+    if (text === 'lose steer') process.exit(0)
+    if (text === 'start steer')
+      write({ type: 'command_lifecycle', state: 'started', command_uuid: frame.uuid })
+    if (text === 'wait') {
       write({
         type: 'assistant',
         message: {
@@ -36,6 +54,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       })
       continue
     }
+    const shell = text === 'run shell'
+    const tool = shell ? 'Bash' : 'Write'
+    const input = shell ? { command: 'pwd' } : { file_path: 'work.txt', content: 'work' }
     write({
       type: 'assistant',
       message: {
@@ -45,8 +66,8 @@ for await (const line of createInterface({ input: process.stdin })) {
           {
             type: 'tool_use',
             id: 'write-id',
-            name: 'Write',
-            input: { file_path: 'work.txt', content: 'work' },
+            name: tool,
+            input,
           },
         ],
       },
@@ -56,9 +77,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       request_id: 'approve',
       request: {
         subtype: 'can_use_tool',
-        tool_name: 'Write',
+        tool_name: tool,
         tool_use_id: 'write-id',
-        input: { file_path: 'work.txt', content: 'work' },
+        input,
       },
     })
   } else if (frame.type === 'control_response' && frame.response.request_id === 'approve') {

@@ -2,7 +2,8 @@ import { constants } from 'node:fs'
 import { access, lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { piLoginProviders, providerName, type AgentKind, type ProviderStatus } from '../providers.ts'
-import { type Model, validSelection } from '../settings.ts'
+import type { AgentStatusOptions, StatusInput, StatusModelInput } from './agents/agent-status.ts'
+import { type Model, type ModelOption, validSelection } from '../settings.ts'
 
 export const localEndpoint = 'http://127.0.0.1:11434/v1'
 
@@ -154,7 +155,7 @@ function alias(provider: string, id: string, name: string) {
 
 async function nativeEvidence(
   id: string,
-  kind: AgentKind,
+  kind: 'codex' | 'claude',
   directory: string | undefined,
   env: NodeJS.ProcessEnv,
   home: string,
@@ -187,38 +188,6 @@ async function nativeEvidence(
         authKeys.some((key) => id === kind && credential(env[key]))
       const configured = typeof settings?.model === 'string' && model(id, settings.model)
       return { authenticated, models: configured && validSelection(configured) ? [configured] : [] }
-    }
-    case 'copilot': {
-      const directory = env.COPILOT_HOME
-      const config = await readJSON(
-        join(directory && isAbsolute(directory) ? directory : join(home, '.copilot'), 'config.json'),
-      )
-      const accounts = config?.logged_in_users
-      const authenticated =
-        ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'].some((key) => credential(env[key])) ||
-        (Array.isArray(accounts) && accounts.some((account) => record(account) && credential(account.login)))
-      return { authenticated, models: [alias(id, 'auto', 'Auto')] }
-    }
-    case 'opencode': {
-      const configHome = isAbsolute(env.XDG_CONFIG_HOME ?? '') ? env.XDG_CONFIG_HOME! : join(home, '.config')
-      const dataHome = isAbsolute(env.XDG_DATA_HOME ?? '') ? env.XDG_DATA_HOME! : join(home, '.local/share')
-      const [config, auth] = await Promise.all([
-        readJSON(join(configHome, 'opencode', 'opencode.json')),
-        readJSON(join(dataHome, 'opencode', 'auth.json')),
-      ])
-      const authenticated =
-        credential(env.OPENCODE_API_KEY) ||
-        Object.values(auth ?? {}).some(
-          (value) =>
-            record(value) && (credential(value.key) || credential(value.access) || credential(value.refresh)),
-        )
-      const models = [alias(id, 'opencode/big-pickle', 'Big Pickle')]
-      if (typeof config?.model === 'string') {
-        const configured = model(id, config.model)
-        if (validSelection(configured) && !models.some((entry) => entry.id === configured.id))
-          models.unshift(configured)
-      }
-      return { authenticated, models }
     }
   }
 }
@@ -270,7 +239,7 @@ export const claudeAccountEnv = [
   'ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID',
 ] as const
 
-function signIn(kind: AgentKind, binary: string, directory: string | undefined) {
+export function signIn(kind: AgentKind, binary: string, directory: string | undefined) {
   if (/[\0\r\n]/.test(binary + (directory ?? ''))) return undefined
   const program = shellQuote(binary)
   if (kind === 'codex' && directory)
@@ -298,7 +267,7 @@ function signIn(kind: AgentKind, binary: string, directory: string | undefined) 
 
 export async function inspectNative(
   id: string,
-  kind: AgentKind,
+  kind: 'codex' | 'claude',
   binary: string | undefined,
   directory: string | undefined,
   env: NodeJS.ProcessEnv,
@@ -314,5 +283,101 @@ export async function inspectNative(
       : 'ローカルの認証設定を確認できません。CLI で認証を確認してください。',
     models,
     signInCommand: signIn(kind, binary, directory),
+  }
+}
+
+function pickerOptions(source: StatusModelInput): ModelOption[] {
+  return (source.options ?? []).flatMap((option): ModelOption[] => {
+    if (
+      !option ||
+      typeof option.id !== 'string' ||
+      !option.id ||
+      Object.hasOwn(Object.prototype, option.id) ||
+      option.id === 'prototype' ||
+      typeof option.label !== 'string'
+    )
+      return []
+    const base = { id: option.id, label: option.label }
+    if (option.type === 'boolean')
+      return [
+        {
+          ...base,
+          type: 'boolean',
+          currentValue: typeof option.currentValue === 'boolean' ? option.currentValue : undefined,
+        },
+      ]
+    if (option.type !== 'select' || !Array.isArray(option.options)) return []
+    const choices = option.options.flatMap((choice) =>
+      typeof choice?.id === 'string' && typeof choice.label === 'string'
+        ? [{ id: choice.id, label: choice.label }]
+        : [],
+    )
+    if (!choices.length) return []
+    return [
+      {
+        ...base,
+        type: 'select',
+        choices,
+        currentValue:
+          typeof option.currentValue === 'string' &&
+          choices.some((choice) => choice.id === option.currentValue)
+            ? option.currentValue
+            : undefined,
+      },
+    ]
+  })
+}
+
+export async function probeAgentCatalog(kind: 'copilot' | 'opencode', options: AgentStatusOptions) {
+  let response: StatusInput
+  try {
+    const adapter =
+      kind === 'copilot'
+        ? await import('./agents/copilot-agent.ts')
+        : await import('./agents/opencode-agent.ts')
+    response = await adapter.status(options)
+  } catch {
+    response = {}
+  }
+  const models: Model[] = []
+  for (const row of response.models ?? []) {
+    if (typeof row?.id !== 'string') continue
+    const levels = efforts.filter((level) => row.efforts?.includes(level))
+    const effort =
+      typeof row.defaultEffort === 'string' && levels.includes(row.defaultEffort)
+        ? row.defaultEffort
+        : levels.includes('medium')
+          ? 'medium'
+          : (levels[0] ?? 'off')
+    const entry = model(kind, row.id, {
+      name: typeof row.name === 'string' ? row.name : row.id,
+      levels: levels.length ? levels : ['off'],
+      effort,
+      supportsFast: false,
+    })
+    if (!validSelection(entry)) continue
+    const options = pickerOptions(row)
+    if (options.length) entry.options = options
+    if (row.isDefault === true) models.unshift(entry)
+    else models.push(entry)
+  }
+  const name = providerName(kind)
+  if (response.installed === false)
+    return { models, status: 'missing' as const, detail: name + ' の実行ファイルを検出できません。' }
+  if (response.auth === 'unauthenticated')
+    return {
+      models,
+      status: 'unauthenticated' as const,
+      detail:
+        kind === 'copilot'
+          ? 'Copilot CLI で /login を実行してください。'
+          : 'OpenCode サーバーの URL とパスワードを確認してください。',
+    }
+  if (response.auth === 'authenticated' && models.length)
+    return { models, status: 'ready' as const, detail: name + ' からモデルを取得しました。' }
+  return {
+    models,
+    status: 'error' as const,
+    detail: name + ' からモデル一覧を取得できませんでした。「更新」で再取得できます。',
   }
 }

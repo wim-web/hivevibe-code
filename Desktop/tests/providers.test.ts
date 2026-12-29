@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +14,7 @@ import {
   type ProviderResult,
   type Providers,
 } from '../src/providers.ts'
-import { type Catalog, type Model } from '../src/settings.ts'
+import { type Catalog, type Model, validModelOptions, validSelection } from '../src/settings.ts'
 
 function row(provider: string, id: string): Model {
   return {
@@ -41,7 +43,12 @@ async function fixture(t: TestContext) {
   const open = () =>
     createProviders({
       root,
-      env: { HOME: root, PATH: bin, ANTHROPIC_API_KEY: 'fixture-default-environment-key' },
+      env: {
+        HOME: root,
+        PATH: bin,
+        COPILOT_TEST_LOG: join(root, 'acp.jsonl'),
+        ANTHROPIC_API_KEY: 'fixture-default-environment-key',
+      },
       load: () => settings,
       save: (value) => save(value),
       pi: () => pi(),
@@ -79,7 +86,16 @@ async function fixture(t: TestContext) {
       const path = join(bin, name)
       const script =
         name === 'claude' ? await readFile(new URL('./fixtures/native-cli.mjs', import.meta.url), 'utf8') : ''
-      await writeFile(path, script && '#!' + process.execPath + '\n' + script)
+      const fixtureName =
+        name === 'copilot' ? 'copilot-acp.mjs' : name === 'opencode' ? 'opencode-server.ts' : undefined
+      const command = fixtureName
+        ? '#!' +
+          process.execPath +
+          '\nvoid import(' +
+          JSON.stringify(new URL('./fixtures/' + fixtureName, import.meta.url).href) +
+          ')\n'
+        : script && '#!' + process.execPath + '\n' + script
+      await writeFile(path, command)
       await chmod(path, 0o700)
       return path
     },
@@ -180,7 +196,7 @@ test('native and Pi routes stay separate and native cache capabilities feed the 
     [
       ['codex', 'codex', 'ready'],
       ['claude', 'claude', 'missing'],
-      ['copilot', 'copilot', 'unauthenticated'],
+      ['copilot', 'copilot', 'ready'],
       ['opencode', 'opencode', 'disabled'],
       ['openai-codex', 'pi', 'ready'],
       ['anthropic', 'pi', 'ready'],
@@ -224,6 +240,55 @@ test('native and Pi routes stay separate and native cache capabilities feed the 
   )
   assert.equal(app.current()?.id, 'fixture-custom')
   assert.equal(await app.runtime('openai-codex'), undefined)
+})
+
+test('Copilot uses the ACP catalog without a local auth file and shares a probe between list and runtime', async (t) => {
+  const f = await fixture(t)
+  await f.binary('copilot')
+  assert.equal(entry(await f.app.initial(), 'copilot').status, 'checking')
+  const [first, runtime] = await Promise.all([f.app.list(), f.app.runtime('copilot')])
+  const listed = entry(first, 'copilot')
+  assert.equal(listed.status, 'ready')
+  assert.deepEqual(
+    listed.models.map(({ id }) => id),
+    ['auto', 'fixture-model'],
+  )
+  assert.deepEqual(listed.models[1]?.levels, ['low', 'high'])
+  assert.deepEqual(runtime?.entry.models, listed.models)
+  const calls = async () =>
+    (await readFile(join(f.root, 'acp.jsonl'), 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+  assert.equal((await calls()).filter((m) => m.method === 'session/new').length, 1)
+  await f.app.list(true)
+  assert.equal((await calls()).filter((m) => m.method === 'session/new').length, 2)
+  assert.equal(
+    (await calls()).some((m) => m.method === 'session/prompt'),
+    false,
+  )
+})
+
+test('local OpenCode lists free models, efforts, and provider-specific variants without a login', async (t) => {
+  const f = await fixture(t)
+  await f.binary('opencode')
+  const result = success(await f.app.update({ kind: 'edit', id: 'opencode', patch: { enabled: true } }))
+  const found = entry(result.list, 'opencode')
+  assert.equal(found.status, 'ready')
+  assert.equal(found.models[0]?.id, 'opencode/hy4-flash-free')
+  assert.deepEqual(found.models.find((m) => m.id === 'openai/gpt-5.5')?.levels, [
+    'off',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+  ])
+  const thinker = found.models.find((m) => m.id === 'custom/thinker')!
+  assert.ok(thinker)
+  const selected = { ...thinker, modelOptions: { variant: 'deep' } }
+  assert.ok(validSelection(selected) && validModelOptions(thinker, selected))
+  assert.equal(validModelOptions(thinker, { ...thinker, modelOptions: { variant: 'unknown' } }), false)
+  assert.equal(validModelOptions(thinker, { ...thinker, modelOptions: { allow_all: 'on' } }), false)
 })
 
 test('initial discovery and a Codex send do not wait for Claude or start its CLI', async (t) => {
@@ -510,20 +575,34 @@ test('direct local models and explicit OpenCode servers do not require a Pi cata
     await app.update({ kind: 'edit', id: 'local', patch: { images: true, customModels: ['vision'] } }),
   )
   assert.equal(entry(local.list, 'local').status, 'ready')
-  const configured = success(
-    await app.update({
-      kind: 'edit',
-      id: 'opencode',
-      patch: { enabled: true, endpoint: 'https://example.invalid/api-root', customModels: ['test/service'] },
-    }),
-  )
-  assert.equal(entry(configured.list, 'opencode').status, 'ready')
-  assert.equal((await app.runtime('opencode'))?.endpoint, 'https://example.invalid/api-root')
   const key = 'test-server-password'
-  success(await app.update({ kind: 'secret', id: 'opencode', value: key }))
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, 'fixtures/opencode-server.ts'), 'serve', '--hostname=127.0.0.1', '--port=0'],
+    {
+      env: { HOME: f.root, FAKE_OPENCODE_PASSWORD: key },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  )
+  t.after(() => {
+    child.kill()
+  })
+  const lines = createInterface({ input: child.stdout })
+  const first = await lines[Symbol.asyncIterator]().next()
+  const endpoint = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(first.value ?? '')?.[1]
+  lines.close()
+  assert.ok(endpoint)
+  const configured = success(
+    await app.update({ kind: 'edit', id: 'opencode', patch: { enabled: true, endpoint } }),
+  )
+  assert.equal(entry(configured.list, 'opencode').status, 'unauthenticated')
+  const connected = success(await app.update({ kind: 'secret', id: 'opencode', value: key }))
+  assert.equal(entry(connected.list, 'opencode').status, 'ready')
+  assert.ok(entry(connected.list, 'opencode').models.some((m) => m.id === 'custom/thinker'))
+  assert.equal((await app.runtime('opencode'))?.endpoint, endpoint)
   assert.equal((await app.runtime('opencode'))?.key, key)
   assert.ok(!JSON.stringify(await app.list()).includes(key))
-  success(await app.update({ kind: 'edit', id: 'opencode', patch: { endpoint: 'https://other.invalid' } }))
+  success(await app.update({ kind: 'edit', id: 'opencode', patch: { endpoint: endpoint + '/other' } }))
   assert.equal((await app.runtime('opencode'))?.key, undefined)
   assert.equal(
     (await app.update({ kind: 'edit', id: 'opencode', patch: { endpoint: 'http://public.invalid' } })).ok,

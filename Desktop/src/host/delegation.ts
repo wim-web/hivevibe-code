@@ -6,7 +6,6 @@ import type { DelegationKernel, SlotAction } from './delegation-kernel.ts'
 import { Assignments, issue, requireValue, summaryData, transitions } from './assignments.ts'
 import { inputContext, originals, projectContext, Routing } from './routing.ts'
 import { Operations, respond } from './operations.ts'
-import { directReviewContext } from './owner-scope.ts'
 import { ConversationError, UnconfirmedStart, type Steer, type SteerStatus } from './harness.ts'
 import { ownerPlan, type OwnerEvent, type OwnerPlan } from './owner-inputs.ts'
 import type { Proposal, Purpose } from './proposals.ts'
@@ -70,14 +69,6 @@ export class Delegation {
       state,
       () => this.save(),
       (id) => host.list().find((t) => t.id === id),
-      (a, d, w) => {
-        if (a.source) {
-          const { threadId, turnId } = a.source
-          const previous = turnId > 1 ? host.message({ threadId, turnId: turnId - 1 }) : undefined
-          return directReviewContext(host.message(a.source).prompt.text, previous)
-        }
-        return { originals: d ? this.originals(d, w).original.map((i) => i.text) : [], task: w?.title }
-      },
     )
     this.restore()
     this.scheduleWake()
