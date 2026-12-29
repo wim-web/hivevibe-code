@@ -176,7 +176,7 @@ export interface Attempt {
   purpose: Purpose
   version: number
   source?: Source
-  recheck?: boolean
+  recheck?: { requestId: string } | true
   draftFor?: string
   direct?: Source
   requestId?: string
@@ -275,13 +275,14 @@ export function associated(request: Request, threadId: string) {
   )
 }
 
-export function pending(state: Ledger, request: Request) {
-  return (
-    (request.pendingTarget ? 1 : 0) +
-    (request.inputs?.length ?? 0) +
-    (request.scopeQuestion ? 1 : 0) +
-    state.active.filter((run) => run.source && !run.recheck && associated(request, run.threadId)).length
-  )
+export function inputEvidence(state: Ledger, request: Request): PublicationSnapshot['inputs'] {
+  return {
+    queue: request.inputs ?? [],
+    classifying: state.active.filter((run) => run.source && !run.recheck && associated(request, run.threadId))
+      .length,
+    pendingTarget: !!request.pendingTarget,
+    scopeQuestion: !!request.scopeQuestion,
+  }
 }
 
 export function awaitingChoice(control: DelegationKernel, r: Request, d: Delivery, workId?: string) {
@@ -300,7 +301,7 @@ export function awaitingChoice(control: DelegationKernel, r: Request, d: Deliver
 
 export function evidence(state: Ledger, request: Request): PublicationSnapshot {
   return {
-    pendingClassifications: pending(state, request),
+    inputs: inputEvidence(state, request),
     awaitingUser:
       !!request.paused ||
       request.questions.some((q) => q.phase === 1) ||

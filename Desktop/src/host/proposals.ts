@@ -1,3 +1,4 @@
+import type { DelegationKernel } from './delegation-kernel.ts'
 import { ConversationError } from './harness.ts'
 import { isRecord } from './pi-rpc.ts'
 
@@ -307,16 +308,11 @@ export function workText(report: WorkReport) {
     .join('\n\n')
 }
 
-export function displayReply(result: Proposal): string {
+type StructuredReceipt = Extract<Proposal, { hvc: 'delegate' | 'change' | 'plan' }>
+
+function receiptText(result: StructuredReceipt): string {
   switch (result.hvc) {
-    case 'answer':
-    case 'summary':
-    case 'clarify':
-      return result.text
-    case 'work':
-      return workText(result)
     case 'change': {
-      if (result.reply?.trim()) return result.reply
       const detail = result.context.trim()
       switch (result.intent) {
         case 'status':
@@ -336,18 +332,21 @@ export function displayReply(result: Proposal): string {
       }
     }
     case 'delegate':
-      return (
-        result.reply?.trim() ||
-        '担当への依頼内容を確認します。\n\n' + result.targets.map((t) => t.goal).join('\n\n')
-      )
+      return '担当への依頼内容を確認します。\n\n' + result.targets.map((t) => t.goal).join('\n\n')
     case 'plan':
-      return (
-        result.reply?.trim() ||
-        (result.actions.some((a) => a.kind === 'ask')
-          ? '確認したいことがあります。'
-          : '担当の作業を手配します。')
-      )
+      return result.actions.some((a) => a.kind === 'ask')
+        ? '確認したいことがあります。'
+        : '担当の作業を手配します。'
   }
+}
+
+export function displayReply(result: Proposal, control: DelegationKernel): string {
+  const visible =
+    result.hvc === 'change' || result.hvc === 'delegate' || result.hvc === 'plan'
+      ? control.ownerReply(result.hvc, result.reply, receiptText(result))
+      : control.ownerReply(result.hvc, result.text, result.hvc === 'work' ? workText(result) : '')
+  if (visible === null) throw new ConversationError('本人への返答を確認できませんでした。')
+  return visible
 }
 
 const answer = '直接の返事は {"hvc":"answer","text":"本人への返事"}。'

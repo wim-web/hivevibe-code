@@ -178,3 +178,93 @@ test('storage failure blocks dispatch and stops a live run before accepting anot
   attempts[1]!.reject(new Error())
   await close()
 })
+
+for (const invoked of [false, true]) {
+  const route = invoked ? 'invocation' : 'regular'
+  const raw = (body: string) => (invoked ? JSON.stringify({ body }) : body)
+  const invocation = invoked
+    ? {
+        policy: { system: '', readOnly: true, authorize: async () => false },
+        admitted() {},
+        projectReply: (text: string): string => JSON.parse(text).body,
+        onHarnessExit() {},
+      }
+    : undefined
+
+  test(route + ' blank final reply fails visibly and preserves the preceding session', async () => {
+    const { chat, attempts, last, updates, close } = setup()
+    chat.send('first', 0)
+    attempts[0]!.progress({ type: 'reply', text: 'first reply', model: null })
+    attempts[0]!.resolve(context)
+    await setImmediate()
+    chat.send('again', 1, undefined, invocation)
+    const attempt = attempts[1]!
+    attempt.progress({ type: 'update', text: 'partial', model: null })
+    attempt.progress({ type: 'reply', text: raw(' \t\u3000\uFEFF'), model: null })
+    attempt.resolve(Buffer.from('blank-session'))
+    await setImmediate()
+    assert.equal(last().phase, 'failed')
+    assert.ok(last().error?.trim())
+    assert.ok(updates.filter((turn) => turn.id === 2).every((turn) => turn.phase !== 'answered'))
+    assert.deepEqual(Buffer.from(chat.session()!), context)
+    await close()
+  })
+}
+
+test('a blank duplicate preserves the accepted regular reply', async () => {
+  const { chat, attempts, last, close } = setup()
+  chat.send('first', 0)
+  const attempt = attempts[0]!
+  attempt.progress({ type: 'reply', text: '  内容 🐝 ', model: 'first' })
+  attempt.progress({ type: 'reply', text: '', model: 'second' })
+  attempt.resolve(context)
+  await setImmediate()
+  assert.equal(last().reply?.text, '  内容 🐝 ')
+  assert.equal(last().agent.model, 'first')
+  assert.equal(last().phase, 'completed')
+  assert.deepEqual(Buffer.from(chat.session()!), context)
+  await close()
+})
+
+for (const latest of ['corrected answer', '']) {
+  test('an invocation uses only its latest projection: ' + JSON.stringify(latest), async () => {
+    const { chat, attempts, last, close } = setup()
+    const projected: string[] = []
+    chat.send('steered', 0, undefined, {
+      policy: { system: '', readOnly: true, authorize: async () => false },
+      admitted() {},
+      projectReply(raw) {
+        projected.push(raw)
+        return raw
+      },
+      onHarnessExit() {},
+    })
+    const attempt = attempts[0]!
+    attempt.progress({ type: 'reply', text: 'old answer', model: null })
+    attempt.progress({ type: 'reply', text: latest, model: null })
+    assert.deepEqual(projected, [])
+    attempt.resolve(context)
+    await setImmediate()
+    assert.equal(last().reply?.text, latest || undefined)
+    assert.equal(last().phase, latest ? 'completed' : 'failed')
+    if (!latest) assert.equal(chat.session(), undefined)
+    assert.deepEqual(projected, [latest])
+    await close()
+  })
+}
+
+test('settlement rejects an answered turn whose current reply has become blank', async () => {
+  const { chat, attempts, last, close } = setup()
+  chat.send('question', 0)
+  const attempt = attempts[0]!
+  attempt.progress({ type: 'reply', text: 'original', model: null })
+  const answered = chat.at(1)!
+  assert.equal(answered.phase, 'answered')
+  answered.reply!.text = '\u3000'
+  attempt.resolve(context)
+  await setImmediate()
+  assert.equal(last().phase, 'failed')
+  assert.ok(last().error?.trim())
+  assert.equal(chat.session(), undefined)
+  await close()
+})

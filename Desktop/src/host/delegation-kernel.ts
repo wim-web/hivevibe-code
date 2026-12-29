@@ -1,3 +1,6 @@
+import { inputKernel } from './input-kernel.ts'
+import type { Proposal } from './proposals.ts'
+
 const events = {
   1: {
     consult: 1,
@@ -237,8 +240,24 @@ export type ProjectEvidence = {
   works: readonly WorkEvidence[]
 }
 
+type InputEvidence = {
+  queue: readonly { state: 'unclassified' | 'deferred' }[]
+  classifying: number
+  pendingTarget: boolean
+  scopeQuestion: boolean
+}
+
+function inputStatus({ queue, classifying, pendingTarget, scopeQuestion }: InputEvidence) {
+  return [
+    wirePhase(queue.length),
+    wirePhase(classifying),
+    Number(pendingTarget),
+    Number(scopeQuestion),
+  ] as const
+}
+
 export type PublicationSnapshot = {
-  pendingClassifications: number
+  inputs: InputEvidence
   awaitingUser: boolean
   projects: readonly ProjectEvidence[]
 }
@@ -253,6 +272,7 @@ export type ReportKey = {
 }
 
 export type Publication = {
+  text: string
   snapshot: PublicationSnapshot
   expected: ReportKey
   received: ReportKey
@@ -299,6 +319,15 @@ type Approval = {
 }
 
 const handlingPhases = { pending: 2, handled: 3, held: 4 } as const
+const replyKinds = {
+  answer: 1,
+  clarify: 2,
+  summary: 3,
+  work: 4,
+  delegate: 5,
+  change: 6,
+  plan: 7,
+} satisfies Record<Proposal['hvc'], number>
 const publicationKinds = { success: 1, failed: 2, cancelled: 3 } as const
 const maxU32 = 0xffffffff
 const rejected = 0
@@ -351,7 +380,7 @@ function getPolicyExport(exports: WebAssembly.Exports, name: string): (...args: 
   return fn as (...args: number[]) => number
 }
 
-export function delegationKernel(exports: WebAssembly.Exports) {
+export function delegationKernel(exports: WebAssembly.Exports, witness: (body?: string) => number) {
   const transition = getPolicyExport(exports, 'step')
   const bindDelivery = getPolicyExport(exports, 'bind_delivery')
   const admitDelivery = getPolicyExport(exports, 'admit_delivery')
@@ -370,7 +399,10 @@ export function delegationKernel(exports: WebAssembly.Exports) {
   const differentThread = getPolicyExport(exports, 'different_thread')
   const foldWork = getPolicyExport(exports, 'fold_work')
   const foldProject = getPolicyExport(exports, 'fold_project')
+  const pending = getPolicyExport(exports, 'pending')
+  const resumeInput = getPolicyExport(exports, 'resume_input')
   const ready = getPolicyExport(exports, 'ready')
+  const ownerReply = getPolicyExport(exports, 'owner_reply')
   const publish = getPolicyExport(exports, 'publish')
   const handling = getPolicyExport(exports, 'handling')
 
@@ -419,8 +451,7 @@ export function delegationKernel(exports: WebAssembly.Exports) {
   function publicationCommit(publication: Publication): PublicationCommit | null {
     const { snapshot, expected, received, currentVersion, published, kind, aggregatePhase, deliveryPhase } =
       publication
-    const { projects, pendingClassifications, awaitingUser } = snapshot
-    if (!isU32(pendingClassifications)) return null
+    const { projects, inputs, awaitingUser } = snapshot
     const id = snapshotIds()
     const result = publish(
       wirePhase(deliveryPhase),
@@ -428,7 +459,7 @@ export function delegationKernel(exports: WebAssembly.Exports) {
       publicationKinds[kind],
       Number(published),
       kind === 'success' ? projectFold(projects) : 0,
-      pendingClassifications,
+      ...inputStatus(inputs),
       Number(awaitingUser),
       id(expected.requestId),
       id(received.requestId),
@@ -443,12 +474,42 @@ export function delegationKernel(exports: WebAssembly.Exports) {
       wireVersion(expected.version),
       wireVersion(received.version),
       wireVersion(currentVersion),
+      witness(publication.text),
     )
     if (result === rejected) return null
     return { aggregatePhase: (result - phaseOffset) as PublicationCommit['aggregatePhase'], deliveryPhase: 6 }
   }
 
   return {
+    inputs: inputKernel(exports),
+    resumeInput(
+      request: { id: string; paused?: string },
+      initiator: string | undefined,
+      destination: string | undefined,
+      resolved: boolean,
+      remaining: number,
+    ) {
+      const id = snapshotIds()
+      return (
+        resumeInput(
+          id(request.id),
+          id(initiator),
+          id(destination),
+          Number(!!request.paused),
+          Number(resolved),
+          wirePhase(remaining),
+        ) === 1
+      )
+    },
+    pending(inputs: InputEvidence) {
+      return pending(...inputStatus(inputs)) === 1
+    },
+    ownerReply(kind: Proposal['hvc'], original: string | undefined, rendered = ''): string | null {
+      const source = ownerReply(wireVersion(replyKinds[kind]), witness(original), witness(rendered))
+      if (source === 1) return original ?? null
+      return source === 2 ? rendered : null
+    },
+
     allowsStop(
       decision: { stopScope?: 'all' | 'reviews'; workId?: string },
       action: { scope: 'all' | 'reviews' | 'work'; workId?: string },
@@ -696,9 +757,8 @@ export function delegationKernel(exports: WebAssembly.Exports) {
     },
 
     ready(snapshot: PublicationSnapshot): boolean {
-      const { projects, pendingClassifications, awaitingUser } = snapshot
-      if (!isU32(pendingClassifications)) return false
-      return ready(projectFold(projects), pendingClassifications, Number(awaitingUser)) === 1
+      const { projects, inputs, awaitingUser } = snapshot
+      return ready(projectFold(projects), ...inputStatus(inputs), Number(awaitingUser)) === 1
     },
 
     canPublish(publication: Publication): boolean {

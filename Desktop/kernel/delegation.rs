@@ -434,6 +434,7 @@ machine!(note {
     3, READ => 1 [false],
 });
 
+mod input;
 mod memory;
 mod policy;
 

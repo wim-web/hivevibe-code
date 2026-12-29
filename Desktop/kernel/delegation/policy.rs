@@ -1,5 +1,5 @@
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
-mod rules {
+pub(super) mod rules {
     use super::super::{
         aggregate, approval, coordinator, delivery, handling, instruction, question, recovery,
         report, routing, slot, work,
@@ -22,6 +22,42 @@ mod rules {
     const CANCELLED: u32 = 3;
     const FAILED_AGGREGATE: u32 = 6;
     const STOPPED_AGGREGATE: u32 = 8;
+
+    const ANSWER: u32 = 1;
+    const CLARIFY: u32 = 2;
+    const SUMMARY: u32 = 3;
+    const WORK: u32 = 4;
+    const DELEGATE: u32 = 5;
+    const CHANGE: u32 = 6;
+    const PLAN: u32 = 7;
+    const ORIGINAL_TEXT: u32 = 1;
+    const RENDERED_TEXT: u32 = 2;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(source =>
+        ensures
+            source == 0 || source == ORIGINAL_TEXT || source == RENDERED_TEXT,
+            source == ORIGINAL_TEXT <==> kernel::visible(original) && (
+                kind == ANSWER || kind == CLARIFY || kind == SUMMARY ||
+                kind == DELEGATE || kind == CHANGE || kind == PLAN),
+            source == RENDERED_TEXT <==> kernel::visible(rendered) && (
+                (kind == WORK && kernel::visible(original)) ||
+                ((kind == DELEGATE || kind == CHANGE || kind == PLAN) && !kernel::visible(original))),
+    ))]
+    #[cfg_attr(target_arch = "wasm32", no_mangle)]
+    extern "C" fn delegation_owner_reply(
+        kind: u32,
+        original: u32,
+        rendered: u32,
+    ) -> u32 {
+        let structured = kind == DELEGATE || kind == CHANGE || kind == PLAN;
+        if kernel::reply_unit(original) && (structured || kind == ANSWER || kind == CLARIFY || kind == SUMMARY) {
+            ORIGINAL_TEXT
+        } else if kernel::reply_unit(rendered) && (structured || (kind == WORK && kernel::reply_unit(original))) {
+            RENDERED_TEXT
+        } else {
+            0
+        }
+    }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(equal =>
         ensures equal <==> a != 0 && a == b,
@@ -567,16 +603,31 @@ mod rules {
         fold(prefix, required, complete)
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
-        ensures ready <==> project_fold == 2 && pending_classifications == 0 && !awaiting_user,
+    #[cfg_attr(verus_keep_ghost, verus_spec(held =>
+        ensures held <==> queued != 0 || classifying != 0 || pending_target || scope_question,
     ))]
     #[cfg_attr(target_arch = "wasm32", no_mangle)]
-    extern "C" fn delegation_ready(
+    extern "C" fn delegation_pending(
+        queued: u32, classifying: u32, pending_target: bool, scope_question: bool,
+    ) -> bool {
+        queued != 0 || classifying != 0 || pending_target || scope_question
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
+        ensures ready <==> project_fold == 2 && queued == 0 && classifying == 0
+            && !pending_target && !scope_question && !awaiting_user,
+    ))]
+    #[cfg_attr(target_arch = "wasm32", no_mangle)]
+    pub(in crate::delegation) extern "C" fn delegation_ready(
         project_fold: u32,
-        pending_classifications: u32,
+        queued: u32,
+        classifying: u32,
+        pending_target: bool,
+        scope_question: bool,
         awaiting_user: bool,
     ) -> bool {
-        project_fold == 2 && pending_classifications == 0 && !awaiting_user
+        project_fold == 2 && !delegation_pending(queued, classifying, pending_target, scope_question)
+            && !awaiting_user
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(next =>
@@ -585,7 +636,8 @@ mod rules {
             next == 5 ==> kind == 1,
             next == 7 ==> kind == 2,
             next == 9 ==> kind == 3,
-            next != 0 <==> delivery_phase == 5 && !published
+            next != 0 <==> delivery_phase == 5 && !published && kernel::visible(witness)
+            && queued == 0 && classifying == 0 && !pending_target && !scope_question
             && request != 0 && request == sent_request
             && thread != 0 && thread == sent_thread
             && message != 0 && message == sent_message
@@ -594,7 +646,7 @@ mod rules {
             && version != 0 && version == sent_version && version == current_version
             && (
                 (kind == 1 && aggregate_phase == 3
-                    && project_fold == 2 && pending_classifications == 0 && !awaiting_user)
+                    && project_fold == 2 && !awaiting_user)
                 || (kind == 2 && aggregate_phase == 6)
                 || (kind == 3 && aggregate_phase == 8)
             ),
@@ -606,7 +658,10 @@ mod rules {
         kind: u32,
         published: bool,
         project_fold: u32,
-        pending_classifications: u32,
+        queued: u32,
+        classifying: u32,
+        pending_target: bool,
+        scope_question: bool,
         awaiting_user: bool,
         request: u32,
         sent_request: u32,
@@ -621,6 +676,7 @@ mod rules {
         version: u32,
         sent_version: u32,
         current_version: u32,
+        witness: u32,
     ) -> u32 {
         let bound = same(request, sent_request)
             && same(thread, sent_thread)
@@ -631,7 +687,9 @@ mod rules {
             && same(version, current_version);
         let outcome = match kind {
             SUCCESS => {
-                let ready = delegation_ready(project_fold, pending_classifications, awaiting_user);
+                let ready = delegation_ready(
+                    project_fold, queued, classifying, pending_target, scope_question, awaiting_user,
+                );
                 aggregate::step(aggregate_phase, aggregate::PUBLISH, ready)
             }
             FAILURE if aggregate_phase == FAILED_AGGREGATE => FAILED_AGGREGATE + 1,
@@ -641,7 +699,8 @@ mod rules {
         let delivered = report::step(
             delivery_phase,
             report::COMMIT,
-            bound && !published && outcome != 0,
+            bound && !published && kernel::reply_unit(witness) && outcome != 0
+                && !delegation_pending(queued, classifying, pending_target, scope_question),
         );
         if delivered == 7 {
             outcome
@@ -715,6 +774,18 @@ mod rules {
 
     #[cfg(verus_keep_ghost)]
     verus! {
+        fn structured_owner_receipt(id: u32, kind: u32, original: u32, fallback: u32)
+            requires id != 0, kind == DELEGATE || kind == CHANGE || kind == PLAN, kernel::visible(fallback),
+        {
+            let receipt = delegation_owner_reply(kind, original, fallback);
+            assert(kernel::visible(original) ==> receipt == ORIGINAL_TEXT);
+            assert(!kernel::visible(original) ==> receipt == RENDERED_TEXT);
+            let body = if receipt == ORIGINAL_TEXT { original } else { fallback };
+            kernel::complete_visible_turn(id, body);
+            let missing = delegation_owner_reply(kind, 0, 0);
+            assert(missing == 0);
+        }
+
         fn no_stale_success(request: u32, origin: u32, message: u32, report_id: u32,
                             targets: u32, version: u32, correction: u32,
                             author: u32, reviewer: u32, attempt: u32)
@@ -728,7 +799,7 @@ mod rules {
             let verified = delegation_fold_work(1,true,1,author,4,attempt,attempt,version,version,
                                                  version,true,4,reviewer,version);
             let eligible = delegation_fold_project(1,true,1,3,verified,0,0);
-            let ready = delegation_ready(eligible,0,false);
+            let ready = delegation_ready(eligible,0,0,false,false,false);
             assert(ready);
             let old = delegation_fold_work(1,true,1,author,4,attempt,attempt,correction,version,
                                             version,true,4,reviewer,version);
@@ -737,17 +808,19 @@ mod rules {
             assert(old == 0 && old_review == 0);
             let blocked = delegation_fold_project(1,true,1,3,old,0,0);
             let more = delegation_fold_project(blocked,true,2,3,verified,0,0);
-            let cannot_override = delegation_ready(more,0,false);
+            let cannot_override = delegation_ready(more,0,0,false,false,false);
             assert(!cannot_override);
-            let pending = delegation_publish(5,3,1,false,eligible,1,false,request,request,origin,origin,
-                message,message,report_id,report_id,targets,targets,version,version,version);
-            let stale = delegation_publish(5,3,1,false,eligible,0,false,request,request,origin,origin,
-                message,message,report_id,report_id,targets,targets,version,version,correction);
-            assert(pending == 0 && stale == 0);
-            let accepted = delegation_publish(5,3,1,false,eligible,0,false,request,request,origin,origin,
-                message,message,report_id,report_id,targets,targets,version,version,version);
-            let repeated = delegation_publish(6,accepted-1,1,true,eligible,0,false,request,request,origin,origin,
-                message,message,report_id,report_id,targets,targets,version,version,version);
+            let pending = delegation_publish(5,3,1,false,eligible,1,0,false,false,false,request,request,origin,origin,
+                message,message,report_id,report_id,targets,targets,version,version,version,66);
+            let stale = delegation_publish(5,3,1,false,eligible,0,0,false,false,false,request,request,origin,origin,
+                message,message,report_id,report_id,targets,targets,version,version,correction,1);
+            let blank = delegation_publish(5,3,1,false,eligible,0,0,false,false,false,request,request,origin,origin,
+                message,message,report_id,report_id,targets,targets,version,version,version,0);
+            assert(pending == 0 && stale == 0 && blank == 0);
+            let accepted = delegation_publish(5,3,1,false,eligible,0,0,false,false,false,request,request,origin,origin,
+                message,message,report_id,report_id,targets,targets,version,version,version,66);
+            let repeated = delegation_publish(6,accepted-1,1,true,eligible,0,0,false,false,false,request,request,origin,origin,
+                message,message,report_id,report_id,targets,targets,version,version,version,66);
             assert(accepted == 5 && repeated == 0);
         }
 
@@ -795,7 +868,7 @@ mod rules {
             let grant = delegation_approval_issue(true,false);
             let blocked = delegation_use_operation(grant,2,0,1,turn,turn,false,!answer,true);
             let allowed = delegation_use_operation(grant,2,0,1,turn,turn,false,!sibling,true);
-            let no_final = delegation_ready(2,0,hold);
+            let no_final = delegation_ready(2,0,0,false,false,hold);
             assert(blocked == 0 && allowed == 5 && !no_final);
         }
 

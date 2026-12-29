@@ -173,7 +173,7 @@ export class Conversation {
     changes: Partial<Pick<Turn, 'reply' | 'agent' | 'error'>>,
     session?: Uint8Array,
   ) {
-    const phase = this.decide(this.last, id, event)
+    const phase = this.decide(this.last, id, event, changes.reply?.text)
     if (!this.last || !phase) return false
     let next = { ...this.last, ...changes, phase }
     try {

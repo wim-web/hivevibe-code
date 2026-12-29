@@ -259,6 +259,43 @@ test('question answers bind to the sender and revision while approvals bind to t
   assert.equal(policy.consumeApproval({ ...approval, inScope: false }), false)
 })
 
+test('only the initiating or addressed request may resume after a confirmed release', () => {
+  const paused = { id: 'A', paused: '停止中' }
+  assert.ok(policy.resumeInput(paused, 'A', undefined, true, 0))
+  assert.ok(policy.resumeInput(paused, undefined, 'A', true, 0))
+  assert.ok(!policy.resumeInput(paused, 'B', 'B', true, 0))
+  assert.ok(!policy.resumeInput(paused, 'A', 'A', false, 0))
+  assert.ok(!policy.resumeInput(paused, 'A', 'A', true, 1))
+  assert.ok(!policy.resumeInput(paused, 'A', 'A', true, 2 ** 32))
+  assert.ok(!policy.resumeInput({ id: 'A' }, 'A', 'A', true, 0))
+})
+
+test('the Wasm owner reply decision requires visible text for every proposal kind', () => {
+  const original = '  本人への返答\n'
+  const rendered = '  表示する内容\n'
+  for (const kind of ['delegate', 'change', 'plan'] as const) {
+    assert.equal(policy.ownerReply(kind, '　\n', rendered), rendered)
+    assert.equal(policy.ownerReply(kind, original, rendered), original)
+    assert.equal(policy.ownerReply(kind, undefined, '　'), null)
+  }
+  for (const kind of ['answer', 'clarify', 'summary'] as const) {
+    assert.equal(policy.ownerReply(kind, original, rendered), original)
+    assert.equal(policy.ownerReply(kind, '', rendered), null)
+  }
+  assert.equal(policy.ownerReply('work', original, rendered), rendered)
+  assert.equal(policy.ownerReply('work', '', rendered), null)
+  assert.equal(policy.ownerReply('work', original, '　'), null)
+  const choose = kernel.exports.delegation_owner_reply
+  assert.ok(typeof choose === 'function')
+  assert.equal(choose(99, 1, 1), 0)
+  const fallback = '訂'.charCodeAt(0) + 1
+  for (const witness of [0, ' '.charCodeAt(0) + 1, 0x3001, 0xfeff + 1, 0x10001]) {
+    assert.equal(choose(1, witness, fallback), 0)
+    assert.equal(choose(5, witness, fallback), 2)
+    assert.equal(choose(6, witness, 0), 0)
+  }
+})
+
 test('commit rechecks all current work, revisions, reviews, recipient IDs, and publication state', () => {
   const a = {
     workId: 'A',
@@ -274,7 +311,8 @@ test('commit rechecks all current work, revisions, reviews, recipient IDs, and p
   }
   const b = { ...a, workId: 'B', threadId: 'thread B', review: undefined }
   const project = { projectId: 'project', required: true, deliveryPhase: 3, works: [a, b] }
-  const snapshot = { projects: [project], pendingClassifications: 0, awaitingUser: false }
+  const inputs = { queue: [], classifying: 0, pendingTarget: false, scopeQuestion: false }
+  const snapshot = { projects: [project], inputs, awaitingUser: false }
   const key = {
     requestId: 'request',
     threadId: 'origin',
@@ -284,6 +322,7 @@ test('commit rechecks all current work, revisions, reviews, recipient IDs, and p
     version: 2,
   }
   const publication: Publication = {
+    text: '最終報告',
     snapshot,
     expected: key,
     received: key,
@@ -296,6 +335,33 @@ test('commit rechecks all current work, revisions, reviews, recipient IDs, and p
   assert.equal(policy.ready(snapshot), true)
   assert.deepEqual(policy.commitReport(publication), { aggregatePhase: 4, deliveryPhase: 6 })
   assert.equal(policy.canPublish(publication), true)
+  for (const [kind, aggregatePhase] of [
+    ['success', 3],
+    ['failed', 6],
+    ['cancelled', 8],
+  ] as const) {
+    for (const outstanding of [
+      { ...inputs, queue: [{ state: 'unclassified' as const }] },
+      { ...inputs, queue: [{ state: 'deferred' as const }] },
+      { ...inputs, classifying: 1 },
+      { ...inputs, classifying: 2 ** 32 },
+      { ...inputs, pendingTarget: true },
+      { ...inputs, scopeQuestion: true },
+    ]) {
+      const pending = { ...snapshot, inputs: outstanding }
+      assert.equal(
+        policy.commitReport({ ...publication, kind, aggregatePhase, snapshot: pending }),
+        null,
+        kind,
+      )
+      assert.equal(policy.ready(pending), false)
+    }
+    for (const text of ['', ' \n　']) {
+      const blank = { ...publication, kind, aggregatePhase, text }
+      assert.equal(policy.commitReport(blank), null, kind)
+      assert.equal(policy.canPublish(blank), false, kind)
+    }
+  }
   assert.equal(policy.canPublish({ ...publication, deliveryPhase: 6 }), false)
   assert.equal(policy.canPublish({ ...publication, published: true }), false)
   assert.equal(policy.canPublish({ ...publication, currentVersion: 3 }), false)
@@ -307,7 +373,7 @@ test('commit rechecks all current work, revisions, reviews, recipient IDs, and p
 
   const noProjects = { ...snapshot, projects: [] }
   const blocked = [
-    { ...snapshot, pendingClassifications: 1 },
+    { ...snapshot, inputs: { ...inputs, classifying: 1 } },
     { ...snapshot, awaitingUser: true },
     noProjects,
     { ...snapshot, projects: [{ ...project, required: false }] },
@@ -484,10 +550,19 @@ test('all sixteen diagrams have an executable kernel, including the existing Tur
   assert.equal(transitions.length, 11)
   for (const [, from, to, event] of transitions) {
     const phase = phases[Number(from)]
-    const current = phase ? { id: 1, phase } : undefined
+    const reply = { role: 'assistant' as const, text: '回答' }
+    const current = phase ? { id: 1, phase, reply: phase === 'answered' ? reply : null } : undefined
     assert.ok(event && ['start', 'settle', 'reply', 'update', 'stop', 'fail'].includes(event))
     const id = event === 'start' && current ? 2 : 1
-    assert.equal(kernel(current, id, event as import('../src/host/kernel.ts').TurnEvent), phases[Number(to)])
+    assert.equal(
+      kernel(
+        current,
+        id,
+        event as import('../src/host/kernel.ts').TurnEvent,
+        event === 'reply' ? reply.text : undefined,
+      ),
+      phases[Number(to)],
+    )
   }
 })
 
