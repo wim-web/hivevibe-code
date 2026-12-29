@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { OwnerRtcConfig } from "../../../Remote/src/shared/rtc";
 import { t } from "../i18n";
-import { cloudflareCli } from "./cloudflareCli";
+import { cloudflareCli, type CloudflareCli } from "./cloudflareCli";
 import { CloudflareSetupError, rtcConfig } from "./contract";
 import type { CloudflareOptions } from "./RemoteAccess";
 
@@ -63,9 +63,10 @@ function setupError(reason: unknown) {
 }
 
 export function cloudflareSetup(node: string, remote: string, client: string, run = cloudflareCli) {
-  return async ({ account, vault, previous, signal, progress, choose }: CloudflareOptions): Promise<OwnerRtcConfig> => {
+  return async ({ account, vault, previous, signal, progress, choose, onRevokeFailure }: CloudflareOptions): Promise<OwnerRtcConfig> => {
     const key = account + ".setup";
     const cwd = await mkdtemp(join(tmpdir(), "hvc-cloudflare-"));
+    let cli: CloudflareCli | undefined;
     try {
       const saved = await vault.get(key);
       let record = saved ? deployment.parse(JSON.parse(saved)) : undefined;
@@ -73,7 +74,7 @@ export function cloudflareSetup(node: string, remote: string, client: string, ru
           previous.turnID !== record.turn.turnID || previous.turnSecret !== record.turn.turnSecret ||
           !previous.origin.startsWith("https://" + record.name + "."))) throw new Error("accounts");
       signal.throwIfAborted();
-      const cli = run(node, join(remote, "node_modules/cf/bin/cf"), cwd, signal);
+      cli = run(node, join(remote, "node_modules/cf/bin/cf"), cwd, signal);
       await cli.login((url, code) => progress({ kind: "login", url, code }));
       signal.throwIfAborted();
       progress({ kind: "starting" });
@@ -115,7 +116,13 @@ export function cloudflareSetup(node: string, remote: string, client: string, ru
     } catch (error) {
       throw setupError(error);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      try {
+        await cli?.revoke();
+      } catch {
+        onRevokeFailure();
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
     }
   };
 }

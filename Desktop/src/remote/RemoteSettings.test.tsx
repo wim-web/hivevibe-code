@@ -78,6 +78,9 @@ it("sets up Cloudflare from the off state and guides approval and account select
     expect(invoke).not.toHaveBeenCalled();
     expect(host.textContent).toContain("All phones you pair share this setup.");
     expect(host.textContent).toContain("Cloudflare usage fees may apply.");
+    expect(host.textContent).toContain("Cloudflare CLI permission to edit Workers and Realtime");
+    expect(host.textContent).toContain("revoke the CLI tokens");
+    expect(host.textContent).toContain("Mac token and TURN key");
     expect(host.querySelector('input[type="password"]')).toBeNull();
     await click("Set up Cloudflare");
     expect(invoke).toHaveBeenLastCalledWith({ type: "setupCloudflare", update: false });
@@ -103,6 +106,7 @@ it("sets up Cloudflare from the off state and guides approval and account select
     expect(button("Update Worker")).toBeUndefined();
     await draw({ ...configured, rtcManaged: true, cloudflareError: "Cloudflare approval expired." });
     expect(host.textContent).toContain("Cloudflare is ready.");
+    expect(host.textContent).toContain("revoke the CLI tokens");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Cloudflare approval expired.");
     expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
     await click("Update Worker");

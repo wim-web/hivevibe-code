@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 export interface CloudflareCli {
   login(show: (url: string, code: string) => void): Promise<void>;
+  revoke(): Promise<void>;
   accounts(): Promise<{ id: string; name: string }[]>;
   deploy(accountID: string, workerName: string): Promise<string>;
   createTurn(accountID: string, name: string): Promise<{ turnID: string; turnSecret: string }>;
@@ -17,6 +18,9 @@ const accountIDSchema = z.string().regex(/^[0-9a-f]{32}$/i);
 const accountList = z.array(z.object({ id: accountIDSchema, name: z.string().min(1) }));
 const turnKey = z.object({ uid: z.string().min(1), secret: z.string().min(1) });
 const turnKeyList = z.array(z.object({ name: z.string().nullable() }));
+const profileToken = z.string().regex(/\S/).catch("");
+const oauthProfile = z.object({ refresh_token: profileToken, oauth_token: profileToken });
+const cfOAuthClientID = "cbca97e7-c331-4cdd-8fd8-e25a451b98bf";
 const maximumOutput = 1024 * 1024;
 const commandTimeout = 60_000;
 const loginTimeout = 330_000;
@@ -79,6 +83,7 @@ export function cloudflareCli(nodePath: string, cliPath: string, cwd: string, si
   };
 
   let setup: Promise<unknown> | undefined;
+  let approvalOffered = false;
 
   async function run(
     operation: Operation,
@@ -135,6 +140,7 @@ export function cloudflareCli(nodePath: string, cliPath: string, cwd: string, si
             const prompt = devicePrompt(stderr.slice(0, 8192));
             if (!prompt) return;
             prompted = true;
+            approvalOffered = true;
             options.show(prompt.url, prompt.code);
           } catch {
             fail();
@@ -169,6 +175,34 @@ export function cloudflareCli(nodePath: string, cliPath: string, cwd: string, si
         "auth", "login", "--device", "--no-browser", "--no-use-keyring",
         "--scopes", "account:read", "workers:write", "workers_scripts:write", "realtime.write",
       ], loginTimeout, { show });
+    },
+    async revoke() {
+      let profile: z.infer<typeof oauthProfile>;
+      try {
+        const json = await readFile(join(config, "cloudflare/config/default.json"), "utf8");
+        profile = oauthProfile.parse(JSON.parse(json));
+      } catch (error) {
+        if (!approvalOffered && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw new Error("revoke");
+      }
+      let complete = true;
+      for (const [hint, token] of [["refresh_token", profile.refresh_token], ["access_token", profile.oauth_token]] as const) {
+        if (!token) {
+          complete = false;
+          continue;
+        }
+        try {
+          const response = await fetch("https://dash.cloudflare.com/oauth2/revoke", {
+            method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000),
+            body: new URLSearchParams({ client_id: cfOAuthClientID, token_type_hint: hint, token }),
+          });
+          if (!response.ok) complete = false;
+          await response.body?.cancel();
+        } catch {
+          complete = false;
+        }
+      }
+      if (!complete) throw new Error("revoke");
     },
     async accounts() {
       const pageSize = 50;

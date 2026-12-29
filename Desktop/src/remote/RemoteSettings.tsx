@@ -123,13 +123,17 @@ function CloudflareSettings({ status, busy, request, openExternal, openFailed }:
   const setup = status.cloudflareSetup;
   const step = setup?.step;
   const update = Boolean(status.rtcManaged && status.rtcOrigin);
+  const approval = t(
+    "Approval gives the Cloudflare CLI permission to edit Workers and Realtime. When setup ends, the app asks Cloudflare to revoke the CLI tokens.",
+    "承認すると Cloudflare CLI に Workers と Realtime の書き込み権限を与えます。完了時も中断時も、アプリは Cloudflare に CLI トークンの失効を要求します。",
+  );
   return <Row title={t("Phone access with Cloudflare", "Cloudflare でスマホから接続")} description={step
     ? <span role="status">{cloudflareProgress(step)}</span>
     : update
-      ? t("Cloudflare is ready. Turn on remote access to pair a phone. Updating the Worker saves the TURN key as a Worker secret and keeps your paired devices.",
-        "リモートアクセスをオンにすると、スマホをペアリングできます。更新時は TURN キーを Worker のシークレットに保存し、既存のペアリングを引き継ぎます。")
-      : t("Approve in your browser to deploy a Worker and save a TURN key as a Worker secret. All phones you pair share this setup. Cloudflare usage fees may apply.",
-        "ブラウザで承認すると、Worker を公開し、TURN キーを Worker のシークレットに保存します。スマホは QR コードと 8 桁のコードで追加できます。利用量に応じて Cloudflare の料金がかかる場合があります。")}
+      ? t(`Cloudflare is ready. Turn on remote access to pair a phone. Worker updates keep your pairings. ${approval}`,
+        `リモートアクセスをオンにすると、スマホをペアリングできます。Worker を更新してもペアリングは残ります。${approval}`)
+      : t(`${approval} The app deploys a Worker and saves the Mac token and TURN key in Keychain and as Worker secrets. All phones you pair share this setup. Cloudflare usage fees may apply.`,
+        `${approval}アプリは Worker を公開し、Mac の接続用トークンと TURN キーをキーチェーンと Worker のシークレットに保存します。利用量に応じて Cloudflare の料金がかかる場合があります。`)}
     body={step?.kind === "login" ? <div className="flex flex-wrap items-center gap-3 py-2">
       <strong className="hvc-remote-code select-text">{step.code}</strong>
       <a className="text-sm underline" href={step.url} target="_blank" rel="noreferrer noopener"

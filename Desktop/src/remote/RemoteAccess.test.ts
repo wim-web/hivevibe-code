@@ -180,6 +180,29 @@ describe("Cloudflare setup", () => {
     expect(entries.size).toBe(0);
   });
 
+  test.each(["success", "failure", "cancellation"] as const)("shows the revocation warning after %s", async outcome => {
+    const { access, entries } = await setupFixture(async ({ choose, onRevokeFailure }) => {
+      try {
+        if (outcome === "cancellation") await choose(accounts);
+        if (outcome === "failure") throw new CloudflareSetupError("Worker deployment failed.");
+        return config;
+      } finally {
+        onRevokeFailure();
+      }
+    });
+    const { cloudflareSetup } = await access.invoke({ type: "setupCloudflare", update: false });
+    if (outcome === "cancellation") await access.invoke({ type: "cancelCloudflare", attempt: cloudflareSetup!.id });
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    expect(access.status().cloudflareError).toContain("Cloudflare Profile → Access Management → Connected Applications");
+    if (outcome === "failure") expect(access.status().cloudflareError).toContain("Worker deployment failed.");
+    if (outcome === "success") {
+      expect(access.status().rtcOrigin).toBe(config.origin);
+      expect([...entries.values()].map(value => JSON.parse(value))).toEqual([config]);
+    } else {
+      expect(entries.size).toBe(0);
+    }
+  });
+
   test("shows safe feedback and preserves a manual setup", async () => {
     const setup = vi.fn()
       .mockRejectedValueOnce(new Error(config.turnSecret))

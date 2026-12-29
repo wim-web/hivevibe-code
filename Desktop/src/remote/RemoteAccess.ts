@@ -84,6 +84,7 @@ export type PeerFactory = (receive: (id: string, packet: FromPeer) => void, fail
 export interface CloudflareOptions {
   signal: AbortSignal;
   progress: (step: CloudflareStep) => void;
+  onRevokeFailure: () => void;
   choose: (accounts: { id: string; name: string }[]) => Promise<string>;
   vault: CredentialVault;
   account: string;
@@ -557,6 +558,7 @@ export class RemoteAccess {
   private async runCloudflare(attempt: CloudflareAttempt, setup: NonNullable<RemoteAccessOptions["setupCloudflare"]>,
     vault: CredentialVault, update: boolean): Promise<void> {
     const { signal } = attempt.controller;
+    let revokeFailed = false;
     try {
       signal.throwIfAborted();
       let saved: string | undefined;
@@ -573,6 +575,7 @@ export class RemoteAccess {
       signal.throwIfAborted();
       const result = await setup({
         signal, vault, account: this.rtcAccount, ...(previous && { previous }),
+        onRevokeFailure: () => { revokeFailed = true; },
         progress: step => {
           if (this.cloudflare !== attempt || signal.aborted || attempt.choose || attempt.state.step.kind === "saving") return;
           this.cloudflareStep(attempt, step.kind === "login" ? { kind: "login", url: step.url, code: step.code } : { kind: step.kind });
@@ -603,6 +606,13 @@ export class RemoteAccess {
         "Cloudflare setup could not finish. Try again.", "Cloudflare の設定を完了できませんでした。もう一度お試しください。",
       );
     } finally {
+      if (revokeFailed) {
+        const warning = t(
+          "Could not confirm that the setup tokens were revoked. If you approved the Cloudflare CLI, revoke its access in Cloudflare Profile → Access Management → Connected Applications.",
+          "セットアップ用トークンの失効を確認できませんでした。Cloudflare CLI を承認した場合は、Cloudflare の Profile → Access Management → Connected Applications でその許可を取り消してください。",
+        );
+        this.cloudflareError = this.cloudflareError ? this.cloudflareError + " " + warning : warning;
+      }
       attempt.choose?.reject(new Error("Cloudflare setup ended"));
       attempt.choose = undefined;
       this.cloudflare = undefined;

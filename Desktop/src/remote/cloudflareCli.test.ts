@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   await rm(cwd, { recursive: true, force: true });
 });
 
@@ -75,6 +76,67 @@ describe("Cloudflare CLI", () => {
     const show = vi.fn();
     await expect(cli.login(show)).rejects.toThrow(/^login$/);
     expect(show).not.toHaveBeenCalled();
+  });
+
+  const prompt = 'console.error("To authorize cf, please visit:\\nhttps://dash.cloudflare.com/device\\nand enter the code:\\nABCD-EFGH");';
+  const tokens = { refresh_token: "refresh+/=&", oauth_token: "access+/=&" };
+  async function writeProfile(profile: unknown) {
+    const dir = join(cwd, "config/cloudflare/config");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "default.json"), JSON.stringify(profile));
+  }
+
+  it("revokes the latest private profile's refresh and access tokens after cancellation", async () => {
+    const controller = new AbortController();
+    const cli = await fakeCLI(prompt, controller.signal);
+    await cli.login(vi.fn());
+    await writeProfile(tokens);
+    controller.abort();
+    const post = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", post);
+    await cli.revoke();
+    const requests = post.mock.calls.map(([url, init]) => new Request(url, init));
+    expect(requests).toHaveLength(2);
+    for (const [i, request] of requests.entries()) {
+      expect(request.url).toBe("https://dash.cloudflare.com/oauth2/revoke");
+      expect(request.method).toBe("POST");
+      expect(request.redirect).toBe("error");
+      expect(request.signal.aborted).toBe(false);
+      expect(request.headers.get("content-type")).toMatch(/^application\/x-www-form-urlencoded/);
+      expect(Object.fromEntries(await request.formData())).toEqual({
+        client_id: "cbca97e7-c331-4cdd-8fd8-e25a451b98bf", token_type_hint: i === 0 ? "refresh_token" : "access_token",
+        token: i === 0 ? tokens.refresh_token : tokens.oauth_token,
+      });
+    }
+  });
+
+  it.each([
+    { profile: tokens, statuses: [403, 200], sent: ["refresh_token", "access_token"] },
+    { profile: tokens, statuses: [0, 200], sent: ["refresh_token", "access_token"] },
+    { profile: { oauth_token: tokens.oauth_token }, statuses: [200], sent: ["access_token"] },
+    { profile: { ...tokens, oauth_token: [] }, statuses: [200], sent: ["refresh_token"] },
+    { profile: { api_token: "other-secret" }, statuses: [], sent: [] },
+  ])("revokes every available OAuth token and redacts incomplete cleanup %#", async ({ profile, statuses, sent }) => {
+    const cli = await fakeCLI("");
+    await writeProfile(profile);
+    const post = vi.fn<typeof fetch>();
+    for (const status of statuses) {
+      if (status) post.mockResolvedValueOnce(new Response("private details", { status }));
+      else post.mockRejectedValueOnce(new Error(tokens.refresh_token));
+    }
+    vi.stubGlobal("fetch", post);
+    await expect(cli.revoke()).rejects.toThrow(/^revoke$/);
+    expect(post.mock.calls.map(([, init]) => (init?.body as URLSearchParams).get("token_type_hint"))).toEqual(sent);
+  });
+
+  it("treats a missing profile after device approval was offered as unconfirmed", async () => {
+    const cli = await fakeCLI(prompt + "process.exitCode = 1;");
+    const post = vi.fn();
+    vi.stubGlobal("fetch", post);
+    await cli.revoke();
+    await expect(cli.login(vi.fn())).rejects.toThrow(/^login$/);
+    await expect(cli.revoke()).rejects.toThrow(/^revoke$/);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("loads every account page and returns only account identity", async () => {

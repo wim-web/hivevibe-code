@@ -13,6 +13,14 @@
 
 HiveVibe Code がスマホ用の画面と接続処理を専用の Worker に公開します。新しい TURN キーを発行し、接続に必要な値を Mac のキーチェーンに保存します。手元の TURN キーをそのまま使いたい場合は、[手動設定](#手動で設定する)を参照してください。
 
+### Cloudflare に許可する権限
+
+初回設定と Worker の更新時に、Cloudflare CLI がアカウント情報の読み取り、Workers と Realtime への書き込み、トークンの更新を要求します。この書き込み権限は HiveVibe Code 用の Worker と TURN キーだけに限定されません。承認画面で対象のアカウントを確認してください。
+
+アプリは設定ごとに専用の一時フォルダを使います。完了、エラー、キャンセルのいずれでも、取得した OAuth トークンの[失効を Cloudflare に要求](https://developers.cloudflare.com/fundamentals/oauth/integrate-with-cloudflare/)してから一時フォルダを削除します。普段使っている CLI のログイン情報は使いません。
+
+失効の警告が出た場合、アプリを強制終了した場合、旧版で自動設定した場合は、Cloudflare の[接続済みアプリ](https://dash.cloudflare.com/profile/access-management/authorization)で権限を確認できます。不要な CLI の認可を取り消しても、公開済みの Worker、TURN キー、スマホのペアリングは残ります。
+
 ## Mac を追加する
 
 登録済みのどの Mac でも新しい Mac を承認できます。追加した Mac も同じ Worker と TURN を使えるため、自分で管理している Mac だけを登録してください。
@@ -61,7 +69,8 @@ iPhone で通知を受け取る場合は、Safari のペアリング画面で **
 
 - Worker はスマホ用のコードを配信し、接続を確立するまでの情報を中継します。Worker を変更できる人はスマホ上で動くコードを変更できるため、自分で管理する専用のオリジンを使ってください。
 - 接続情報は QR コードの招待情報または登録済み端末の情報で認証・暗号化します。会話、添付ファイル、承認操作は WebRTC の暗号化されたデータチャネルを流れます。直接接続できない場合の [TURN 中継](https://developers.cloudflare.com/realtime/turn/faq/) では IP アドレスや接続時刻などの情報は中継側に見えます。通知は別途 Web Push で送ります。
-- 自動設定した Mac のキーチェーンと Worker のシークレットに、その Mac 用のトークンと TURN キーを保存します。Worker は追加した Mac の名前と登録 ID を保存します。追加した Mac は自分のキーチェーンに保存した専用トークンで、Worker から有効期間 1 時間の TURN 認証情報を取得します。
+- `HVC_HOST_TOKEN` は自動設定した Mac が生成し、キーチェーンと Worker のシークレットに保存します。これを持つ人は、その Mac として Worker に接続し、新しい Mac の登録を承認できます。Cloudflare のアカウント設定や Worker のコードを変更する権限はありません。スマホにはこの値を渡しません。
+- TURN キーも自動設定した Mac のキーチェーンと Worker のシークレットに保存します。Worker は追加した Mac の名前と登録 ID を保存します。追加した Mac は自分のキーチェーンに保存した専用トークンで、Worker から有効期間 1 時間の TURN 認証情報を取得します。
 - スマホは Mac ごとの再接続用トークンをブラウザのサイトデータに保存します。サイトデータを削除したら再ペアリングが必要です。Worker のドメインを手放す前に端末を削除し、サイトデータを消してください。
 
 ## 手動で設定する

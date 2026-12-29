@@ -24,7 +24,7 @@ function fixture() {
   const controller = new AbortController();
   const choose = vi.fn(async () => accountID);
   const progress = vi.fn();
-  const options: CloudflareOptions = { signal: controller.signal, progress, choose, vault, account: "this-mac" };
+  const options: CloudflareOptions = { signal: controller.signal, progress, choose, vault, account: "this-mac", onRevokeFailure: vi.fn() };
   const cli = {
     login: vi.fn(async (show: (url: string, code: string) => void) => show("https://dash.cloudflare.com/authorize", "ACBD")),
     revoke: vi.fn(async () => {}),
@@ -87,6 +87,7 @@ test("the Worker receives the host and TURN credentials only as secrets on setup
   expect(next).toEqual(first);
   expect(secret).toBe(first.hostToken);
   expect(cli.deploy).toHaveBeenCalledTimes(2);
+  expect(cli.revoke).toHaveBeenCalledTimes(2);
   expect(cli.deploy.mock.calls[1]).toEqual(cli.deploy.mock.calls[0]);
   expect(cli.createTurn).toHaveBeenCalledOnce();
   expect(JSON.stringify(vi.mocked(options.progress).mock.calls)).not.toContain(first.hostToken);
@@ -94,8 +95,10 @@ test("the Worker receives the host and TURN credentials only as secrets on setup
 
 test("retry after a deployment failure reuses the same Worker without creating extra keys", async () => {
   const { setup, options, cli, run } = fixture();
-  cli.deploy.mockRejectedValueOnce(new Error("CLI output with secret values"));
-  await expect(setup(options)).rejects.toBeInstanceOf(CloudflareSetupError);
+  cli.deploy.mockRejectedValueOnce(new Error("deploy"));
+  cli.revoke.mockRejectedValueOnce(new Error("private OAuth token"));
+  await expect(setup(options)).rejects.toThrow("Worker deployment failed");
+  expect(options.onRevokeFailure).toHaveBeenCalledExactlyOnceWith();
   expect(existsSync(run.mock.calls[0]![2])).toBe(false);
   expect(cli.createTurn).toHaveBeenCalledOnce();
   const result = await setup(options);
@@ -123,6 +126,15 @@ test("fails closed on cancel, wrong account or a missing local owner record", as
   await expect(setup({ ...options, choose: async () => "bad" })).rejects.toThrow();
   cli.accounts.mockImplementationOnce(async () => { controller.abort(); return accounts; });
   await expect(setup(options)).rejects.toThrow();
+  expect(cli.revoke).toHaveBeenCalledTimes(2);
   expect(cli.createTurn).not.toHaveBeenCalled();
   expect(cli.deploy).not.toHaveBeenCalled();
+});
+
+test("attempts revocation when the login command fails", async () => {
+  const { setup, options, cli, run } = fixture();
+  cli.login.mockRejectedValueOnce(new Error("login"));
+  await expect(setup(options)).rejects.toThrow("Cloudflare sign-in failed");
+  expect(cli.revoke).toHaveBeenCalledOnce();
+  expect(existsSync(run.mock.calls[0]![2])).toBe(false);
 });
