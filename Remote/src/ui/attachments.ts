@@ -1,3 +1,4 @@
+import { remoteFetch } from "../peer/connection";
 import { maxFilesPerMessage, maxUploadBytes, type Message, type QuoteRef, type Upload } from "../shared/protocol";
 import type { Text } from "./text";
 
@@ -29,7 +30,7 @@ const none: Attachment[] = [];
 /** Sends a file to the server, which answers with the name it keeps it under. */
 async function post(file: Blob): Promise<UploadOutcome> {
   try {
-    const response = await fetch("/api/upload", { method: "POST", body: file, headers: { "content-type": "application/octet-stream" } });
+    const response = await remoteFetch("/api/upload", { method: "POST", body: file, headers: { "content-type": "application/octet-stream" } });
     const answer = (await response.json().catch(() => ({}))) as { id?: string; error?: string };
     if (response.ok && answer.id) return { ok: true, id: answer.id };
     return { ok: false, error: answer.error ?? "failed" };

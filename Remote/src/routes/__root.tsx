@@ -1,6 +1,7 @@
 import { HeadContent, Outlet, Scripts, createRootRoute, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, type ReactNode } from "react";
+import { invitation, phone, readAccess, usingRtc } from "../peer/connection";
 import { discardUpload, getSession } from "../api";
 import styles from "../styles.css?url";
 import { attachments } from "../ui/attachments";
@@ -94,22 +95,43 @@ function Shell({ japanese, children }: { japanese: boolean; children: ReactNode 
   return (
     <html lang={japanese ? "ja" : "en"}>
       <head><HeadContent /></head>
-      <body>{children}<Scripts /></body>
+      <body>{children}{!usingRtc && <Scripts />}</body>
     </html>
   );
 }
 
 function Unreachable() {
   const router = useRouter();
+  useEffect(() => {
+    if (!usingRtc || !readAccess()) return;
+    const retry = () => { if (document.visibilityState === "visible") void router.invalidate(); };
+    const timer = setInterval(retry, 10_000);
+    window.addEventListener("online", retry);
+    return () => { clearInterval(timer); window.removeEventListener("online", retry); };
+  }, [router]);
   const japanese = typeof navigator !== "undefined" && navigator.language.startsWith("ja");
   return (
     <Shell japanese={japanese}>
       <main className="center">
         <h1>{japanese ? "Mac に接続できません。" : "Can’t reach your Mac."}</h1>
-        <p className="muted">
+        {usingRtc ? <>
+          <p className="muted">{japanese
+            ? "Mac が起動中か確認してください。初めての接続では、Mac に表示された QR コードを読み取るか、リンクを貼り付けてください。"
+            : "Check that your Mac is awake. To pair, scan the QR code on your Mac or paste its link here."}</p>
+          <input aria-label={japanese ? "ペアリングリンク" : "Pairing link"} type="password" autoComplete="off"
+            placeholder={japanese ? "リンクを貼り付け" : "Paste pairing link"}
+            onChange={event => {
+              const url = URL.parse(event.target.value.trim());
+              if (url?.origin === location.origin && invitation(url.hash)) {
+                phone.reset();
+                history.replaceState(history.state, "", "/" + url.hash);
+                location.reload();
+              }
+            }} />
+        </> : <p className="muted">
           {japanese ? "Mac で HiveVibe Code が開いていること、両方のデバイスで Tailscale が接続されていることを確かめてください。"
             : "Check that HiveVibe Code is open on your Mac and that Tailscale is connected on both devices."}
-        </p>
+        </p>}
         <button type="button" className="primary" onClick={() => void router.invalidate()}>{japanese ? "再試行" : "Try again"}</button>
       </main>
     </Shell>

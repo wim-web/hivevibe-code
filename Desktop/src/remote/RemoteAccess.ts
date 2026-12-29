@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +13,9 @@ import { notificationKinds, type AppCommand, type AppEvent, type AppUpdate, type
 import type { Snapshot } from "../domain";
 import { t } from "../i18n";
 import { repository } from "../update/release";
-import { remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
+import type { FromPeer, RtcConfig, ToPeer } from "../../../Remote/src/shared/rtc";
+import type { CredentialVault } from "../providers/credentials";
+import { rtcConfig, remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
 import { RemoteTailscale } from "./RemoteTailscale";
 import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
@@ -29,6 +31,8 @@ const savedDevice = device.extend({
   pushThisDeviceOnly: z.boolean().optional().catch(true),
 });
 const settingsSchema = z.object({
+  mode: z.enum(["tailscale", "webrtc"]).default("tailscale"),
+  rtcOrigin: z.string().optional(),
   enabled: z.boolean().nullish().transform((value) => value ?? false),
   port: port.nullish().transform((value) => value ?? undefined),
   served: z.object({ httpsPort: port, localPort: port }).nullish().transform((value) => value ?? undefined),
@@ -64,7 +68,14 @@ function saveSettings(root: string, settings: Settings) {
   }
 }
 
+export type PeerFactory = (receive: (id: string, packet: FromPeer) => void, failed: () => void) => {
+  send(id: string, packet: ToPeer): void;
+  close(): void;
+};
+
 interface Server {
+  peer?: ReturnType<PeerFactory>;
+  phoneKey?: string;
   child: ChildProcessWithoutNullStreams;
   input: ReturnType<typeof createInterface>;
   uploads: string;
@@ -87,12 +98,16 @@ export interface RemoteAccessOptions extends FeedOptions {
   resizeImage?: ResizeImage;
   readSentImage?: ReadSentImage;
   onChange?: () => void;
+  vault?: CredentialVault;
+  peerFactory?: PeerFactory;
   findTailscale?: () => RemoteTailscale | undefined;
   clock?: () => number;
 }
 
 export class RemoteAccess {
   private settings: Settings;
+  private readonly rtcAccount: string;
+  private editingRtc = false;
   private phase: RemotePhase = { kind: "off" };
   private pairing?: RemotePairing;
   private pairingNotice?: "attempts";
@@ -110,6 +125,7 @@ export class RemoteAccess {
 
   constructor(private readonly options: RemoteAccessOptions) {
     this.settings = loadSettings(options.root);
+    this.rtcAccount = "remote.webrtc." + createHash("sha256").update(options.root).digest("hex");
     this.clock = options.clock ?? Date.now;
   }
 
@@ -119,9 +135,10 @@ export class RemoteAccess {
 
   status(): RemoteResponse {
     return {
+      mode: this.settings.mode, rtcOrigin: this.settings.rtcOrigin,
       enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
       pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
-      devices: this.settings.devices.map(({ id, name, login, pairedAt, lastSeenAt, push, pushKinds }) =>
+      devices: this.settings.devices.filter(device => !!device.webrtc === (this.settings.mode === "webrtc")).map(({ id, name, login, pairedAt, lastSeenAt, push, pushKinds }) =>
         ({ id, name, login, pairedAt, lastSeenAt, notifications: Boolean(push) && pushKinds?.length !== 0 })),
     };
   }
@@ -129,7 +146,37 @@ export class RemoteAccess {
   async invoke(value: unknown): Promise<RemoteResponse> {
     const request = remoteRequest.parse(value);
     if (this.terminated) return this.status();
+    if (this.editingRtc) return this.status();
     switch (request.type) {
+      case "transport":
+        if (this.settings.enabled) break;
+        this.settings.mode = request.mode;
+        this.save();
+        break;
+      case "saveRtc":
+      case "forgetRtc": {
+        if (this.settings.enabled) break;
+        const { vault, peerFactory } = this.options;
+        if (!vault || !peerFactory) throw new Error(t("WebRTC is unavailable here.", "この環境では WebRTC を利用できません。"));
+        this.editingRtc = true;
+        try {
+          if (request.type === "saveRtc") {
+            await vault.set(this.rtcAccount, JSON.stringify(request.config));
+            this.settings.rtcOrigin = request.config.origin;
+            this.settings.mode = "webrtc";
+          } else {
+            await vault.remove(this.rtcAccount);
+            delete this.settings.rtcOrigin;
+            this.settings.devices = this.settings.devices.filter(device => !device.webrtc);
+          }
+          this.save();
+        } catch {
+          throw new Error(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
+        } finally {
+          this.editingRtc = false;
+        }
+        break;
+      }
       case "setEnabled":
         if (request.enabled === this.settings.enabled) break;
         this.settings.enabled = request.enabled;
@@ -146,15 +193,20 @@ export class RemoteAccess {
       case "retry":
         if (!this.settings.enabled) break;
         this.resetRetries();
-        if (this.server?.listeningSince !== undefined) this.connect(this.server);
+        if (this.settings.mode === "webrtc") {
+          this.closeServer();
+          this.startServer();
+        } else if (this.server?.listeningSince !== undefined) this.connect(this.server);
         else if (!this.server) this.startServer();
         break;
       case "startPairing":
         if (this.phase.kind === "ready" && this.server && !this.pairing) {
           const code = String(randomInt(100_000_000)).padStart(8, "0");
-          this.pairing = { code, expiresAt: this.clock() + pairingLifetime };
+          const invitation = this.server.phoneKey ? randomBytes(32).toString("base64url") : undefined;
+          const address = invitation ? this.phase.address + "/#hvc=" + this.server.phoneKey + "." + invitation : undefined;
+          this.pairing = { code, expiresAt: this.clock() + pairingLifetime, ...(address && { address }) };
           this.pairingNotice = undefined;
-          this.send(this.server, { type: "pairing", ...this.pairing });
+          this.send(this.server, { type: "pairing", code, expiresAt: this.pairing.expiresAt, invitation });
           this.pairingTimer = setTimeout(() => this.cancelPairing(), pairingLifetime);
           this.pairingTimer.unref();
           this.publish();
@@ -197,6 +249,7 @@ export class RemoteAccess {
     const name = scope.project.kind === "scratch" ? "" : scope.project.title.replace(/\s+/g, " ").trim();
     const projectName = Array.from(name).slice(0, 120).join("") || undefined;
     for (const device of this.settings.devices) {
+      if (!!device.webrtc !== (this.settings.mode === "webrtc")) continue;
       const subscription = device.push;
       if (!subscription || (device.pushKinds && !device.pushKinds.includes(kind))) continue;
       if (device.pushThisDeviceOnly && device.id !== remoteDeviceID) continue;
@@ -310,10 +363,12 @@ export class RemoteAccess {
     this.save();
   }
 
-  private configure(server: Server, port: number, address?: string, hosts?: string[]): void {
+  private configure(server: Server, port: number, address?: string, hosts?: string[], rtc?: RtcConfig): void {
     this.send(server, {
-      type: "configure", port, origins: address ? [address] : [], hosts: hosts ?? [],
-      devices: address ? undefined : this.settings.devices.map(({ id, name, tokenHash, login }) => ({ id, name, tokenHash, login })),
+      type: "configure", port, rtc, origins: address ? [address] : [], hosts: hosts ?? [],
+      devices: address && !rtc ? undefined : this.settings.devices
+        .filter(device => !!device.webrtc === !!rtc)
+        .map(({ id, name, tokenHash, login, webrtc }) => ({ id, name, tokenHash, login, webrtc })),
       appName: this.options.appName ?? "HiveVibe Code", dev: this.options.dev ?? false, uploads: server.uploads,
     });
   }
@@ -324,7 +379,7 @@ export class RemoteAccess {
 
   private startServer(): void {
     this.setPhase({ kind: "starting" });
-    if (this.settings.port === undefined) {
+    if (this.settings.mode === "tailscale" && this.settings.port === undefined) {
       this.settings.port = randomInt(20_000, 45_000);
       this.save();
     }
@@ -368,7 +423,8 @@ export class RemoteAccess {
         if (event) this.receive(server, event);
       });
       input.on("error", () => failure("The server connection was interrupted."));
-      this.configure(server, this.settings.port);
+      if (this.settings.mode === "webrtc") void this.startRtc(server);
+      else this.configure(server, this.settings.port!);
     } catch (error) {
       if (uploads) void rm(uploads, { recursive: true, force: true }).catch(() => {});
       this.closeServer();
@@ -377,9 +433,44 @@ export class RemoteAccess {
     }
   }
 
+  private async startRtc(server: Server) {
+    const failed = () => {
+      if (this.server !== server) return;
+      this.closeServer();
+      this.setPhase({ kind: "problem", problem: { kind: "rtcSetup" } });
+    };
+    try {
+      const { vault, peerFactory } = this.options;
+      if (!vault || !peerFactory || !this.settings.rtcOrigin) return failed();
+      const value = await vault.get(this.rtcAccount);
+      if (this.server !== server) return;
+      const config = rtcConfig.parse(JSON.parse(value ?? "null"));
+      if (config.origin !== this.settings.rtcOrigin) return failed();
+      server.phoneKey = createHash("sha256").update(config.hostToken).digest("hex");
+      server.peer = peerFactory((id, packet) => this.send(server, { type: "rtcPeer", id, packet }), failed);
+      server.listeningSince = this.clock();
+      server.feed = new RemoteThreadFeed(this.options, command => this.send(server, command));
+      this.configure(server, 0, config.origin, [new URL(config.origin).host], config);
+      this.updateChanged();
+    } catch {
+      failed();
+    }
+  }
+
   private receive(server: Server, event: AppEvent): void {
     switch (event.type) {
+      case "rtcPeer":
+        server.peer?.send(event.id, event.packet);
+        break;
+      case "rtcState":
+        if (!server.peer || !this.settings.rtcOrigin) break;
+        if (event.state === "ready") this.setPhase({ kind: "ready", address: this.settings.rtcOrigin });
+        else if (!this.openPages) this.setPhase({ kind: "problem", problem: {
+          kind: event.state === "turnFailed" ? "rtcTurn" : "rtcOffline",
+        } });
+        break;
       case "listening":
+        if (this.settings.mode !== "tailscale") return;
         if (server.listeningSince !== undefined) return;
         server.listeningSince = this.clock();
         if (this.settings.port !== event.port) {
@@ -403,7 +494,7 @@ export class RemoteAccess {
         }
         break;
       case "paired": {
-        if (this.phase.kind !== "ready") {
+        if (this.phase.kind !== "ready" || !!event.device.webrtc !== !!server.peer) {
           this.send(server, { type: "revoke", id: event.device.id });
           break;
         }
@@ -584,6 +675,7 @@ export class RemoteAccess {
     this.pairingNotice = undefined;
     this.openPages = 0;
     if (!server) return undefined;
+    server.peer?.close();
     server.feed?.stop();
     server.input.close();
     const { child } = server;

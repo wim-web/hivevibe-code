@@ -1,0 +1,159 @@
+import { rmSync } from "node:fs";
+import { fromCrossJSON, toJSONAsync } from "seroval";
+import { afterEach, expect, test, vi } from "vitest";
+import { cloudflareIce, startRtc } from "../src/host/rtc";
+import { rtcTunnel } from "../src/host/rtcTunnel";
+import { createPhone, invitation, phoneChannel } from "../src/peer/connection";
+import { digest, maxFrame, randomSecret, seal, sealingKey, unseal } from "../src/shared/rtc";
+import type { AppEvent } from "../src/shared/protocol";
+import { functionID, host, origin, startHost, threadID } from "./harness";
+
+const config = { origin, hostToken: randomSecret(), turnID: "demo-key", turnSecret: randomSecret() };
+const ice = [{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "temp", credential: "hour" }];
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+  vi.unstubAllGlobals();
+});
+
+async function fixture() {
+  const server = await startHost({ requestTimeoutMs: 2000 });
+  const { hub } = server;
+  hub.handle({ type: "configure", port: 0, origins: [origin], hosts: [host], rtc: config });
+  hub.handle({ type: "pairing", code: "12345678", expiresAt: 2_000_000_000_000 });
+  cleanup.push(() => { hub.close(); rmSync(server.uploads, { recursive: true, force: true }); });
+  return server;
+}
+
+test("one invitation becomes a device, supports existing functions, files and events, then stops at revocation", async () => {
+  const server = await fixture();
+  const { hub } = server;
+  const ticket = invitation("#hvc=" + await digest(config.hostToken) + "." + randomSecret())!;
+  expect(ticket.id).toBe("invite");
+  expect(invitation("#hvc=wrong")).toBeUndefined();
+  let auth = ticket;
+  let size = 0;
+  function connect() {
+    const login = auth.id;
+    const channel = {
+      bufferedAmount: 0,
+      send(text: string) { size = Math.max(size, text.length); tunnel.receive(text); },
+    } as RTCDataChannel;
+    const link = phoneChannel(channel, auth, value => { auth = value!; }, () => tunnel.close());
+    const tunnel = rtcTunnel(hub, origin, server.respond, () => login === "invite" && !hub.pairingOpen() ? undefined : login,
+      async text => {
+        size = Math.max(size, text.length);
+        channel.onmessage!.call(channel, new MessageEvent("message", { data: text }));
+      }, link.close);
+    cleanup.push(link.close);
+    return link;
+  }
+  let link = connect();
+  async function call(name: string, data?: unknown) {
+    const response = await link.request("/_serverFn/" + functionID(name), {
+      method: data ? "POST" : "GET", body: data ? JSON.stringify(await toJSONAsync({ data })) : undefined,
+    });
+    expect(response.headers.get("x-tss-serialized")).toBe("true");
+    return (fromCrossJSON(await response.json(), { refs: new Map() }) as { result: unknown }).result;
+  }
+  expect(await call("getSession")).toMatchObject({ paired: false });
+  expect(await call("pairDevice", { code: "0000" })).toMatchObject({ ok: false, error: "code" });
+  expect(await call("pairDevice", { code: "1234 5678" })).toEqual({ ok: true });
+  const device = server.heard("paired")[0]!.device;
+  expect(device).toMatchObject({ id: auth.id, webrtc: true, tokenHash: await digest(auth.token) });
+  expect(await call("getSession")).toMatchObject({ paired: true });
+
+  const file = await link.request("/api/upload", { method: "POST", body: new Blob([new Uint8Array(70_000)]) });
+  const { id } = await file.json() as { id: string };
+  const sending = call("sendMessage", { threadID, text: "あ".repeat(10_000), attachments: [{ id, name: "file" }] });
+  await expect.poll(() => server.heard("send").length).toBe(1);
+  const sent = server.heard("send")[0]!;
+  expect(sent.text).toHaveLength(10000);
+  expect(sent.attachments).toMatchObject([{ id, name: "file" }]);
+  hub.handle({ type: "result", id: sent.id });
+  expect(await sending).toEqual({ ok: true });
+  const response = await link.request("/api/events?thread=" + threadID, {});
+  const reader = response.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("retry:");
+  hub.handle({ type: "thread", threadID, phase: "running", messages: [], partial: "x".repeat(45_000) });
+  let text = "";
+  while (!text.endsWith("\n\n")) text += new TextDecoder().decode((await reader.read()).value);
+  expect(text).toContain("x".repeat(45_000));
+  expect(size).toBeLessThanOrEqual(maxFrame);
+  await reader.cancel();
+  expect(server.heard("clients").at(-1)?.count).toBe(0);
+  link.close();
+  link = connect();
+  expect(await call("getSession")).toMatchObject({ paired: true });
+  hub.handle({ type: "configure", port: 4000, hosts: [host], origins: [origin] });
+  expect(hub.authenticate("WebRTC", auth.token)).toBeUndefined();
+  hub.handle({ type: "configure", port: 0, hosts: [host], origins: [origin], rtc: config });
+  hub.handle({ type: "revoke", id: device.id });
+  await expect(call("getSession")).rejects.toThrow("Disconnected");
+});
+
+test("only opens a peer for a fresh authenticated response and seals TURN and SDP against substitution", async () => {
+  const { hub, respond } = await fixture();
+  const sent: { id: string; data: string }[] = [];
+  const ws = { send: (text: string) => sent.push(JSON.parse(text)), close() {}, readyState: 1 } as unknown as WebSocket;
+  const output: AppEvent[] = [];
+  const connect = vi.fn(() => ws);
+  const rtc = startRtc({ config, hub, respond, emit: event => output.push(event), connect, credentials: async () => ice });
+  cleanup.push(rtc.close);
+  const ticket = randomSecret();
+  rtc.pairing(ticket);
+  await vi.waitFor(() => expect(ws.onmessage).toBeTypeOf("function"));
+  const receive = (id: string, data: string) => ws.onmessage!.call(ws, new MessageEvent("message", { data: JSON.stringify({ id, data }) }));
+  const id = crypto.randomUUID();
+  receive(id, "join");
+  const challenge = sent[0]!.data;
+  const key = await sealingKey(await digest(ticket));
+  const nonce = randomSecret();
+  const proof = "invite:" + await seal(key, "hello:" + challenge, nonce);
+  receive(id, proof);
+  await vi.waitFor(() => expect(output).toContainEqual({ type: "rtcPeer", id, packet: { op: "offer", ice } }));
+  rtc.receive(id, { op: "offer", sdp: "local sdp" });
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  const offer = sent[1]!.data;
+  expect(offer).not.toContain("local sdp");
+  const context = challenge + ":" + nonce;
+  expect(await unseal(key, "offer:" + context, offer)).toEqual({ sdp: "local sdp", ice });
+  await expect(unseal(key, "answer:" + context, offer)).rejects.toThrow();
+  receive(id, await seal(key, "answer:" + context, "phone sdp"));
+  await vi.waitFor(() => expect(output.at(-1)).toMatchObject({ id, packet: { op: "answer", sdp: "phone sdp" } }));
+  const replay = crypto.randomUUID();
+  receive(replay, "join");
+  receive(replay, proof);
+  await vi.waitFor(() => expect(output.at(-1)).toMatchObject({ id: replay, packet: { op: "close" } }));
+  rtc.pairing();
+  expect(output.at(-1)).toMatchObject({ id, packet: { op: "close" } });
+});
+
+test("limits TURN requests to Cloudflare and never passes the long-lived secret to peers", async () => {
+  const request = vi.fn(async () => Response.json({ iceServers: {
+    ...ice[0], urls: [...ice[0]!.urls, "turn:other.invalid:3478", "turn:turn.cloudflare.com:53?transport=udp"],
+  } }));
+  const result = await cloudflareIce(config, new AbortController().signal, request);
+  expect(request).toHaveBeenCalledWith("https://rtc.live.cloudflare.com/v1/turn/keys/demo-key/credentials/generate-ice-servers",
+    expect.objectContaining({ redirect: "error", headers: expect.objectContaining({ Authorization: "Bearer " + config.turnSecret }) }));
+  expect(result).toEqual(ice);
+  await expect(cloudflareIce(config, new AbortController().signal, async () => Response.json({ iceServers: [] }))).rejects.toThrow();
+});
+
+test("concurrent calls share a single dial and recovery never replays a failed write", async () => {
+  vi.stubGlobal("location", new URL(origin));
+  const request = vi.fn(async () => Response.json({ ok: true })).mockRejectedValueOnce(new Error("offline"));
+  const close = vi.fn();
+  const connect = vi.fn(async () => ({ request, close }));
+  const phone = createPhone(connect, () => ({ phone: "key", token: randomSecret(), id: "invite" }));
+  const first = phone.request("/api/upload", { method: "POST" });
+  const second = phone.request("/api/events");
+  await expect(first).rejects.toThrow("offline");
+  expect((await second).ok).toBe(true);
+  expect(connect).toHaveBeenCalledTimes(1);
+  phone.reset();
+  await phone.request("/api/events");
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenCalledTimes(3);
+  await expect(phone.request("https://elsewhere.invalid/api/events")).rejects.toThrow();
+});

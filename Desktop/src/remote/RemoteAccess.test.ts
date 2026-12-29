@@ -191,6 +191,73 @@ describe("remote settings validation and Tailscale ownership", () => {
     await expect(stat(join(root, "remote-access.json"))).rejects.toThrow();
   });
 
+  test("WebRTC uses only the personal Keychain settings, an expiring invitation and an isolated peer", async () => {
+    const root = await fixture();
+    const entry = join(root, "fixture.mjs");
+    const peerID = "0984EFEE-65C0-4D63-85C2-C6B15E038146";
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      const lines = createInterface({ input: process.stdin });
+      lines.on("line", line => {
+        const command = JSON.parse(line);
+        if (command.type === "configure" && command.rtc && !command.port && command.rtc.turnID === "test-key-id") {
+          console.log(JSON.stringify({ type: "rtcState", state: "ready" }));
+        }
+        if (command.type === "pairing" && command.invitation?.length === 43) {
+          console.log(JSON.stringify({ type: "rtcPeer", id: "${peerID}", packet: { op: "close" } }));
+        }
+      });
+      lines.on("close", () => process.exit(0));
+    `);
+    let secret: string | undefined;
+    const vault = { get: vi.fn(async () => secret), exists: async () => !!secret,
+      set: vi.fn(async (_: string, value: string) => { secret = value; }), remove: vi.fn(async () => { secret = undefined; }) };
+    const peer = { close: vi.fn(), send: vi.fn() };
+    const cli = vi.fn(() => undefined);
+    function make() {
+      const access = new RemoteAccess({
+        root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
+        perform: async () => ({ ok: true }), findTailscale: cli, vault, peerFactory: () => peer,
+      });
+      created.push(access);
+      return access;
+    }
+    const config = { origin: "https://test.example.com", hostToken: "a".repeat(64), turnID: "test-key-id", turnSecret: "b".repeat(64) };
+    const access = make();
+    expect(access.status().mode).toBe("tailscale");
+    for (const address of ["http://test.example.com", "https://test.example.com/path", "https://name@test.example.com"]) {
+      expect(remoteRequest.safeParse({ type: "saveRtc", config: { ...config, origin: address } }).success).toBe(false);
+    }
+    await access.invoke({ type: "saveRtc", config });
+    expect(vault.set).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(secret!)).toEqual(config);
+    expect(vault.get).not.toHaveBeenCalled();
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect((await access.invoke({ type: "transport", mode: "tailscale" })).mode).toBe("webrtc");
+    const first = await access.invoke({ type: "startPairing" });
+    expect(first.pairing?.address).toMatch(/^https:\/\/test.example.com\/#hvc=[a-f0-9]{64}\.[\w-]{43}$/);
+    await vi.waitFor(() => expect(peer.send).toHaveBeenCalledWith(peerID, { op: "close" }));
+    const persisted = await readFile(join(root, "remote-access.json"), "utf8");
+    expect(persisted).not.toContain("#hvc=");
+    for (const text of [config.turnID, config.turnSecret, config.hostToken]) {
+      expect(persisted).not.toContain(text);
+      expect(JSON.stringify(first)).not.toContain(text);
+    }
+    await access.terminate();
+    expect(peer.close).toHaveBeenCalledOnce();
+    const again = make();
+    again.start();
+    await vi.waitFor(() => expect(again.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(again.status().pairing).toBeUndefined();
+    expect((await again.invoke({ type: "startPairing" })).pairing?.address).not.toBe(first.pairing!.address);
+    await again.invoke({ type: "setEnabled", enabled: false });
+    await again.invoke({ type: "forgetRtc" });
+    expect(secret).toBeUndefined();
+    expect(again.status().rtcOrigin).toBeUndefined();
+    expect(cli).not.toHaveBeenCalled();
+  });
+
   test("disable waits behind in-flight setup and removes the mount it just created", async () => {
     const root = await fixture();
     const entry = join(root, "fixture.mjs");

@@ -457,7 +457,8 @@ export interface Device {
   id: string;
   /** SHA-256 of the token in the device's cookie. */
   tokenHash: string;
-  /** The Tailscale account the device paired from. */
+  /** The Tailscale identity or a label for a WebRTC pairing. */
+  webrtc?: true;
   login: string;
   name: string;
 }
@@ -514,6 +515,8 @@ export type AppRequest =
 
 /** What this server tells the app, a JSON line each. */
 export type AppEvent =
+  | { type: "rtcPeer"; id: string; packet: import("./rtc").ToPeer }
+  | { type: "rtcState"; state: "ready" | "offline" | "turnFailed" }
   | { type: "listening"; port: number }
   | { type: "failed"; code: "portInUse" | "error"; message: string }
   | { type: "paired"; device: Device }
@@ -527,10 +530,11 @@ export type AppEvent =
 
 /** What the app tells this server. */
 export type AppCommand =
-  | { type: "configure"; port: number; origins?: string[]; hosts?: string[]; devices?: Device[]; appName?: string; dev?: boolean;
+  | { type: "rtcPeer"; id: string; packet: import("./rtc").FromPeer }
+  | { type: "configure"; port: number; rtc?: import("./rtc").RtcConfig; origins?: string[]; hosts?: string[]; devices?: Device[]; appName?: string; dev?: boolean;
       /** The folder files from devices are kept in until their message is sent. */
       uploads?: string }
-  | { type: "pairing"; code?: string | null; expiresAt?: number | null }
+  | { type: "pairing"; invitation?: string; code?: string | null; expiresAt?: number | null }
   | { type: "revoke"; id: string }
   | ({ type: "threads" } & ThreadList)
   | ({ type: "thread"; threadID: string } & Partial<ThreadUpdate>)

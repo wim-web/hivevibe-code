@@ -6,5 +6,8 @@ __pycache__/
 /Server/node_modules/
 /Remote/node_modules/
 /Remote/dist/
+/Remote/worker/.wrangler/
+/Remote/worker/.dev.vars*
+/Remote/worker/.env*
 /Desktop/node_modules/
 /Desktop/dist/

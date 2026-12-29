@@ -20,6 +20,7 @@ import { keychainService, keyringVault } from "../providers/credentials";
 import { linkedVaultService } from "../keychain/protocol";
 import { pairEnvironmentFromStdin } from "../tasks/linked";
 import { WorkspaceStore, WorkspaceStoreError } from "../workspace/store";
+import { createPeerRenderer } from "../remote/rtcRenderer";
 import { createHost, type DesktopHost } from "./host";
 import { launchOptions, loginEnvironment } from "./launch";
 import { allowLocalFonts, appURL, externalURL, frameOrigin, Previews, serveUI, trustedURL } from "./origin";
@@ -172,7 +173,7 @@ async function openWorkspace(restoring: boolean): Promise<Failure | undefined> {
       host = createHost(store, data, {
         env, language: app.getLocale(), release: !!release, allowTailscale: !options.custom,
         vault: keyringVault(options.custom ? keychainService + "." + workspaceKey : keychainService, app.isPackaged),
-        linkedVault,
+        linkedVault, peerFactory: options.custom ? undefined : createPeerRenderer,
         nodePath: join(helpers, "node"), clonePath: join(helpers, "clone"),
         server: join(resources, "Server"),
         remoteEntry: join(resources, app.isPackaged ? "Remote" : "Remote/dist", "server/server.js"),

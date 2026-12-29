@@ -1,6 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, type FormEvent } from "react";
+import { readAccess, usingRtc } from "../peer/connection";
 import { pairDevice } from "../api";
 import { useText } from "./text";
 
@@ -69,9 +70,19 @@ export function Pairing({ appName, notice }: { appName: string; notice?: string 
         {t(`${appName} pairs from the Home Screen, where it keeps its own sign-in.`,
           `${appName} はホーム画面から開いてペアリングします。ホーム画面のアプリは、Safari とは別にログイン状態を持つためです。`)}
       </p>
+      {usingRtc && <button className="primary" type="button" onClick={async () => {
+        const item = readAccess();
+        if (!item) return;
+        try {
+          await navigator.clipboard.writeText(location.origin + "/#hvc=" + item.phone + "." + item.token);
+          setStatus(t("Paste the link in the Home Screen app.", "ホーム画面から開き、リンクを貼り付けてください。"));
+        } catch { setStatus(t("Copy the QR code link from your Mac.", "Mac で QR コードのリンクをコピーしてください。")); }
+      }}>{t("Copy pairing link", "ペアリングリンクをコピー")}</button>}
+      {usingRtc && <p role="status">{status}</p>}
       <ol className="steps">
         <li>{t("Tap the Share button in Safari.", "Safari の共有ボタンを押す。")}</li>
         <li>{t("Choose Add to Home Screen.", "「ホーム画面に追加」を選ぶ。")}</li>
+        {usingRtc && <li>{t("Paste the pairing link in the Home Screen app.", "ホーム画面から開いて、ペアリングリンクを貼り付ける。")}</li>}
         <li>{t(`Open ${appName} from the Home Screen and enter the pairing code.`, `ホーム画面の ${appName} を開き、ペアリングコードを入力する。`)}</li>
       </ol>
       <details>

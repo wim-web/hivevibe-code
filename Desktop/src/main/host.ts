@@ -43,6 +43,7 @@ export interface HostOptions extends Omit<SystemActions, "closeThread" | "stopCh
   language: string;
   release?: boolean;
   allowTailscale?: boolean;
+  peerFactory?: RemoteAccessOptions["peerFactory"];
   copy(text: string, reference?: ThreadReference): void | Promise<void>;
   confirmTerminalClose?: () => Promise<boolean>;
   env: NodeJS.ProcessEnv;
@@ -124,6 +125,7 @@ export function createHost(store: WorkspaceStore, initial: Workspace, options: H
       stopChild: id => tasks.stopChild(id), linkScheme: options.release ? "hvc" : previewScheme,
       github: (request, execution) => repos.github.handle(githubRequest.parse(request), execution),
     }),
+    vault: options.vault, peerFactory: options.peerFactory,
     findTailscale: options.allowTailscale ? undefined : () => undefined,
     resizeImage: options.resizeImage,
     watchThread: id => turns.hydrate(id),

@@ -1,6 +1,7 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import { phone, remember, usingRtc } from "../peer/connection";
 import { arrangeThreads, pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
 import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadGroup, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
@@ -294,6 +295,7 @@ function DeviceSheet({ session, close, update, showUpdate }: {
       // The Mac may be gone; the next load finds out.
     }
     live.disconnect();
+    if (usingRtc) { phone.reset(); remember(undefined); }
     await router.invalidate();
   };
   return (

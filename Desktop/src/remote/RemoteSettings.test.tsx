@@ -29,6 +29,13 @@ it("keeps remote access off during mount and uses the same settings controls in 
     expect(invoke).not.toHaveBeenCalled();
     await act(async () => toggle.click());
     expect(invoke).toHaveBeenCalledWith({type: "setEnabled", enabled: true});
+    await draw({ ...off, mode: "webrtc" });
+    expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
+    expect(host.querySelector<HTMLElement>('[role="switch"]')!.hasAttribute("data-disabled")).toBe(true);
+    expect(host.textContent).not.toContain("Tailscale Serve");
+    await draw({ ...off, mode: "webrtc", rtcOrigin: "https://personal.example.com" });
+    expect(host.querySelector<HTMLElement>('[role="switch"]')!.hasAttribute("data-disabled")).toBe(false);
+    expect(host.querySelectorAll('input[type="password"]')).toHaveLength(0);
     const ready: RemoteResponse = {...off, enabled: true, phase: {kind: "ready", address},
       devices: [{id: "f0b5cfe2-fdee-4eb1-b372-ad6acd1a6ba5", login: "fixture", name: "Example", pairedAt: 100, notifications: true}]};
     await draw(ready);

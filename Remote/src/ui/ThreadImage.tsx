@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { phone, usingRtc } from "../peer/connection";
+import { useEffect, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { useText } from "./text";
@@ -43,11 +44,38 @@ export function ImageFallback({ alt }: { alt: string }) {
   );
 }
 
+function usePicture(path: string, active: boolean) {
+  const [image, setImage] = useState<{ path: string; url: string }>();
+  const remote = usingRtc && path.startsWith("/api/image?");
+  useEffect(() => {
+    if (!remote || !active) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void phone.request(path, { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("Unavailable");
+      const blob = await response.blob();
+      if (!controller.signal.aborted) {
+        url = URL.createObjectURL(blob);
+        setImage({ path, url });
+      }
+    }).catch(() => { if (!controller.signal.aborted) setImage({ path, url: "" }); });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+      setImage(undefined);
+    };
+  }, [path, active, remote]);
+  return remote ? image?.path === path ? image.url : undefined : path;
+}
+
 function ImagePreview({ thumbnail, full, alt, caption, download }: {
   thumbnail: string; full: string; alt: string; caption?: ReactNode; download?: string;
 }) {
   const t = useText();
   const [open, setOpen] = useState(false);
+  const picture = usePicture(thumbnail, true);
+  const original = usePicture(full, open);
+  if (picture === "") return <ImageFallback alt={alt} />;
   return (
     <>
       <button type="button" className="image-preview" aria-haspopup="dialog" aria-label={alt || caption ? undefined : t("Open image", "画像を開く")}
@@ -55,10 +83,10 @@ function ImagePreview({ thumbnail, full, alt, caption, download }: {
           event.currentTarget.focus({ preventScroll: true });
           setOpen(true);
         }}>
-        <PreviewPicture src={thumbnail} alt={alt} loading="lazy" />
+        {picture ? <PreviewPicture src={picture} alt={alt} loading="lazy" /> : "…"}
         {caption ? <span className="image-caption">{caption}</span> : null}
       </button>
-      {open ? createPortal(<ImageViewer full={full} alt={alt} download={download} close={() => setOpen(false)} />, document.body) : null}
+      {open && original !== undefined ? createPortal(<ImageViewer full={original} alt={alt} download={download} close={() => setOpen(false)} />, document.body) : null}
     </>
   );
 }

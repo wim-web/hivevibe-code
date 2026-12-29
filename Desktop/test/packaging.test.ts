@@ -67,7 +67,7 @@ beforeEach(() => {
   write("LICENSE-T3-Code", "T3 Code license fixture");
 
   for (const path of [
-    "Desktop/dist/main.cjs", "Desktop/dist/preload.cjs", "Desktop/dist/file-analysis-worker.cjs", "Desktop/dist/history-worker.cjs",
+    "Desktop/dist/main.cjs", "Desktop/dist/preload.cjs", "Desktop/dist/rtc-preload.cjs", "Desktop/dist/file-analysis-worker.cjs", "Desktop/dist/history-worker.cjs",
     "Desktop/dist/ui/index.html", "Desktop/dist/ui/assets/index.js", "Desktop/dist/test/unused.cjs",
     "Desktop/node_modules/koffi/tests/unused.js", "Desktop/node_modules/koffi/module.test.js",
     `Desktop/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
@@ -95,7 +95,7 @@ test("stages the compiled application and pinned runtime dependencies", () => {
     name: "hivevibe-code-preview", productName: "HiveVibe Code Preview", version: "3.2.1", main: "dist/main.cjs",
   });
   expect(readdirSync(join(app, "dist")).sort()).toEqual([
-    "file-analysis-worker.cjs", "history-worker.cjs", "main.cjs", "preload.cjs", "ui",
+    "file-analysis-worker.cjs", "history-worker.cjs", "main.cjs", "preload.cjs", "rtc-preload.cjs", "ui",
   ]);
   for (const path of [
     "app/dist/ui/assets/index.js", "app/node_modules/koffi/node_modules/nested/package.json",

@@ -6,8 +6,19 @@ import type { ComposerAttachment } from "../domain";
 const stateRequest = z.strictObject({ type: z.literal("status") });
 const deviceID = z.string().regex(threadIDPattern);
 
+export const rtcConfig = z.strictObject({
+  origin: z.string().trim().max(255).regex(/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i)
+    .transform(value => value.replace(/\/$/, "").toLowerCase()),
+  hostToken: z.string().trim().regex(/^[\w-]{32,128}$/),
+  turnID: z.string().trim().regex(/^[\w-]{8,128}$/),
+  turnSecret: z.string().trim().regex(/^[\w.-]{16,512}$/),
+});
+
 export const remoteRequest = z.discriminatedUnion("type", [
   stateRequest,
+  z.strictObject({ type: z.literal("transport"), mode: z.enum(["tailscale", "webrtc"]) }),
+  z.strictObject({ type: z.literal("saveRtc"), config: rtcConfig }),
+  z.strictObject({ type: z.literal("forgetRtc") }),
   z.strictObject({ type: z.literal("setEnabled"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("startPairing") }),
@@ -18,6 +29,7 @@ export const remoteRequest = z.discriminatedUnion("type", [
 export type RemoteRequest = z.infer<typeof remoteRequest>;
 
 export type RemoteProblem =
+  | { kind: "rtcSetup" | "rtcOffline" | "rtcTurn" }
   | { kind: "tailscaleMissing" | "tailscaleStopped" | "httpsDisabled" | "portsTaken" }
   | { kind: "tailscaleFailed" | "serverFailed"; detail: string };
 
@@ -27,6 +39,7 @@ export type RemotePhase =
   | { kind: "problem"; problem: RemoteProblem };
 
 export interface RemotePairing {
+  address?: string;
   code: string;
   expiresAt: number;
 }
@@ -39,6 +52,8 @@ export interface RemoteDevice extends Omit<Device, "tokenHash"> {
 }
 
 export interface RemoteResponse {
+  mode?: "tailscale" | "webrtc";
+  rtcOrigin?: string;
   enabled: boolean;
   phase: RemotePhase;
   pairing?: RemotePairing;

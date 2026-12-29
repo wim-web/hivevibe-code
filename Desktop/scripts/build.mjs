@@ -10,6 +10,7 @@ process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 await bundle({
   entryPoints: {
     main: "src/main/index.ts",
+    "rtc-preload": "src/remote/rtcPreload.ts",
     preload: "src/preload.ts",
     "file-analysis-worker": "src/files/analysis-worker.ts",
     "history-worker": "src/sessions/history-worker.ts",

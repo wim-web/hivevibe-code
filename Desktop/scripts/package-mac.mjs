@@ -12,7 +12,7 @@ import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from ".
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-const entries = ["main.cjs", "preload.cjs", "file-analysis-worker.cjs", "history-worker.cjs", "ui"];
+const entries = ["main.cjs", "preload.cjs", "rtc-preload.cjs", "file-analysis-worker.cjs", "history-worker.cjs", "ui"];
 const readJSON = path => JSON.parse(readFileSync(path, "utf8"));
 const command = (program, args) => execFileSync(program, args, { encoding: "utf8" });
 

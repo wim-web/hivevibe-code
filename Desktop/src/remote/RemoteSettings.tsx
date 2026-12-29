@@ -3,6 +3,8 @@ import { toDataURL } from "qrcode";
 import { useEffect, useRef, useState } from "react";
 import { date } from "../domain";
 import { t } from "../i18n";
+import { rtcConfig } from "./contract";
+import { Input } from "../ui/input";
 import type { RemoteDevice, RemoteProblem, RemoteRequest, RemoteResponse } from "./contract";
 import { Row, Section } from "../settings/components";
 import { Button } from "../ui/button";
@@ -21,6 +23,9 @@ export interface RemoteSettingsProps {
 
 function problemText(problem: RemoteProblem): string {
   switch (problem.kind) {
+    case "rtcSetup": return t("Turn access off and check your WebRTC settings and Keychain.", "リモートアクセスをオフにして WebRTC 設定とキーチェーンを確認してください。");
+    case "rtcOffline": return t("Cannot reach your Worker. Check its URL and token. Reconnecting…", "Worker に接続できません。URL とトークンを確認してください。再接続中です。");
+    case "rtcTurn": return t("Could not get TURN credentials. Check the TURN key and network. Retrying…", "TURN の認証情報を取得できません。キーとネットワークを確認してください。再試行中です。");
     case "tailscaleMissing":
       return t("Tailscale is not installed on this Mac. Install it, sign in, then try again.",
         "この Mac に Tailscale がインストールされていません。インストールしてサインインし、もう一度お試しください。");
@@ -38,14 +43,15 @@ function problemText(problem: RemoteProblem): string {
   }
 }
 
-function PairingCard({ address, code, expiresAt, cancel, busy }: {
+function PairingCard({ address, code, expiresAt, cancel, busy, copyInvite, copied }: {
   address: string; code: string; expiresAt: number; cancel: () => void; busy: boolean;
+  copyInvite?: () => void; copied: boolean;
 }) {
   const [image, setImage] = useState("");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     let live = true;
-    void toDataURL(address, { errorCorrectionLevel: "M", width: 160, margin: 2 }).then(
+    void toDataURL(address, { errorCorrectionLevel: "M", width: 320, margin: 3 }).then(
       (image) => { if (live) setImage(image); }, () => {},
     );
     return () => { live = false; };
@@ -57,12 +63,16 @@ function PairingCard({ address, code, expiresAt, cancel, busy }: {
   const left = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
   return <div className="hvc-remote-pairing">
-    {image && <img src={image} width={144} height={144} alt={t(`QR code for ${address}`, `${address} の QR コード`)} />}
+    {image && <img src={image} width={copyInvite ? 184 : 144} height={copyInvite ? 184 : 144} alt={t("Pairing QR code", "ペアリング用の QR コード")} />}
     <div className="hvc-remote-pairing-content">
-      <p>{t("Scan the QR code or open the address on the device. Then enter this pairing code there.",
+      <p>{copyInvite ? t("Scan this QR code on your phone and enter the code below. Keep the pairing link private.",
+        "スマホで QR コードを読み取り、下のコードを入力してください。リンクを他人に共有しないでください。") : t("Scan the QR code or open the address on the device. Then enter this pairing code there.",
         "デバイスで QR コードを読み取るか、アドレスを開いてから、このペアリングコードを入力してください。")}</p>
       <strong className="hvc-remote-code" data-testid="remote-pairing-code">{code.slice(0, 4)} {code.slice(4)}</strong>
       <span className="hvc-remote-countdown">{t(`Expires in ${clock}`, `有効期限まで ${clock}`)}</span>
+      {copyInvite && <Button size="sm" variant="outline" disabled={busy} onClick={copyInvite}>
+        {copied ? t("Copied", "コピーしました") : t("Copy pairing link", "ペアリングリンクをコピー")}
+      </Button>}
       <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t("Cancel", "キャンセル")}</Button>
     </div>
   </div>;
@@ -76,6 +86,51 @@ function deviceDetails(device: RemoteDevice) {
   return [device.login, t(`Paired ${paired}`, `ペアリング日 ${paired}`), seen ? t(`Last seen ${seen}`, `前回の接続 ${seen}`) : undefined,
     device.notifications ? t("Notifications on", "通知オン") : undefined]
     .filter(Boolean).join(" · ");
+}
+
+function WebRTCSettings({ origin, busy, request }: {
+  origin?: string; busy: boolean; request: (event: RemoteRequest) => Promise<unknown>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [forget, setForget] = useState(false);
+  const [draft, setDraft] = useState({ origin: origin ?? "", hostToken: "", turnID: "", turnSecret: "" });
+  const parsed = rtcConfig.safeParse(draft);
+  if (origin && !editing) return <Row title="Cloudflare" description={forget
+    ? t("Remove these keys and all WebRTC pairings?", "キーとすべての WebRTC ペアリングを削除しますか？") : origin}>
+    {forget ? <>
+      <Button size="sm" variant="outline" onClick={() => setForget(false)}>{t("Cancel", "キャンセル")}</Button>
+      <Button size="sm" variant="destructive-outline" disabled={busy} onClick={() => void request({ type: "forgetRtc" })}>
+        {t("Remove keys and devices", "キーと端末を削除")}
+      </Button>
+    </> : <>
+      <Button size="sm" variant="outline" onClick={() => setEditing(true)}>{t("Edit", "編集")}</Button>
+      <Button size="sm" variant="destructive-outline" onClick={() => setForget(true)}>{t("Remove", "削除")}</Button>
+    </>}
+  </Row>;
+  return <Row title="Cloudflare" description={t(
+    "Use your own Worker and TURN key. Only use a Worker you control. It serves your phone's app. Secrets are stored in Keychain.",
+    "自分で管理する Worker と TURN キーを使用します。Worker がスマホ用の画面を配信します。認証情報はキーチェーンに保存します。")}
+    body={<div className="grid gap-2 pt-3 pb-2">
+      {([["origin", "Worker URL"], ["hostToken", t("Worker token", "Worker トークン")],
+        ["turnID", "TURN Key ID"], ["turnSecret", "TURN Key Secret"]] as const).map(([key, label]) =>
+        <label key={key} className="grid gap-1 text-xs text-muted-foreground">
+          {label}
+          <Input nativeInput size="sm" type={key === "hostToken" || key === "turnSecret" ? "password" : "text"}
+            aria-label={label} autoComplete="off" spellCheck={false} autoCapitalize="off"
+            placeholder={key === "origin" ? "https://hvc-remote.example.workers.dev" : undefined}
+            disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+        </label>)}
+      <div className="flex justify-end gap-2">
+        {origin && <Button size="sm" variant="outline" onClick={() => setEditing(false)}>{t("Cancel", "キャンセル")}</Button>}
+        <Button size="sm" disabled={busy || !parsed.success} onClick={async () => {
+          if (!parsed.success) return;
+          if (await request({ type: "saveRtc", config: parsed.data })) {
+            setDraft({ origin: parsed.data.origin, hostToken: "", turnID: "", turnSecret: "" });
+            setEditing(false);
+          }
+        }}>{t("Save to Keychain", "キーチェーンに保存")}</Button>
+      </div>
+    </div>} />;
 }
 
 export function RemoteSettings({ invoke, response, openExternal, writeClipboard }: RemoteSettingsProps) {
@@ -126,6 +181,7 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
     try {
       const next = await invokeRef.current(event);
       if (active.current) setLocal(next);
+      return true;
     } catch (error) {
       if (active.current) setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -148,14 +204,26 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
     }
   };
 
+  const rtc = status.mode === "webrtc";
   const label = t("Remote access", "リモートアクセス");
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
-      <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="hvc-remote-access-description">{t(
+      <Row title={t("Connection", "接続方式")} description={status.enabled
+        ? t("Turn off remote access to change this.", "変更するにはリモートアクセスをオフにしてください。") : undefined}>
+        {(["tailscale", "webrtc"] as const).map(mode => <Button key={mode} size="sm"
+          variant={rtc === (mode === "webrtc") ? "default" : "outline"} aria-pressed={rtc === (mode === "webrtc")}
+          disabled={saving || status.enabled} onClick={() => void request({ type: "transport", mode })}>
+          {mode === "webrtc" ? "WebRTC" : "Tailscale"}
+        </Button>)}
+      </Row>
+      {rtc && !status.enabled && <WebRTCSettings key={status.rtcOrigin} origin={status.rtcOrigin} busy={saving} request={request} />}
+      <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="hvc-remote-access-description">{rtc ? t(
+        "Connect directly from your phone, using Cloudflare TURN if necessary. Keep this Mac awake with HiveVibe Code running.",
+        "スマホから直接接続し、必要な場合は Cloudflare TURN を経由します。Mac をスリープさせず HiveVibe Code を開いておいてください。") : t(
         "Read your threads, start new ones, send messages and files, answer questions, and respond to approval requests from a phone or another computer on your tailnet. HiveVibe Code sets up Tailscale Serve and removes it when remote access is off or the app quits.",
         "tailnet 上のスマートフォンや別のコンピューターから、スレッドの閲覧や作成、メッセージやファイルの送信、質問への回答や承認依頼への応答ができます。HiveVibe Code は Tailscale Serve を設定し、オフにするかアプリを終了すると解除します。",
       )}</span>}>
-        <Switch aria-label={label} aria-describedby="hvc-remote-access-description" checked={status.enabled} disabled={saving}
+        <Switch aria-label={label} aria-describedby="hvc-remote-access-description" checked={status.enabled} disabled={saving || (rtc && !status.rtcOrigin)}
           onCheckedChange={enabled => { setCopied(""); setRemoving(undefined); void request({type: "setEnabled", enabled}); }} />
       </Row>
       {status.enabled && <Row title={t("Address", "アドレス")} description={
@@ -163,10 +231,11 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
           <p className="mb-1 font-mono text-xs break-all text-foreground select-text" data-testid="remote-access-address">{ready}</p>
           <p role="status">{status.openPages > 0
             ? <><span className="me-1.5 inline-block size-1.5 rounded-full bg-success" />{t("A device is connected now.", "デバイスが接続しています。")}</>
+            : rtc ? t("Pair a device below, then open this address on that device.", "下でペアリングした端末からこのアドレスを開きます。")
             : t("Open this address on a device signed in to your tailnet.", "tailnet にサインインしたデバイスで、このアドレスを開いてください。")}</p>
         </> : failure
           ? <p role="status">{problemText(failure)}</p>
-          : <p role="status">{t("Setting up Tailscale Serve…", "Tailscale Serve を設定しています…")}</p>
+          : <p role="status">{rtc ? t("Connecting to Cloudflare…", "Cloudflare に接続しています…") : t("Setting up Tailscale Serve…", "Tailscale Serve を設定しています…")}</p>
       }>
         {ready ? <Button size="sm" variant="outline" onClick={() => void copy(ready)}>
           {copied === ready ? <Check size={14} /> : <Copy size={14} />}
@@ -191,7 +260,9 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
         <Plus size={15} />{t("Pair a device", "デバイスをペアリング")}
       </Button>
     }>
-      {status.pairing && ready && <PairingCard key={status.pairing.code} address={ready} {...status.pairing} busy={saving}
+      {status.pairing && ready && <PairingCard key={status.pairing.code} {...status.pairing} address={status.pairing.address ?? ready} busy={saving}
+        copied={copied === status.pairing.address}
+        copyInvite={status.pairing.address ? () => void copy(status.pairing!.address!) : undefined}
         cancel={() => void request({ type: "cancelPairing" })} />}
       {status.devices.length > 0 && <p className="text-xs text-muted-foreground">{t(
         "To get notifications, open Settings on your phone’s thread list.",
