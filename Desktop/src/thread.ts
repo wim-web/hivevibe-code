@@ -1,9 +1,11 @@
-import type { AttachmentWrite, Catalog, SendOptions } from './settings.ts'
+import type { AttachmentWrite, Catalog, Selection, SendOptions } from './settings.ts'
+import type { RoleSettings, RoleSettingsChange } from './role-settings.ts'
+import type { DelegationCommand, DelegationView } from './delegation.ts'
 
 export type Scope = { role: 'assistant' } | { role: 'coordinator' | 'task'; project: string }
 
 export interface Agent {
-  harness: 'pi'
+  harness: import('./providers.ts').ProviderKind
   model: string | null
 }
 
@@ -16,6 +18,7 @@ export type Phase = 'running' | 'answered' | 'completed' | 'cancelled' | 'failed
 
 export interface Turn {
   id: number
+  relay?: { requestId: string; from: 'assistant' | 'coordinator' | 'system' }
   agent: Agent
   options?: SendOptions
   prompt: Message<'user'>
@@ -26,6 +29,7 @@ export interface Turn {
 
 export const FIRST_THREAD = 'local'
 export type ThreadId = string
+export type TaskDelivery = 'interrupt' | 'queue'
 
 export interface Thread {
   id: ThreadId
@@ -34,8 +38,12 @@ export interface Thread {
 
 // Tab and overview data. Full transcripts only cross IPC when a conversation is opened.
 export interface ThreadSummary {
+  projectDisplay?: import('./project-registration.ts').ProjectDisplay
+  readOnlyHistory?: boolean
   scope?: Scope
+  relayed?: boolean
   selection?: SendOptions['selection']
+  modelOverride?: Selection
   id: ThreadId
   firstPrompt: string
   latestPrompt: string
@@ -48,6 +56,7 @@ export interface ThreadSummary {
 export interface TurnUpdate {
   threadId: ThreadId
   turn: Turn
+  created?: ThreadSummary
 }
 
 export interface SearchHit {
@@ -74,6 +83,7 @@ export function summarize(
     model: last?.agent.model ?? model,
     lastId: last?.id ?? 0,
     phase: last?.phase ?? null,
+    ...(last?.relay ? { relayed: true } : {}),
     preview: preview.trimStart().slice(0, 320),
   }
 }
@@ -90,11 +100,20 @@ export interface LifecycleBridge {
 }
 
 export interface ThreadBridge {
+  projects?: import('./project-registration.ts').ProjectRegistration
+  providers?: import('./providers.ts').ProviderBridge
   list(): Promise<ThreadSummary[]>
   create(scope?: Scope): Promise<ThreadSummary>
   openProject?(): Promise<ThreadSummary | null>
   attachment?(write: AttachmentWrite): Promise<string>
   catalog?(): Promise<Catalog>
+  roleSettings?(): Promise<RoleSettings>
+  updateRoleSettings?(change: RoleSettingsChange): Promise<RoleSettings>
+  setThreadModel?(threadId: ThreadId, selection: Selection | null): Promise<CommandResult>
+  consult?(threadId: ThreadId): Promise<void>
+  delegations?(): Promise<DelegationView>
+  onDelegations?(listener: (view: DelegationView) => void): () => void
+  respond?(action: DelegationCommand): Promise<CommandResult>
   read(threadId: ThreadId): Promise<Thread>
   search(query: string): Promise<SearchHit[]>
   send(threadId: ThreadId, text: string, after: number, options?: SendOptions): Promise<CommandResult>

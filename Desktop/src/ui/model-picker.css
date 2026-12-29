@@ -6,7 +6,6 @@
 .att,
 .atts,
 .model-main,
-.model-search,
 .model-row,
 .model-choice,
 .model-footer,
@@ -35,9 +34,6 @@
   flex: none;
   color: var(--sub);
 }
-.choice-permission svg {
-  rotate: 90deg;
-}
 .choice:is(:hover, [aria-expanded='true']),
 .model-footer .button:hover {
   background: var(--tap);
@@ -48,21 +44,6 @@
 }
 .permissions {
   width: min(285px, calc(100vw - 28px));
-}
-.permissions .button-menu {
-  padding-block: var(--space-8);
-  justify-content: space-between;
-}
-.permissions small {
-  display: block;
-  font-size: var(--type-hint);
-  color: var(--sub);
-  margin-top: var(--space-2);
-  font-weight: 400;
-}
-.permissions .button[aria-checked='true'] {
-  font-weight: var(--weight-label);
-  background: var(--soft);
 }
 .atts {
   padding: var(--space-8) var(--space-8) 0;
@@ -134,6 +115,25 @@
   overflow: auto;
   scrollbar-width: none;
 }
+.model-rail .provider-rule {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  border: 0;
+  background: var(--line);
+  margin: 0;
+}
+.bottom-sheet .model-rail .provider-rule {
+  height: 24px;
+  width: 1px;
+  margin: auto 0;
+}
+.model-provider-label {
+  font-size: var(--type-small);
+  font-weight: 400;
+  color: var(--sub);
+  max-width: 45%;
+}
 .model-rail .button {
   width: 34px;
   height: 34px;
@@ -172,19 +172,17 @@
   flex: 1;
   min-width: 0;
 }
-.model-search,
+.model-center .model-account-select {
+  align-self: flex-start;
+  max-width: calc(100% - 2 * var(--space-12));
+  margin: var(--space-6) var(--space-12) 0;
+}
 .reason-heading {
   flex: none;
   height: 43px;
   margin-inline: var(--space-12);
   border-bottom: 1px solid var(--line2);
   color: var(--sub);
-}
-.model-search:focus-within {
-  border-color: var(--mid);
-}
-.model-search .text-field {
-  color: var(--ink);
 }
 .model-list,
 .reasoning {
@@ -341,12 +339,6 @@
 }
 .bottom-sheet .model-popup {
   background: var(--paper);
-}
-.bottom-sheet .model-search {
-  margin: 0;
-}
-.bottom-sheet .model-search .text-field {
-  font-size: 16px;
 }
 .bottom-sheet .model-rail {
   flex-direction: row;

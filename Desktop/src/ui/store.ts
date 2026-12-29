@@ -133,7 +133,7 @@ export class ThreadStore {
     }
     return {
       summary,
-      options: { permission: 'chat', files: [], selection },
+      options: { permission: 'ask', files: [], selection },
       decision,
       view: describeThread(summary, decision, draft, index + 1),
       turns: summary.lastId ? undefined : [],

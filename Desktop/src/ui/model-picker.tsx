@@ -1,20 +1,32 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import {
   modelKey,
   permissions,
+  offeredPermissions,
   type Catalog,
   type Model,
   type Permission,
   type Selection,
   type SendOptions,
 } from '../settings.ts'
-import { Button, TextField } from './shared/controls.tsx'
+import { accountName, agentKind, providerName, type Providers } from '../providers.ts'
+import { Button, SearchField } from './shared/controls.tsx'
 import { Popover } from './shared/floating.tsx'
+import { Select } from './shared/select.tsx'
 import { AgentIcon, Icon } from './shared/icons.tsx'
 import { usePhone } from './device.ts'
 
 const starKey = 'favorite-models'
-function favorites(): string[] {
+export function favorites(): string[] {
   try {
     const values: unknown = JSON.parse(localStorage.getItem(starKey) ?? '[]')
     if (Array.isArray(values)) return values.filter((t) => typeof t === 'string')
@@ -24,36 +36,115 @@ function favorites(): string[] {
   return []
 }
 
+export function persistFavorites(keys: string[]) {
+  try {
+    localStorage.setItem(starKey, JSON.stringify(keys))
+  } catch {}
+}
+
+export const ModelSource = createContext<
+  | {
+      catalog?: Catalog
+      list?: Providers
+      version: number
+      refresh: () => void
+      open?: () => void
+      starred: { keys: string[]; save: (keys: string[]) => void }
+    }
+  | undefined
+>(undefined)
+
 let catalogRequest: Promise<Catalog> | undefined
 function loadCatalog() {
   return (catalogRequest ??=
     window.thread.catalog?.().catch(() => ({ models: [] })) ?? Promise.resolve({ models: [] }))
 }
 
-function displayName(name: string) {
-  return name.replace(/^Claude /i, '')
+function inlineModelName(name: string) {
+  return /^gpt-/i.test(name)
+    ? name
+        .slice(4)
+        .replaceAll('-', ' ')
+        .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+    : name
 }
-function providerName(value: string) {
-  return value === 'openai-codex' ? 'Codex' : value === 'anthropic' ? 'Claude' : value
+
+function listedProviders(catalog: Catalog, list?: Providers, current?: Selection) {
+  const ids = list
+    ? list.entries.filter((entry) => entry.enabled || entry.id === current?.provider).map((entry) => entry.id)
+    : [...new Set(catalog.models.map((m) => m.provider))]
+  return ids.sort((a, b) => Number(!!agentKind(b)) - Number(!!agentKind(a)))
 }
+
+function accountsOf(ids: string[], id: string) {
+  const family = agentKind(id)
+  return family ? ids.filter((other) => agentKind(other) === family) : [id]
+}
+
+export function modelMark(provider?: string, model?: string | null) {
+  if (provider) return provider
+  if (/^(?:claude|anthropic)/i.test(model ?? '')) return 'claude'
+  if (/^(?:gpt-|codex|openai)/i.test(model ?? '')) return 'codex'
+}
+
+function accountLabel(id: string, list?: Providers) {
+  return accountName(
+    list?.entries.find((entry) => entry.id === id) ?? { id, name: providerName(id), preferences: {} },
+  )
+}
+
 function levelName(id: string) {
   return /^(max|xhigh)$/.test(id) ? id : id.charAt(0).toUpperCase() + id.slice(1)
 }
 
-interface PanelProps {
+export interface ModelPickerProps {
   catalog: Catalog
   current?: Selection
   pick: (choice: Selection) => void
   refresh: () => void
+  providers?: Record<string, { label: string; icon: string }>
+  composer?: boolean
+  starred?: { keys: string[]; save: (keys: string[]) => void }
 }
-function Panel({ catalog, current, pick, refresh }: PanelProps) {
+
+export function ModelPicker({
+  catalog,
+  current,
+  pick,
+  refresh,
+  providers: labels,
+  composer = false,
+  starred: preference,
+}: ModelPickerProps) {
   const phone = usePhone()
+  const source = useContext(ModelSource)
+  const starred = preference ?? source?.starred
   const { models } = catalog
-  const [stars, setStars] = useState(favorites)
-  const providers = [...new Set(models.map((m) => m.provider))]
+  const [stars, setStars] = useState(() => starred?.keys ?? favorites())
+  const providerLabel = (p: string) => labels?.[p]?.label ?? accountLabel(p, source?.list)
+  const providerIcon = (p: string) => labels?.[p]?.icon ?? p
+  const providers = listedProviders(catalog, source?.list, current)
   const [group, setGroup] = useState<string | null>(
-    models.some((m) => stars.includes(modelKey(m))) ? null : (current?.provider ?? providers[0] ?? ''),
+    models.some((m) => stars.includes(modelKey(m)))
+      ? null
+      : current && providers.includes(current.provider)
+        ? current.provider
+        : (models[0]?.provider ?? providers[0] ?? ''),
   )
+  const accounts = group ? accountsOf(providers, group) : []
+  const activeEntry = source?.list?.entries.find((e) => e.id === group)
+  const rail = providers.flatMap((id) => {
+    const siblings = accountsOf(providers, id)
+    if (siblings[0] !== id) return []
+    if (siblings.length === 1) return [{ id, name: providerLabel(id) }]
+    const shown =
+      siblings.find((p) => p === group) ??
+      siblings.find((p) => p === current?.provider) ??
+      siblings.find((p) => models.some((m) => m.provider === p)) ??
+      id
+    return [{ id: shown, name: providerName(id) }]
+  })
+  const firstPi = rail.findIndex(({ id }) => !agentKind(id))
   const [query, search] = useState('')
   const [cursor, focus] = useState<number>()
   const field = useRef<HTMLInputElement>(null)
@@ -67,12 +158,17 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
   const rows = models
     .filter((m) =>
       q
-        ? [m.id, m.name, m.provider, providerName(m.provider)].join(' ').toLowerCase().includes(q)
+        ? [m.id, m.name, m.provider, providerLabel(m.provider)].join(' ').toLowerCase().includes(q)
         : group === null
           ? stars.includes(modelKey(m))
           : group === m.provider,
     )
     .sort((a, b) => Number(stars.includes(modelKey(b))) - Number(stars.includes(modelKey(a))))
+  const acrossProviders = !!q || group === null
+  const nameCounts = new Map<string, number>()
+  if (acrossProviders) {
+    for (const { name } of rows) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  }
   const active =
     cursor ??
     Math.max(
@@ -89,11 +185,8 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
     const next = stars.includes(key) ? stars.filter((k) => k !== key) : [...stars, key]
     setStars(next)
     focus(undefined)
-    try {
-      localStorage.setItem(starKey, JSON.stringify(next))
-    } catch {
-      /* Still applies while open. */
-    }
+    if (starred) return starred.save(next)
+    persistFavorites(next)
   }
   function choose(row: Model | undefined) {
     if (!row) return
@@ -119,7 +212,7 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
     }
     if (e.metaKey && e.shiftKey && step) {
       e.preventDefault()
-      const tabs = [null, ...providers]
+      const tabs = [null, ...rail.map(({ id }) => id)]
       changeGroup(tabs[(tabs.indexOf(group) + step + tabs.length) % tabs.length] ?? null)
       return
     }
@@ -135,24 +228,20 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
     }
   }
   const content = (
-    <label className="model-search">
-      <Icon name="search" />
-      <TextField
-        ref={field}
-        type="search"
-        role="combobox"
-        aria-expanded
-        aria-controls={list}
-        aria-activedescendant={rows[active] ? list + active : undefined}
-        aria-label="モデルを検索"
-        placeholder="モデルを検索…"
-        value={query}
-        onChange={(e) => {
-          search(e.target.value)
-          focus(0)
-        }}
-      />
-    </label>
+    <SearchField
+      ref={field}
+      role="combobox"
+      aria-expanded
+      aria-controls={list}
+      aria-activedescendant={rows[active] ? list + active : undefined}
+      aria-label="モデルを検索"
+      placeholder="モデルを検索…"
+      value={query}
+      onChange={(e) => {
+        search(e.target.value)
+        focus(0)
+      }}
+    />
   )
   return (
     <div className="model-popup" onKeyDown={keyDown}>
@@ -169,28 +258,42 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
               size={phone ? 16 : 20}
               onClick={() => changeGroup(null)}
             />
-            {providers.map((p) => (
-              <Button
-                variant="plain"
-                label={providerName(p)}
-                key={p}
-                hint={providerName(p) + '（Pi）'}
-                aria-pressed={group === p}
-                onClick={() => changeGroup(p)}
-              >
-                <AgentIcon model={p} size={phone ? 16 : 20} />
-                {phone && providerName(p)}
-              </Button>
+            {rail.map(({ id: p, name }, index) => (
+              <Fragment key={p}>
+                {index > 0 && index === firstPi && <hr className="provider-rule" aria-label="Pi" />}
+                <Button
+                  variant="plain"
+                  label={name}
+                  hint={name}
+                  aria-pressed={group === p}
+                  onClick={() => changeGroup(p)}
+                >
+                  <AgentIcon model={providerIcon(p)} size={phone ? 16 : 20} />
+                  {phone && name}
+                </Button>
+              </Fragment>
             ))}
           </nav>
         )}
         <div className="model-center">
           {!phone && content}
+          {!q && group && accounts.length > 1 && (
+            <Select
+              label="アカウント"
+              className="model-account-select"
+              value={group}
+              options={accounts.map((id) => ({ value: id, label: providerLabel(id) }))}
+              onChange={changeGroup}
+            />
+          )}
           <div className="model-list" role="listbox" id={list} aria-label="モデル">
             {rows.map((m, i) => {
               const key = modelKey(m),
                 chosen = key === currentKey,
                 starred = stars.includes(key)
+              const showAccount =
+                acrossProviders &&
+                ((nameCounts.get(m.name) ?? 0) > 1 || accountsOf(providers, m.provider).length > 1)
               return (
                 <div key={key} className={'model-row' + (active === i ? ' highlighted' : '')}>
                   <Button
@@ -198,13 +301,18 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
                     id={list + i}
                     className="model-choice"
                     label={m.name}
+                    hint={m.id}
+                    aria-description={providerLabel(m.provider)}
                     role="option"
                     aria-selected={chosen}
                     onMouseEnter={() => !phone && focus(i)}
                     onClick={() => choose(m)}
                   >
-                    <AgentIcon model={m.provider} size={16} />
-                    <span className="ellipsis">{displayName(m.name)}</span>
+                    <AgentIcon model={providerIcon(m.provider)} size={16} />
+                    <span className="ellipsis">{m.name}</span>
+                    {showAccount && (
+                      <small className="model-provider-label ellipsis">{providerLabel(m.provider)}</small>
+                    )}
                     {chosen && <Icon name="check" size={14} />}
                   </Button>
                   <Button
@@ -222,11 +330,16 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
             })}
             {!rows.length && (
               <div className="empty" role="status">
-                {!models.length
-                  ? 'Pi のモデルを取得できませんでした。'
-                  : group === null && !q
-                    ? 'お気に入りはまだありません'
-                    : 'モデルが見つかりません'}
+                {!q && activeEntry && activeEntry.status !== 'ready'
+                  ? activeEntry.detail ||
+                    (activeEntry.enabled ? '接続先の設定を確認してください。' : 'この接続先は無効です。')
+                  : !models.length
+                    ? labels || source?.list
+                      ? '利用可能なモデルがありません。'
+                      : 'モデルを取得できませんでした。接続先を確認してください。'
+                    : group === null && !q
+                      ? 'お気に入りはまだありません'
+                      : 'モデルが見つかりません'}
               </div>
             )}
           </div>
@@ -235,7 +348,9 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
           <section className="reasoning">
             <div className="reason-heading">
               <span>{phone ? 'Effort' : 'Reasoning'}</span>
-              <small className="ellipsis">{displayName(descriptor.name)}</small>
+              <small className="ellipsis">
+                {composer ? inlineModelName(descriptor.name) : descriptor.name}
+              </small>
             </div>
             <div role="radiogroup" aria-label="Effort" className="levels">
               {descriptor.levels.map((level) => (
@@ -279,6 +394,15 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
           </div>
         )}
         <Button variant="plain" icon="retry" size={14} label="モデル一覧を更新" onClick={refresh} />
+        {source?.open && (
+          <Button
+            variant="plain"
+            icon="settings"
+            size={14}
+            label="接続先とモデルを開く"
+            onClick={source.open}
+          />
+        )}
         {catalog.current && (
           <Button
             variant="plain"
@@ -296,18 +420,12 @@ function Panel({ catalog, current, pick, refresh }: PanelProps) {
   )
 }
 
-export function Preferences({
-  options,
-  update,
-  last,
-}: {
-  options: SendOptions
-  update: (patch: Partial<SendOptions>) => void
-  last: string | null
-}) {
+function useModelCatalog() {
+  const source = useContext(ModelSource)
   const [catalog, setCatalog] = useState<Catalog>()
   const [version, reload] = useState(0)
   useEffect(() => {
+    if (source) return
     let alive = true
     void loadCatalog().then((c) => {
       if (alive) setCatalog(c)
@@ -315,99 +433,215 @@ export function Preferences({
     return () => {
       alive = false
     }
-  }, [version])
-  const selection = options.selection ?? catalog?.current
+  }, [version, !!source])
+  return (
+    source ?? {
+      catalog,
+      version,
+      refresh() {
+        catalogRequest = undefined
+        setCatalog(undefined)
+        reload((v) => v + 1)
+      },
+    }
+  )
+}
+
+interface ModelDraftProps extends Pick<ModelPickerProps, 'catalog' | 'current' | 'refresh'> {
+  save: (selection: Selection | null) => Promise<boolean>
+  close: () => void
+  resetLabel?: string
+}
+
+function ModelDraft({ catalog, current, refresh, save, close, resetLabel }: ModelDraftProps) {
+  const [choice, pick] = useState(current)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function apply(selection: Selection | null) {
+    setSaving(true)
+    setFailed(false)
+    try {
+      if (await save(selection)) close()
+      else setFailed(true)
+    } catch {
+      setFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <>
+      <ModelPicker composer catalog={catalog} current={choice} pick={pick} refresh={refresh} />
+      {failed && (
+        <p className="model-save-error" role="alert">
+          モデルを保存できませんでした。
+        </p>
+      )}
+      <div className="model-draft-actions">
+        {resetLabel && (
+          <Button label={resetLabel} variant="plain" disabled={saving} onClick={() => void apply(null)}>
+            {resetLabel}
+          </Button>
+        )}
+        <Button
+          label="適用"
+          variant="primary"
+          disabled={!choice}
+          busy={saving}
+          onClick={() => choice && void apply(choice)}
+        >
+          適用
+        </Button>
+      </div>
+    </>
+  )
+}
+
+interface ModelControlProps {
+  label: string
+  current?: Selection
+  last?: string | null
+  disabled?: boolean
+  field?: boolean
+  resetLabel?: string
+  openSettings?: () => void
+  save?: ModelDraftProps['save']
+  pick?: (selection: Selection) => void
+}
+
+export function ModelControl({
+  label,
+  current,
+  last = null,
+  disabled,
+  field,
+  resetLabel,
+  openSettings,
+  save,
+  pick,
+}: ModelControlProps) {
+  const { catalog, version, refresh } = useModelCatalog()
+  const source = useContext(ModelSource)
+  const selection = current ?? catalog?.current
   const model = selection && catalog?.models.find((m) => modelKey(m) === modelKey(selection))
-  const name = displayName(model?.name ?? selection?.id ?? last ?? 'Pi')
-    .replace(/^GPT-/, '')
-    .replaceAll('-', ' ')
+  const modelName = model?.name ?? selection?.id ?? last ?? 'モデルを選択'
+  const identity = selection && accountLabel(selection.provider, source?.list)
+  const multiple =
+    selection &&
+    catalog &&
+    accountsOf(listedProviders(catalog, source?.list, selection), selection.provider).length > 1
+  const name = field ? modelName : inlineModelName(modelName)
+  const chipName =
+    multiple && agentKind(selection.provider) === 'claude' ? name.replace(/^Claude /i, '') : name
   const effort = selection && model?.levels.length !== 1 ? levelName(selection.effort) : ''
-  const mode = options.permission
+  const value = [identity, modelName, effort, selection?.fast ? 'Fast' : ''].filter(Boolean).join(' ')
+  const trigger = {
+    variant: 'plain' as const,
+    className: field ? 'select-trigger select-field settings-model' : 'choice choice-model',
+    label: field ? label : label + ' ' + value,
+    hint: value,
+    'aria-description': field ? value : undefined,
+    disabled,
+    children: (
+      <>
+        <AgentIcon model={modelMark(selection?.provider, last)} size={16} />
+        <span className="ellipsis">
+          {multiple && <span className="model-account">{identity} </span>}
+          {chipName}
+        </span>
+        {effort && <span className="effort">{effort}</span>}
+        {selection?.fast && <Icon name="zap" size={12} />}
+        {field && <Icon name="chevron" size={12} />}
+      </>
+    ),
+  }
+  if (openSettings) return <Button {...trigger} onClick={openSettings} />
+  return (
+    <Popover end label={label} trigger={trigger}>
+      {(close) =>
+        !catalog ? (
+          <div className="empty">モデルを読み込み中…</div>
+        ) : save ? (
+          <ModelDraft
+            key={version}
+            catalog={catalog}
+            current={selection}
+            refresh={refresh}
+            close={close}
+            save={save}
+            resetLabel={resetLabel}
+          />
+        ) : (
+          <ModelPicker
+            composer={!field}
+            key={version}
+            catalog={catalog}
+            current={selection}
+            refresh={refresh}
+            pick={pick!}
+          />
+        )
+      }
+    </Popover>
+  )
+}
+
+function permissionChoices(provider?: string) {
+  return offeredPermissions(provider).map((value) => ({
+    value,
+    label: permissions[value][0],
+    description: permissions[value][1],
+  }))
+}
+
+export interface ScopedPreferences {
+  permission: Permission
+  temporaryPermission?: Permission
+  setPermission: (permission?: Permission) => void
+  openSettings?: () => void
+  saveModel?: ModelDraftProps['save']
+  hasModelOverride?: boolean
+}
+
+export function Preferences({
+  options,
+  update,
+  last,
+  scoped,
+  pending,
+}: {
+  options: SendOptions
+  update: (patch: Partial<SendOptions>) => void
+  last: string | null
+  scoped?: ScopedPreferences
+  pending: boolean
+}) {
+  const choices = permissionChoices(options.selection?.provider)
   return (
     <div className="prefs" role="group" aria-label="送信設定">
-      <Popover
-        end
+      <ModelControl
         label="モデルを選択"
-        trigger={{
-          variant: 'plain',
-          className: 'choice choice-model',
-          label: [
-            'モデルを選択',
-            selection?.provider,
-            model?.name ?? name,
-            effort,
-            selection?.fast ? 'Fast' : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-          children: (
-            <>
-              <AgentIcon model={selection?.provider ?? last} size={16} />
-              <span className="ellipsis">{name}</span>
-              {effort && <span className="effort">{effort}</span>}
-              {selection?.fast && <Icon name="zap" size={12} />}
-            </>
-          ),
+        current={options.selection}
+        last={scoped ? null : last}
+        disabled={!!scoped && pending}
+        openSettings={scoped?.openSettings}
+        save={scoped?.saveModel}
+        resetLabel={scoped?.hasModelOverride ? 'プロジェクトの設定に戻す' : undefined}
+        pick={(selection) => update({ selection })}
+      />
+      <Select
+        label={scoped ? '次の送信の権限' : '権限'}
+        value={choices.find((choice) => choice.value === options.permission)?.value ?? 'ask'}
+        variant="plain"
+        className="choice choice-permission"
+        menuClassName="permissions"
+        disabled={!!scoped && pending}
+        options={choices}
+        onChange={(permission) => {
+          if (scoped) scoped.setPermission(permission === scoped.permission ? undefined : permission)
+          else update({ permission })
         }}
-      >
-        {() =>
-          catalog ? (
-            <Panel
-              key={version}
-              catalog={catalog}
-              current={selection}
-              pick={(selection) => update({ selection })}
-              refresh={() => {
-                catalogRequest = undefined
-                setCatalog(undefined)
-                reload((v) => v + 1)
-              }}
-            />
-          ) : (
-            <div className="empty">Pi のモデルを読み込み中…</div>
-          )
-        }
-      </Popover>
-      <Popover
-        end
-        menu
-        label="権限"
-        trigger={{
-          variant: 'plain',
-          className: 'choice choice-permission',
-          label: '権限　' + permissions[mode][0],
-          children: (
-            <>
-              {permissions[mode][0]}
-              <Icon name="chevron" size={12} />
-            </>
-          ),
-        }}
-      >
-        {(close) => (
-          <div className="permissions">
-            {(Object.keys(permissions) as Permission[]).map((k) => (
-              <Button
-                key={k}
-                label={permissions[k][0]}
-                role="menuitemradio"
-                aria-checked={k === mode}
-                variant="menu"
-                onClick={() => {
-                  close()
-                  if (k !== mode) update({ permission: k })
-                }}
-              >
-                <span>
-                  {permissions[k][0]}
-                  <small>{permissions[k][1]}</small>
-                </span>
-                {k === mode && <Icon name="check" />}
-              </Button>
-            ))}
-          </div>
-        )}
-      </Popover>
+      />
     </div>
   )
 }

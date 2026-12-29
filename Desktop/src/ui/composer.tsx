@@ -1,9 +1,9 @@
 import { useRef, useState, type RefObject } from 'react'
-import { MAX_INPUT } from '../thread.ts'
+import { MAX_INPUT, type TaskDelivery } from '../thread.ts'
 import type { SendOptions } from '../settings.ts'
 import { Button, TextArea, FileInput } from './shared/controls.tsx'
 import { Icon } from './shared/icons.tsx'
-import { Preferences } from './model-picker.tsx'
+import { Preferences, type ScopedPreferences } from './model-picker.tsx'
 import { discard, readAttachments } from './attachments.ts'
 import { usePhone } from './device.ts'
 
@@ -11,13 +11,16 @@ interface Props {
   input: RefObject<HTMLTextAreaElement | null>
   draft: string
   edit: (value: string) => void
-  send: () => void
+  send: (mode?: TaskDelivery) => void
+  delivery?: TaskDelivery
   stop?: () => void
+  reservation?: { queued?: number }
   pending: boolean
   placeholder: string
   model: string | null
   error: string
   options: SendOptions
+  scoped?: ScopedPreferences
   update: (patch: Partial<SendOptions>) => void
   report: (message: string) => void
 }
@@ -26,12 +29,15 @@ export function Composer({
   draft,
   edit,
   send,
+  delivery = 'queue',
   stop,
+  reservation,
   pending,
   placeholder,
   model,
   error,
   options,
+  scoped,
   update,
   report,
 }: Props) {
@@ -50,7 +56,20 @@ export function Composer({
     }
   }
   const busy = pending || reading
-  const prefs = <Preferences options={options} update={update} last={model} />
+  const hasContent = !!draft.trim() || files.length > 0
+  const adding = !!stop && !!reservation && hasContent
+  const canInterrupt = files.length === 0 && !scoped?.temporaryPermission && !reservation?.queued
+  const mode = canInterrupt ? delivery : 'queue'
+  const opposite = mode === 'queue' ? 'interrupt' : 'queue'
+  const action = mode === 'queue' ? '次の実行に予約' : '割り込む'
+  function submit(invert: boolean) {
+    if (busy || !hasContent) return
+    if (!stop) send()
+    else if (reservation) send(invert && canInterrupt ? opposite : mode)
+  }
+  const prefs = (
+    <Preferences options={options} update={update} last={model} scoped={scoped} pending={pending} />
+  )
   return (
     <footer className="composer-area">
       {error && (
@@ -59,6 +78,26 @@ export function Composer({
         </div>
       )}
       <div className="composer">
+        {adding && (
+          <div className="correction-method">
+            <span>{action}</span>
+            {canInterrupt ? (
+              <Button
+                variant="plain"
+                label={opposite === 'interrupt' ? '今回だけ割り込む' : '今回だけ予約'}
+                shortcut={phone ? undefined : '⌘⏎'}
+                disabled={busy}
+                onClick={() => submit(true)}
+              >
+                {opposite === 'interrupt' ? '今回だけ割り込む' : '今回だけ予約'}
+              </Button>
+            ) : (
+              <span className="delegation-hint">
+                {files.length ? '添付あり' : scoped?.temporaryPermission ? '権限の指定あり' : '先に予約あり'}
+              </span>
+            )}
+          </div>
+        )}
         {files.length > 0 && (
           <div className="atts">
             {files.map((file, i) => (
@@ -101,22 +140,24 @@ export function Composer({
               if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
               if (!phone && e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                if (!e.repeat && !stop && !busy) send()
+                if (!e.repeat) submit(e.metaKey)
               } else if (e.key === 'Escape' && !e.repeat) stop?.()
             }}
           />
           {!phone && prefs}
-          {!phone && <Button icon="mic" label="話す" unavailable="このプレビューでは利用できません" />}
+          {!phone && !adding && (
+            <Button icon="mic" label="話す" unavailable="このプレビューでは利用できません" />
+          )}
           <Button
-            label={stop ? '停止' : '送信'}
-            icon={stop ? 'stop' : 'send'}
+            label={adding ? action : stop ? '停止' : '送信'}
+            icon={stop && !adding ? 'stop' : 'send'}
             variant="send"
             size={phone ? 19 : 17}
             stroke={2.4}
             busy={pending}
-            disabled={!stop && (busy || (!draft.trim() && !files.length))}
-            onClick={stop ?? send}
-            shortcut={phone ? undefined : stop ? 'Esc' : '⏎'}
+            disabled={stop && !adding ? false : busy || !hasContent}
+            onClick={(e) => (stop && !adding ? stop() : submit(e.metaKey))}
+            shortcut={phone ? undefined : stop && !adding ? 'Esc' : '⏎'}
           />
         </div>
         {phone && prefs}

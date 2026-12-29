@@ -29,6 +29,22 @@
 .composer:focus-within {
   box-shadow: var(--shadow-field-focus);
 }
+.correction-method {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  border-bottom: 1px solid var(--line2);
+  margin: 0 var(--space-12);
+  padding: var(--space-6) 0;
+  font-size: var(--type-control);
+}
+.correction-method .button {
+  font-size: inherit;
+  color: var(--bl);
+  padding: var(--space-4) var(--space-6);
+}
 .composer-row {
   display: flex;
   align-items: flex-end;

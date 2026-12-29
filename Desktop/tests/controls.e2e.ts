@@ -45,7 +45,7 @@ test(
         assert.equal(await page.getByRole('dialog').count(), 0)
         await button('権限　' + mode).click()
       }
-      await page.getByRole('menuitemradio', { name: '監督付き' }).click()
+      await page.getByRole('menuitemradio', { name: '要承認' }).click()
       assert.equal((await page.evaluate(() => window.thread.read('local'))).turns.length, 0)
       await submit(page, '短い相談')
       await waitForTurn(page, 1, 'completed')

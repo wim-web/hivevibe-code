@@ -175,7 +175,7 @@ for (const phone of [false, true]) {
       assert.equal(await page.locator('.composer .att').count(), 11)
       assert.ok(await button('ファイルを添付').isEnabled())
       for (let i = 0; i < 9; i++) await tap(button('memo' + i + '.txtを外す'))
-      for (const name of ['フルアクセス', '編集を自動承認', '監督付き']) {
+      for (const name of ['フルアクセス', '編集を自動承認', '要承認']) {
         await tap(page.locator('.choice-permission'))
         await tap(page.getByRole('menuitemradio', { name, exact: true }))
         assert.equal(await page.getByRole('dialog').count(), 0)

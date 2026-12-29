@@ -1,10 +1,22 @@
 export const permissions = {
-  chat: ['会話のみ', '本文と直接送ったテキスト・画像だけを使います。Macのファイルは開きません。'],
-  ask: ['監督付き', '読み取り、編集、コマンドの実行前に確認します。'],
+  ask: ['要承認', '読み取り、編集、コマンドの実行前に確認します。'],
   edit: ['編集を自動承認', '読み取りと編集を許可し、コマンド実行前に確認します。'],
+  auto: ['自動レビュー', '対応した接続先がツールの操作を確認します。'],
   full: ['フルアクセス', '読み取り、編集、コマンド実行を確認なしで許可します。'],
 } as const
-export type Permission = keyof typeof permissions
+export type PublicPermission = keyof typeof permissions
+export type Permission = PublicPermission | 'chat'
+
+export function offeredPermissions(provider?: string): PublicPermission[] {
+  return provider && /^(codex(?:--[\w.-]+)?|claude(?:--[\w.-]+)?|copilot)$/.test(provider)
+    ? ['ask', 'edit', 'auto', 'full']
+    : ['ask', 'edit', 'full']
+}
+
+export function isPublicPermission(input: unknown): input is PublicPermission {
+  return typeof input === 'string' && Object.hasOwn(permissions, input)
+}
+
 export interface Selection {
   provider: string
   id: string
@@ -48,12 +60,15 @@ export function modelKey(model: Pick<Selection, 'provider' | 'id'>) {
   return model.provider + '/' + model.id
 }
 
+export function validProviderId(input: unknown): input is string {
+  return typeof input === 'string' && /^[\w.-]+$/.test(input)
+}
+
 export function validSelection(input: unknown): input is Selection {
   if (!input || typeof input !== 'object') return false
   const { provider, id, effort, fast } = input as Selection
   return (
-    typeof provider === 'string' &&
-    /^[\w.-]+$/.test(provider) &&
+    validProviderId(provider) &&
     typeof id === 'string' &&
     /^[\w][\w./:+-]*$/.test(id) &&
     typeof effort === 'string' &&
@@ -65,8 +80,7 @@ export function validSelection(input: unknown): input is Selection {
 export function validOptions(input: SendOptions) {
   if (
     !input ||
-    typeof input.permission !== 'string' ||
-    !Object.hasOwn(permissions, input.permission) ||
+    (input.permission !== 'chat' && !isPublicPermission(input.permission)) ||
     !Array.isArray(input.files)
   )
     return false
