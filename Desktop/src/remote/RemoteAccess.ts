@@ -789,9 +789,8 @@ export class RemoteAccess {
           this.closeServer();
           this.setPhase({ kind: "problem", problem: { kind: "rtcRevoked" } });
         }
-        else if (!this.openPages) this.setPhase({ kind: "problem", problem: {
-          kind: event.state === "turnFailed" ? "rtcTurn" : "rtcOffline",
-        } });
+        else if (!this.openPages) this.setPhase({ kind: "problem", problem: event.state === "offline"
+          ? { kind: "rtcOffline", httpStatus: event.httpStatus } : { kind: "rtcTurn" } });
         break;
       case "listening":
         if (this.settings.mode !== "tailscale") return;

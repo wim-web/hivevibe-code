@@ -26,7 +26,16 @@ export interface RemoteSettingsProps {
 function problemText(problem: RemoteProblem): string {
   switch (problem.kind) {
     case "rtcSetup": return t("Turn access off and check your WebRTC settings and Keychain.", "リモートアクセスをオフにして WebRTC 設定とキーチェーンを確認してください。");
-    case "rtcOffline": return t("Cannot reach your Worker. Check its URL and token. Reconnecting…", "Worker に接続できません。URL とトークンを確認してください。再接続中です。");
+    case "rtcOffline": {
+      const code = problem.httpStatus;
+      if (code === undefined) return t("Could not connect to the Worker. Reconnecting automatically.",
+        "Worker に接続できませんでした。自動で再接続します。");
+      if (code === 401 || code === 403) return t(`The Worker refused the connection (HTTP ${code}). Retrying automatically.`,
+        `Worker が接続を拒否しました（HTTP ${code}）。自動で再試行します。`);
+      if (code >= 500) return t(`The Worker returned HTTP ${code}. Reconnecting automatically. If you just deployed the Worker, give it a moment.`,
+        `Worker が HTTP ${code} を返しました。自動で再接続します。公開直後はそのまま少しお待ちください。`);
+      return t(`The Worker returned HTTP ${code}. Reconnecting automatically.`, `Worker が HTTP ${code} を返しました。自動で再接続します。`);
+    }
     case "rtcTurn": return t("Could not get TURN credentials. Check the TURN key and network. Retrying…", "TURN の認証情報を取得できません。キーとネットワークを確認してください。再試行中です。");
     case "rtcRevoked": return t("The owner revoked access for this Mac. Turn off remote access and remove its registration to register again.",
       "所有者がこの Mac のアクセスを取り消しました。再登録するにはリモートアクセスをオフにして、登録を削除してください。");

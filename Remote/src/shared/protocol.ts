@@ -517,7 +517,8 @@ export type AppRequest =
 /** What this server tells the app, a JSON line each. */
 export type AppEvent =
   | { type: "rtcPeer"; id: string; packet: import("./rtc").ToPeer }
-  | { type: "rtcState"; state: "ready" | "offline" | "turnFailed" | "revoked" }
+  | { type: "rtcState"; state: "ready" | "turnFailed" | "revoked" }
+  | { type: "rtcState"; state: "offline"; httpStatus?: number }
   | { type: "listening"; port: number }
   | { type: "failed"; code: "portInUse" | "error"; message: string }
   | { type: "paired"; device: Device }

@@ -77,7 +77,8 @@ export type CloudflareSetup = {
 export class CloudflareSetupError extends Error {}
 
 export type RemoteProblem =
-  | { kind: "rtcSetup" | "rtcOffline" | "rtcTurn" | "rtcRevoked" }
+  | { kind: "rtcOffline"; httpStatus?: number }
+  | { kind: "rtcSetup" | "rtcTurn" | "rtcRevoked" }
   | { kind: "tailscaleMissing" | "tailscaleStopped" | "httpsDisabled" | "portsTaken" }
   | { kind: "tailscaleFailed" | "serverFailed"; detail: string };
 

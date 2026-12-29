@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import type { Hub } from "./hub";
 import { rtcTunnel } from "./rtcTunnel";
 import { digest, randomSecret, seal, sealingKey, secretPattern, signalLimit, unseal,
@@ -5,6 +6,28 @@ import { digest, randomSecret, seal, sealingKey, secretPattern, signalLimit, uns
 import { threadIDPattern, type AppEvent } from "../shared/protocol";
 
 class AccessRevoked extends Error {}
+
+interface UpgradeRequest {
+  origin: string;
+  path: string;
+  upgrade?: string;
+  headers?: unknown;
+}
+
+// Node omits HTTP status from WebSocket errors. Undici can retry a handshake over
+// HTTP/1.1 with a new request object but the same Sec-WebSocket-Key.
+function handshakeID(origin: string, request: UpgradeRequest) {
+  if (request.origin !== origin || request.path !== "/signal" || request.upgrade !== "websocket") return;
+  const headers = request.headers;
+  if (Array.isArray(headers)) {
+    for (let i = 0; i < headers.length; i += 2) {
+      if (headers[i] !== "sec-websocket-key") continue;
+      const key: unknown = headers[i + 1];
+      if (typeof key === "string") return key;
+    }
+  }
+  return request;
+}
 
 export async function cloudflareIce(config: RtcConfig, signal: AbortSignal, request = fetch): Promise<RTCIceServer[]> {
   const direct = "turnID" in config;
@@ -166,13 +189,41 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       return;
     }
     if (signal.aborted) return;
+    let handshake: ReturnType<typeof handshakeID>;
+    let httpStatus: number | undefined;
+    const created = channel("undici:request:create");
+    const received = channel("undici:request:headers");
+    function capture(message: unknown) {
+      const { request } = message as { request: UpgradeRequest };
+      handshake = handshakeID(config.origin, request);
+    }
+    function readStatus(message: unknown) {
+      const { request, response } = message as { request: UpgradeRequest; response: { statusCode: number } };
+      if (handshakeID(config.origin, request) !== handshake) return;
+      const code = response.statusCode;
+      if (Number.isInteger(code) && code >= 400 && code <= 599) httpStatus = code;
+    }
+    function stopWatching() {
+      if (!handshake) return;
+      handshake = undefined;
+      received.unsubscribe(readStatus);
+      signal.removeEventListener("abort", stopWatching);
+    }
     let ws: WebSocket;
+    created.subscribe(capture);
     try {
       ws = connect(config.origin.replace(/^https:/, "wss:") + "/signal", ["hvc-host", "key." + config.hostToken]);
     } catch {
       state("offline");
       restart();
       return;
+    } finally {
+      created.unsubscribe(capture);
+    }
+    if (handshake) {
+      received.subscribe(readStatus);
+      signal.addEventListener("abort", stopWatching, { once: true });
+      ws.onopen = stopWatching;
     }
     socket = ws;
     let last = Date.now();
@@ -181,6 +232,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       ws.send("ping");
     }, 25_000);
     function lost(code?: number) {
+      stopWatching();
       clearInterval(interval);
       if (socket !== ws) return;
       socket = undefined;
@@ -188,7 +240,10 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       if (member) cached = undefined;
       for (const p of peers.values()) if (member || !p.ready()) p.close();
       if (!signal.aborted && member && code === 4003) return state("revoked");
-      if (!signal.aborted) { state("offline"); restart(); }
+      if (!signal.aborted) {
+        emit({ type: "rtcState", state: "offline", httpStatus });
+        restart();
+      }
     }
     ws.onclose = event => lost(event.code);
     ws.onerror = () => lost();
