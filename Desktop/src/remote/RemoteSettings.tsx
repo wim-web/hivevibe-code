@@ -206,7 +206,7 @@ function WebRTCSettings({ origin, busy, request }: {
 
 export function RemoteSettings({ invoke, response, machineName, openExternal, writeClipboard }: RemoteSettingsProps) {
   const [local, setLocal] = useState<RemoteResponse>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<RemoteRequest["type"]>();
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [removing, setRemoving] = useState<string>();
@@ -256,7 +256,7 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
     if (inFlight.current) return;
     inFlight.current = true;
     revision.current++;
-    setBusy(true);
+    setPending(event.type);
     setError("");
     try {
       const next = await invokeRef.current(event);
@@ -271,7 +271,7 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
       if (active.current) setError(error instanceof Error ? error.message : String(error));
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(false);
+      if (active.current) setPending(undefined);
     }
   };
 
@@ -288,7 +288,8 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
     });
   }, [attempt, loginURL, openExternal]);
   const ready = status.phase.kind === "ready" ? status.phase.address : undefined;
-  const saving = busy || (!local && response === undefined && !error);
+  const saving = !!pending || (!local && response === undefined && !error);
+  const switching = pending === "transport";
   const failure = status.phase.kind === "problem" ? status.phase.problem : undefined;
   const copy = async (address: string) => {
     try {
@@ -300,20 +301,32 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
     }
   };
 
-  const rtc = status.mode === "webrtc";
+  const selected = status.mode ?? "tailscale";
+  const rtc = selected === "webrtc";
   const configuring = Boolean(status.cloudflareSetup || status.macEnrollment);
   const showCloudflare = !status.enabled && !status.macEnrollment && !status.rtcRole && (status.cloudflareSetup || (status.cloudflareAvailable
     && (!status.rtcOrigin || (rtc && status.rtcManaged))));
   const showRegistration = status.rtcRole === "member" || (!status.enabled && !status.rtcOrigin && !status.cloudflareSetup && status.macEnrollmentAvailable);
   const worker = (status.rtcManaged || status.rtcRole === "member") && !configuring && managedWorkerOrigin.safeParse(status.rtcOrigin);
   const label = t("Remote access", "リモートアクセス");
+  const connectionHelp = !rtc && !status.rtcOrigin
+    ? t("Selecting WebRTC turns off remote access so you can set it up.", "WebRTC は未設定です。選択すると、設定のためリモートアクセスがオフになります。")
+    : t("Switching disconnects current sessions and keeps pairings for each connection type.",
+      "切り替えると現在の接続は切れます。ペアリングは接続方式ごとに残ります。");
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
-      <Row title={t("Connection", "接続方式")} description={status.enabled
-        ? t("Turn off remote access to change this.", "変更するにはリモートアクセスをオフにしてください。") : undefined}>
+      <Row title={t("Connection", "接続方式")} description={switching
+        ? <span role="status">{t("Switching connection…", "接続方式を切り替えています…")}</span>
+        : status.enabled ? connectionHelp : undefined}>
         {(["tailscale", "webrtc"] as const).map(mode => <Button key={mode} size="sm"
-          variant={rtc === (mode === "webrtc") ? "default" : "outline"} aria-pressed={rtc === (mode === "webrtc")}
-          disabled={saving || configuring || status.enabled} onClick={() => void request({ type: "transport", mode })}>
+          variant={selected === mode ? "default" : "outline"} aria-pressed={selected === mode}
+          disabled={saving || configuring} onClick={() => {
+            if (selected === mode) return;
+            setCopied("");
+            setRemoving(undefined);
+            setManual(false);
+            void request({ type: "transport", mode });
+          }}>
           {mode === "webrtc" ? "WebRTC" : "Tailscale"}
         </Button>)}
       </Row>
@@ -345,7 +358,7 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
           disabled={saving || configuring || (rtc && !status.rtcOrigin)}
           onCheckedChange={enabled => { setCopied(""); setRemoving(undefined); void request({type: "setEnabled", enabled}); }} />
       </Row>
-      {status.enabled && <Row title={t("Address", "アドレス")} description={
+      {status.enabled && !switching && <Row title={t("Address", "アドレス")} description={
         ready ? <>
           <p className="mb-1 font-mono text-xs break-all text-foreground select-text" data-testid="remote-access-address">{ready}</p>
           <p role="status">{status.openPages > 0
@@ -376,7 +389,7 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
     {error && <p className="settings-error" role="alert">{error}</p>}
     {showCloudflare && status.cloudflareError && <p className="settings-error" role="alert">{status.cloudflareError}</p>}
     {showRegistration && status.macEnrollmentError && <p className="settings-error" role="alert">{status.macEnrollmentError}</p>}
-    {status.enabled && <Section title={t("Devices", "デバイス")} action={
+    {status.enabled && !switching && <Section title={t("Devices", "デバイス")} action={
       <Button size="xs" variant="ghost-muted" disabled={saving || !ready || Boolean(status.pairing)} onClick={() => void request({ type: "startPairing" })}>
         <Plus size={15} />{t("Pair a device", "デバイスをペアリング")}
       </Button>

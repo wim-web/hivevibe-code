@@ -155,6 +155,7 @@ export class RemoteAccess {
   private openPages = 0;
   private server?: Server;
   private tailnet: Promise<void> = Promise.resolve();
+  private switching?: Promise<void>;
   private connecting?: Server;
   private tailscale?: RemoteTailscale;
   private terminated = false;
@@ -169,7 +170,7 @@ export class RemoteAccess {
   }
 
   start(): void {
-    if (this.settings.enabled && !this.server && !this.terminated) this.startServer();
+    if (this.settings.enabled && !this.server && !this.switching && !this.terminated) this.startServer();
   }
 
   status(): RemoteResponse {
@@ -219,11 +220,26 @@ export class RemoteAccess {
     }
     if (this.editingRtc || this.cloudflare || this.macEnrollment) return this.status();
     switch (request.type) {
-      case "transport":
-        if (this.settings.enabled) break;
+      case "transport": {
+        if (this.settings.mode === request.mode) break;
         this.settings.mode = request.mode;
+        if (!this.settings.enabled) {
+          this.save();
+          break;
+        }
+        const switching = this.removeServe(this.closeServer());
+        this.switching = switching;
+        if (request.mode === "webrtc" && !this.settings.rtcOrigin) this.settings.enabled = false;
+        this.phase = { kind: this.settings.enabled ? "starting" : "off" };
+        this.resetRetries();
         this.save();
+        await switching;
+        if (this.switching === switching) {
+          this.switching = undefined;
+          this.start();
+        }
         break;
+      }
       case "setupCloudflare":
         this.beginCloudflare(request.update);
         break;
@@ -277,7 +293,7 @@ export class RemoteAccess {
         }
         break;
       case "retry":
-        if (!this.settings.enabled) break;
+        if (!this.settings.enabled || this.switching) break;
         this.resetRetries();
         if (this.settings.mode === "webrtc") {
           this.closeServer();
@@ -975,8 +991,9 @@ export class RemoteAccess {
     });
   }
 
-  private removeServe(): Promise<void> {
+  private removeServe(closed?: Promise<void>): Promise<void> {
     return this.queueTailnet(async () => {
+      await closed;
       const served = this.settings.served;
       if (!served) return;
       const tailscale = this.tailscale ?? this.cli();
