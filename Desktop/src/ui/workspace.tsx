@@ -7,6 +7,7 @@ import { Icon } from './shared/icons.tsx'
 import { projectQualifiers } from './overview.tsx'
 import { Popover } from './shared/floating.tsx'
 import { Tabs } from './tabs.tsx'
+import { UsageButton } from './usage.tsx'
 import {
   areaName,
   areaOf,
@@ -162,6 +163,7 @@ export function WorkspaceBar({
           search
         )}
         {inbox}
+        <UsageButton />
         {settings}
         {area !== undefined && !windows && bee}
       </header>
@@ -212,6 +214,7 @@ export function WorkspaceBar({
         </div>
         {search}
         {inbox}
+        <UsageButton />
         {settings}
         <AgentButton
           provider={selected?.provider}

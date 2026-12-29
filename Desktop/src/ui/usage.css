@@ -1,0 +1,112 @@
+.usage-summary {
+  display: none;
+  gap: var(--space-9);
+  font-size: var(--type-hint);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+.usage-summary > span,
+.usage-account-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+}
+.usage-window-label {
+  display: none;
+  color: var(--sub);
+  font-weight: normal;
+  max-width: 8em;
+}
+@media (min-width: 900px) {
+  .usage-window-label {
+    display: block;
+  }
+}
+@media (min-width: 700px) {
+  .project-row .has-usage-summary {
+    width: auto;
+    padding-inline: var(--space-8);
+  }
+  .project-row .has-usage-summary .usage-summary {
+    display: flex;
+  }
+  .project-row .has-usage-summary .usage-trigger-icon {
+    display: none;
+  }
+}
+.usage-panel {
+  width: 312px;
+  max-width: 100%;
+  padding: var(--space-5) var(--space-8);
+}
+.bottom-sheet .usage-panel {
+  width: 100%;
+  padding-inline: 0;
+}
+.usage-panel-heading,
+.usage-period-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: var(--space-7);
+}
+.usage-panel-heading {
+  align-items: center;
+}
+.usage-accounts,
+.usage-periods {
+  list-style: none;
+}
+.usage-account {
+  padding: var(--space-9) 0;
+  border-top: 1px solid var(--line2);
+}
+.usage-account:last-child {
+  padding-bottom: var(--space-5);
+}
+.usage-period {
+  font-size: var(--type-control);
+  margin-top: var(--space-5);
+  padding: var(--space-5) var(--space-8);
+  border-radius: var(--radius-control);
+  background: var(--soft);
+}
+.usage-period small,
+.usage-status,
+.usage-times {
+  color: var(--sub);
+  font-size: var(--type-hint);
+}
+.usage-values {
+  display: flex;
+  gap: var(--space-9);
+  font-variant-numeric: tabular-nums;
+}
+.usage-values span,
+.usage-period[data-current='false'] .usage-values {
+  color: var(--sub);
+}
+.usage-times span {
+  white-space: nowrap;
+}
+.usage-meter {
+  height: 3px;
+  background: var(--line);
+  margin: var(--space-4) 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.usage-meter span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  border-radius: inherit;
+}
+.usage-meter[data-low='true'] span {
+  background: var(--oc);
+}
+.usage-period[data-current='false'] .usage-meter span {
+  background: var(--mid);
+}

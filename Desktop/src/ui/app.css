@@ -2,6 +2,7 @@
 @import './shared/controls.css';
 @import './shared/floating.css';
 @import './workspace.css';
+@import './usage.css';
 @import './overview.css';
 @import './snooze.css';
 @import './window-picker.css';

@@ -172,6 +172,20 @@
 [data-phone] .phone-heading .button {
   flex: none;
 }
+@media (max-width: 440px) {
+  [data-phone] .phone-heading .button {
+    flex-shrink: 1;
+    min-width: 34px;
+  }
+  .phone-heading .bee img {
+    margin-right: 0;
+  }
+  .phone-heading .heading-copy,
+  .phone-heading .bee + .heading-copy {
+    min-width: 2em;
+    margin-inline: var(--space-4);
+  }
+}
 [data-phone] .mobile-list {
   overflow: auto;
 }
