@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="538" height="379" viewBox="0 0 538 379" role="img" aria-label="SM01　宛先と着手の判断" class="pele" style="max-width:100%;height:auto;font:16px var(--pele-font)"><title>SM01　宛先と着手の判断</title>
+<style>.pele{--pele-bg:var(--color-background,#fff);--pele-fg:var(--color-text,#1a2c3b);--pele-line:var(--color-text-secondary,#64788b);--pele-border:var(--color-border,#becddc);--pele-font:var(--font-sans,-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif);--ac:var(--color-accent,#2867aa);--wait:var(--color-warning,#ac640c);--stop:var(--color-danger,#c34450);--good:var(--color-success,#168071)}
+@media(prefers-color-scheme:dark){.pele{--pele-bg:var(--color-background,#171b23);--pele-fg:var(--color-text,#e4e9f2);--pele-line:var(--color-text-secondary,#a7b5c6);--pele-border:var(--color-border,#485b72);--ac:var(--color-accent,#8cbcff);--wait:var(--color-warning,#ffbd61);--stop:var(--color-danger,#ff9e9e);--good:var(--color-success,#7fd8bf)}}
+.pele .blue{--tone:var(--ac)}.pele .teal{--tone:var(--good)}.pele .orange{--tone:var(--wait)}.pele .rose{--tone:var(--stop)}.pele .grey{--tone:var(--_l)}
+.pele .pele-node rect{fill:color-mix(in srgb,var(--tone) 11%,var(--_bg));stroke:color-mix(in srgb,var(--tone) 65%,var(--_bg));stroke-width:1.4}
+.pele .pele-node text{font-weight:650;fill:color-mix(in srgb,var(--tone) 38%,var(--_fg))}
+.pele .pele-edge path:first-child{stroke-width:1.6}
+.pele .pele-edge-label text{fill:color-mix(in srgb,var(--_fg) 80%,var(--_l))}
+</style>
+<svg class="pele pele-state" viewBox="0 0 522 359" width="522" height="359" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state" data-panel="01-1" x="8.0" y="8"><title>SM01　宛先と着手の判断・振り分け</title><defs><marker id="ah01-1" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L9 4L0 8Z" fill="var(--_l)" /></marker></defs>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+<g class="pele-edge pele-transition" data-id="edge0" data-from="*" data-to="受信"><path d="M141 44 H201" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge1" data-from="受信" data-to="直接回答"><path d="M204 44 V53 Q204 76 188 76 H89 Q73 76 73 98 V149" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge2" data-from="受信" data-to="対象確認中"><path d="M225 66 V75 Q225 84 194 84 V152" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge3" data-from="対象確認中" data-to="受信"><path d="M277 155 V114 Q277 101 265 101 H247 Q237 101 237 85 V69" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge4" data-from="受信" data-to="宛先確定"><path d="M268 44 H411 Q427 44 427 60 V152" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge5" data-from="宛先確定" data-to="委譲"><path d="M427 199 V289" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge6" data-from="受信" data-to="取消"><path d="M249 66 V80 Q249 90 263 90 H338 Q350 90 350 102 V244 Q350 255 337 255 H278 Q262 255 262 271 V289" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge7" data-from="対象確認中" data-to="取消"><path d="M238 199 V289" marker-end="url(#ah01-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge8" data-from="宛先確定" data-to="取消"><path d="M390 199 V238 Q390 246 385 246 V297 Q385 314 369 314 H272" marker-end="url(#ah01-1)" /></g></g>
+<g class="pele-edge-labels" font-size="14">
+<g class="pele-edge-label" data-id="edge1" data-from="受信" data-to="直接回答"><rect x="55.0" y="100.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="73" y="115.9" text-anchor="middle">相談</text></g>
+<g class="pele-edge-label" data-id="edge2" data-from="受信" data-to="対象確認中"><rect x="127.83" y="99.5" width="108.34" height="21" rx="3" fill="var(--_bg)" /><text x="182" y="114.9" text-anchor="middle">PJ不明・未登録</text></g>
+<g class="pele-edge-label" data-id="edge3" data-from="対象確認中" data-to="受信"><rect x="243.0" y="100.5" width="78" height="21" rx="3" fill="var(--_bg)" /><text x="282" y="115.9" text-anchor="middle">回答・訂正</text></g>
+<g class="pele-edge-label" data-id="edge4" data-from="受信" data-to="宛先確定"><rect x="400.83" y="96.5" width="52.34" height="21" rx="3" fill="var(--_bg)" /><text x="427" y="111.9" text-anchor="middle">PJ特定</text></g>
+<g class="pele-edge-label" data-id="edge5" data-from="宛先確定" data-to="委譲"><rect x="395.0" y="237.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="427" y="252.9" text-anchor="middle">依頼確定</text></g>
+<g class="pele-edge-label" data-id="edge6" data-from="受信" data-to="取消"><rect x="331.0" y="156.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="349" y="171.9" text-anchor="middle">撤回</text></g>
+<g class="pele-edge-label" data-id="edge7" data-from="対象確認中" data-to="取消"><rect x="220.0" y="237.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="238" y="252.9" text-anchor="middle">撤回</text></g>
+<g class="pele-edge-label" data-id="edge8" data-from="宛先確定" data-to="取消"><rect x="365.0" y="263.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="383" y="278.9" text-anchor="middle">撤回</text></g></g>
+<g class="pele-nodes">
+<g class="pele-node pele-state grey" data-id="s0" transform="translate(236 44)" data-state="受信"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">受信</text></g>
+<g class="pele-node pele-state teal" data-id="s1" transform="translate(73 174)" data-state="直接回答"><rect x="-48" y="-22" width="96" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">直接回答</text></g>
+<g class="pele-node pele-state orange" data-id="s2" transform="translate(238 177)" data-state="対象確認中"><rect x="-56" y="-22" width="112" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">対象確認中</text></g>
+<g class="pele-node pele-state blue" data-id="s3" transform="translate(427 177)" data-state="宛先確定"><rect x="-48" y="-22" width="96" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">宛先確定</text></g>
+<g class="pele-node pele-state teal" data-id="s4" transform="translate(427 314)" data-state="委譲"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">委譲</text></g>
+<g class="pele-node pele-state rose" data-id="s5" transform="translate(237 314)" data-state="取消"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">取消</text></g>
+<g class="pele-node pele-state-start" data-id="root_start" transform="translate(134 44)"><circle r="7" fill="var(--_l)" /></g></g></svg>
+</svg>

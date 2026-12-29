@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="481" height="508" viewBox="0 0 481 508" role="img" aria-label="SM07　追加指示" class="pele" style="max-width:100%;height:auto;font:16px var(--pele-font)"><title>SM07　追加指示</title>
+<style>.pele{--pele-bg:var(--color-background,#fff);--pele-fg:var(--color-text,#1a2c3b);--pele-line:var(--color-text-secondary,#64788b);--pele-border:var(--color-border,#becddc);--pele-font:var(--font-sans,-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif);--ac:var(--color-accent,#2867aa);--wait:var(--color-warning,#ac640c);--stop:var(--color-danger,#c34450);--good:var(--color-success,#168071)}
+@media(prefers-color-scheme:dark){.pele{--pele-bg:var(--color-background,#171b23);--pele-fg:var(--color-text,#e4e9f2);--pele-line:var(--color-text-secondary,#a7b5c6);--pele-border:var(--color-border,#485b72);--ac:var(--color-accent,#8cbcff);--wait:var(--color-warning,#ffbd61);--stop:var(--color-danger,#ff9e9e);--good:var(--color-success,#7fd8bf)}}
+.pele .blue{--tone:var(--ac)}.pele .teal{--tone:var(--good)}.pele .orange{--tone:var(--wait)}.pele .rose{--tone:var(--stop)}.pele .grey{--tone:var(--_l)}
+.pele .pele-node rect{fill:color-mix(in srgb,var(--tone) 11%,var(--_bg));stroke:color-mix(in srgb,var(--tone) 65%,var(--_bg));stroke-width:1.4}
+.pele .pele-node text{font-weight:650;fill:color-mix(in srgb,var(--tone) 38%,var(--_fg))}
+.pele .pele-edge path:first-child{stroke-width:1.6}
+.pele .pele-edge-label text{fill:color-mix(in srgb,var(--_fg) 80%,var(--_l))}
+</style>
+<svg class="pele pele-state" viewBox="0 0 465 488" width="465" height="488" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state" data-panel="07-1" x="8.0" y="8"><title>SM07　追加指示・割り込み・予約</title><defs><marker id="ah07-1" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L9 4L0 8Z" fill="var(--_l)" /></marker></defs>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+<g class="pele-edge pele-transition" data-id="edge0" data-from="*" data-to="受付済み"><path d="M131 34 H169" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge1" data-from="受付済み" data-to="送信中"><path d="M203 56 V64 Q203 80 187 80 H139 Q123 80 123 96 V212" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge2" data-from="受付済み" data-to="予約中"><path d="M253 56 V64 Q253 80 269 80 H305 Q321 80 321 96 V107" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge3" data-from="予約中" data-to="送信中"><path d="M298 154 V168 Q298 184 282 184 H166 Q150 184 150 200 V212" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge4" data-from="送信中" data-to="到着済み"><path d="M123 259 V313" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge5" data-from="送信中" data-to="照合中"><path d="M163 226 H292" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge6" data-from="照合中" data-to="到着済み"><path d="M311 259 V266 Q311 270 294 270 H258 Q242 270 242 286 V322 Q242 338 226 338 H174" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge7" data-from="照合中" data-to="送信中"><path d="M295 249 H166" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge8" data-from="到着済み" data-to="反映報告済み"><path d="M123 360 V421" marker-end="url(#ah07-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge9" data-from="予約中" data-to="取消"><path d="M354 154 V160 Q354 176 370 176 H414 Q430 176 430 192 V322 Q430 338 414 338 H356" marker-end="url(#ah07-1)" /></g></g>
+<g class="pele-edge-labels" font-size="14">
+<g class="pele-edge-label" data-id="edge1" data-from="受付済み" data-to="送信中"><rect x="91.0" y="125.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="123" y="140.9" text-anchor="middle">割り込み</text></g>
+<g class="pele-edge-label" data-id="edge2" data-from="受付済み" data-to="予約中"><rect x="251.0" y="69.5" width="78" height="21" rx="3" fill="var(--_bg)" /><text x="290" y="84.9" text-anchor="middle">次回に予約</text></g>
+<g class="pele-edge-label" data-id="edge3" data-from="予約中" data-to="送信中"><rect x="192.0" y="173.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="224" y="188.9" text-anchor="middle">次の実行</text></g>
+<g class="pele-edge-label" data-id="edge4" data-from="送信中" data-to="到着済み"><rect x="91.0" y="273.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="123" y="288.9" text-anchor="middle">受領通知</text></g>
+<g class="pele-edge-label" data-id="edge5" data-from="送信中" data-to="照合中"><rect x="195.0" y="215.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="227" y="230.9" text-anchor="middle">応答消失</text></g>
+<g class="pele-edge-label" data-id="edge6" data-from="照合中" data-to="到着済み"><rect x="212.0" y="289.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="244" y="304.9" text-anchor="middle">到着確認</text></g>
+<g class="pele-edge-label" data-id="edge7" data-from="照合中" data-to="送信中"><rect x="193.0" y="239.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="225" y="254.9" text-anchor="middle">未達確認</text></g>
+<g class="pele-edge-label" data-id="edge8" data-from="到着済み" data-to="反映報告済み"><rect x="77.0" y="379.5" width="92" height="21" rx="3" fill="var(--_bg)" /><text x="123" y="394.9" text-anchor="middle">最新版の反映</text></g>
+<g class="pele-edge-label" data-id="edge9" data-from="予約中" data-to="取消"><rect x="346.0" y="280.5" width="92" height="21" rx="3" fill="var(--_bg)" /><text x="392" y="295.9" text-anchor="middle">送信前の撤回</text></g></g>
+<g class="pele-nodes">
+<g class="pele-node pele-state blue" data-id="s0" transform="translate(228 34)" data-state="受付済み"><rect x="-48" y="-22" width="96" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">受付済み</text></g>
+<g class="pele-node pele-state blue" data-id="s1" transform="translate(123 237)" data-state="送信中"><rect x="-40" y="-22" width="80" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">送信中</text></g>
+<g class="pele-node pele-state orange" data-id="s2" transform="translate(321 132)" data-state="予約中"><rect x="-40" y="-22" width="80" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">予約中</text></g>
+<g class="pele-node pele-state blue" data-id="s3" transform="translate(123 338)" data-state="到着済み"><rect x="-48" y="-22" width="96" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">到着済み</text></g>
+<g class="pele-node pele-state orange" data-id="s4" transform="translate(343 237)" data-state="照合中"><rect x="-40" y="-22" width="80" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">照合中</text></g>
+<g class="pele-node pele-state teal" data-id="s5" transform="translate(123 446)" data-state="反映報告済み"><rect x="-64" y="-22" width="128" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">反映報告済み</text></g>
+<g class="pele-node pele-state rose" data-id="s6" transform="translate(321 338)" data-state="取消"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">取消</text></g>
+<g class="pele-node pele-state-start" data-id="root_start" transform="translate(124 34)"><circle r="7" fill="var(--_l)" /></g></g></svg>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="564" height="405" viewBox="0 0 564 405" role="img" aria-label="SM14　本人の対応" class="pele" style="max-width:100%;height:auto;font:16px var(--pele-font)"><title>SM14　本人の対応</title>
+<style>.pele{--pele-bg:var(--color-background,#fff);--pele-fg:var(--color-text,#1a2c3b);--pele-line:var(--color-text-secondary,#64788b);--pele-border:var(--color-border,#becddc);--pele-font:var(--font-sans,-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif);--ac:var(--color-accent,#2867aa);--wait:var(--color-warning,#ac640c);--stop:var(--color-danger,#c34450);--good:var(--color-success,#168071)}
+@media(prefers-color-scheme:dark){.pele{--pele-bg:var(--color-background,#171b23);--pele-fg:var(--color-text,#e4e9f2);--pele-line:var(--color-text-secondary,#a7b5c6);--pele-border:var(--color-border,#485b72);--ac:var(--color-accent,#8cbcff);--wait:var(--color-warning,#ffbd61);--stop:var(--color-danger,#ff9e9e);--good:var(--color-success,#7fd8bf)}}
+.pele .blue{--tone:var(--ac)}.pele .teal{--tone:var(--good)}.pele .orange{--tone:var(--wait)}.pele .rose{--tone:var(--stop)}.pele .grey{--tone:var(--_l)}
+.pele .pele-node rect{fill:color-mix(in srgb,var(--tone) 11%,var(--_bg));stroke:color-mix(in srgb,var(--tone) 65%,var(--_bg));stroke-width:1.4}
+.pele .pele-node text{font-weight:650;fill:color-mix(in srgb,var(--tone) 38%,var(--_fg))}
+.pele .pele-edge path:first-child{stroke-width:1.6}
+.pele .pele-edge-label text{fill:color-mix(in srgb,var(--_fg) 80%,var(--_l))}
+</style>
+<text x="12" y="32" fill="var(--pele-fg)" font-size="15" font-weight="600">閲覧</text>
+<svg class="pele pele-state" viewBox="0 0 286 60" width="286" height="60" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state" data-panel="14-1" x="139.0" y="45"><title>SM14　本人の対応・閲覧</title>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+<g class="pele-edge pele-transition" data-id="edge0" data-from="*" data-to="未読"><path d="M22,30L59,30" /><path class="pele-marker" d="M66,30L58,33.36L58,26.64Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge1" data-from="未読" data-to="既読"><path d="M130,30L207,30" /><path class="pele-marker" d="M214,30L206,33.36L206,26.64Z" fill="var(--_l)" stroke="none" /></g></g>
+<g class="pele-edge-labels" font-size="14">
+<g class="pele-edge-label" data-id="edge1" data-from="未読" data-to="既読"><rect x="150.5" y="19.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="168.5" y="34.9" text-anchor="middle">開く</text></g></g>
+<g class="pele-nodes">
+<g class="pele-node pele-state grey" data-id="s0" transform="translate(98,30)" data-state="未読"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">未読</text></g>
+<g class="pele-node pele-state teal" data-id="s1" transform="translate(246,30)" data-state="既読"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">既読</text></g>
+<g class="pele-node pele-state-start" data-id="root_start" transform="translate(15,30)"><circle r="7" fill="var(--_l)" /></g></g></svg>
+<line x1="8" y1="117" x2="556" y2="117" stroke="var(--pele-border)" stroke-dasharray="5 4"/>
+<text x="12" y="141" fill="var(--pele-fg)" font-size="15" font-weight="600">対応</text>
+<svg class="pele pele-state" viewBox="0 0 548 239" width="548" height="239" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state" data-panel="14-2" x="8.0" y="154"><title>SM14　本人の対応・対応</title>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+<g class="pele-edge pele-transition" data-id="edge0" data-from="*" data-to="未対応"><path d="M22,116.17L59,116.17" /><path class="pele-marker" d="M66,116.17L58,119.53L58,112.81Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge1" data-from="未対応" data-to="対応済み"><path d="M146,106.17L158.25,106.17C168.02,106.17 174,90.18 174,64.08C174,37.99 189.2,22 214,22L423,22" /><path class="pele-marker" d="M430,22L422,25.36L422,18.64Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge2" data-from="未対応" data-to="保留"><path d="M146,119.5L408,119.5C424,119.5 424,154.25 440,154.25L446,154.25" /><path class="pele-marker" d="M453,154.25L445,157.61L445,150.89Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge3" data-from="保留" data-to="未対応"><path d="M453,164.25L214,164.25C186.5,164.25 186.5,126.17 159,126.17L153,126.17" /><path class="pele-marker" d="M146,126.17L154,122.81L154,129.53Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge4" data-from="保留" data-to="未対応"><path d="M453,174.25L440,174.25C424,174.25 424,205.25 408,205.25L214,205.25C186.5,205.25 186.5,126.17 159,126.17L153,126.17" /><path class="pele-marker" d="M146,126.17L154,122.81L154,129.53Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge5" data-from="保留" data-to="保留"><path d="M493,186.25C501,212.25 469,212.25 474.94,192.94" /><path class="pele-marker" d="M477,186.25L477.86,194.88L471.44,192.91Z" fill="var(--_l)" stroke="none" /></g>
+<g class="pele-edge pele-transition" data-id="edge6" data-from="対応済み" data-to="未対応"><path d="M430,38L420.38,38C414.19,38 414.19,63 408,63L214,63C196.64,63 186,72.47 186,87.92C186,103.37 175.74,112.83 159,112.83L153,112.83" /><path class="pele-marker" d="M146,112.83L154,109.47L154,116.19Z" fill="var(--_l)" stroke="none" /></g></g>
+<g class="pele-edge-labels" font-size="14">
+<g class="pele-edge-label" data-id="edge1" data-from="未対応" data-to="対応済み"><rect x="286" y="11.5" width="50" height="21" rx="3" fill="var(--_bg)" /><text x="311" y="26.9" text-anchor="middle">片付け</text></g>
+<g class="pele-edge-label" data-id="edge2" data-from="未対応" data-to="保留"><rect x="216" y="109" width="190" height="21" rx="3" fill="var(--_bg)" /><text x="311" y="124.4" text-anchor="middle">あとで見る［新しい保留ID］</text></g>
+<g class="pele-edge-label" data-id="edge3" data-from="保留" data-to="未対応"><rect x="244" y="153.75" width="134" height="21" rx="3" fill="var(--_bg)" /><text x="311" y="169.15" text-anchor="middle">期限［保留ID一致］</text></g>
+<g class="pele-edge-label" data-id="edge4" data-from="保留" data-to="未対応"><rect x="279" y="194.75" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="311" y="210.15" text-anchor="middle">手動復帰</text></g>
+<g class="pele-edge-label" data-id="edge5" data-from="保留" data-to="保留"><rect x="432" y="209.75" width="106" height="21" rx="3" fill="var(--_bg)" /><text x="485" y="225.15" text-anchor="middle">旧期限［無視］</text></g>
+<g class="pele-edge-label" data-id="edge6" data-from="対応済み" data-to="未対応"><rect x="293" y="52.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="311" y="67.9" text-anchor="middle">取消</text></g></g>
+<g class="pele-nodes">
+<g class="pele-node pele-state grey" data-id="s0" transform="translate(106,116.17)" data-state="未対応"><rect x="-40" y="-22" width="80" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">未対応</text></g>
+<g class="pele-node pele-state teal" data-id="s1" transform="translate(478,30)" data-state="対応済み"><rect x="-48" y="-22" width="96" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">対応済み</text></g>
+<g class="pele-node pele-state orange" data-id="s2" transform="translate(485,164.25)" data-state="保留"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">保留</text></g>
+<g class="pele-node pele-state-start" data-id="root_start" transform="translate(15,116.17)"><circle r="7" fill="var(--_l)" /></g></g></svg>
+</svg>

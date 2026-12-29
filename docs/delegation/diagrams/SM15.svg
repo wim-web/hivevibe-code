@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="421" viewBox="0 0 480 421" role="img" aria-label="SM15　決定と候補" class="pele" style="max-width:100%;height:auto;font:16px var(--pele-font)"><title>SM15　決定と候補</title>
+<style>.pele{--pele-bg:var(--color-background,#fff);--pele-fg:var(--color-text,#1a2c3b);--pele-line:var(--color-text-secondary,#64788b);--pele-border:var(--color-border,#becddc);--pele-font:var(--font-sans,-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif);--ac:var(--color-accent,#2867aa);--wait:var(--color-warning,#ac640c);--stop:var(--color-danger,#c34450);--good:var(--color-success,#168071)}
+@media(prefers-color-scheme:dark){.pele{--pele-bg:var(--color-background,#171b23);--pele-fg:var(--color-text,#e4e9f2);--pele-line:var(--color-text-secondary,#a7b5c6);--pele-border:var(--color-border,#485b72);--ac:var(--color-accent,#8cbcff);--wait:var(--color-warning,#ffbd61);--stop:var(--color-danger,#ff9e9e);--good:var(--color-success,#7fd8bf)}}
+.pele .blue{--tone:var(--ac)}.pele .teal{--tone:var(--good)}.pele .orange{--tone:var(--wait)}.pele .rose{--tone:var(--stop)}.pele .grey{--tone:var(--_l)}
+.pele .pele-node rect{fill:color-mix(in srgb,var(--tone) 11%,var(--_bg));stroke:color-mix(in srgb,var(--tone) 65%,var(--_bg));stroke-width:1.4}
+.pele .pele-node text{font-weight:650;fill:color-mix(in srgb,var(--tone) 38%,var(--_fg))}
+.pele .pele-edge path:first-child{stroke-width:1.6}
+.pele .pele-edge-label text{fill:color-mix(in srgb,var(--_fg) 80%,var(--_l))}
+</style>
+<svg class="pele pele-state" viewBox="0 0 464 401" width="464" height="401" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state" data-panel="15-1" x="8.0" y="8"><title>SM15　決定と候補・記録・訂正</title><defs><marker id="ah15-1" viewBox="0 0 9 8" refX="8" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L9 4L0 8Z" fill="var(--_l)" /></marker></defs>
+<g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+<g class="pele-edge pele-transition" data-id="edge0" data-from="*" data-to="未記録"><path d="M128 43 H187" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge1" data-from="未記録" data-to="決定"><path d="M205 65 V78 Q205 94 190 94 H156 Q140 94 140 110 V160" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge2" data-from="未記録" data-to="候補"><path d="M256 65 V78 Q256 94 272 94 H321 Q337 94 337 110 V160" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge3" data-from="候補" data-to="決定"><path d="M305 185 H175" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge4" data-from="決定" data-to="決定"><path d="M119 163 C77 120 56 184 105 181" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge5" data-from="決定" data-to="更新"><path d="M150 207 V252 Q150 268 166 268 H196" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge6" data-from="候補" data-to="更新"><path d="M326 207 V252 Q326 268 310 268 H266" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge7" data-from="決定" data-to="参照対象外"><path d="M108 195 H62 Q46 195 46 211 V343 Q46 359 62 359 H171" marker-end="url(#ah15-1)" /></g>
+<g class="pele-edge pele-transition" data-id="edge8" data-from="候補" data-to="参照対象外"><path d="M369 195 H400 Q416 195 416 211 V343 Q416 359 400 359 H289" marker-end="url(#ah15-1)" /></g></g>
+<g class="pele-edge-labels" font-size="14">
+<g class="pele-edge-label" data-id="edge1" data-from="未記録" data-to="決定"><rect x="101.0" y="107.5" width="78" height="21" rx="3" fill="var(--_bg)" /><text x="140" y="122.9" text-anchor="middle">明確な決定</text></g>
+<g class="pele-edge-label" data-id="edge2" data-from="未記録" data-to="候補"><rect x="298.0" y="107.5" width="78" height="21" rx="3" fill="var(--_bg)" /><text x="337" y="122.9" text-anchor="middle">曖昧な提案</text></g>
+<g class="pele-edge-label" data-id="edge3" data-from="候補" data-to="決定"><rect x="207.0" y="174.5" width="64" height="21" rx="3" fill="var(--_bg)" /><text x="239" y="189.9" text-anchor="middle">意思確認</text></g>
+<g class="pele-edge-label" data-id="edge4" data-from="決定" data-to="決定"><rect x="18.0" y="118.5" width="78" height="21" rx="3" fill="var(--_bg)" /><text x="57" y="133.9" text-anchor="middle">仮の変更案</text></g>
+<g class="pele-edge-label" data-id="edge5" data-from="決定" data-to="更新"><rect x="101.0" y="224.5" width="92" height="21" rx="3" fill="var(--_bg)" /><text x="147" y="239.9" text-anchor="middle">明示的な訂正</text></g>
+<g class="pele-edge-label" data-id="edge6" data-from="候補" data-to="更新"><rect x="278.0" y="224.5" width="92" height="21" rx="3" fill="var(--_bg)" /><text x="324" y="239.9" text-anchor="middle">明示的な訂正</text></g>
+<g class="pele-edge-label" data-id="edge7" data-from="決定" data-to="参照対象外"><rect x="28.0" y="286.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="46" y="301.9" text-anchor="middle">忘却</text></g>
+<g class="pele-edge-label" data-id="edge8" data-from="候補" data-to="参照対象外"><rect x="398.0" y="286.5" width="36" height="21" rx="3" fill="var(--_bg)" /><text x="416" y="301.9" text-anchor="middle">忘却</text></g></g>
+<g class="pele-nodes">
+<g class="pele-node pele-state grey" data-id="s0" transform="translate(230 43)" data-state="未記録"><rect x="-40" y="-22" width="80" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">未記録</text></g>
+<g class="pele-node pele-state teal" data-id="s1" transform="translate(140 185)" data-state="決定"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">決定</text></g>
+<g class="pele-node pele-state orange" data-id="s2" transform="translate(337 185)" data-state="候補"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">候補</text></g>
+<g class="pele-node pele-state teal" data-id="s3" transform="translate(231 268)" data-state="更新"><rect x="-32" y="-22" width="64" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">更新</text></g>
+<g class="pele-node pele-state rose" data-id="s4" transform="translate(230 359)" data-state="参照対象外"><rect x="-56" y="-22" width="112" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)" /><text class="pele-label" x="0" y="5.6" text-anchor="middle">参照対象外</text></g>
+<g class="pele-node pele-state-start" data-id="root_start" transform="translate(121 43)"><circle r="7" fill="var(--_l)" /></g></g></svg>
+</svg>

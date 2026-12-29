@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" role="img" aria-labelledby="dg-title dg-info" width="680" height="476" viewBox="0 0 680 476">
+<title id="dg-title">Assistant から Coordinator、作業 Thread への委譲</title>
+<desc id="dg-info">依頼は対象プロジェクトごとに既存の相談へ届く。担当作業は複数に分かれ、各作業は一つの作業スレッドに結び付く。複数の報告は元の会話へ戻る。簡単な回答は作業を経由しない。</desc>
+<style>
+.dg {--ink:var(--color-text,#202a37);--muted:var(--color-text-secondary,#48596a);--edge:color-mix(in srgb,var(--ink) 56%,var(--color-background,#fff));--paper:var(--color-background,#fff);--surface:var(--color-surface,#fff);--blue:var(--color-accent,#235f9e);--gold:var(--color-warning,#a36009);--green:var(--color-success,#14766a);--info:var(--color-info,#6955ac);font:13px var(--font-sans,-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif);text-anchor:middle;max-width:100%;height:auto}
+@media(prefers-color-scheme:dark){.dg{--ink:var(--color-text,#e7ebf3);--muted:var(--color-text-secondary,#b7c5d4);--edge:color-mix(in srgb,var(--ink) 54%,var(--color-background,#171b23));--paper:var(--color-background,#171b23);--surface:var(--color-surface,#202631);--blue:var(--color-accent,#91c4fa);--gold:var(--color-warning,#ffcc6f);--green:var(--color-success,#80decb);--info:var(--color-info,#c7b3ff)}}
+.dg .core{--accent:var(--gold)}.dg .scope{--accent:var(--blue)}.dg .shared,.dg .person{--accent:var(--green)}.dg .kernel{--accent:var(--info)}
+.dg .entity rect{fill:var(--surface);fill:color-mix(in srgb,var(--accent) 7%,var(--surface));stroke:var(--edge);stroke:color-mix(in srgb,var(--accent) 43%,var(--surface));stroke-width:1.2}
+.dg .name{font-weight:660;font-size:14px;fill:var(--ink)}.dg .desc,.dg .edge-text{fill:var(--muted);font-size:12px}.dg .id{font:600 11.5px var(--font-mono,ui-monospace,monospace);fill:var(--accent);fill:color-mix(in srgb,var(--accent) 78%,var(--ink))}
+.dg [data-edge] path{stroke:var(--edge);stroke-width:1.45;fill:none}.dg .edge-paper{fill:var(--paper)}.dg marker path{fill:var(--edge)}
+</style>
+<defs><marker id="dg-arr" markerWidth="6" markerHeight="6" refX="5.7" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z"/></marker></defs>
+<rect width="680" height="476" rx="12" fill="var(--paper)"/>
+<g data-edge="origin request"><path d="M183 45h65" marker-end="url(#dg-arr)"/><rect x="191" y="35" width="52" height="20" rx="5" class="edge-paper"/><text x="217" y="49" class="edge-text">依頼する</text></g>
+<g data-edge="request dispatch"><path d="M429 45h65" marker-end="url(#dg-arr)"/><rect x="440" y="35" width="46" height="20" rx="5" class="edge-paper"/><text x="463" y="49" class="edge-text">0..* 件</text></g>
+<g data-edge="dispatch coord"><path d="M594 83V146" marker-end="url(#dg-arr)"/><rect x="546" y="105" width="96" height="20" rx="5" class="edge-paper"/><text x="594" y="119" class="edge-text">1 会話に届ける</text></g>
+<g data-edge="coord work"><path d="M497 187h-65" marker-end="url(#dg-arr)"/><rect x="440" y="177" width="46" height="20" rx="5" class="edge-paper"/><text x="463" y="191" class="edge-text">0..* 件</text></g>
+<g data-edge="work report"><path d="M251 187h-65" marker-end="url(#dg-arr)"/><rect x="191" y="177" width="52" height="20" rx="5" class="edge-paper"/><text x="217" y="191" class="edge-text">報告する</text></g>
+<g data-edge="report origin"><path d="M86 149V86" marker-end="url(#dg-arr)"/><rect x="55" y="105" width="62" height="20" rx="5" class="edge-paper"/><text x="86" y="119" class="edge-text">元に返す</text></g>
+<g data-edge="coord report"><path d="M523 149V127Q523 119 515 119H165Q157 119 157 127V146" marker-end="url(#dg-arr)" stroke-dasharray="4 4"/><rect x="262" y="109" width="156" height="20" rx="5" class="edge-paper"/><text x="340" y="123" class="edge-text">作業を起こさず直接回答</text></g>
+<g data-edge="report decision"><path d="M94 225V268" marker-end="url(#dg-arr)"/><rect x="61" y="238" width="66" height="20" rx="5" class="edge-paper"/><text x="94" y="252" class="edge-text">報告ごと</text></g>
+<g data-edge="work worker"><path d="M340 225V268" marker-end="url(#dg-arr)"/><rect x="295" y="238" width="90" height="20" rx="5" class="edge-paper"/><text x="340" y="252" class="edge-text">担当先を選ぶ</text></g>
+<g data-edge="coord memory"><path d="M586 225V268" marker-end="url(#dg-arr)"/><rect x="551" y="238" width="70" height="20" rx="5" class="edge-paper"/><text x="586" y="252" class="edge-text">読み書き</text></g>
+<g data-edge="worker memory"><path d="M429 309h65" marker-end="url(#dg-arr)"/><rect x="435" y="299" width="56" height="20" rx="5" class="edge-paper"/><text x="463" y="313" class="edge-text">読み書き</text></g>
+<g data-edge="worker attempt"><path d="M340 347V390" marker-end="url(#dg-arr)"/><rect x="314" y="360" width="52" height="20" rx="5" class="edge-paper"/><text x="340" y="374" class="edge-text">0..* 回</text></g>
+<g data-edge="attempt approval"><path d="M251 431h-65" marker-end="url(#dg-arr)"/><rect x="190" y="421" width="54" height="20" rx="5" class="edge-paper"/><text x="217" y="435" class="edge-text">確認する</text></g>
+<g data-edge="attempt turn"><path d="M429 431h65" marker-end="url(#dg-arr)"/><rect x="440.5" y="421" width="45" height="20" rx="5" class="edge-paper"/><text x="463" y="435" class="edge-text">0..1 回</text></g>
+<g class="entity scope" data-key="origin" data-machines="01" transform="translate(6 8)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM01</text><text x="88" y="40" class="name">依頼元の会話</text><text x="88" y="60" class="desc">本人が頼んだ場所</text></g>
+<g class="entity core" data-key="request" data-machines="01 07" transform="translate(252 8)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM01  ·  SM07</text><text x="88" y="40" class="name">依頼</text><text x="88" y="60" class="desc">原文・条件・指示の版</text></g>
+<g class="entity core" data-key="dispatch" data-machines="02" transform="translate(498 8)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM02</text><text x="88" y="40" class="name">PJ への委譲</text><text x="88" y="60" class="desc">依頼と宛先の対応</text></g>
+<g class="entity core" data-key="report" data-machines="12 13" transform="translate(6 150)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM12  ·  SM13</text><text x="88" y="40" class="name">結果の集約と報告</text><text x="88" y="60" class="desc">対象の版・元の発言</text></g>
+<g class="entity core" data-key="work" data-machines="04 11" transform="translate(252 150)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM04  ·  SM11</text><text x="88" y="40" class="name">担当作業</text><text x="88" y="60" class="desc">作成・独立レビュー</text></g>
+<g class="entity scope" data-key="coord" data-machines="03" transform="translate(498 150)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM03</text><text x="88" y="40" class="name">Coordinator</text><text x="88" y="60" class="desc">調整・本人確認の要否</text></g>
+<g class="entity person" data-key="decision" data-machines="14" transform="translate(6 272)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM14</text><text x="88" y="40" class="name">本人の対応</text><text x="88" y="60" class="desc">既読・保留・対応済み</text></g>
+<g class="entity scope" data-key="worker" data-machines="05 07" transform="translate(252 272)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM05  ·  SM07</text><text x="88" y="40" class="name">作業 Thread</text><text x="88" y="60" class="desc">会話を継続・再利用</text></g>
+<g class="entity shared" data-key="memory" data-machines="15 16" transform="translate(498 272)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM15  ·  SM16</text><text x="88" y="40" class="name">PJ の共有メモリ</text><text x="88" y="60" class="desc">決定・候補・メモの版</text></g>
+<g class="entity person" data-key="approval" data-machines="08 09" transform="translate(6 394)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM08  ·  SM09</text><text x="88" y="40" class="name">質問・操作の承認</text><text x="88" y="60" class="desc">必要な判断・操作別の許可</text></g>
+<g class="entity core" data-key="attempt" data-machines="05 10" transform="translate(252 394)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM05  ·  SM10</text><text x="88" y="40" class="name">実行の試行</text><text x="88" y="60" class="desc">起動・停止・復旧</text></g>
+<g class="entity kernel" data-key="turn" data-machines="06" transform="translate(498 394)">
+<rect width="176" height="74" rx="11"/><text x="88" y="18" class="id">SM06</text><text x="88" y="40" class="name">Turn</text><text x="88" y="60" class="desc">AI の 1 回の実行</text></g>
+</svg>
