@@ -154,7 +154,13 @@ TypeScriptホストは発言を保存した後に、担当の接続先へ依頼�
 
 ## 検証する
 
-画面を開かずに型と制御のテストを実行できます。
+通常の一括検証では、型チェック、単体テスト、ヘッドレスのUIテストを実行します。ウィンドウは開きません。テスト用のCLIと一時プロファイルを使うため、モデルへの通信は発生しません。UIテストにはPlaywrightに対応するChromiumのheadless shellが必要です。
+
+```sh
+npm --prefix Desktop run check
+```
+
+型チェックと単体テストは個別にも実行できます。
 
 ```sh
 npm --prefix Desktop run typecheck
@@ -164,19 +170,15 @@ npm --prefix Desktop run typecheck
 npm --prefix Desktop test
 ```
 
-PCとタッチ用UIをウィンドウなしで検証します。Playwrightに対応するChromiumのheadless shellが必要です。テスト専用のPiと一時SQLiteを使い、プロジェクト選択とElectronのIPCをテスト用の接続に置き換えます。
+PCとタッチ用のUIだけを検証するには、次のコマンドを使います。テスト専用のPiと一時SQLiteを使い、プロジェクト選択とElectronのIPCをテスト用の接続に置き換えます。
 
 ```sh
 npm --prefix Desktop run test:ui
 ```
 
-**Electronのテストを含む一括検証は実際にウィンドウを開き、キーボードやマウスの操作に干渉します。** 型チェック、Wasmの状態遷移、SQLiteの復元、PiのRPC、Electronの画面操作をまとめて検証します。通常のテストはテスト用のCLIと一時プロファイルを使い、モデルへの通信は発生しません。
+**ElectronのE2Eテストはウィンドウを開くため、作業中のデスクトップから隔離した環境でのみ実行してください。** `test:desktop` は一括検証の対象外です。隔離環境で実行するときだけ、そのコマンドに `HVC_ALLOW_VISIBLE_E2E=1` を指定します。`*.e2e.ts` の直接実行や `HVC_TEST_APP` で指定したパッケージ版にも同じ制限があります。
 
 `tests/parallel.e2e.ts` では3件を同時に動かし、1件だけの停止、実行中のタブを閉じてからの再表示、ドラッグ、検索、再起動後の会話の継続を確認します。`tests/workspace.test.ts` は旧版からの移行と失敗時のロールバック、`tests/store.test.ts` は保存状態と遅延通知の扱いを検証します。
-
-```sh
-npm --prefix Desktop run check
-```
 
 制御カーネルを変更したときは、WasmにコンパイルするRust関数をVerusでも検証します。Macでは初回に固定バージョンのVerusを取得し、SHA-256を照合して `.build/verus` に展開します。手元のVerusを使う場合は `VERUS` に実行ファイルのパスを指定します。
 

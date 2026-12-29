@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { chromium } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 import type { Turn } from '../src/thread.ts'
 import type { DelegationView } from '../src/delegation.ts'
 import type { DelegationFixture } from './delegation-ui.fixture.tsx'
@@ -125,7 +125,7 @@ for (const phone of [false, true]) {
   test(
     (phone ? 'Touch' : 'Desktop') + ' anchors delegation and scopes approval to the action turn',
     async (t) => {
-      const browser = await chromium.launch()
+      const browser = await launchHeadless()
       t.after(() => browser.close())
       const page = await browser.newPage({
         viewport: { width: phone ? 320 : 960, height: phone ? 535 : 720 },
@@ -293,7 +293,7 @@ for (const phone of [false, true])
     (phone ? 'Phone' : 'Desktop') +
       ' opens a newly delivered result at its original Turn without replacing another draft',
     async (t) => {
-      const browser = await chromium.launch({ headless: true })
+      const browser = await launchHeadless()
       t.after(() => browser.close())
       const page = await browser.newPage({
         hasTouch: phone,
@@ -423,7 +423,7 @@ for (const phone of [false, true])
   )
 
 test('clarification looks like a normal reply and only interrupted work offers recovery', async (t) => {
-  const browser = await chromium.launch()
+  const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage({ locale: 'ja-JP', reducedMotion: 'reduce' })
   page.setDefaultTimeout(3500)
@@ -471,7 +471,7 @@ test('clarification looks like a normal reply and only interrupted work offers r
 })
 
 test('an earlier blank handoff and a deferred correction show status at the affected input with a working recovery action', async (t) => {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage({
     viewport: { width: 840, height: 720 },

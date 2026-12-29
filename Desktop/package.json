@@ -17,7 +17,7 @@
     "test": "node scripts/kernel.mjs && node --test tests/*.test.ts",
     "test:ui": "npm run build && node --test tests/*.headless.ts",
     "test:desktop": "npm run build && node --test --test-concurrency=1 tests/*.e2e.ts",
-    "check": "npm run typecheck && npm test && npm run test:desktop",
+    "check": "npm run typecheck && npm test && npm run test:ui",
     "format": "prettier --write src scripts tests"
   },
   "dependencies": {

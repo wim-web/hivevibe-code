@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 
 for (const phone of [false, true])
   test(
     (phone ? 'Touch' : 'Desktop') +
       ' sends a correction to a running author by the chosen method, preserving the default',
     async (t) => {
-      const browser = await chromium.launch({ headless: true })
+      const browser = await launchHeadless()
       t.after(() => browser.close())
       const page = await browser.newPage({
         viewport: { width: phone ? 320 : 960, height: phone ? 600 : 750 },

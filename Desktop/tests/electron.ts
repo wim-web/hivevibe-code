@@ -4,14 +4,20 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { Phase } from '../src/thread.ts'
 
-const executablePath = process.env.HVC_TEST_APP
-export const launch = (dir: string) =>
-  _electron.launch({
+export async function launch(dir: string) {
+  if (process.env.HVC_ALLOW_VISIBLE_E2E !== '1') {
+    throw new Error(
+      'Electron の E2E テストは画面を開きます。隔離されたデスクトップでのみ HVC_ALLOW_VISIBLE_E2E=1 を設定してください。',
+    )
+  }
+  const executablePath = process.env.HVC_TEST_APP
+  return _electron.launch({
     args: executablePath ? [] : ['.'],
     executablePath,
     env: { ...process.env, HVC_THREAD_DATA_DIR: dir, HVC_PI_BINARY: resolve('tests/pi-fixture.mjs') },
     timeout: 15000,
   })
+}
 
 export async function ready(page: Page, errors: string[]) {
   page.setDefaultTimeout(5000)

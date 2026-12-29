@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 import type { RegisterProject, RegisterResult } from '../src/project-registration.ts'
 import { summarize, type ThreadBridge, type ThreadSummary } from '../src/thread.ts'
 
@@ -24,7 +24,7 @@ function projectSummary(project: string, name = project.split('/').at(-1)!) {
 
 for (const phone of [false, true]) {
   test('registers projects on ' + (phone ? 'phone' : 'desktop'), async (t) => {
-    const browser = await chromium.launch({ headless: true })
+    const browser = await launchHeadless()
     t.after(() => browser.close())
     const width = phone ? 390 : 960
     const page = await browser.newPage({

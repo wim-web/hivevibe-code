@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { chromium, type Locator } from 'playwright-core'
+import type { Locator } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 import { Workspace } from '../src/host/workspace.ts'
 import { attachmentStore, attachmentPath } from '../src/host/attachments.ts'
 import type { AttachmentWrite } from '../src/settings.ts'
@@ -32,7 +33,7 @@ for (const phone of [false, true]) {
         join(root, 'models_cache.json'),
         JSON.stringify({ models: [{ slug: 'gpt-fixture', additional_speed_tiers: ['fast'] }] }),
       )
-      const browser = await chromium.launch({ headless: true })
+      const browser = await launchHeadless()
       const page = await browser.newPage({
         hasTouch: phone,
         isMobile: phone,

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chromium, type Locator } from 'playwright-core'
+import type { Locator } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 import {
   applyRoleSettingsChange,
   defaultRoleSettings,
@@ -123,7 +124,7 @@ const fixtureProviders: Providers = {
 
 for (const phone of [false, true]) {
   test('production role settings and task controls on ' + (phone ? 'phone' : 'desktop'), async (t) => {
-    const browser = await chromium.launch({ headless: true })
+    const browser = await launchHeadless()
     t.after(() => browser.close())
     const page = await browser.newPage({
       hasTouch: phone,

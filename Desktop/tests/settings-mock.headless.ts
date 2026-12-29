@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium, type Locator } from 'playwright-core'
+import type { Locator } from 'playwright-core'
+import { launchHeadless } from './headless.ts'
 
 async function assertUnderlinedSearch(input: Locator) {
   const shape = await input.evaluate((field) => {
@@ -11,7 +12,7 @@ async function assertUnderlinedSearch(input: Locator) {
 }
 
 test('Assistant, project defaults, overrides and individual thread models use the shared controls', async (t) => {
-  const browser = await chromium.launch()
+  const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage({
     viewport: { width: 960, height: 720 },
@@ -191,7 +192,7 @@ test('Assistant, project defaults, overrides and individual thread models use th
 })
 
 test('the request reaches the existing Coordinator conversation and each role uses its own permissions', async (t) => {
-  const browser = await chromium.launch()
+  const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 960, height: 720 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(4000)
@@ -282,7 +283,7 @@ test('the request reaches the existing Coordinator conversation and each role us
 })
 
 test('the selected project applies its effective instructions only to the Coordinator', async (t) => {
-  const browser = await chromium.launch()
+  const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 960, height: 720 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(4000)
