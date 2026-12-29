@@ -673,12 +673,12 @@ export async function open(options: AgentOpenOptions, overrides: ClaudeOverrides
   async function permissionPolicy(): Promise<Policy> {
     if (policy) return policy;
     if (privateTurn) return policy = { mode: "dontAsk", downgraded: false };
+    if (readOnly) return policy = { mode: "default", downgraded: false };
     const flags = launch.flags;
     const skip = "dangerously-skip-permissions" in flags &&
       [null, "true"].includes(flags["dangerously-skip-permissions"]);
     let mode = typeof flags["permission-mode"] === "string" ? flags["permission-mode"]
       : skip ? "bypassPermissions" : permissionModes[permission] ?? "default";
-    if (readOnly && mode === "bypassPermissions") mode = "default";
     let downgraded = false;
     if (mode === "bypassPermissions") {
       const availability = await bypassAvailability({

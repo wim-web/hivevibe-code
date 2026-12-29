@@ -52,6 +52,19 @@ function fixture(t: TestContext) {
     backgroundTasks() {},
   } satisfies AgentHost
   const start = async (options: Partial<AgentOpenOptions> = {}, retryBudgetMs?: number) => {
+    const defaultRuntime = {
+      binaryPath: binary,
+      namedClaude: true,
+      home: config,
+      env: {
+        HOME: home,
+        PATH: dirname(process.execPath) + ':/bin:/usr/bin',
+        CLAUDE_TEST_LOG: log,
+        ANTHROPIC_NEW_KEY: 'fixture',
+        ANTHROPIC_API_KEY: 'fixture',
+        CLAUDE_SECURESTORAGE_CONFIG_DIR: '/other',
+      },
+    }
     const setup: AgentOpenOptions = {
       cwd: home,
       model: 'claude-opus',
@@ -60,22 +73,10 @@ function fixture(t: TestContext) {
       permission: 'auto',
       instructions: 'Return the result as JSON.',
       host,
-      runtime: {
-        binaryPath: binary,
-        namedClaude: true,
-        home: config,
-        env: {
-          HOME: home,
-          PATH: dirname(process.execPath) + ':/bin:/usr/bin',
-          CLAUDE_TEST_LOG: log,
-          ANTHROPIC_NEW_KEY: 'fixture',
-          ANTHROPIC_API_KEY: 'fixture',
-          CLAUDE_SECURESTORAGE_CONFIG_DIR: '/other',
-        },
-      },
       spawned: (pid) => pids.push(pid),
       onFileChange: (path) => changed.push(path),
       ...options,
+      runtime: { ...defaultRuntime, ...options.runtime },
     }
     const session = await open(setup, { retryBudgetMs })
     t.after(() => session.close())
@@ -142,7 +143,7 @@ test('Claude streams native SDK events, approves tools and resumes the saved con
   assert.equal(f.pids.length, 2)
 })
 
-test('Claude review uses the native tool preset, settings, skills and configured permission mode', async (t) => {
+test('Claude review uses the native tool preset, settings, skills and default permission mode', async (t) => {
   const f = fixture(t)
   const skill = join(f.home, '.claude', 'skills', 'inspect')
   mkdirSync(skill, { recursive: true })
@@ -160,7 +161,7 @@ test('Claude review uses the native tool preset, settings, skills and configured
   assert.equal(launches.length, 1)
   const args: string[] = launches[0].args
   assert.ok(args.includes('--tools=default'))
-  assert.ok(args.includes('--permission-mode=auto'))
+  assert.ok(args.includes('--permission-mode=default'))
   assert.ok(args.includes('--setting-sources=user,project,local'))
   const denied = args
     .find((arg) => arg.startsWith('--disallowedTools='))
@@ -305,23 +306,7 @@ test('Claude readOnly uses default permission mode across every configured permi
   ]
   for (const extra of cases) {
     const f = fixture(t)
-    const session = await f.start({
-      readOnly: true,
-      ...extra,
-      ...(extra.runtime && {
-        runtime: {
-          binaryPath: join(f.home, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
-          namedClaude: true,
-          home: f.config,
-          env: {
-            HOME: f.home,
-            PATH: dirname(process.execPath) + ':/bin:/usr/bin',
-            CLAUDE_TEST_LOG: join(f.home, 'protocol.jsonl'),
-          },
-          ...extra.runtime,
-        },
-      }),
-    })
+    const session = await f.start({ readOnly: true, ...extra })
     await session.turn(turn('run shell'))
     await session.close()
     const args: string[] = f.events().find((e) => e.args).args
@@ -329,4 +314,3 @@ test('Claude readOnly uses default permission mode across every configured permi
     assert.equal(mode, '--permission-mode=default')
   }
 })
-

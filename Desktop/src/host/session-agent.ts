@@ -127,25 +127,33 @@ class Connection {
   memory?: Awaited<ReturnType<typeof memoryServer>>
   pid?: number
   telemetry?: AgentTelemetry
+  private readonly resetTurnTelemetry: () => AgentTelemetry | undefined
+
+  readonly host: AgentHost
 
   constructor(key: string, session?: string) {
     this.key = key
     this.id = session
-  }
-
-  readonly host: AgentHost = {
-    saveSession: (id) => {
-      this.id = id
-    },
-    approve: async (request) => this.active?.approve(request) ?? false,
-    ask: async (items, signal) => this.active?.ask(items, signal) ?? { status: 'cancelled' },
-    notice: (level) => {
-      if (level === 'warning') this.active?.progress('接続先の応答を確認中')
-    },
-    ...agentTelemetry((snapshot) => {
+    const { beginTurn, ...telemetryHost } = agentTelemetry((snapshot) => {
       this.telemetry = snapshot
       this.active?.progress()
-    }),
+    })
+    this.resetTurnTelemetry = beginTurn
+    this.host = {
+      saveSession: (id) => {
+        this.id = id
+      },
+      approve: async (request) => this.active?.approve(request) ?? false,
+      ask: async (items, signal) => this.active?.ask(items, signal) ?? { status: 'cancelled' },
+      notice: (level) => {
+        if (level === 'warning') this.active?.progress('接続先の応答を確認中')
+      },
+      ...telemetryHost,
+    }
+  }
+
+  beginTurn() {
+    this.telemetry = this.resetTurnTelemetry()
   }
 
   async close() {
@@ -272,6 +280,7 @@ export class NativeSessions {
         return { status: 'cancelled' }
       },
     }
+    connection.beginTurn()
     connection.active = activeTurn
     let completed = false
     try {
@@ -406,13 +415,15 @@ export class NativeSessions {
       const questions = [question, asynchronous].filter(Boolean).join('\n\n')
       const reply = result.text.trim() ? result.text : ''
       if (!reply && !questions) throw new ConversationError('モデルから返答が届きませんでした。')
+      const telemetry = privateTurn ? undefined : connection.telemetry
       if (input.scope && questions)
-        input.progress({ type: 'reply', text: reply, questions, model: selection.id })
+        input.progress({ type: 'reply', text: reply, questions, model: selection.id, telemetry })
       else
         input.progress({
           type: 'reply',
           text: [reply, questions].filter(Boolean).join('\n\n'),
           model: selection.id,
+          telemetry,
         })
       if (privateTurn) return input.session ?? new Uint8Array()
       if (!connection.id) throw new ConversationError('会話のセッションを保存できませんでした。')

@@ -621,36 +621,54 @@ test('a native question accepts option selections and a typed reply inside the a
   assert.deepEqual(await page.evaluate(() => window.delegationFixture.commands), [])
 })
 
-test('a live turn shows native child messages, background work and context usage', async (t) => {
+test('live and completed turns show native child messages, background work and context usage', async (t) => {
   const browser = await launchHeadless()
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(2000)
-  const running = turn(1, '調査して', null)
-  running.live = {
-    startedAt: Date.now(),
-    telemetry: {
-      subagents: [
-        {
-          nativeId: 'child',
-          status: 'running',
-          title: '環境の調査',
-          activity: 'Inspect files',
-          messages: [{ role: 'assistant', id: 'm', text: '構成を確認しました。' }],
-        },
-      ],
-      contextWindows: { codex: 1000 },
-      usage: { usedTokens: 400, maxTokens: 1000 },
-      compaction: { beforeTokens: 700, afterTokens: 300 },
-      backgroundTasks: [{ id: 'bg', label: 'Test service', kind: 'command', startedAt: 1 }],
-    },
+  const completed = turn(1, '前の調査', '完了しました。')
+  completed.telemetry = {
+    subagents: [
+      {
+        nativeId: 'done-child',
+        status: 'completed',
+        title: '完了した調査',
+        result: '問題ありませんでした。',
+        messages: [{ role: 'assistant', id: 'm0', text: '過去ターンの詳細です。' }],
+      },
+    ],
+    contextWindows: { codex: 1000 },
+    usage: { usedTokens: 250, maxTokens: 1000 },
+    compaction: { beforeTokens: 600, afterTokens: 200 },
+    backgroundTasks: [],
+  }
+  const running = turn(2, '調査して', null)
+  running.live = { startedAt: Date.now() }
+  running.telemetry = {
+    subagents: [
+      {
+        nativeId: 'child',
+        status: 'running',
+        title: '環境の調査',
+        activity: 'Inspect files',
+        messages: [{ role: 'assistant', id: 'm', text: '構成を確認しました。' }],
+      },
+    ],
+    contextWindows: { codex: 1000 },
+    usage: { usedTokens: 400, maxTokens: 1000 },
+    compaction: { beforeTokens: 700, afterTokens: 300 },
+    backgroundTasks: [{ id: 'bg', label: 'Test service', kind: 'command', startedAt: 1 }],
   }
   await page.addInitScript((state) => (window.delegationFixture = state), {
     ...fixture,
     initial: { requests: [], approvals: [], revision: 1 },
-    threads: { origin: [running] },
+    threads: { origin: [completed, running] },
   })
   await page.goto(pathToFileURL(join(output, 'index.html')).href)
+  await page.getByText('完了した調査', { exact: false }).first().click()
+  await page.getByText('過去ターンの詳細です。').waitFor()
+  await page.getByText(/250\s*\/\s*1,000/).waitFor()
+  await page.getByText(/600\s*→\s*200/).waitFor()
   await page.getByText('環境の調査', { exact: false }).first().click()
   await page.getByText('構成を確認しました。').waitFor()
   await page.getByText('Inspect files').waitFor()

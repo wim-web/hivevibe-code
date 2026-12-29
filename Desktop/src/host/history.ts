@@ -16,6 +16,7 @@ import {
 interface Row {
   options: string | null
   relay: string | null
+  telemetry: string | null
   id: number
   phase: Phase
   model: string | null
@@ -31,6 +32,7 @@ function asTurn(row: Row): Turn {
     phase: row.phase,
     ...(options ? { options } : {}),
     ...(row.relay ? { relay: JSON.parse(row.relay) } : {}),
+    ...(row.telemetry ? { telemetry: JSON.parse(row.telemetry) } : {}),
     error: row.error,
     agent: { harness: providerKind(options?.selection?.provider), model: row.model },
     prompt: { role: 'user', text: row.prompt },
@@ -116,6 +118,10 @@ export class History {
        ) STRICT;
        CREATE TABLE IF NOT EXISTS turn_relay (
         thread_id TEXT NOT NULL, id INTEGER NOT NULL, relay TEXT NOT NULL CHECK(json_valid(relay)),
+        PRIMARY KEY(thread_id,id), FOREIGN KEY(thread_id,id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS turn_telemetry (
+        thread_id TEXT NOT NULL, id INTEGER NOT NULL, telemetry TEXT NOT NULL CHECK(json_valid(telemetry)),
         PRIMARY KEY(thread_id,id), FOREIGN KEY(thread_id,id) REFERENCES thread_turns(thread_id,id)
        ) STRICT;
        CREATE TABLE IF NOT EXISTS submitted_messages (
@@ -357,7 +363,7 @@ export class ThreadHistory {
   read(): Thread {
     const rows = this.db
       .prepare(
-        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? ORDER BY id',
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) LEFT JOIN turn_telemetry USING(thread_id,id) WHERE thread_id=? ORDER BY id',
       )
       .all(this.id) as unknown as Row[]
     return { id: this.id, turns: rows.map(asTurn) }
@@ -366,7 +372,7 @@ export class ThreadHistory {
   latest(): Turn | undefined {
     const row = this.db
       .prepare(
-        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? ORDER BY id DESC LIMIT 1',
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) LEFT JOIN turn_telemetry USING(thread_id,id) WHERE thread_id=? ORDER BY id DESC LIMIT 1',
       )
       .get(this.id)
     return row ? asTurn(row as unknown as Row) : undefined
@@ -375,7 +381,7 @@ export class ThreadHistory {
   at(id: number): Turn | undefined {
     const row = this.db
       .prepare(
-        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? AND id=?',
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) LEFT JOIN turn_telemetry USING(thread_id,id) WHERE thread_id=? AND id=?',
       )
       .get(this.id, id)
     return row ? asTurn(row as unknown as Row) : undefined
@@ -441,6 +447,15 @@ export class ThreadHistory {
         this.db
           .prepare('INSERT OR IGNORE INTO turn_relay VALUES (?,?,?)')
           .run(this.id, turn.id, JSON.stringify(turn.relay))
+      }
+      if (turn.phase !== 'running') {
+        if (turn.telemetry) {
+          this.db
+            .prepare('INSERT OR REPLACE INTO turn_telemetry VALUES (?,?,?)')
+            .run(this.id, turn.id, JSON.stringify(turn.telemetry))
+        } else {
+          this.db.prepare('DELETE FROM turn_telemetry WHERE thread_id=? AND id=?').run(this.id, turn.id)
+        }
       }
       admitted?.()
     })

@@ -51,12 +51,12 @@ export interface Turn {
   prompt: Message<'user'>
   reply: Message<'assistant'> | null
   phase: Phase
+  telemetry?: AgentTelemetry
   live?: {
     startedAt: number
     text?: string
     activity?: string
     question?: PendingQuestion
-    telemetry?: AgentTelemetry
   }
   error: string | null
 }

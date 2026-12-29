@@ -9,6 +9,7 @@ import {
   type RunPolicy,
 } from './harness.ts'
 import { LiveQuestions } from './live-questions.ts'
+import { settleTelemetry } from './agent-telemetry.ts'
 import type { ThreadHistory } from './history.ts'
 import type { Decide, TurnEvent } from './kernel.ts'
 import { possibleControlObject } from './proposals.ts'
@@ -190,21 +191,25 @@ export class Conversation {
             const live = {
               ...this.last.live,
               activity: event.activity,
-              ...(event.telemetry && { telemetry: event.telemetry }),
               text: invocation ? publicProgress(text) || undefined : undefined,
             }
+            const telemetry = event.telemetry ?? this.last.telemetry
             if (!invocation && (this.last.reply?.text !== reply?.text || this.last.agent.model !== model))
-              this.advance(id, type, { live, reply, agent })
+              this.advance(id, type, { live, reply, agent, ...(telemetry && { telemetry }) })
             else if (
               this.last.live.activity !== live.activity ||
-              this.last.live.telemetry !== live.telemetry ||
+              this.last.telemetry !== telemetry ||
               this.last.live.text !== live.text ||
               this.last.agent.model !== model
             )
-              this.broadcast({ ...this.last, live, agent })
+              this.broadcast({ ...this.last, live, agent, ...(telemetry && { telemetry }) })
             return
           }
-          this.advance(id, type, { reply, agent })
+          this.advance(id, type, {
+            reply,
+            agent,
+            ...(event.telemetry && { telemetry: event.telemetry }),
+          })
         },
       })
       if (invocation && proposal && !signal.aborted && this.last?.id === id && this.running) {
@@ -212,6 +217,7 @@ export class Conversation {
         this.advance(id, 'reply', {
           reply: text ? { role: 'assistant', text } : null,
           agent: { harness: turn.agent.harness, model: proposal.model },
+          ...(proposal.telemetry && { telemetry: proposal.telemetry }),
         })
       }
       if (!this.advance(id, 'settle', {}, context)) {
@@ -232,18 +238,26 @@ export class Conversation {
   private advance(
     id: number,
     event: Exclude<TurnEvent, 'start'>,
-    changes: Partial<Pick<Turn, 'reply' | 'agent' | 'error' | 'live'>>,
+    changes: Partial<Pick<Turn, 'reply' | 'agent' | 'error' | 'live' | 'telemetry'>>,
     session?: Uint8Array,
   ) {
     const phase = this.decide(this.last, id, event, changes.reply?.text)
     if (!this.last || !phase) return false
     let next = { ...this.last, ...changes, phase }
+    if (next.phase !== 'running') {
+      const settled = settleTelemetry(next.telemetry, next.phase)
+      if (settled) next.telemetry = settled
+      else delete next.telemetry
+    }
     try {
       this.history.save(next, session)
     } catch {
       const failed = this.decide(this.last, id, 'fail')
       if (!failed) return false
       next = { ...next, phase: failed, error: storageError }
+      const settled = settleTelemetry(next.telemetry, next.phase)
+      if (settled) next.telemetry = settled
+      else delete next.telemetry
       this.unsaved = true
       this.active?.abort()
     }

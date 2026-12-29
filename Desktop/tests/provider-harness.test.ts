@@ -578,7 +578,12 @@ test('reused native sessions isolate per-turn subagents, usage and compaction wh
     if (currentTurn === 1) {
       options.host.contextWindow('beta', 1000)
       options.host.subagent({ nativeId: 'child-1', status: 'running', title: 'Turn 1 child' })
-      options.host.subagent({ nativeId: 'child-1', status: 'completed', title: 'Turn 1 child', result: 'Done' })
+      options.host.subagent({
+        nativeId: 'child-1',
+        status: 'completed',
+        title: 'Turn 1 child',
+        result: 'Done',
+      })
       options.host.contextUsage({ usedTokens: 400 })
       options.host.contextCompaction(200, { beforeTokens: 400 })
       return 'turn 1 answer'
@@ -596,10 +601,7 @@ test('reused native sessions isolate per-turn subagents, usage and compaction wh
     turn2Events.flatMap((e) => e.telemetry?.subagents.map((s) => s.nativeId) ?? []),
     [],
   )
-  assert.deepEqual(
-    turn2Events.map((e) => e.telemetry?.compaction).filter(Boolean),
-    [],
-  )
+  assert.deepEqual(turn2Events.map((e) => e.telemetry?.compaction).filter(Boolean), [])
   assert.deepEqual(
     turn2Events.map((e) => e.telemetry?.usage?.usedTokens).filter((n) => n !== undefined && n !== 120),
     [],
@@ -612,4 +614,3 @@ test('reused native sessions isolate per-turn subagents, usage and compaction wh
   assert.equal(turn2Last?.usage?.usedTokens, 120)
   await f.harness.close!()
 })
-

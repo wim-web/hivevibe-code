@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { agentTelemetry } from '../src/host/agent-telemetry.ts'
+import { agentTelemetry, settleTelemetry } from '../src/host/agent-telemetry.ts'
 import { createClaudeSubagents, createCodexSubagents } from '../src/host/agents/provider-subagents.ts'
 import type { AgentTelemetry } from '../src/thread.ts'
 
@@ -124,4 +124,83 @@ test('native provider events expose public child messages and exclude reasoning 
   assert.equal(first?.activity, 'Read')
   assert.equal(second?.result, 'Codex result')
   assert.doesNotMatch(JSON.stringify(snapshots), /unpublished/)
+})
+
+test('beginTurn resets settled turn telemetry while preserving active work and context windows', () => {
+  const snapshots: AgentTelemetry[] = []
+  const tracker = agentTelemetry((snapshot) => snapshots.push(snapshot))
+  tracker.contextWindow('codex', 2000)
+  tracker.subagent({ nativeId: 'done', status: 'completed', title: 'Finished', result: 'ok' })
+  tracker.subagent({ nativeId: 'still-running', status: 'running', title: 'Ongoing', progress: 'Read' })
+  tracker.contextUsage({ usedTokens: 500 })
+  tracker.contextCompaction(200, { beforeTokens: 500 })
+  tracker.resumeCompactionDismissed()
+
+  const carried = tracker.beginTurn()
+  assert.deepEqual(
+    carried?.subagents.map((c) => c.nativeId),
+    ['still-running'],
+  )
+  assert.deepEqual(carried?.contextWindows, { codex: 2000 })
+  assert.equal(carried?.usage, undefined)
+  assert.equal(carried?.compaction, undefined)
+  assert.equal(carried?.resumeCompactionDismissed, undefined)
+
+  tracker.subagent({ nativeId: 'still-running', status: 'completed', title: 'Ongoing', result: 'done' })
+  assert.equal(tracker.beginTurn(), undefined)
+  tracker.contextUsage({ usedTokens: 90 })
+  assert.deepEqual(snapshots.at(-1), {
+    subagents: [],
+    backgroundTasks: [],
+    contextWindows: { codex: 2000 },
+    usage: { usedTokens: 90 },
+  })
+})
+
+test('settleTelemetry strips live fields, settles working subagents on cancel/fail and drops invisible payloads', () => {
+  assert.equal(
+    settleTelemetry(
+      {
+        subagents: [],
+        backgroundTasks: [{ id: 'bg', kind: 'command', label: 'Running', startedAt: 1 }],
+        contextWindows: { codex: 1000 },
+      },
+      'completed',
+    ),
+    undefined,
+  )
+  assert.deepEqual(
+    settleTelemetry(
+      {
+        subagents: [
+          { nativeId: 'c1', status: 'running', title: 'Inspect', activity: 'Read', messages: [] },
+          { nativeId: 'c2', status: 'completed', title: 'Done', result: 'ok', messages: [] },
+        ],
+        backgroundTasks: [{ id: 'bg', kind: 'command', label: 'Running', startedAt: 1 }],
+        contextWindows: { codex: 1000 },
+        usage: { usedTokens: 300 },
+      },
+      'cancelled',
+    ),
+    {
+      subagents: [
+        { nativeId: 'c1', status: 'cancelled', title: 'Inspect', activity: undefined, messages: [] },
+        { nativeId: 'c2', status: 'completed', title: 'Done', result: 'ok', messages: [] },
+      ],
+      backgroundTasks: [],
+      contextWindows: { codex: 1000 },
+      usage: { usedTokens: 300 },
+    },
+  )
+  assert.equal(
+    settleTelemetry(
+      {
+        subagents: [{ nativeId: 'c1', status: 'waiting', title: 'Wait', activity: 'Run', messages: [] }],
+        backgroundTasks: [],
+        contextWindows: {},
+      },
+      'failed',
+    )?.subagents[0]?.status,
+    'failed',
+  )
 })

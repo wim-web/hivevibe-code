@@ -1,4 +1,4 @@
-import type { AgentTelemetry } from '../thread.ts'
+import type { AgentTelemetry, Phase } from '../thread.ts'
 import type { AgentHost } from './agents/agent-adapter.ts'
 import { subagentStatuses, isWorkingSubagent } from './agents/provider-subagents.ts'
 import { activityLabel } from './harness.ts'
@@ -14,6 +14,9 @@ type TelemetryHost = Pick<
   | 'contextWindow'
   | 'resumeCompactionDismissed'
 >
+export type TelemetryTracker = TelemetryHost & {
+  beginTurn(): AgentTelemetry | undefined
+}
 type Child = AgentTelemetry['subagents'][number]
 
 const label = (value: unknown) => (typeof value === 'string' ? activityLabel(value) || undefined : undefined)
@@ -24,7 +27,33 @@ function excerpt(value: string) {
   return value.length <= 4096 ? value : value.slice(0, 4095) + '…'
 }
 
-export function agentTelemetry(publish: (snapshot: AgentTelemetry) => void): TelemetryHost {
+export function settleTelemetry(
+  telemetry: AgentTelemetry | undefined,
+  phase: Phase,
+): AgentTelemetry | undefined {
+  if (!telemetry) return undefined
+  const terminal = phase === 'cancelled' || phase === 'failed' ? phase : undefined
+  const subagents = telemetry.subagents.map((c) => {
+    const status = terminal && isWorkingSubagent(c.status) ? terminal : c.status
+    return c.activity === undefined && status === c.status ? c : { ...c, status, activity: undefined }
+  })
+  const hasVisible =
+    subagents.length > 0 ||
+    telemetry.usage !== undefined ||
+    telemetry.compaction !== undefined ||
+    telemetry.resumeCompactionDismissed === true
+  if (!hasVisible) return undefined
+  return {
+    subagents,
+    backgroundTasks: [],
+    contextWindows: telemetry.contextWindows,
+    ...(telemetry.usage !== undefined ? { usage: telemetry.usage } : {}),
+    ...(telemetry.compaction !== undefined ? { compaction: telemetry.compaction } : {}),
+    ...(telemetry.resumeCompactionDismissed ? { resumeCompactionDismissed: true } : {}),
+  }
+}
+
+export function agentTelemetry(publish: (snapshot: AgentTelemetry) => void): TelemetryTracker {
   let state: AgentTelemetry = { subagents: [], backgroundTasks: [], contextWindows: {} }
   function update(patch: Partial<AgentTelemetry>) {
     state = { ...state, ...patch }
@@ -39,6 +68,15 @@ export function agentTelemetry(publish: (snapshot: AgentTelemetry) => void): Tel
     })
   }
   return {
+    beginTurn() {
+      const subagents = state.subagents.filter((c) => isWorkingSubagent(c.status))
+      state = {
+        subagents,
+        backgroundTasks: state.backgroundTasks,
+        contextWindows: state.contextWindows,
+      }
+      return subagents.length > 0 || state.backgroundTasks.length > 0 ? state : undefined
+    },
     subagent(record) {
       const { nativeId } = record
       const status = subagentStatuses.find((status) => status === record.status)

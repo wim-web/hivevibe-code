@@ -406,9 +406,9 @@ test('telemetry-only updates reach the opened conversation and survive the next 
   const a = attempts[0]!
   const telemetry = { subagents: [], backgroundTasks: [], contextWindows: {}, usage: { usedTokens: 40 } }
   a.progress({ type: 'update', text: '', model: null, telemetry })
-  assert.deepEqual(updates.at(-1)?.live?.telemetry, telemetry)
+  assert.deepEqual(updates.at(-1)?.telemetry, telemetry)
   a.progress({ type: 'update', text: 'working', model: null })
-  assert.deepEqual(last().live?.telemetry, telemetry)
+  assert.deepEqual(last().telemetry, telemetry)
   a.progress({ type: 'reply', text: 'done', model: null })
   a.resolve(context)
   await close()
@@ -444,20 +444,49 @@ test('completed turns keep settled telemetry without live background tasks and r
   await setImmediate()
   const finished = last()
   assert.equal(finished.phase, 'completed')
-  const readTelemetry = (turn: Turn) =>
-    (turn as Turn & { telemetry?: NonNullable<Turn['live']>['telemetry'] }).telemetry ?? turn.live?.telemetry
-  assert.equal(readTelemetry(finished)?.subagents[0]?.nativeId, 'child-1')
-  assert.deepEqual(readTelemetry(finished)?.backgroundTasks, [])
-  assert.deepEqual(readTelemetry(finished)?.usage, { usedTokens: 400, maxTokens: 1000 })
-  assert.deepEqual(readTelemetry(finished)?.compaction, { beforeTokens: 700, afterTokens: 300 })
+  assert.equal(finished.telemetry?.subagents[0]?.nativeId, 'child-1')
+  assert.deepEqual(finished.telemetry?.backgroundTasks, [])
+  assert.deepEqual(finished.telemetry?.usage, { usedTokens: 400, maxTokens: 1000 })
+  assert.deepEqual(finished.telemetry?.compaction, { beforeTokens: 700, afterTokens: 300 })
   await close()
 
   const reopened = new History(path)
   t.after(() => reopened.close())
   const persisted = reopened.threads()[0]!.read().turns[0]!
-  assert.equal(readTelemetry(persisted)?.subagents[0]?.nativeId, 'child-1')
-  assert.deepEqual(readTelemetry(persisted)?.backgroundTasks, [])
-  assert.deepEqual(readTelemetry(persisted)?.usage, { usedTokens: 400, maxTokens: 1000 })
-  assert.deepEqual(readTelemetry(persisted)?.compaction, { beforeTokens: 700, afterTokens: 300 })
+  assert.equal(persisted.telemetry?.subagents[0]?.nativeId, 'child-1')
+  assert.deepEqual(persisted.telemetry?.backgroundTasks, [])
+  assert.deepEqual(persisted.telemetry?.usage, { usedTokens: 400, maxTokens: 1000 })
+  assert.deepEqual(persisted.telemetry?.compaction, { beforeTokens: 700, afterTokens: 300 })
 })
 
+test('stopped turns settle running subagents as cancelled in persisted telemetry', async (t) => {
+  const path = database(t)
+  const { chat, attempts, last, close } = setup(new History(path))
+  chat.send('inspect', 0)
+  const a = attempts[0]!
+  a.progress({
+    type: 'update',
+    text: '',
+    model: 'codex',
+    telemetry: {
+      subagents: [
+        { nativeId: 'child-1', status: 'running', title: 'Inspect', activity: 'Read', messages: [] },
+      ],
+      backgroundTasks: [{ id: 'bg-1', kind: 'command', label: 'Running', startedAt: 1 }],
+      contextWindows: {},
+    },
+  })
+  assert.equal(chat.stop(1).ok, true)
+  a.reject(new Error('stopped'))
+  await setImmediate()
+  assert.equal(last().telemetry?.subagents[0]?.status, 'cancelled')
+  assert.equal(last().telemetry?.subagents[0]?.activity, undefined)
+  assert.deepEqual(last().telemetry?.backgroundTasks, [])
+  await close()
+
+  const reopened = new History(path)
+  t.after(() => reopened.close())
+  const persisted = reopened.threads()[0]!.read().turns[0]!
+  assert.equal(persisted.telemetry?.subagents[0]?.status, 'cancelled')
+  assert.deepEqual(persisted.telemetry?.backgroundTasks, [])
+})
