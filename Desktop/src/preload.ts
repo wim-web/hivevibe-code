@@ -15,6 +15,7 @@ const bridge: ThreadBridge = {
   },
   attachment: (write) => ipcRenderer.invoke('thread:attachment', write),
   catalog: () => ipcRenderer.invoke('thread:catalog'),
+  usage: () => ipcRenderer.invoke('thread:usage'),
   providers: {
     list: (refresh) => ipcRenderer.invoke('providers:list', refresh),
     update: (change) => ipcRenderer.invoke('providers:update', change),

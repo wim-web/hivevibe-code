@@ -99,6 +99,25 @@ export interface LifecycleBridge {
   respondToQuit(request: number, stop: boolean): Promise<void>
 }
 
+export interface UsageWindow {
+  label: string
+  remaining: number
+  observedAt: string
+  resetsAt?: string
+  freshness: 'current' | 'stale' | 'expired'
+}
+
+export interface UsageAccount {
+  provider: 'codex' | 'claude'
+  profiles: string[]
+  selected: boolean
+  status: 'ok' | 'waiting' | 'unconfigured' | 'error' | 'collecting' | 'disabled'
+  retryAt?: string
+  windows: UsageWindow[]
+}
+
+export type UsageSnapshot = { accounts: UsageAccount[] } | { error: string }
+
 export interface ThreadBridge {
   projects?: import('./project-registration.ts').ProjectRegistration
   providers?: import('./providers.ts').ProviderBridge
@@ -106,6 +125,7 @@ export interface ThreadBridge {
   create(scope?: Scope): Promise<ThreadSummary>
   attachment?(write: AttachmentWrite): Promise<string>
   catalog?(): Promise<Catalog>
+  usage?(): Promise<UsageSnapshot>
   roleSettings?(): Promise<RoleSettings>
   updateRoleSettings?(change: RoleSettingsChange): Promise<RoleSettings>
   setThreadModel?(threadId: ThreadId, selection: Selection | null): Promise<CommandResult>

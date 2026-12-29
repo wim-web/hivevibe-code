@@ -24,6 +24,7 @@ import { providerHarness } from './provider-harness.ts'
 import { cliEnvironment } from './cli-environment.ts'
 import { validOptions } from '../settings.ts'
 import { projectRegistration } from './project-registration.ts'
+import { readUsage } from './usage.ts'
 
 const name = 'HiveVibe Code Thread Preview'
 const profile = process.env.HVC_THREAD_DATA_DIR
@@ -164,6 +165,10 @@ function start() {
   ipcMain.handle('thread:list', (event) => {
     authorize(event)
     return chat.list()
+  })
+  ipcMain.handle('thread:usage', (event) => {
+    authorize(event)
+    return readUsage()
   })
   ipcMain.handle('thread:role-settings', (event) => {
     authorize(event)
