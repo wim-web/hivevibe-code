@@ -27,7 +27,6 @@ const owner = "owner";
 const ownerTokenPattern = /^[\w-]{32,128}$/;
 const macIDPattern = /^[a-f0-9]{64}$/;
 const peerIDPattern = /^[a-f0-9-]{36}$/;
-const maxMacs = 100;
 const same = (a, b) => a.length === b.length && crypto.subtle.timingSafeEqual(utf8.encode(a), utf8.encode(b));
 
 async function digest(value) {
@@ -35,12 +34,14 @@ async function digest(value) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 }
 
+const macID = async token => digest(await digest(token));
+
 function json(value, status = 200) {
   return Response.json(value, { status, headers: originHeaders });
 }
 
 const macErrors = {
-  403: "Forbidden", 409: "Revoked", 429: "Mac limit reached", 503: "Unavailable",
+  403: "Forbidden", 409: "Revoked", 503: "Unavailable",
 };
 const macError = status => json({ error: macErrors[status] }, status);
 
@@ -153,16 +154,18 @@ export class Signaling extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    const path = url.pathname;
     const ownerToken = this.env.HVC_HOST_TOKEN;
-    if (url.pathname === "/signal") {
+    if (path === "/signal") {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
       if (url.href.includes("?") || !ownerTokenPattern.test(ownerToken ?? "")) return new Response(null, { status: 403 });
       return this.connect(request, ownerToken, url.origin);
     }
-    if (request.method !== "POST" || url.href.includes("?")) return macError(403);
+    if (request.method !== "POST" || url.href.includes("?") ||
+      (path !== "/macs/check" && path !== "/macs/ice" && path !== "/macs/approve")) return macError(403);
     if (!ownerTokenPattern.test(ownerToken ?? "") || !this.env.HVC_TURN_ID || !this.env.HVC_TURN_SECRET) return macError(503);
-    return this.manage(request, url.pathname, ownerToken);
+    return this.manage(request, path, ownerToken);
   }
 
   member(id) {
@@ -174,38 +177,22 @@ export class Signaling extends DurableObject {
     if (!token) return macError(403);
     if (path === "/macs/check" || path === "/macs/ice") {
       if (!macIDPattern.test(token) || same(token, ownerToken) || await readBody(request, 0) !== "") return macError(403);
-      const id = await digest(await digest(token));
+      const id = await macID(token);
       const member = this.member(id);
       if (!member) return macError(403);
       return path === "/macs/check" ? json({ id }) : this.memberIce(id, member);
     }
-    if (!same(token, ownerToken)) return macError(403);
-    const sql = this.ctx.storage.sql;
-    const list = () => json({ macs: sql.exec("SELECT id, name FROM macs WHERE name IS NOT NULL ORDER BY id").toArray() });
-    if (path === "/macs/list") return await readBody(request, 0) === "" ? list() : macError(403);
-    if (path !== "/macs/approve" && path !== "/macs/revoke") return macError(403);
+    if (!same(token, ownerToken) && (!macIDPattern.test(token) || !this.member(await macID(token)))) return macError(403);
     if (request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") return macError(403);
     let body;
     try { body = JSON.parse(await readBody(request, 2048)); } catch { return macError(403); }
     const id = body?.id;
-    if (typeof id !== "string" || !macIDPattern.test(id)) return macError(403);
-    if (path === "/macs/approve") {
-      if (Object.keys(body).length !== 2 || !macName(body.name)) return macError(403);
-      const existing = sql.exec("SELECT name FROM macs WHERE id = ?", id).toArray()[0];
-      if (existing) return existing.name === null ? macError(409) : list();
-      if (sql.exec("SELECT COUNT(*) AS total FROM macs WHERE name IS NOT NULL").one().total >= maxMacs) return macError(429);
-      sql.exec("INSERT INTO macs (id, name) VALUES (?, ?)", id, body.name);
-    } else {
-      if (Object.keys(body).length !== 1) return macError(403);
-      sql.exec(`INSERT INTO macs (id) VALUES (?)
-        ON CONFLICT(id) DO UPDATE SET name = NULL, ice = NULL, ice_until = NULL`, id);
-      for (const ws of this.ctx.getWebSockets(id)) {
-        if (ws.readyState !== 1) continue;
-        ws.send(attachment(ws)?.id ? "bye" : "revoked");
-        ws.close(4003, "Revoked");
-      }
-    }
-    return list();
+    if (typeof id !== "string" || !macIDPattern.test(id) || Object.keys(body).length !== 2 || !macName(body.name)) return macError(403);
+    const sql = this.ctx.storage.sql;
+    const existing = sql.exec("SELECT name FROM macs WHERE id = ?", id).toArray()[0];
+    if (existing) return existing.name === null ? macError(409) : json({ id });
+    sql.exec("INSERT INTO macs (id, name) VALUES (?, ?)", id, body.name);
+    return json({ id });
   }
 
   async memberIce(id, member) {
@@ -237,7 +224,7 @@ export class Signaling extends DurableObject {
     let session;
     if (role === "hvc-host") {
       if (same(token, ownerToken)) session = owner;
-      else if (macIDPattern.test(token)) session = await digest(await digest(token));
+      else if (macIDPattern.test(token)) session = await macID(token);
     } else if (role === "hvc-phone" && request.headers.get("Origin") === origin && macIDPattern.test(token)) {
       session = same(token, await digest(ownerToken)) ? owner : await digest(token);
     }

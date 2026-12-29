@@ -171,7 +171,7 @@ it.each([
   }
 });
 
-it("copies a public registration request, waits for the owner and leaves access off", async () => {
+it("copies a public registration request, waits for approval and leaves access off", async () => {
   const awaiting: RemoteResponse = { ...rtcOff, macEnrollment: { origin: macOrigin, registration: mac, expiresAt: Date.now() + 600_000, step: "waiting" } };
   const member: RemoteResponse = { ...rtcOff, rtcOrigin: macOrigin, rtcRole: "member" };
   const invoke = vi.fn(async (request: RemoteRequest) => request.type === "beginMacEnrollment" ? awaiting : member);
@@ -200,7 +200,7 @@ it("copies a public registration request, waits for the owner and leaves access 
 
     await draw(member);
     expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
-    expect(button("Manage Macs")).toBeUndefined();
+    expect(button("Add a Mac")).toBeDefined();
     expect(button("Update Worker")).toBeUndefined();
     expect(button("Advanced settings")).toBeUndefined();
     await click("Remove registration");
@@ -212,36 +212,47 @@ it("copies a public registration request, waits for the owner and leaves access 
   }
 });
 
-it("the owner compares the pasted fingerprint and can revoke access even with remote access on", async () => {
-  const owner: RemoteResponse = { ...rtcOff, enabled: true, rtcOrigin: macOrigin, rtcManaged: true, phase: { kind: "ready", address: macOrigin } };
-  const invoke = vi.fn(async (_request: RemoteRequest) => owner);
+it.each([
+  ["a Mac with the Worker setup", { rtcManaged: true }],
+  ["a Mac added to the Worker", { rtcRole: "member" }],
+] as const)("lets %s copy the Worker URL and approve the pasted request", async (_label, configuration) => {
+  const ready: RemoteResponse = { ...rtcOff, ...configuration, enabled: true, rtcOrigin: macOrigin,
+    phase: { kind: "ready", address: macOrigin } };
+  const invoke = vi.fn<(request: RemoteRequest) => Promise<RemoteResponse>>()
+    .mockResolvedValueOnce(ready)
+    .mockResolvedValueOnce({ ...ready, approvedMacID: mac.id });
   const { host, copy, draw, button, input, clear } = macSettingsFixture(invoke);
   const click = (name: string) => act(async () => button(name)!.click());
   try {
-    await draw(owner);
+    await draw(ready);
     await click("Copy Worker URL");
     expect(copy).toHaveBeenCalledExactlyOnceWith(macOrigin);
-    await click("Manage Macs");
-    expect(invoke).toHaveBeenLastCalledWith({ type: "listMacs" });
+    await click("Add a Mac");
     await input("textarea", JSON.stringify({ ...mac, hostToken: "unexpected" }));
     expect(button("Approve Mac")).toBeUndefined();
     await input("textarea", JSON.stringify(mac));
     expect(host.textContent).toContain(fingerprint);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
     await click("Approve Mac");
     expect(invoke).toHaveBeenLastCalledWith({ type: "approveMac", registration: mac });
-    await draw({ ...owner, macs: [mac] });
-    await click("Revoke");
-    expect(invoke).toHaveBeenCalledTimes(2);
-    await click("Revoke access");
-    expect(invoke).toHaveBeenLastCalledWith({ type: "revokeMac", id: mac.id });
-    await draw({ ...owner, macsUpgradeRequired: true });
-    expect(host.textContent).toContain("Update the Worker to manage Macs.");
+    expect(host.querySelector("textarea")?.value).toBe(JSON.stringify(mac));
+    await click("Approve Mac");
+    expect(invoke.mock.calls).toEqual([[{ type: "approveMac", registration: mac }], [{ type: "approveMac", registration: mac }]]);
     expect(button("Approve Mac")).toBeUndefined();
+    expect(host.textContent).toContain("Mac approved. Finish registration on the other Mac.");
+    expect(button("Revoke")).toBeUndefined();
+    expect(button("Refresh Macs")).toBeUndefined();
+  } finally {
+    await clear();
+  }
+});
 
-    await draw({ ...owner, rtcManaged: undefined, rtcRole: "member", phase: { kind: "problem", problem: { kind: "rtcRevoked" } } });
-    expect(host.textContent).toContain("The owner revoked access for this Mac.");
-    expect(button("Manage Macs")).toBeUndefined();
+it("shows how to recover when the Worker denies the Mac's saved registration", async () => {
+  const { host, draw, button, clear } = macSettingsFixture(async () => rtcOff);
+  try {
+    await draw({ ...rtcOff, enabled: true, rtcOrigin: macOrigin, rtcRole: "member", phase: { kind: "problem", problem: { kind: "rtcRevoked" } } });
+    expect(host.textContent).toContain("The Worker did not accept this Mac’s registration.");
+    expect(button("Try again")).toBeUndefined();
     expect(button("Pair a device")?.disabled).toBe(true);
   } finally {
     await clear();

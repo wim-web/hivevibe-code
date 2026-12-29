@@ -25,26 +25,28 @@ afterEach(async () => {
 
 function start(bindings: Record<string, string> = { HVC_HOST_TOKEN: ownerToken, ...turn },
   outbound: (request: Request) => Response | Promise<Response> = () => new Response(null, { status: 500 })) {
-  const runtime = new Miniflare(convertV4MiniflareOptions({
+  const options = convertV4MiniflareOptions({
     name: worker, cf: false, modules: true, scriptPath: fileURLToPath(new URL("../worker/worker.mjs", import.meta.url)),
     compatibilityDate: "2026-05-01", durableObjects: { SIGNAL: { className: "Signaling", useSQLite: true } },
     bindings,
     outboundService: request => outbound(request as unknown as Request),
-  }));
+  });
+  const runtime = new Miniflare({ ...options, unsafeInspectDurableObjects: true });
   runtimes.push(runtime);
   return runtime;
 }
 
-function post(runtime: Miniflare, path: string, token: string, body?: unknown) {
+function post(runtime: Miniflare, path: string, token: string | undefined, body?: unknown) {
+  const headers: Record<string, string> = {};
+  if (token !== undefined) headers.Authorization = "Bearer " + token;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   return runtime.dispatchFetch(origin + "/macs/" + path, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + token, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    method: "POST", headers, body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 
-function approve(runtime: Miniflare, { id, name }: { id: string; name: string }) {
-  return post(runtime, "approve", owner.token, { id, name });
+function approve(runtime: Miniflare, { id, name }: { id: string; name: string }, token = owner.token) {
+  return post(runtime, "approve", token, { id, name });
 }
 
 function upgrade(runtime: Miniflare, role: "host" | "phone", key: string, source = origin) {
@@ -60,11 +62,10 @@ async function connect(runtime: Miniflare, role: "host" | "phone", key: string) 
   const socket = response.webSocket!;
   sockets.push(socket);
   const messages: string[] = [];
-  const closed = new Promise<number>(resolve => socket.addEventListener("close", event => resolve(event.code)));
   socket.addEventListener("message", event => messages.push(String(event.data)));
   socket.accept();
   if (role === "host") await expect.poll(() => messages.shift()).toBe("ready");
-  return { socket, messages, closed };
+  return { socket, messages };
 }
 
 async function nextPacket(host: Awaited<ReturnType<typeof connect>>, data: string) {
@@ -74,13 +75,9 @@ async function nextPacket(host: Awaited<ReturnType<typeof connect>>, data: strin
   return packet.id as string;
 }
 
-test("only the owner can register a Mac, with a public ID and printable name", async () => {
+test("requires a registered Mac credential and valid enrollment details", async () => {
   const runtime = start();
-  for (const token of [alpha.token, alpha.phone, alpha.id, owner.phone]) {
-    expect((await post(runtime, "list", token)).status).toBe(403);
-    expect((await post(runtime, "approve", token, { id: alpha.id, name: alpha.name })).status).toBe(403);
-    expect((await post(runtime, "revoke", token, { id: alpha.id })).status).toBe(403);
-  }
+  expect((await approve(runtime, alpha, alpha.token)).status).toBe(403);
   expect((await post(runtime, "check", alpha.token)).status).toBe(403);
   expect((await post(runtime, "ice", alpha.token)).status).toBe(403);
   for (const body of [null, [], { id: alpha.id }, { id: alpha.id.toUpperCase(), name: "Mac" },
@@ -98,22 +95,30 @@ test("only the owner can register a Mac, with a public ID and printable name", a
     });
     expect(response.status).toBe(403);
   }
-  expect((await post(runtime, "list?", owner.token)).status).toBe(403);
-  expect((await post(runtime, "list", owner.token, {})).status).toBe(403);
-  expect(await (await post(runtime, "list", owner.token)).json()).toEqual({ macs: [] });
-  const approved = { macs: [{ id: alpha.id, name: alpha.name }] };
-  expect(await (await approve(runtime, alpha)).json()).toEqual(approved);
-  expect(await (await approve(runtime, { ...alpha, name: "Other name" })).json()).toEqual(approved);
+  expect((await post(runtime, "approve?", owner.token, { id: alpha.id, name: alpha.name })).status).toBe(403);
+  const approved = await approve(runtime, alpha);
+  expect(approved.status).toBe(200);
+  expect(approved.headers.get("cache-control")).toBe("no-store");
+  expect(await approved.json()).toEqual({ id: alpha.id });
+  expect(await (await approve(runtime, { ...alpha, name: "Other name" })).json()).toEqual({ id: alpha.id });
+  for (const token of [undefined, beta.token, alpha.phone, alpha.id, owner.phone, sha256(owner.phone)]) {
+    expect((await post(runtime, "approve", token, { id: beta.id, name: beta.name })).status).toBe(403);
+  }
+  expect((await post(runtime, "check", beta.token)).status).toBe(403);
   expect(await (await post(runtime, "check", alpha.token)).json()).toEqual({ id: alpha.id });
   expect((await post(runtime, "check", alpha.token, {})).status).toBe(403);
   for (const token of [alpha.phone, alpha.id, owner.token]) expect((await post(runtime, "check", token)).status).toBe(403);
 });
 
-test("signals independently for an owner and two approved Macs through hibernation and revocation", async () => {
+test("signals independently for three Macs after one enrolled Mac approves another", async () => {
   const runtime = start();
   expect((await upgrade(runtime, "host", alpha.token)).status).toBe(403);
   expect((await approve(runtime, alpha)).status).toBe(200);
-  expect((await approve(runtime, beta)).status).toBe(200);
+  expect((await upgrade(runtime, "host", beta.token)).status).toBe(403);
+  const approved = await approve(runtime, beta, alpha.token);
+  expect(approved.status).toBe(200);
+  expect(await approved.json()).toEqual({ id: beta.id });
+  expect(await (await approve(runtime, beta, alpha.token)).json()).toEqual({ id: beta.id });
   expect((await upgrade(runtime, "host", owner.phone)).status).toBe(403);
   expect((await upgrade(runtime, "host", alpha.phone)).status).toBe(403);
   expect((await upgrade(runtime, "host", alpha.id)).status).toBe(403);
@@ -129,10 +134,11 @@ test("signals independently for an owner and two approved Macs through hibernati
   const ownerPeer = await nextPacket(ownerHost, "join");
   const alphaPeer = await nextPacket(alphaHost, "join");
   const betaPeer = await nextPacket(betaHost, "join");
-  const idlePhone = await connect(runtime, "phone", alpha.phone);
-  await nextPacket(alphaHost, "join");
-
   await runtime.unsafeEvictDurableObject(worker, "Signaling", { name: "mac", webSockets: "hibernate" });
+  for (const token of [owner.token, alpha.token, beta.token, alpha.phone]) {
+    expect((await post(runtime, "list", token)).status).toBe(403);
+    expect((await post(runtime, "revoke", token, { id: alpha.id })).status).toBe(403);
+  }
   ownerHost.socket.send("not a packet");
   ownerHost.socket.send("null");
   ownerHost.socket.send(JSON.stringify({ id: alphaPeer, data: "cross from owner" }));
@@ -151,31 +157,30 @@ test("signals independently for an owner and two approved Macs through hibernati
   expect(ownerHost.messages).toEqual([]);
   expect(alphaHost.messages).toEqual([]);
 
-  expect((await post(runtime, "revoke", owner.token, { id: alpha.id, extra: true })).status).toBe(403);
-  expect(await (await post(runtime, "revoke", owner.token, { id: alpha.id })).json())
-    .toEqual({ macs: [{ id: beta.id, name: beta.name }] });
-  await expect.poll(() => alphaHost.messages).toEqual(["revoked"]);
-  await expect.poll(() => idlePhone.messages).toEqual(["bye"]);
-  expect(await Promise.all([alphaHost.closed, alphaPhone.closed])).toEqual([4003, 4003]);
   betaHost.socket.send(JSON.stringify({ id: betaPeer, data: "beta offer" }));
   await expect.poll(() => betaPhone.messages).toEqual(["beta offer"]);
   ownerPhone.socket.send("owner answer");
   expect(await nextPacket(ownerHost, "owner answer")).toBe(ownerPeer);
+  alphaPhone.socket.close();
+  expect(await nextPacket(alphaHost, "bye")).toBe(alphaPeer);
+});
 
+test("preserves blocked Mac records left by the previous Worker", async () => {
+  const runtime = start();
+  const storage = await runtime.unsafeGetDurableObjectStorage(worker, "Signaling", { name: "mac" });
+  await storage.exec("INSERT INTO macs (id) VALUES (?)", alpha.id);
+  expect((await approve(runtime, beta)).status).toBe(200);
   await runtime.unsafeEvictDurableObject(worker, "Signaling", { name: "mac", webSockets: "hibernate" });
   expect((await post(runtime, "check", alpha.token)).status).toBe(403);
   expect((await post(runtime, "ice", alpha.token)).status).toBe(403);
   expect((await upgrade(runtime, "host", alpha.token)).status).toBe(403);
   expect((await upgrade(runtime, "phone", alpha.phone)).status).toBe(403);
   expect((await approve(runtime, alpha)).status).toBe(409);
-  expect((await post(runtime, "revoke", owner.token, { id: alpha.id })).status).toBe(200);
-  expect(await (await post(runtime, "check", beta.token)).json()).toEqual({ id: beta.id });
-  const idleHost = await connect(runtime, "host", beta.token);
-  expect((await post(runtime, "revoke", owner.token, { id: beta.id })).status).toBe(200);
-  await expect.poll(() => idleHost.messages).toEqual(["revoked"]);
+  expect((await approve(runtime, alpha, beta.token)).status).toBe(409);
+  expect((await approve(runtime, beta, alpha.token)).status).toBe(403);
 });
 
-test("brokers short-lived TURN credentials once per Mac and discards an issuance that races revocation", async () => {
+test("brokers short-lived TURN credentials once per Mac and caches them through hibernation", async () => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const stun = { urls: ["stun:stun.cloudflare.com:3478"] };
@@ -195,7 +200,7 @@ test("brokers short-lived TURN credentials once per Mac and discards an issuance
       extra: "ignored" });
   });
   expect((await approve(runtime, alpha)).status).toBe(200);
-  expect((await approve(runtime, beta)).status).toBe(200);
+  expect((await approve(runtime, beta, alpha.token)).status).toBe(200);
   for (const key of [owner.token, alpha.phone, alpha.id]) expect((await post(runtime, "ice", key)).status).toBe(403);
   expect((await post(runtime, "ice", alpha.token, {})).status).toBe(403);
   expect(requests).toBe(0);
@@ -213,13 +218,13 @@ test("brokers short-lived TURN credentials once per Mac and discards an issuance
   const pending = post(runtime, "ice", beta.token);
   try {
     await entered.promise;
-    expect((await post(runtime, "revoke", owner.token, { id: beta.id })).status).toBe(200);
+    expect((await post(runtime, "revoke", alpha.token, { id: beta.id })).status).toBe(403);
+    expect(await (await post(runtime, "ice", alpha.token)).json()).toEqual(credentials);
   } finally {
     release.resolve();
   }
-  expect((await pending).status).toBe(403);
-  expect((await post(runtime, "ice", beta.token)).status).toBe(403);
-  expect((await approve(runtime, beta)).status).toBe(409);
+  expect(await (await pending).json()).toEqual(credentials);
+  expect(await (await post(runtime, "ice", beta.token)).json()).toEqual(credentials);
   expect(requests).toBe(2);
 });
 
@@ -234,24 +239,20 @@ test("TURN redirects never forward the Worker secret", async () => {
   expect(urls).toEqual(["https://rtc.live.cloudflare.com/v1/turn/keys/test-turn-key/credentials/generate-ice-servers"]);
 });
 
-test("limits the active registry and accepts another Mac when an existing one is revoked", async () => {
+test("old approvals do not prevent another Mac from registering, including concurrent retries", async () => {
   const runtime = start();
-  const macs = Array.from({ length: 100 }, (_, index) => ({ id: sha256(String(index)), name: String(index) }));
-  const added = await Promise.all(macs.map(mac => approve(runtime, mac)));
-  expect(added.map(response => response.status)).toEqual(macs.map(() => 200));
-  expect((await approve(runtime, alpha)).status).toBe(429);
-  expect((await approve(runtime, macs[0]!)).status).toBe(200);
-  expect((await post(runtime, "revoke", owner.token, { id: macs[0]!.id })).status).toBe(200);
   expect((await approve(runtime, alpha)).status).toBe(200);
-  const { macs: active } = await (await post(runtime, "list", owner.token)).json() as { macs: typeof macs };
-  expect(active).toHaveLength(100);
-  expect(active).toContainEqual({ id: alpha.id, name: alpha.name });
-  expect(active).not.toContainEqual(macs[0]);
+  const storage = await runtime.unsafeGetDurableObjectStorage(worker, "Signaling", { name: "mac" });
+  await storage.exec(`WITH RECURSIVE old(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM old WHERE n < 99)
+    INSERT INTO macs (id, name) SELECT printf('%064x', n), 'Mac' FROM old`);
+  const requests = await Promise.all([approve(runtime, beta, alpha.token), approve(runtime, beta)]);
+  for (const response of requests) expect(await response.json()).toEqual({ id: beta.id });
+  expect((await post(runtime, "check", beta.token)).status).toBe(200);
 });
 
 test("keeps the previous owner protocol working on Workers without broker secrets", async () => {
   const runtime = start({ HVC_HOST_TOKEN: owner.token });
-  expect((await post(runtime, "list", owner.token)).status).toBe(503);
+  expect((await post(runtime, "list", owner.token)).status).toBe(403);
   expect((await approve(runtime, alpha)).status).toBe(503);
   expect((await post(runtime, "check", alpha.token)).status).toBe(503);
   expect((await post(runtime, "ice", alpha.token)).status).toBe(503);

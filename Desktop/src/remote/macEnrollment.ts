@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { MemberRtcConfig, OwnerRtcConfig } from "../../../Remote/src/shared/rtc";
-import { macRegistration, type RemoteRequest } from "./contract";
+import type { MemberRtcConfig, RtcConfig } from "../../../Remote/src/shared/rtc";
+import { macRegistration, type MacRegistration } from "./contract";
 
-export type ManageMacsRequest = Extract<RemoteRequest, { type: "listMacs" | "approveMac" | "revokeMac" }>;
-
-const macsResponse = z.strictObject({ macs: z.array(macRegistration).max(100) });
-const checkResponse = macRegistration.pick({ id: true });
+const legacyApprovalResponse = z.strictObject({ macs: z.array(macRegistration).max(100) });
+const registrationResponse = macRegistration.pick({ id: true });
 const responseLimit = 64 * 1024;
 
 export class MacEnrollmentError extends Error {
-  constructor(readonly kind: "denied" | "revoked" | "upgrade" | "failed") { super(kind); }
+  constructor(readonly kind: "denied" | "blocked" | "upgrade" | "failed") { super(kind); }
 }
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -36,8 +34,8 @@ async function responseJSON(response: Response): Promise<unknown> {
   }
 }
 
-async function post({ origin, hostToken }: Pick<OwnerRtcConfig, "origin" | "hostToken">,
-  endpoint: "list" | "approve" | "revoke" | "check", signal: AbortSignal, body?: object): Promise<unknown> {
+async function post({ origin, hostToken }: RtcConfig,
+  endpoint: "approve" | "check", signal: AbortSignal, body?: MacRegistration): Promise<unknown> {
   try {
     const response = await fetch(`${origin}/macs/${endpoint}`, {
       method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
@@ -51,7 +49,7 @@ async function post({ origin, hostToken }: Pick<OwnerRtcConfig, "origin" | "host
     void response.body?.cancel().catch(() => {});
     if (!response.redirected) {
       if (response.status === 403) throw new MacEnrollmentError("denied");
-      if (endpoint === "approve" && response.status === 409) throw new MacEnrollmentError("revoked");
+      if (endpoint === "approve" && response.status === 409) throw new MacEnrollmentError("blocked");
       if (response.status === 404 || response.status === 405 || response.status === 503) throw new MacEnrollmentError("upgrade");
     }
     throw new MacEnrollmentError("failed");
@@ -62,19 +60,15 @@ async function post({ origin, hostToken }: Pick<OwnerRtcConfig, "origin" | "host
 }
 
 export async function checkMac(config: MemberRtcConfig, id: string, signal: AbortSignal): Promise<void> {
-  const result = checkResponse.safeParse(await post(config, "check", signal));
+  const result = registrationResponse.safeParse(await post(config, "check", signal));
   if (!result.success || result.data.id !== id) throw new MacEnrollmentError("failed");
 }
 
-export async function manageMacs(config: OwnerRtcConfig, request: ManageMacsRequest, signal: AbortSignal) {
-  const payload = request.type === "listMacs" ? await post(config, "list", signal)
-    : request.type === "approveMac" ? await post(config, "approve", signal, request.registration)
-    : await post(config, "revoke", signal, { id: request.id });
-  const result = macsResponse.safeParse(payload);
-  if (!result.success) throw new MacEnrollmentError("failed");
-  const phoneKey = sha256(config.hostToken);
-  if (result.data.macs.some(mac => [mac.id, mac.name].some(value => value.includes(config.hostToken) || value.includes(phoneKey)))) {
-    throw new MacEnrollmentError("failed");
-  }
-  return result.data.macs;
+export async function approveMac(config: RtcConfig, registration: MacRegistration, signal: AbortSignal): Promise<void> {
+  const payload = await post(config, "approve", signal, registration);
+  const result = registrationResponse.safeParse(payload);
+  if (result.success && result.data.id === registration.id) return;
+  const legacy = legacyApprovalResponse.safeParse(payload);
+  if (legacy.success && legacy.data.macs.some(mac => mac.id === registration.id)) return;
+  throw new MacEnrollmentError("failed");
 }

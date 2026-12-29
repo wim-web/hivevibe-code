@@ -51,9 +51,7 @@ export const remoteRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("beginMacEnrollment"), origin: managedWorkerOrigin, name: macName }),
   z.strictObject({ type: z.literal("finishMacEnrollment"), id: macID }),
   z.strictObject({ type: z.literal("cancelMacEnrollment"), id: macID }),
-  z.strictObject({ type: z.literal("listMacs") }),
   z.strictObject({ type: z.literal("approveMac"), registration: macRegistration }),
-  z.strictObject({ type: z.literal("revokeMac"), id: macID }),
   z.strictObject({ type: z.literal("setEnabled"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("startPairing") }),
@@ -108,8 +106,7 @@ export interface RemoteResponse {
   macEnrollmentAvailable?: boolean;
   macEnrollment?: MacEnrollment;
   macEnrollmentError?: string;
-  macs?: MacRegistration[];
-  macsUpgradeRequired?: boolean;
+  approvedMacID?: string;
   cloudflareAvailable?: boolean;
   cloudflareSetup?: CloudflareSetup;
   cloudflareError?: string;

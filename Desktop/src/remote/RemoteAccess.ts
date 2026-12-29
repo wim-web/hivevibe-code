@@ -21,7 +21,7 @@ import { CloudflareSetupError, managedWorkerOrigin, memberRtcConfig, rtcConfig, 
 import { RemoteTailscale } from "./RemoteTailscale";
 import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
-import { checkMac, macIDForToken, MacEnrollmentError, manageMacs, type ManageMacsRequest } from "./macEnrollment";
+import { approveMac, checkMac, macIDForToken, MacEnrollmentError } from "./macEnrollment";
 import { pushKinds, pushSubscription } from "./pushSubscription";
 import { device, port, serverEvent } from "./serverEvents";
 import { remoteThread } from "./threadRows";
@@ -145,9 +145,7 @@ export class RemoteAccess {
   private cloudflareError?: string;
   private macEnrollment?: MacEnrollmentAttempt;
   private macEnrollmentError?: string;
-  private macs?: MacRegistration[];
-  private macsUpgradeRequired?: boolean;
-  private readonly macsController = new AbortController();
+  private readonly macApprovalController = new AbortController();
   private phase: RemotePhase = { kind: "off" };
   private pairing?: RemotePairing;
   private pairingNotice?: "attempts";
@@ -179,7 +177,6 @@ export class RemoteAccess {
       rtcManaged: this.settings.rtcManaged, cloudflareAvailable: Boolean(this.options.setupCloudflare && this.options.vault && this.options.peerFactory),
       rtcRole: this.settings.rtcRole, macEnrollmentAvailable: Boolean(this.options.vault && this.options.peerFactory),
       macEnrollment: this.macEnrollment?.state, macEnrollmentError: this.macEnrollmentError,
-      macs: this.macs, macsUpgradeRequired: this.macsUpgradeRequired,
       cloudflareSetup: this.cloudflare?.state, cloudflareError: this.cloudflareError,
       enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
       pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
@@ -232,11 +229,10 @@ export class RemoteAccess {
       case "beginMacEnrollment":
         this.beginMacEnrollment(request.origin, request.name);
         break;
-      case "listMacs":
-      case "approveMac":
-      case "revokeMac":
-        await this.updateMacs(request);
-        break;
+      case "approveMac": {
+        const approvedMacID = await this.approveMac(request.registration);
+        return { ...this.status(), approvedMacID };
+      }
       case "saveRtc":
       case "forgetRtc": {
         if (this.settings.enabled || (request.type === "saveRtc" && this.settings.rtcRole === "member")) break;
@@ -258,8 +254,6 @@ export class RemoteAccess {
           delete this.settings.rtcManaged;
           this.cloudflareError = undefined;
           this.macEnrollmentError = undefined;
-          this.macs = undefined;
-          this.macsUpgradeRequired = undefined;
           this.save();
         } catch {
           throw new Error(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
@@ -410,7 +404,7 @@ export class RemoteAccess {
     if (cloudflare) this.cancelCloudflare(cloudflare);
     const enrollment = this.macEnrollment;
     if (enrollment && enrollment.state.step !== "saving") this.clearMacEnrollment(enrollment);
-    this.macsController.abort();
+    this.macApprovalController.abort();
     const closed = this.closeServer();
     this.setPhase({ kind: "off" });
     await Promise.all([closed, this.removeServe(), cloudflare?.finished, enrollment?.finished]);
@@ -480,48 +474,52 @@ export class RemoteAccess {
       attempt.state = { ...attempt.state, step: "waiting" };
       this.macEnrollmentError = error instanceof CloudflareSetupError ? error.message
         : error instanceof MacEnrollmentError && error.kind === "denied"
-          ? t("Ask the owner to approve this request, then try again.", "所有者にこのリクエストの承認を依頼してから再試行してください。")
+          ? t("Approve this request on a registered Mac, then try again.", "登録済みの Mac でこのリクエストを承認してから再試行してください。")
           : error instanceof MacEnrollmentError && error.kind === "upgrade"
-            ? t("Ask the owner to update their Worker, then try again.", "所有者に Worker の更新を依頼してから再試行してください。")
+            ? t("Update the Worker from the Mac that set it up, then try again.", "Worker を設定した Mac で更新してから再試行してください。")
             : t("Could not verify Mac registration with this Worker. Try again.", "この Worker で Mac の登録を確認できませんでした。再試行してください。");
       this.publish();
     }
   }
 
-  private async updateMacs(request: ManageMacsRequest): Promise<void> {
+  private async approveMac(registration: MacRegistration): Promise<string | undefined> {
     const { vault } = this.options;
     const origin = managedWorkerOrigin.safeParse(this.settings.rtcOrigin);
-    if (!vault || !this.settings.rtcManaged || this.settings.rtcRole || !origin.success) {
-      throw new Error(t("Manage Macs on the Mac that set up this Worker.", "この Worker を設定した Mac で管理してください。"));
+    const enrolled = this.settings.rtcRole === "member";
+    if (!vault || (!this.settings.rtcManaged && !enrolled) || !origin.success) {
+      throw new Error(t("Approve registration requests on a Mac already set up with this Worker.",
+        "この Worker の設定が済んでいる Mac で登録リクエストを承認してください。"));
     }
     this.editingRtc = true;
-    const { signal } = this.macsController;
+    const { signal } = this.macApprovalController;
     try {
-      let config: OwnerRtcConfig;
+      let config: RtcConfig;
       try {
-        config = rtcConfig.parse(JSON.parse(await vault.get(this.rtcAccount) ?? "null"));
+        config = (enrolled ? memberRtcConfig : rtcConfig).parse(JSON.parse(await vault.get(this.rtcAccount) ?? "null"));
         if (config.origin !== origin.data) throw keychainError();
       } catch {
         throw keychainError();
       }
       signal.throwIfAborted();
-      const macs = await manageMacs(config, request, signal);
+      await approveMac(config, registration, signal);
       signal.throwIfAborted();
-      this.macs = macs;
-      this.macsUpgradeRequired = undefined;
+      return registration.id;
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof MacEnrollmentError && error.kind === "upgrade") {
-        this.macs = undefined;
-        this.macsUpgradeRequired = true;
-      } else if (error instanceof MacEnrollmentError && error.kind === "revoked") {
-        throw new Error(t("This registration was revoked. Ask the other Mac to create a new request.",
-          "この登録は取り消されました。相手の Mac で新しいリクエストを作成してください。"));
-      } else if (error instanceof CloudflareSetupError) throw error;
-      else throw new Error(t("Could not manage Macs on this Worker. Try again.", "この Worker で Mac を管理できませんでした。再試行してください。"));
+      if (error instanceof CloudflareSetupError) throw error;
+      if (error instanceof MacEnrollmentError) {
+        if (error.kind === "upgrade" || (enrolled && error.kind === "denied")) {
+          throw new Error(t("This Mac could not approve the request. If the Worker is out of date, turn off remote access on the Mac that set it up and choose Update Worker.",
+            "この Mac ではリクエストを承認できませんでした。Worker が古い場合は、設定した Mac でリモートアクセスをオフにし、「Worker を更新」を選んでください。"));
+        }
+        if (error.kind === "blocked") {
+          throw new Error(t("The Worker cannot accept this registration request. Create a new request on the other Mac.",
+            "Worker がこの登録リクエストを受け付けられません。相手の Mac で新しいリクエストを作成してください。"));
+        }
+      }
+      throw new Error(t("Could not approve this registration request. Try again.", "この登録リクエストを承認できませんでした。再試行してください。"));
     } finally {
       this.editingRtc = false;
-      this.publish();
     }
   }
 
@@ -600,8 +598,6 @@ export class RemoteAccess {
       this.cloudflareStep(attempt, { kind: "saving" });
       await this.persistRtc(vault, config, next, saved);
       this.macEnrollmentError = undefined;
-      this.macs = undefined;
-      this.macsUpgradeRequired = undefined;
     } catch (error) {
       if (!signal.aborted) this.cloudflareError = error instanceof CloudflareSetupError ? error.message : t(
         "Cloudflare setup could not finish. Try again.", "Cloudflare の設定を完了できませんでした。もう一度お試しください。",

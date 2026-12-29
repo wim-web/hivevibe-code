@@ -202,15 +202,15 @@ describe("Cloudflare setup", () => {
     expect(access.status()).toMatchObject({ rtcOrigin: config.origin, rtcManaged: undefined, cloudflareError: undefined });
   });
 
-  test("the owner approves and revokes the exact request, and the guest stores only its own credential", async () => {
-    const ownerFixture = await setupFixture(async () => config);
-    await ownerFixture.access.invoke({ type: "setupCloudflare", update: false });
-    await vi.waitFor(() => expect(ownerFixture.access.status().rtcManaged).toBe(true));
-    const ownerPath = join(ownerFixture.root, "remote-access.json");
-    const savedOwner = JSON.parse(await readFile(ownerPath, "utf8"));
-    await ownerFixture.access.terminate();
-    await writeFile(ownerPath, JSON.stringify({ ...savedOwner, enabled: true }));
-    const owner = ownerFixture.make();
+  test("both Macs approve exact requests with their own credentials", async () => {
+    const managedFixture = await setupFixture(async () => config);
+    await managedFixture.access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(managedFixture.access.status().rtcManaged).toBe(true));
+    const managedPath = join(managedFixture.root, "remote-access.json");
+    const savedManaged = JSON.parse(await readFile(managedPath, "utf8"));
+    await managedFixture.access.terminate();
+    await writeFile(managedPath, JSON.stringify({ ...savedManaged, enabled: true }));
+    const managed = managedFixture.make();
     const setup = vi.fn(async () => config);
     const guest = await setupFixture(setup);
     const registration = (await guest.access.invoke({ type: "beginMacEnrollment", origin: config.origin + "/", name: "研究の Mac 🐈" })).macEnrollment!;
@@ -221,18 +221,21 @@ describe("Cloudflare setup", () => {
     const another = config.origin.replace("account-name", "other-account");
     expect((await guest.access.invoke({ type: "beginMacEnrollment", origin: another, name: "Changed" })).macEnrollment).toEqual(registration);
 
+    const other = await setupFixture(async () => config);
+    const otherRequest = (await other.access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Another Mac" })).macEnrollment!.registration;
+    const legacyList = [registration.registration, { id: "b".repeat(64), name: "Unrelated Mac" }];
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
-      .mockResolvedValueOnce(Response.json({ macs: [] }))
-      .mockResolvedValueOnce(Response.json({ macs: [registration.registration] }))
+      .mockResolvedValueOnce(Response.json({ macs: legacyList }))
       .mockResolvedValueOnce(Response.json({ id: registration.registration.id }))
-      .mockResolvedValueOnce(Response.json({ macs: [] }));
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: otherRequest.id }));
     vi.stubGlobal("fetch", fetcher);
     const finish = { type: "finishMacEnrollment", id: registration.registration.id };
     await guest.access.invoke({ ...finish, id: "d".repeat(64) });
     expect(fetcher).not.toHaveBeenCalled();
     await guest.access.invoke(finish);
-    await vi.waitFor(() => expect(guest.access.status().macEnrollmentError).toContain("owner to approve"));
+    await vi.waitFor(() => expect(guest.access.status().macEnrollmentError).toContain("on a registered Mac"));
     const firstHeaders = new Headers(fetcher.mock.calls[0]![1]!.headers);
     const hostToken = firstHeaders.get("Authorization")!.slice("Bearer ".length);
     const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -242,21 +245,23 @@ describe("Cloudflare setup", () => {
     expect(guest.entries.size).toBe(0);
     expect(guest.access.status().macEnrollment).toEqual(registration);
 
-    expect((await owner.invoke({ type: "listMacs" })).macs).toEqual([]);
-    expect((await owner.invoke({ type: "approveMac", registration: registration.registration })).macs).toEqual([registration.registration]);
-    const [approvalURL, approvalOptions] = fetcher.mock.calls[2]!;
+    const approval = await managed.invoke({ type: "approveMac", registration: registration.registration });
+    expect(approval.approvedMacID).toBe(registration.registration.id);
+    expect(approval).not.toHaveProperty("macs");
+    expect(JSON.stringify(approval)).not.toContain("Unrelated Mac");
+    const [approvalURL, approvalOptions] = fetcher.mock.calls[1]!;
     expect(approvalURL).toBe(config.origin + "/macs/approve");
     expect(new Headers(approvalOptions!.headers).get("Authorization")).toBe(`Bearer ${config.hostToken}`);
     expect(JSON.parse(String(approvalOptions!.body))).toEqual(registration.registration);
     await guest.access.invoke(finish);
     await vi.waitFor(() => expect(guest.access.status().rtcRole).toBe("member"));
-    expect(fetcher.mock.calls[3]).toEqual([config.origin + "/macs/check", expect.objectContaining({ headers: { Authorization: `Bearer ${hostToken}` } })]);
+    expect(fetcher.mock.calls[2]).toEqual([config.origin + "/macs/check", expect.objectContaining({ headers: { Authorization: `Bearer ${hostToken}` } })]);
     expect(guest.entries.size).toBe(1);
     expect(JSON.parse([...guest.entries.values()][0]!)).toEqual({ role: "member", origin: config.origin, hostToken });
     expect(guest.access.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false, macEnrollment: undefined, devices: [] });
     const settings = await readFile(join(guest.root, "remote-access.json"), "utf8");
     for (const secret of [hostToken, sha256(hostToken), config.hostToken, config.turnSecret]) {
-      expect([settings, JSON.stringify(guest.access.status()), JSON.stringify(registration), JSON.stringify(owner.status())].join("\n")).not.toContain(secret);
+      expect([settings, JSON.stringify(guest.access.status()), JSON.stringify(registration), JSON.stringify(approval)].join("\n")).not.toContain(secret);
     }
 
     await guest.access.terminate();
@@ -265,15 +270,21 @@ describe("Cloudflare setup", () => {
     expect(reloaded.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false });
     await reloaded.invoke({ type: "setupCloudflare", update: true });
     await reloaded.invoke({ type: "setupCloudflare", update: false });
-    await expect(reloaded.invoke({ type: "listMacs" })).rejects.toThrow("Mac that set up this Worker");
-    await expect(reloaded.invoke({ type: "approveMac", registration: registration.registration })).rejects.toThrow();
-    await expect(reloaded.invoke({ type: "revokeMac", id: registration.registration.id })).rejects.toThrow();
     expect(setup).not.toHaveBeenCalled();
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    expect((await owner.invoke({ type: "revokeMac", id: registration.registration.id })).macs).toEqual([]);
-    expect(fetcher.mock.calls[4]![0]).toBe(config.origin + "/macs/revoke");
-    expect(JSON.parse(String(fetcher.mock.calls[4]![1]!.body))).toEqual({ id: registration.registration.id });
-    expect(owner.status().enabled).toBe(true);
+    for (const mac of [managed, reloaded]) {
+      await expect(mac.invoke({ type: "listMacs" })).rejects.toThrow();
+      await expect(mac.invoke({ type: "revokeMac", id: registration.registration.id })).rejects.toThrow();
+    }
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const approveOther = { type: "approveMac", registration: otherRequest };
+    await expect(reloaded.invoke(approveOther)).rejects.toThrow("choose Update Worker");
+    expect((await reloaded.invoke(approveOther)).approvedMacID).toBe(otherRequest.id);
+    for (const [url, options] of fetcher.mock.calls.slice(3)) {
+      expect(url).toBe(config.origin + "/macs/approve");
+      expect(new Headers(options!.headers).get("Authorization")).toBe(`Bearer ${hostToken}`);
+      expect(JSON.parse(String(options!.body))).toEqual(otherRequest);
+    }
+    expect(managed.status().enabled).toBe(true);
     await reloaded.invoke({ type: "forgetRtc" });
     expect(guest.entries.size).toBe(0);
     expect(reloaded.status()).toMatchObject({ rtcRole: undefined, rtcOrigin: undefined });
@@ -334,27 +345,30 @@ describe("Cloudflare setup", () => {
     expect(entries.size).toBe(0);
   });
 
-  test("offers a Worker update for older owners and keeps response errors private", async () => {
+  test("offers a Worker update when approval is unsupported and keeps response errors private", async () => {
     const { access } = await setupFixture(async () => config);
     await access.invoke({ type: "setupCloudflare", update: false });
     await vi.waitFor(() => expect(access.status().rtcManaged).toBe(true));
-    const registration = { id: "b".repeat(64), name: "Guest Mac" };
+    const registration = { id: "b".repeat(64), name: "Other Mac" };
+    const different = { id: "c".repeat(64), name: "Unrelated Mac" };
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 405 }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ macs: [] }))
       .mockResolvedValueOnce(new Response(config.turnSecret, { status: 409 }))
-      .mockResolvedValueOnce(Response.json({ macs: [{ ...registration, name: config.hostToken }] }))
+      .mockResolvedValueOnce(Response.json({ id: different.id }))
+      .mockResolvedValueOnce(Response.json({ macs: [different] }))
+      .mockResolvedValueOnce(Response.json({ id: registration.id, hostToken: config.hostToken }))
       .mockRejectedValueOnce(new Error(config.hostToken));
     vi.stubGlobal("fetch", fetcher);
-    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBe(true);
-    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBe(true);
-    expect((await access.invoke({ type: "listMacs" })).macsUpgradeRequired).toBeUndefined();
-    await expect(access.invoke({ type: "approveMac", registration })).rejects.toThrow("registration was revoked");
+    const approve = { type: "approveMac", registration };
     for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(access.invoke({ type: "listMacs" })).rejects.toThrow("Could not manage Macs on this Worker. Try again.");
+      await expect(access.invoke(approve)).rejects.toThrow("choose Update Worker");
     }
-    expect(access.status().macs).toEqual([]);
+    await expect(access.invoke(approve)).rejects.toThrow("Create a new request on the other Mac.");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(access.invoke(approve)).rejects.toThrow("Could not approve this registration request. Try again.");
+    }
+    expect(access.status().approvedMacID).toBeUndefined();
   });
 
   test("loads the member from Keychain on explicit enable and tears down pairing when access is revoked", async () => {

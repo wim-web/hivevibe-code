@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { managedWorkerOrigin, rtcConfig } from "./contract";
 import { Input } from "../ui/input";
 import type { CloudflareSetup, RemoteDevice, RemoteProblem, RemoteRequest, RemoteResponse } from "./contract";
-import { GuestMacSettings, OwnerMacSettings } from "./MacSettings";
+import { AddMacSettings, MacRegistrationSettings } from "./MacSettings";
 import { Row, Section } from "../settings/components";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -37,8 +37,8 @@ function problemText(problem: RemoteProblem): string {
       return t(`The Worker returned HTTP ${code}. Reconnecting automatically.`, `Worker が HTTP ${code} を返しました。自動で再接続します。`);
     }
     case "rtcTurn": return t("Could not get TURN credentials. Check the TURN key and network. Retrying…", "TURN の認証情報を取得できません。キーとネットワークを確認してください。再試行中です。");
-    case "rtcRevoked": return t("The owner revoked access for this Mac. Turn off remote access and remove its registration to register again.",
-      "所有者がこの Mac のアクセスを取り消しました。再登録するにはリモートアクセスをオフにして、登録を削除してください。");
+    case "rtcRevoked": return t("The Worker did not accept this Mac’s registration. Turn off remote access and remove its registration to register again.",
+      "Worker がこの Mac の登録を受け付けませんでした。再登録するにはリモートアクセスをオフにして、登録を削除してください。");
     case "tailscaleMissing":
       return t("Tailscale is not installed on this Mac. Install it, sign in, then try again.",
         "この Mac に Tailscale がインストールされていません。インストールしてサインインし、もう一度お試しください。");
@@ -158,8 +158,8 @@ function WebRTCSettings({ origin, busy, request }: {
   const [draft, setDraft] = useState({ origin: origin ?? "", hostToken: "", turnID: "", turnSecret: "" });
   const parsed = rtcConfig.safeParse(draft);
   if (forget || (origin && !editing)) return <Row title="Cloudflare" description={forget
-    ? t("Remove saved setup, keys and WebRTC pairings from this Mac? Your Worker and TURN key will remain. Revoke any other Macs you no longer use first.",
-      "この Mac から設定とキー、WebRTC のペアリングを削除しますか？Worker と TURN キーは残ります。不要な Mac の登録は先に取り消してください。") : origin}>
+    ? t("Remove saved setup, keys and WebRTC pairings from this Mac? Your Worker and TURN key will remain.",
+      "この Mac から設定とキー、WebRTC のペアリングを削除しますか？Worker と TURN キーは残ります。") : origin}>
     {forget ? <>
       <Button size="sm" variant="outline" onClick={() => setForget(false)}>{t("Cancel", "キャンセル")}</Button>
       <Button size="sm" variant="destructive-outline" disabled={busy} onClick={async () => {
@@ -300,8 +300,8 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
   const configuring = Boolean(status.cloudflareSetup || status.macEnrollment);
   const showCloudflare = !status.enabled && !status.macEnrollment && !status.rtcRole && (status.cloudflareSetup || (status.cloudflareAvailable
     && (!status.rtcOrigin || (rtc && status.rtcManaged))));
-  const showGuest = status.rtcRole === "member" || (!status.enabled && !status.rtcOrigin && !status.cloudflareSetup && status.macEnrollmentAvailable);
-  const owner = status.rtcManaged && !status.rtcRole && !configuring && managedWorkerOrigin.safeParse(status.rtcOrigin);
+  const showRegistration = status.rtcRole === "member" || (!status.enabled && !status.rtcOrigin && !status.cloudflareSetup && status.macEnrollmentAvailable);
+  const worker = (status.rtcManaged || status.rtcRole === "member") && !configuring && managedWorkerOrigin.safeParse(status.rtcOrigin);
   const label = t("Remote access", "リモートアクセス");
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
@@ -319,8 +319,8 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
           if (event.type === "setupCloudflare") setManual(false);
           return request(event);
         }} />}
-      {showGuest && <GuestMacSettings status={status} busy={saving} request={request} copy={copy} copied={copied} machineName={machineName} />}
-      {owner && owner.success && <OwnerMacSettings key={owner.data} origin={owner.data} status={status} busy={saving}
+      {showRegistration && <MacRegistrationSettings status={status} busy={saving} request={request} copy={copy} copied={copied} machineName={machineName} />}
+      {worker && worker.success && <AddMacSettings key={worker.data} origin={worker.data} busy={saving}
         request={request} copy={copy} copied={copied} />}
       {rtc && !status.enabled && !configuring && !status.rtcRole && <Row title={t("Manual WebRTC settings", "WebRTC の手動設定")}
         description={status.rtcOrigin} body={manual && <div id="manual-webrtc">
@@ -371,7 +371,7 @@ export function RemoteSettings({ invoke, response, machineName, openExternal, wr
     )}</p>}
     {error && <p className="settings-error" role="alert">{error}</p>}
     {showCloudflare && status.cloudflareError && <p className="settings-error" role="alert">{status.cloudflareError}</p>}
-    {showGuest && status.macEnrollmentError && <p className="settings-error" role="alert">{status.macEnrollmentError}</p>}
+    {showRegistration && status.macEnrollmentError && <p className="settings-error" role="alert">{status.macEnrollmentError}</p>}
     {status.enabled && <Section title={t("Devices", "デバイス")} action={
       <Button size="xs" variant="ghost-muted" disabled={saving || !ready || Boolean(status.pairing)} onClick={() => void request({ type: "startPairing" })}>
         <Plus size={15} />{t("Pair a device", "デバイスをペアリング")}
