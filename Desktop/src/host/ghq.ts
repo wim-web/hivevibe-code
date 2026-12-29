@@ -36,12 +36,12 @@ function lines(text: string): string[] {
     .filter(Boolean)
 }
 
-function errorOutput(bytes: Buffer): string {
-  return lines(bytes.toString('utf8'))
-    .slice(-4)
-    .join('\n')
-    .replace(/((?:https?|ssh|git):\/\/)[^/\s]*@/gi, '$1')
-    .replace(/((?:https?|ssh|git):\/\/[^?\s]+)\?[^\s'"]+/gi, '$1')
+export class GhqCheckoutLocation extends Error {
+  readonly root: string
+  constructor(root: string) {
+    super('ghq finished acquiring the checkout')
+    this.root = root
+  }
 }
 
 function runGhq(
@@ -64,11 +64,10 @@ function runGhq(
       env,
       cwd: projectHome(env),
       detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'ignore'],
     })
     const output: Buffer[] = []
     let outputSize = 0
-    let errors: Buffer = Buffer.alloc(0)
     let failure: unknown
     let terminate: NodeJS.Timeout | undefined
     const kill = (signal: NodeJS.Signals) => {
@@ -97,19 +96,18 @@ function runGhq(
       if (outputSize <= maximumOutput) output.push(chunk)
       else stop(new Error('ghq output exceeded its size limit.'))
     })
-    child.stderr.on('data', (chunk: Buffer) => {
-      errors = Buffer.concat([errors, chunk]).subarray(-16_384)
-    })
     child.once('error', (error) => {
       failure ??= error
     })
     child.once('close', (status) => {
       if (timer) clearTimeout(timer)
-      if (terminate) clearTimeout(terminate)
+      if (terminate) {
+        clearTimeout(terminate)
+        kill('SIGKILL')
+      }
       signal?.removeEventListener('abort', abort)
       if (failure !== undefined) reject(failure)
-      else if (status !== 0)
-        reject(new Error(errorOutput(errors) || `ghq ${args[0]} failed with status ${status}.`))
+      else if (status !== 0) reject(new Error(`ghq ${args[0]} failed with status ${status}.`))
       else resolve(Buffer.concat(output).toString('utf8'))
     })
   })
@@ -145,8 +143,9 @@ function catalogFromPaths(root: string, all: string[], paths: string[]): GhqCata
 }
 
 export function ghqRepository(catalog: GhqCatalog | undefined, remote: GhqRemote): GhqRepository | undefined {
+  const normalize = (path: string) => path.replace(/^[^/]+/, (host) => host.toLowerCase())
   return catalog?.repositories.find(
-    ({ relativePath }) => relativePath.toLowerCase() === remote.relativePath.toLowerCase(),
+    ({ relativePath }) => normalize(relativePath) === normalize(remote.relativePath),
   )
 }
 
@@ -169,21 +168,21 @@ export function createGhq(env: NodeJS.ProcessEnv) {
   }
 
   return {
-    async list(): Promise<GhqCatalog | undefined> {
+    async list(signal?: AbortSignal): Promise<GhqCatalog | undefined> {
       const binary = ghqExecutable(env)
-      return binary ? catalog(binary) : undefined
+      return binary ? catalog(binary, signal) : undefined
     },
-    async get(remote: GhqRemote, signal: AbortSignal): Promise<GhqRepository> {
+    async get(remote: GhqRemote, signal: AbortSignal) {
       const binary = ghqExecutable(env)
       if (!binary) throw new Error(ghqUnavailable)
       const before = await catalog(binary, signal)
       const existing = ghqRepository(before, remote)
-      if (existing) return existing
+      if (existing) return { repository: existing, cloned: false }
       await runGhq(binary, ['get', remote.argument], env, signal)
-      const after = await catalog(binary, signal)
+      const after = await catalog(binary, signal).catch(() => undefined)
       const cloned = ghqRepository(after, remote)
-      if (!cloned) throw new Error(`ghq get finished, but ghq list does not show ${remote.relativePath}.`)
-      return cloned
+      if (!cloned) throw new GhqCheckoutLocation(before.root)
+      return { repository: cloned, cloned: true }
     },
   }
 }

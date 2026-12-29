@@ -1,36 +1,68 @@
-import { realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants } from 'node:fs'
+import { access, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { projectQuery } from '../project-search.ts'
 import { cliEnvironment } from './cli-environment.ts'
 import { createGhq, projectHome } from './ghq.ts'
+
+export class ProjectError extends Error {}
 
 export function projectService(env: NodeJS.ProcessEnv = cliEnvironment()) {
   const ghq = createGhq(env)
   const home = projectHome(env)
   const shutdown = new AbortController()
-  async function folder(input: string) {
-    const query = projectQuery(input)
-    let path: string
-    if (query.kind === 'folder') {
-      path = query.path.startsWith('~') ? join(home, query.path.slice(1)) : query.path
-    } else if (query.kind === 'remote') {
-      path = (await ghq.get(query.remote, shutdown.signal)).path
-    } else {
-      throw new Error('フォルダのパスかGit URLを入力してください。')
+
+  async function resolveFolder(input: string) {
+    const expanded = (path: string) =>
+      path === '~' || path.startsWith('~/') ? join(home, path.slice(1)) : path
+    const raw = expanded(input)
+    const trimmed = expanded(input.trim())
+    if (!isAbsolute(trimmed) || input.includes('\0'))
+      throw new ProjectError('フォルダの絶対パスを入力してください。')
+    try {
+      const canonical = await realpath(isAbsolute(raw) ? raw : trimmed).catch((error) => {
+        if (raw === trimmed || !isAbsolute(raw)) throw error
+        return realpath(trimmed)
+      })
+      const location = await stat(canonical, { bigint: true })
+      if (!location.isDirectory()) throw new ProjectError('フォルダを選んでください。')
+      await access(canonical, constants.R_OK | constants.X_OK)
+      return { path: canonical, identity: `${location.dev}:${location.ino}` }
+    } catch (error) {
+      if (error instanceof ProjectError) throw error
+      throw new ProjectError('フォルダを開けませんでした。パスとアクセス権を確認してください。')
     }
-    const canonical = await realpath(path)
-    if (!(await stat(canonical)).isDirectory()) throw new Error('フォルダを選んでください。')
-    return canonical
   }
-  async function list() {
-    const catalog = await ghq.list()
-    if (!catalog) return
-    await Promise.all(
-      catalog.repositories.map(async (repo) => {
-        repo.path = await realpath(repo.path).catch(() => repo.path)
-      }),
+
+  async function acquire(input: string, signal?: AbortSignal) {
+    const query = projectQuery(input)
+    if (query.kind !== 'remote') {
+      throw new ProjectError(query.kind === 'invalid' ? query.message : 'Git URLを入力してください。')
+    }
+    const result = await ghq.get(
+      query.remote,
+      signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal,
     )
-    return catalog
+    return { path: result.repository.path, cloned: result.cloned }
   }
-  return { list, folder, close: () => shutdown.abort() }
+
+  async function list() {
+    const catalog = await ghq.list(shutdown.signal)
+    if (!catalog) return
+    const repositories = await Promise.all(
+      catalog.repositories.map(async (repo) => ({
+        ...repo,
+        path: await realpath(repo.path).catch(() => repo.path),
+      })),
+    )
+    return { ...catalog, repositories: [...new Map(repositories.map((repo) => [repo.path, repo])).values()] }
+  }
+
+  return {
+    list,
+    resolveFolder,
+    folder: async (input: string) => (await resolveFolder(input)).path,
+    acquire,
+    close: () => shutdown.abort(),
+  }
 }

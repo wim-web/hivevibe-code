@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,7 +12,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { projectService } from '../src/host/projects.ts'
+import { GhqCheckoutLocation } from '../src/host/ghq.ts'
 import { projectChoices, projectQuery, searchRepositories } from '../src/project-search.ts'
 
 function setup(t: TestContext) {
@@ -33,9 +36,20 @@ list)
   echo "$HOME/other root/github.com/group/hvc-tools"
   if [ -d "$HOME/repos/github.com/team/new" ]; then echo "$HOME/repos/github.com/team/new"; fi ;;
 get)
-  test "$2" = "https://github.com/team/new.git"
-  echo "$2" >> "$HOME/get"
-  /bin/mkdir -p "$HOME/repos/github.com/team/new" ;;
+  case "$2" in
+  https://github.com/team/new.git)
+    echo "$2" >> "$HOME/get"
+    /bin/mkdir -p "$HOME/repos/github.com/team/new" ;;
+  https://github.com/team/slow.git)
+    echo "$$" > "$HOME/slow"
+    exec /bin/sleep 30 ;;
+  https://github.com/team/unlisted.git)
+    /bin/mkdir -p "$HOME/repos/github.com/team/unlisted" ;;
+  https://github.com/team/failed.git)
+    echo 'https://username:password@example.org/?token=secret' >&2
+    exit 1 ;;
+  *) exit 1 ;;
+  esac ;;
 *) exit 1 ;;
 esac
 `,
@@ -74,12 +88,20 @@ test('adding by path resolves existing folders without Finder, even without ghq'
   await assert.rejects(missing.folder('~/missing'))
   await assert.rejects(missing.folder('~/ghq'))
   await assert.rejects(missing.folder('relative'))
-  await assert.rejects(missing.folder('https://github.com/team/new.git'), /ghq/)
+  await assert.rejects(missing.folder('https://github.com/team/new.git'), /絶対パス/)
+  await assert.rejects(
+    missing.acquire('https://github.com/team/new.git', new AbortController().signal),
+    /ghq/,
+  )
 })
 
-test('a pasted URL resolves an existing checkout or runs ghq get once for the specified repository', async (t) => {
+test('URL acquisition reuses an existing checkout and only clones on submission', async (t) => {
   const { api, repo, home } = setup(t)
-  assert.equal(await api.folder('git@github.com:team/hvc-docs.git'), repo)
+  const { signal } = new AbortController()
+  assert.deepEqual(await api.acquire('git@github.com:team/hvc-docs.git', signal), {
+    path: repo,
+    cloned: false,
+  })
   for (const value of [
     'https://github.com/../x',
     'https://secret:token@github.com/team/new',
@@ -88,11 +110,41 @@ test('a pasted URL resolves an existing checkout or runs ghq get once for the sp
     'https://github.com/a/%2e%2e/b',
   ]) {
     assert.equal(projectQuery(value).kind, 'invalid')
-    await assert.rejects(api.folder(value))
+    await assert.rejects(api.acquire(value, signal))
   }
   const url = 'https://github.com/team/new.git'
-  const created = await api.folder(url)
-  assert.equal(created, join(home, 'repos/github.com/team/new'))
-  assert.equal(await api.folder(url), created)
+  assert.equal(projectQuery(url).kind, 'remote')
+  await api.list()
+  assert.equal(existsSync(join(home, 'get')), false)
+  const path = join(home, 'repos/github.com/team/new')
+  assert.deepEqual(await api.acquire(url, signal), { path, cloned: true })
+  assert.deepEqual(await api.acquire(url, signal), { path, cloned: false })
   assert.equal(readFileSync(join(home, 'get'), 'utf8'), url + '\n')
+})
+
+test('cancelling acquisition stops the ghq process', { timeout: 8_000 }, async (t) => {
+  const { api, home } = setup(t)
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  const pending = assert.rejects(api.acquire('https://github.com/team/slow.git', controller.signal), {
+    name: 'AbortError',
+  })
+  const marker = join(home, 'slow')
+  for (let attempt = 0; !existsSync(marker) && attempt < 200; attempt++) await setTimeout(10)
+  const pid = Number(readFileSync(marker, 'utf8'))
+  assert(pid > 0)
+  controller.abort()
+  await pending
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
+test('acquisition failures omit credential output and identify acquired repository storage', async (t) => {
+  const { api, home } = setup(t)
+  const { signal } = new AbortController()
+  await assert.rejects(api.acquire('https://github.com/team/failed.git', signal), /^Error: ghq get failed/)
+  await assert.rejects(
+    api.acquire('https://github.com/team/unlisted.git', signal),
+    (error) => error instanceof GhqCheckoutLocation && error.root === join(home, 'repos'),
+  )
+  assert(existsSync(join(home, 'repos/github.com/team/unlisted')))
 })
