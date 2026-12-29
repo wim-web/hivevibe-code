@@ -1,0 +1,361 @@
+.role-settings {
+  grid-row: 1 / -1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.role-settings-header {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-14);
+  padding: 0 max(var(--space-16), env(titlebar-area-x, 0px));
+  border-bottom: 1px solid var(--line);
+  background: var(--cell);
+  -webkit-app-region: drag;
+}
+.role-settings-header h1 {
+  font-size: var(--type-title);
+}
+.role-settings-header .button {
+  padding: var(--space-7) var(--space-10);
+}
+.role-settings-header .button svg {
+  rotate: 180deg;
+}
+.role-settings-layout {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(162px, 20%) minmax(0, 1fr);
+}
+.role-settings-nav {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  padding: 26px var(--space-12);
+  border-right: 1px solid var(--line);
+  background: var(--soft);
+}
+.role-settings-nav .button {
+  border-radius: var(--radius-control);
+  min-width: 0;
+  min-height: 36px;
+  justify-content: flex-start;
+  padding-inline: var(--space-10);
+  font-size: var(--type-ui);
+  white-space: nowrap;
+}
+.role-settings-nav .button[aria-current] {
+  background: var(--hs);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+.role-settings-content {
+  min-width: 0;
+  overflow-y: auto;
+  padding: clamp(16px, 3vw, 32px);
+  scrollbar-gutter: stable;
+}
+.role-settings-content > * {
+  max-width: 760px;
+  margin-inline: auto;
+}
+.role-settings-content > h2 {
+  margin-block: 0 var(--space-14);
+  font-size: clamp(18px, 2.5vw, 22px);
+  line-height: 1.25;
+}
+.role-project {
+  margin-bottom: var(--space-18);
+}
+.role-project-controls,
+.role-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.role-project-controls > span {
+  flex: none;
+  color: var(--sub);
+  font-size: var(--type-ui);
+}
+.role-project-controls .select-trigger {
+  flex: 0 1 auto;
+  max-width: 14rem;
+  min-width: 0;
+}
+.role-project-controls .button-icon {
+  flex: none;
+}
+.role-project-tabs {
+  display: flex;
+  gap: clamp(12px, 3vw, 26px);
+  margin-top: var(--space-6);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.role-project-tabs .button {
+  flex: none;
+  min-height: 38px;
+  padding: var(--space-7) var(--space-2);
+  border: solid transparent;
+  border-width: 0 0 2px;
+  border-radius: 0;
+  color: var(--sub);
+  font-size: var(--type-ui);
+  white-space: nowrap;
+}
+.role-project-tabs .button:enabled:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.role-project-tabs .button[aria-pressed='true'] {
+  background: transparent;
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+.role-settings-section-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  margin-bottom: var(--space-8);
+}
+h3.role-settings-section-heading,
+.role-settings-section-heading h3 {
+  margin-block-start: 0;
+  font-size: var(--type-body);
+}
+.role-settings-section-heading h3 {
+  margin: 0;
+}
+.role-settings-section-heading .button {
+  color: var(--sub);
+  font-size: var(--type-ui);
+  padding: var(--space-3) var(--space-6);
+}
+.role-settings-link svg {
+  order: 1;
+}
+.role-setting-list {
+  display: grid;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+}
+.role-setting-list + .role-setting-list,
+.role-setting-list + .role-settings-section-heading {
+  margin-top: var(--space-20);
+}
+.role-setting {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+  padding: var(--space-14) var(--space-16);
+}
+.role-setting + .role-setting {
+  border-top: 1px solid var(--line);
+}
+.role-setting-label {
+  display: block;
+  font-size: var(--type-body);
+  font-weight: var(--weight-strong);
+}
+.role-setting p,
+.role-setting-note {
+  color: var(--sub);
+  font-size: var(--type-ui);
+  line-height: 1.5;
+}
+.role-setting-note {
+  margin: var(--space-8) var(--space-2) 0;
+}
+.role-setting-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.role-setting-copy p {
+  margin-top: var(--space-3);
+}
+.role-setting-row {
+  grid-template-columns: minmax(0, 1fr) fit-content(56%);
+  align-items: center;
+  gap: var(--space-14);
+}
+.role-setting-control {
+  display: grid;
+  justify-items: end;
+  align-content: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.role-setting-control > .button-plain:not(.select-trigger),
+.role-settings-actions .button-plain {
+  padding: var(--space-5) var(--space-7);
+  color: var(--sub);
+  font-size: var(--type-ui);
+  text-align: end;
+}
+.role-setting .role-settings-error,
+.role-settings-error,
+.model-save-error {
+  color: var(--ng);
+}
+.role-settings-section > .role-settings-error {
+  margin-bottom: var(--space-10);
+}
+.role-setting-text .text-field,
+.role-settings-edit .text-field {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--space-7) var(--space-10);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-control);
+  background: var(--soft);
+}
+.role-setting-text textarea.text-field {
+  min-height: 104px;
+  max-height: min(44vh, 360px);
+  resize: vertical;
+}
+.role-settings-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.role-settings .settings-model {
+  justify-content: flex-start;
+}
+.settings-model svg {
+  rotate: 0deg;
+}
+.settings-model svg:last-child {
+  rotate: 90deg;
+}
+.settings-model .effort {
+  flex: none;
+  font-size: var(--type-hint);
+  color: var(--sub);
+}
+.role-settings-dialog {
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  margin: auto;
+  padding: var(--space-18);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.role-settings-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.role-settings-dialog h2 {
+  margin-bottom: var(--space-14);
+  font-size: var(--type-title);
+}
+.role-settings-dialog p,
+.role-permission-guide dd {
+  color: var(--sub);
+  font-size: var(--type-ui);
+}
+.role-settings-dialog .role-settings-error {
+  color: var(--ng);
+}
+.role-settings-dialog > .role-settings-actions {
+  margin-top: var(--space-14);
+}
+.role-permission-guide {
+  margin: 0 0 var(--space-12);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-panel);
+}
+.role-permission-guide > div {
+  padding: var(--space-10) var(--space-12);
+}
+.role-permission-guide > div + div {
+  border-top: 1px solid var(--line);
+}
+.role-permission-guide dt {
+  font-weight: var(--weight-strong);
+}
+.role-permission-guide dd {
+  margin: var(--space-3) 0 0;
+}
+.role-settings-edit {
+  display: grid;
+  gap: var(--space-12);
+}
+.role-settings-edit label {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-5);
+}
+.model-draft-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-10);
+  padding: var(--space-7) var(--space-12);
+  border-top: 1px solid var(--line);
+}
+.model-draft-actions .button-plain,
+.model-save-error {
+  padding: var(--space-5) var(--space-7);
+  font-size: var(--type-ui);
+}
+
+@media (max-width: 600px) {
+  .role-settings-layout {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .role-settings-nav {
+    grid-template-columns: repeat(3, auto);
+    justify-content: start;
+    padding: var(--space-6) var(--space-12);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .role-settings-nav .button {
+    justify-content: center;
+  }
+  .role-settings-content {
+    padding: var(--space-14) var(--space-12) max(var(--space-16), env(safe-area-inset-bottom));
+  }
+  .role-project-tabs {
+    justify-content: space-between;
+  }
+}
+[data-phone] .role-settings-header {
+  min-height: 54px;
+}
+[data-phone] .role-settings .button,
+[data-phone] .role-settings-dialog .button,
+[data-phone] .model-draft-actions .button {
+  min-height: 40px;
+}
+[data-phone] .role-project-controls .button-icon {
+  min-width: 40px;
+}
+[data-phone] .role-settings .text-field,
+[data-phone] .role-settings-dialog .text-field {
+  font-size: 16px;
+}
+@media (max-width: 440px) {
+  .role-setting {
+    padding: var(--space-12);
+  }
+  .role-setting-row {
+    gap: var(--space-8);
+  }
+  .role-setting-control > .button-plain:not(.select-trigger) {
+    overflow-wrap: anywhere;
+  }
+}

@@ -14,6 +14,29 @@ export interface ThreadActions {
   stop: (id: string, turnId: number) => void
 }
 
+export function projectQualifiers(
+  projects?: ReadonlyMap<string, { name: string; location?: string; folder?: string }>,
+) {
+  const qualifiers = new Map<string, string>()
+  for (const group of Map.groupBy(projects ?? [], ([, project]) => project.name).values()) {
+    if (group.length < 2) continue
+    const locations = Map.groupBy(group, ([id, { location, folder }]) => {
+      const path = folder ?? id
+      const segments = (location ?? path.slice(0, path.lastIndexOf('/'))).split('/').filter(Boolean)
+      const owner = segments.at(-1)
+      const host = location && !location.startsWith('/') ? segments[0] : undefined
+      return [owner, host && host !== owner ? host : undefined].filter(Boolean).join(' · ')
+    })
+    for (const [label, entries] of locations) {
+      for (const [index, [path]] of entries.entries()) {
+        const number = String(index + 1)
+        qualifiers.set(path, label ? (entries.length === 1 ? label : `${label} · ${number}`) : number)
+      }
+    }
+  }
+  return qualifiers
+}
+
 export function ProjectHeading({ open, area }: { open: () => void; area?: string }) {
   return (
     <Button variant="plain" label={areaName(area) + ' の一覧'} className="overview-title" onClick={open}>

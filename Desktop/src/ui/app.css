@@ -9,6 +9,9 @@
 @import './composer.css';
 @import './model-picker.css';
 @import './phone.css';
+@import './role-settings.css';
+@import './provider-settings.css';
+@import './project-registration.css';
 
 * {
   box-sizing: border-box;
