@@ -1,16 +1,23 @@
 import { HeadContent, Outlet, Scripts, createRootRoute, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, type ReactNode } from "react";
-import { invitation, phone, readAccess, usingRtc } from "../peer/connection";
+import { accessStorageUnavailable, readAccess, rememberMacName, unknownDevice } from "../peer/access";
+import { usingRtc } from "../peer/connection";
 import { discardUpload, getSession } from "../api";
 import styles from "../styles.css?url";
 import { attachments } from "../ui/attachments";
 import { live } from "../ui/live";
 import { Pairing } from "../ui/Pairing";
+import { MacConnections } from "../ui/MacConnections";
 import { LanguageProvider } from "../ui/text";
 
 export const Route = createRootRoute({
-  loader: () => getSession(),
+  loader: async () => {
+    const access = usingRtc ? readAccess() : undefined;
+    const session = await getSession();
+    if (access && session.paired && session.macName) rememberMacName(access, session.macName);
+    return session;
+  },
   staleTime: 30_000,
   head: ({ loaderData }) => ({
     meta: [
@@ -33,6 +40,7 @@ export const Route = createRootRoute({
     ],
   }),
   component: Root,
+  pendingComponent: usingRtc ? Connecting : undefined,
   errorComponent: Unreachable,
   notFoundComponent: () => <Shell japanese={false}><main className="center"><p className="muted">404</p><a href="/">HiveVibe Code</a></main></Shell>,
 });
@@ -109,31 +117,41 @@ function Unreachable() {
     window.addEventListener("online", retry);
     return () => { clearInterval(timer); window.removeEventListener("online", retry); };
   }, [router]);
+  return <ConnectionScreen retry={() => void router.invalidate()} />;
+}
+
+function Connecting() {
+  return <ConnectionScreen />;
+}
+
+function ConnectionScreen({ retry }: { retry?: () => void }) {
   const japanese = typeof navigator !== "undefined" && navigator.language.startsWith("ja");
+  const access = usingRtc ? readAccess() : undefined;
+  const t = (english: string, translated: string) => japanese ? translated : english;
+  const heading = usingRtc && accessStorageUnavailable
+    ? t("Site storage is unavailable", "サイトのストレージを使用できません")
+    : !retry ? t("Connecting to your Mac…", "Mac に接続中…")
+    : !usingRtc || access ? t("Can’t reach your Mac.", "Mac に接続できません。")
+    : unknownDevice() ? t("This Mac isn’t paired.", "この Mac はペアリングされていません。")
+    : t("Connect to a Mac", "接続する Mac を選択");
   return (
     <Shell japanese={japanese}>
-      <main className="center">
-        <h1>{japanese ? "Mac に接続できません。" : "Can’t reach your Mac."}</h1>
-        {usingRtc ? <>
-          <p className="muted">{japanese
-            ? "Mac が起動中か確認してください。初めての接続では、Mac に表示された QR コードを読み取るか、リンクを貼り付けてください。"
-            : "Check that your Mac is awake. To pair, scan the QR code on your Mac or paste its link here."}</p>
-          <input aria-label={japanese ? "ペアリングリンク" : "Pairing link"} type="password" autoComplete="off"
-            placeholder={japanese ? "リンクを貼り付け" : "Paste pairing link"}
-            onChange={event => {
-              const url = URL.parse(event.target.value.trim());
-              if (url?.origin === location.origin && invitation(url.hash)) {
-                phone.reset();
-                history.replaceState(history.state, "", "/" + url.hash);
-                location.reload();
-              }
-            }} />
-        </> : <p className="muted">
-          {japanese ? "Mac で HiveVibe Code が開いていること、両方のデバイスで Tailscale が接続されていることを確かめてください。"
-            : "Check that HiveVibe Code is open on your Mac and that Tailscale is connected on both devices."}
-        </p>}
-        <button type="button" className="primary" onClick={() => void router.invalidate()}>{japanese ? "再試行" : "Try again"}</button>
-      </main>
+      <LanguageProvider value={japanese}>
+        <main className="center">
+          <h1>{heading}</h1>
+          {usingRtc && accessStorageUnavailable ? <p className="muted">
+            {t("Allow this site to store its pairings, then reload the page.", "このサイトのストレージを許可してから、ページを再読み込みしてください。")}
+          </p> : usingRtc ? <>
+            {retry && access && <p className="muted">{t("Check that your Mac is awake.", "Mac が起動中か確認してください。")}</p>}
+            <MacConnections unreachable={Boolean(retry)} showPairingLink={!access} />
+          </> : <p className="muted">
+            {japanese ? "Mac で HiveVibe Code が開いていること、両方のデバイスで Tailscale が接続されていることを確かめてください。"
+              : "Check that HiveVibe Code is open on your Mac and that Tailscale is connected on both devices."}
+          </p>}
+          {retry && (!usingRtc || access) &&
+            <button type="button" className="primary" onClick={retry}>{japanese ? "再試行" : "Try again"}</button>}
+        </main>
+      </LanguageProvider>
     </Shell>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { deviceStorageKey } from "../peer/access";
 import type { ProjectFolder, ProjectGroup, ThreadList, ThreadRow } from "../shared/protocol";
 
 // Which projects this device lists, and where its next new thread starts. The Mac keeps its own filter; a phone's is
@@ -9,7 +10,7 @@ const newThreadKey = "hvc.remote.newThreadProject";
 
 function read(key: string): unknown {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? "null");
+    return JSON.parse(localStorage.getItem(deviceStorageKey(key)) ?? "null");
   } catch {
     // Private browsing: nothing was kept.
     return null;
@@ -18,7 +19,7 @@ function read(key: string): unknown {
 
 function write(key: string, value: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(deviceStorageKey(key), JSON.stringify(value));
   } catch {
     // Kept for this visit only.
   }

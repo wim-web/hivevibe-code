@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import {
@@ -509,6 +510,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     once,
     uploads,
     get config() { return config; },
+    get macName() { return threadList?.machine?.label || hostname(); },
     /** Lets a port the server took by itself count as its own address. */
     addLocalPort(port: number) {
       for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) config?.hosts.add(host);

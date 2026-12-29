@@ -1,4 +1,5 @@
 import { remoteFetch } from "../peer/connection";
+import { deviceStorageKey } from "../peer/access";
 import { maxFilesPerMessage, maxUploadBytes, type Message, type QuoteRef, type Upload } from "../shared/protocol";
 import type { Text } from "./text";
 
@@ -71,22 +72,31 @@ export class Attachments {
   private listeners = new Set<() => void>();
   private next = 0;
   /** The files the page before this one left waiting: a reload forgets the drafts they were for. */
-  private left: string[] = [];
+  private prior?: { key: string; left: string[] };
 
-  constructor(private notes: Notes | null = tabNotes()) {
+  constructor(private notes: Notes | null = tabNotes()) {}
+
+  private priorUploads() {
+    if (this.prior) return this.prior;
+    let key = waitingKey;
+    let left: string[] = [];
     try {
-      const noted: unknown = JSON.parse(this.notes?.getItem(waitingKey) ?? "[]");
-      if (Array.isArray(noted)) this.left = noted.filter((id): id is string => typeof id === "string").slice(0, 100);
+      key = deviceStorageKey(waitingKey);
+      const noted: unknown = JSON.parse(this.notes?.getItem(key) ?? "[]");
+      if (Array.isArray(noted)) left = noted.filter((id): id is string => typeof id === "string").slice(0, 100);
     } catch {
       // Nothing was noted, or not by this page.
     }
+    this.prior = { key, left };
+    return this.prior;
   }
 
   /** Notes what waits on the server now, so the next page in this tab can give it back. */
   private note() {
     const waiting = [...this.drafts.values()].flatMap((items) => items.flatMap((item) => (item.id ? [item.id] : [])));
     try {
-      this.notes?.setItem(waitingKey, JSON.stringify([...this.left, ...waiting]));
+      const { key, left } = this.priorUploads();
+      this.notes?.setItem(key, JSON.stringify([...left, ...waiting]));
     } catch {
       // Without the note the files wait out their time on the server.
     }
@@ -94,8 +104,7 @@ export class Attachments {
 
   /** Gives back the files the page before this one left waiting. Asked once the page can reach the server. */
   reclaim() {
-    const left = this.left;
-    this.left = [];
+    const left = this.priorUploads().left.splice(0);
     for (const id of left) this.discard(id);
     this.note();
   }

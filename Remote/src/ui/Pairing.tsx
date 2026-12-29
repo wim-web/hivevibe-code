@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState, type FormEvent } from "react";
 import { readAccess, usingRtc } from "../peer/connection";
 import { pairDevice } from "../api";
+import { MacConnections } from "./MacConnections";
 import { useText } from "./text";
 
 /** The first screen on a device that is not paired: where to find the code, and where to type it. */
@@ -61,7 +62,11 @@ export function Pairing({ appName, notice }: { appName: string; notice?: string 
   );
 
   if (!addFirst) {
-    return <main className="center"><h1>{t(`Pair with ${appName}`, `${appName} とペアリング`)}</h1>{form}</main>;
+    return <main className="center">
+      <h1>{t(`Pair with ${appName}`, `${appName} とペアリング`)}</h1>
+      {form}
+      {usingRtc && <MacConnections />}
+    </main>;
   }
   return (
     <main className="center">
@@ -72,7 +77,7 @@ export function Pairing({ appName, notice }: { appName: string; notice?: string 
       </p>
       {usingRtc && <button className="primary" type="button" onClick={async () => {
         const item = readAccess();
-        if (!item) return;
+        if (item?.id !== "invite") return;
         try {
           await navigator.clipboard.writeText(location.origin + "/#hvc=" + item.phone + "." + item.token);
           setStatus(t("Paste the link in the Home Screen app.", "ホーム画面から開き、リンクを貼り付けてください。"));
@@ -89,6 +94,7 @@ export function Pairing({ appName, notice }: { appName: string; notice?: string 
         <summary>{t("Use it in Safari instead", "Safari のまま使う")}</summary>
         {form}
       </details>
+      {usingRtc && <MacConnections />}
     </main>
   );
 }

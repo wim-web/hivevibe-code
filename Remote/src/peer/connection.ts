@@ -2,35 +2,9 @@ import { threadIDPattern } from "../shared/protocol";
 import { chunkSize, decode, description, digest, encode, maxFrame, randomSecret, seal, sealingKey,
   secretPattern, sendFrame, signalLimit, unseal, type PeerRequest } from "../shared/rtc";
 
-interface Access { phone: string; id: string; token: string }
-const storageName = "hvc.webrtc.v1";
+import { hasAccessFragment, readAccess, remember, type Access } from "./access";
 
-export function invitation(hash: string): Access | undefined {
-  const parts = /^#hvc=([0-9a-f]{64})\.([\w-]{43})$/.exec(hash);
-  if (parts) return { phone: parts[1]!, id: "invite", token: parts[2]! };
-}
-
-export function readAccess() {
-  const fresh = invitation(location.hash);
-  if (fresh) {
-    sessionStorage.setItem(storageName, JSON.stringify(fresh));
-    history.replaceState(history.state, "", location.pathname);
-    return fresh;
-  }
-  try {
-    for (const storage of [sessionStorage, localStorage]) {
-      const item = JSON.parse(storage.getItem(storageName) ?? "null") as Access | null;
-      if (item && (item.id === "invite" || threadIDPattern.test(item.id)) && secretPattern.test(item.token)
-          && /^[0-9a-f]{64}$/.test(item.phone)) return item;
-    }
-  } catch { /* A fresh QR can replace a lost pairing. */ }
-}
-
-export function remember(access: Access | undefined) {
-  sessionStorage.removeItem(storageName);
-  if (access) localStorage.setItem(storageName, JSON.stringify(access));
-  else localStorage.removeItem(storageName);
-}
+export { invitation, readAccess } from "./access";
 
 interface Pending {
   resolve(response: Response): void;
@@ -74,10 +48,11 @@ export function phoneChannel(channel: RTCDataChannel, access: Access, save: type
       const job = pending.get(id);
       if (!job) return;
       if (frame.status) {
-        if (frame.session === null) save(undefined);
-        if (frame.session && threadIDPattern.test(frame.session.id) && secretPattern.test(frame.session.token)) {
-          access = { phone: access.phone, id: frame.session.id, token: frame.session.token };
-          save(access);
+        if (frame.session === null) save(undefined, access);
+        if (access.id === "invite" && frame.session && threadIDPattern.test(frame.session.id) && secretPattern.test(frame.session.token)) {
+          const previous = access;
+          access = { phone: previous.phone, id: frame.session.id, token: frame.session.token };
+          save(access, previous);
         }
         const headers = new Headers({ "content-type": frame.type });
         if (frame.serialized) headers.set("x-tss-serialized", "true");
@@ -198,6 +173,7 @@ export function createPhone(connect = dial, access = readAccess) {
     current = undefined;
   }
   async function request(input: RequestInfo | URL, init: RequestInit = {}) {
+    if (hasAccessFragment(location.hash)) throw new Error("Mac selection changed");
     const url = new URL(input instanceof Request ? input.url : input, location.origin);
     if (url.origin !== location.origin || !/^\/(?:_serverFn|api)\//.test(url.pathname)) throw new Error("Invalid path");
     if (!current) {

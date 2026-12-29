@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
-import { enablePush } from "../src/ui/PushNotifications";
+import { enablePush, preparePush } from "../src/ui/PushNotifications";
 import { notificationKinds } from "../src/shared/protocol";
 import { origin, pair, startHost, threadID } from "./harness";
 
@@ -59,6 +59,24 @@ test("asks for permission before subscribing and forwards only the endpoint and 
   }
 });
 
+test("each added Mac uses its own push subscription on the same Worker origin", async () => {
+  const primary = { pushManager: { getSubscription: vi.fn(async () => null) } };
+  const secondary = { active: {}, pushManager: { getSubscription: vi.fn(async () => null) } };
+  const register = vi.fn(async () => secondary);
+  vi.stubGlobal("navigator", { serviceWorker: { register, ready: Promise.resolve(primary) } });
+  vi.stubGlobal("window", { PushManager: {}, Notification: {} });
+  try {
+    const settings = { publicKey, enabled: false, kinds: [], thisDeviceOnly: false };
+    expect(await preparePush(async () => settings)).toMatchObject({ manager: primary.pushManager });
+    expect(await preparePush(async () => ({ ...settings, perMac: true }))).toMatchObject({ manager: secondary.pushManager });
+    expect(register).toHaveBeenLastCalledWith("/push.js", { scope: "/push/" + publicKey + "/" });
+    expect(primary.pushManager.getSubscription).toHaveBeenCalledOnce();
+    expect(secondary.pushManager.getSubscription).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("the worker uses the project name above the event and opens the paired thread on tap", async () => {
   const server = await startHost();
   const response = await server.browser().request("/push.js");
@@ -100,4 +118,11 @@ test("the worker uses the project name above the event and opens the paired thre
   notification.data.threadID = "https://evil.example";
   await dispatch("notificationclick", { notification });
   expect(openWindow).toHaveBeenLastCalledWith(origin + "/");
+  const device = crypto.randomUUID();
+  await dispatch("push", { data: { json: () => ({ kind: "done", threadID, device }) } });
+  const options = showNotification.mock.calls.at(-1)![1];
+  expect(options.data).toEqual({ threadID, device });
+  expect(options.tag).toBe(device + ":" + threadID);
+  await dispatch("notificationclick", { notification: { ...notification, data: options.data } });
+  expect(openWindow).toHaveBeenLastCalledWith(origin + "/t/" + threadID + "#device=" + device);
 });

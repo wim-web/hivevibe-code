@@ -56,12 +56,15 @@ test("one invitation becomes a device, supports existing functions, files and ev
     expect(response.headers.get("x-tss-serialized")).toBe("true");
     return (fromCrossJSON(await response.json(), { refs: new Map() }) as { result: unknown }).result;
   }
-  expect(await call("getSession")).toMatchObject({ paired: false });
+  hub.handle({ type: "threads", machine: { kind: "macMini", label: "Office Mac" }, projects: [], snoozed: [], settled: [] });
+  const unpaired = await call("getSession");
+  expect(unpaired).toMatchObject({ paired: false });
+  expect(unpaired).not.toHaveProperty("macName");
   expect(await call("pairDevice", { code: "0000" })).toMatchObject({ ok: false, error: "code" });
   expect(await call("pairDevice", { code: "1234 5678" })).toEqual({ ok: true });
   const device = server.heard("paired")[0]!.device;
   expect(device).toMatchObject({ id: auth.id, webrtc: true, tokenHash: await digest(auth.token) });
-  expect(await call("getSession")).toMatchObject({ paired: true });
+  expect(await call("getSession")).toMatchObject({ paired: true, macName: "Office Mac" });
 
   const file = await link.request("/api/upload", { method: "POST", body: new Blob([new Uint8Array(70_000)]) });
   const { id } = await file.json() as { id: string };
@@ -75,6 +78,7 @@ test("one invitation becomes a device, supports existing functions, files and ev
   const response = await link.request("/api/events?thread=" + threadID, {});
   const reader = response.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain("retry:");
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("Office Mac");
   hub.handle({ type: "thread", threadID, phase: "running", messages: [], partial: "x".repeat(45_000) });
   let text = "";
   while (!text.endsWith("\n\n")) text += new TextDecoder().decode((await reader.read()).value);

@@ -20,6 +20,7 @@ export interface PushUpdate {
 }
 export interface PushSettings {
   publicKey: string;
+  perMac?: boolean;
   enabled: boolean;
   kinds: NotificationKind[];
   thisDeviceOnly: boolean;
