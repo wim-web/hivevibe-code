@@ -1,30 +1,58 @@
-import { MAX_BYTES, MAX_FILES, validOptions, type Attachment } from '../settings.ts'
-export async function readAttachments(files: File[], existing: Attachment[]) {
-  if (existing.length + files.length > MAX_FILES || files.reduce((n, f) => n + f.size, 0) > MAX_BYTES)
-    throw new Error('合計8件・8MB以内で添付してください。')
-  const result = existing.slice()
-  for (const file of files) {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    if (!bytes.length) throw new Error('空のファイルは添付できません。')
-    const name = file.name
-    const type = file.type
-    if (type === 'image/png' || type === 'image/jpeg' || type === 'image/gif' || type === 'image/webp') {
-      result.push({ name, type, data: encode(bytes) })
-    } else {
-      try {
-        const data = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-        if (data.includes('\0') || data.startsWith('%PDF-')) throw new Error()
-        result.push({ name, type: 'text', data })
-      } catch {
-        throw new Error('UTF-8のテキストか、PNG・JPEG・GIF・WebPを選んでください。')
-      }
-    }
-  }
-  if (!validOptions({ files: result, permission: 'chat' }))
-    throw new Error('ファイル名と合計サイズ（8MB以内）を確認してください。')
-  return result
+import { fileName, type Attachment, type AttachmentWrite } from '../settings.ts'
+
+type Write = (write: AttachmentWrite) => Promise<string>
+
+export function discard(file: Attachment, write = window.thread.attachment) {
+  if (file.type === 'file') void write?.({ op: 'discard', key: file.data }).catch(() => {})
 }
 
+export async function readAttachments(files: File[], existing: Attachment[], write?: Write) {
+  const added: Attachment[] = []
+  try {
+    for (const file of files) {
+      const { name, type } = file
+      if (!fileName(name)) throw new Error('ファイル名を確認してください。')
+      // Pi can take these images inline. All other formats can travel as files.
+      if (
+        file.size &&
+        (type === 'image/png' || type === 'image/jpeg' || type === 'image/gif' || type === 'image/webp')
+      ) {
+        added.push({ name, type, data: encode(new Uint8Array(await file.arrayBuffer())) })
+        continue
+      }
+      const text = await inlineText(file)
+      if (text !== undefined) {
+        added.push({ name, type: 'text', data: text })
+        continue
+      }
+      if (!write) throw new Error('添付の保存先を利用できません。')
+      const key = await write({ op: 'start', name })
+      added.push({ name, type: 'file', data: key })
+      for await (const bytes of file.stream()) await write({ op: 'append', key, bytes })
+    }
+    return existing.concat(added)
+  } catch (error) {
+    for (const file of added) if (write) discard(file, write)
+    throw error
+  }
+}
+
+async function inlineText(file: File) {
+  if (file.type === 'application/pdf' || file.type === 'application/octet-stream') return
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let text = ''
+  try {
+    for await (const bytes of file.stream()) {
+      const part = decoder.decode(bytes, { stream: true })
+      if (part.includes('\0')) return
+      text += part
+      if (text.startsWith('%PDF-')) return
+    }
+    return text + decoder.decode()
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e
+  }
+}
 function encode(bytes: Uint8Array) {
   const chunks: string[] = []
   for (let i = 0; i < bytes.byteLength; i += 32768)

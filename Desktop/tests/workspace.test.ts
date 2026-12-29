@@ -213,7 +213,8 @@ test('consultations and work retain their own scope, options and attachments on 
     w.send(task.id, 'hello', 0, { ...request, selection: { ...selection, id: '--bad' } }).ok,
     false,
   )
-  assert.equal(w.send(task.id, 'hello', 0, { ...request, files: Array(9).fill(options.files[0]) }).ok, false)
+  assert.equal(w.send(task.id, 'hello', 0, { ...request, files: Array(9).fill(options.files[0]) }).ok, true)
+  await finish(1, 'accepted')
   await w.close()
   const next = start(db)
   const roles = next.workspace.list().map((t) => t.scope)

@@ -69,6 +69,11 @@
   flex-wrap: wrap;
   gap: var(--space-5);
 }
+.composer .atts {
+  max-height: 30vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .att {
   height: 27px;
   padding: 0 var(--space-3) 0 var(--space-6);
@@ -95,7 +100,7 @@
   }
   :root:not([data-phone]) .prefs {
     flex: 1 0 100%;
-    order: -2;
+    order: 1;
   }
   :root:not([data-phone]) .composer-row .text-area {
     order: 0;

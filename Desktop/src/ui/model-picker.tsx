@@ -9,7 +9,7 @@ import {
   type SendOptions,
 } from '../settings.ts'
 import { Button, TextField } from './shared/controls.tsx'
-import { Confirmation, Popover } from './shared/floating.tsx'
+import { Popover } from './shared/floating.tsx'
 import { AgentIcon, Icon } from './shared/icons.tsx'
 import { usePhone } from './device.ts'
 
@@ -306,7 +306,6 @@ export function Preferences({
   last: string | null
 }) {
   const [catalog, setCatalog] = useState<Catalog>()
-  const [confirm, request] = useState<Permission>()
   const [version, reload] = useState(0)
   useEffect(() => {
     let alive = true
@@ -396,9 +395,7 @@ export function Preferences({
                 variant="menu"
                 onClick={() => {
                   close()
-                  if (k === mode) return
-                  if (k === 'full' || k === 'edit') request(k)
-                  else update({ permission: k })
+                  if (k !== mode) update({ permission: k })
                 }}
               >
                 <span>
@@ -411,17 +408,6 @@ export function Preferences({
           </div>
         )}
       </Popover>
-      {confirm && (
-        <Confirmation
-          title={permissions[confirm][0] + 'を許可しますか？'}
-          description={
-            permissions[confirm][1] + ' この会話での操作はプロジェクト外にも影響する場合があります。'
-          }
-          action="許可する"
-          close={() => request(undefined)}
-          confirm={() => update({ permission: confirm })}
-        />
-      )}
     </div>
   )
 }

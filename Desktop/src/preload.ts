@@ -5,6 +5,7 @@ const bridge: ThreadBridge = {
   list: () => ipcRenderer.invoke('thread:list'),
   create: (scope) => ipcRenderer.invoke('thread:create', scope),
   openProject: () => ipcRenderer.invoke('thread:project'),
+  attachment: (write) => ipcRenderer.invoke('thread:attachment', write),
   catalog: () => ipcRenderer.invoke('thread:catalog'),
   read: (id) => ipcRenderer.invoke('thread:read', id),
   search: (query) => ipcRenderer.invoke('thread:search', query),

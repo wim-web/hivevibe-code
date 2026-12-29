@@ -39,6 +39,7 @@ try {
   for (const file of ['main.cjs', 'preload.cjs', 'turn.wasm', 'index.html', 'app.js', 'app.css', 'bee.svg']) {
     copyFileSync(join('dist', file), join(dir, file))
   }
+  copyFileSync('../LICENSE-T3-Code', join(dir, 'LICENSE-T3-Code'))
   const [output] = await packager({
     dir,
     name: productName,

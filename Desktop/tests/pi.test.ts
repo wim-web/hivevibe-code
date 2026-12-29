@@ -167,3 +167,36 @@ test('supervised tools fail closed, chat denies tools and auto edit still asks f
     }
   }
 })
+
+test('Pi gets the saved path of an arbitrary binary attachment, never an image or a base64 prompt', async (t) => {
+  const { dir, harness } = fixture(t)
+  const { attachmentStore, attachmentPath } = await import('../src/host/attachments.ts')
+  const { readAttachments } = await import('../src/ui/attachments.ts')
+  const store = attachmentStore(dir)
+  const files = await readAttachments(
+    [new File([Uint8Array.of(80, 75, 0, 1, 255)], 'a b.zip')],
+    [],
+    store.write,
+  )
+  const options = { permission: 'ask' as const, files }
+  store.send(options, () => ({ ok: true }))
+  const run = () =>
+    harness.run({
+      prompt: '展開',
+      session: undefined,
+      signal: new AbortController().signal,
+      progress: () => {},
+      options,
+    })
+  await run()
+  store.reset()
+  await run()
+  const path = attachmentPath(dir, files[0]!)
+  const expected = '展開\n\n添付ファイル（ローカルパス） ' + JSON.stringify(path)
+  const requests = readFileSync(join(dir, 'workspace', 'requests'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((x) => JSON.parse(x))
+  assert.deepEqual(requests, [expected, expected])
+  assert.deepEqual(readFileSync(path), Buffer.from([80, 75, 0, 1, 255]))
+})

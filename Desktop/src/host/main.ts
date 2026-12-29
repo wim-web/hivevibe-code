@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { Workspace } from './workspace.ts'
 import { History } from './history.ts'
 import { loadKernel } from './kernel.ts'
+import { attachmentStore } from './attachments.ts'
 import { catalog } from './catalog.ts'
 import { piHarness } from './pi.ts'
 
@@ -94,6 +95,7 @@ function authorize(event: IpcMainInvokeEvent) {
 function start() {
   const root = join(profile, 'thread')
   mkdirSync(root, { recursive: true, mode: 0o700 })
+  const files = attachmentStore(root)
   const chat = new Workspace(
     new History(join(root, 'history.sqlite')),
     loadKernel(join(__dirname, 'turn.wasm')),
@@ -161,10 +163,18 @@ function start() {
     authorize(event)
     return chat.search(query)
   })
+  ipcMain.handle('thread:attachment', async (event, request) => {
+    authorize(event)
+    try {
+      return await files.write(request)
+    } catch {
+      throw new Error('添付を保存できませんでした。保存先を確認してください。')
+    }
+  })
   ipcMain.handle('thread:send', (event, threadId, text, after, options) => {
     authorize(event)
     if (activePrompt !== undefined) return { ok: false, error: '終了の確認を閉じてから送信してください。' }
-    return chat.send(threadId, text, after, options)
+    return files.send(options, () => chat.send(threadId, text, after, options))
   })
   ipcMain.handle('thread:stop', (event, threadId, turnId) => {
     authorize(event)
@@ -231,6 +241,7 @@ function start() {
   const resetPrompt = () => {
     if (promptReady) activePrompt = undefined
     promptReady = false
+    files.reset()
   }
   win.webContents.on('did-start-loading', resetPrompt)
   win.webContents.on('render-process-gone', resetPrompt)

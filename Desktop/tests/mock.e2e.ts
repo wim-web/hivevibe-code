@@ -199,7 +199,11 @@ test(
             if (expected.pane.bee) expected.pane.bee.y -= 16.5
             expected.settings.x = expected.attach.x
             expected.settings.width = expected.composer.width - 12
-            expected.settings.y -= 33
+            // Settings stay at the bottom. The message and its controls occupy the row above.
+            expected.input.y -= 33
+            expected.attach.y -= 33
+            expected.mic.y -= 33
+            expected.send[1] = Number(expected.send[1]) - 33
           } else {
             assert.ok(actual.settings.width > 120 && actual.settings.width < 350)
             expected.settings.width = actual.settings.width

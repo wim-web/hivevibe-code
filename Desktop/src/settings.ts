@@ -1,5 +1,5 @@
 export const permissions = {
-  chat: ['会話のみ', '入力と添付だけを使います。ツールは実行しません。'],
+  chat: ['会話のみ', '本文と直接送ったテキスト・画像だけを使います。Macのファイルは開きません。'],
   ask: ['監督付き', '読み取り、編集、コマンドの実行前に確認します。'],
   edit: ['編集を自動承認', '読み取りと編集を許可し、コマンド実行前に確認します。'],
   full: ['フルアクセス', '読み取り、編集、コマンド実行を確認なしで許可します。'],
@@ -22,11 +22,22 @@ export interface Catalog {
 }
 export interface Attachment {
   name: string
-  type: 'text' | 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'
+  type: 'text' | 'file' | 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'
   data: string
 }
-export const MAX_FILES = 8
-export const MAX_BYTES = 8 * 1024 * 1024
+export type AttachmentWrite =
+  | { op: 'start'; name: string }
+  | { op: 'append'; key: string; bytes: Uint8Array }
+  | { op: 'discard'; key: string }
+
+export function fileName(name: unknown): name is string {
+  return typeof name === 'string' && !!name && name !== '.' && name !== '..' && !/[\0/]/.test(name)
+}
+
+export function fileKey(key: unknown): key is string {
+  return typeof key === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(key)
+}
+
 export interface SendOptions {
   selection?: Selection
   permission: Permission
@@ -56,32 +67,17 @@ export function validOptions(input: SendOptions) {
     !input ||
     typeof input.permission !== 'string' ||
     !Object.hasOwn(permissions, input.permission) ||
-    !Array.isArray(input.files) ||
-    input.files.length > MAX_FILES
+    !Array.isArray(input.files)
   )
     return false
   if (input.selection !== undefined && !validSelection(input.selection)) return false
-  let bytes = 0
-  for (const file of input.files) {
-    if (
-      !file ||
-      typeof file.name !== 'string' ||
-      !file.name ||
-      file.name.length > 255 ||
-      /[\r\n\0]/.test(file.name) ||
-      typeof file.data !== 'string' ||
-      !file.data.length ||
-      file.data.length > Math.ceil(MAX_BYTES / 3) * 4
-    )
-      return false
-    if (file.type === 'text') bytes += new TextEncoder().encode(file.data).length
-    else if (
+  return input.files.every((file) => {
+    if (!file || !fileName(file.name) || typeof file.data !== 'string') return false
+    if (file.type === 'text') return true
+    if (file.type === 'file') return fileKey(file.data)
+    return (
       ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type) &&
       /^[A-Za-z0-9+/]+={0,2}$/.test(file.data)
     )
-      bytes += Math.floor((file.data.replace(/=+$/, '').length * 3) / 4)
-    else return false
-    if (bytes > MAX_BYTES) return false
-  }
-  return true
+  })
 }

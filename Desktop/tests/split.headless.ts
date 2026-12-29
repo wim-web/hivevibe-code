@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { chromium, type Locator } from 'playwright-core'
 import { Workspace } from '../src/host/workspace.ts'
+import { attachmentStore, attachmentPath } from '../src/host/attachments.ts'
+import type { AttachmentWrite } from '../src/settings.ts'
 import { History } from '../src/host/history.ts'
 import { loadKernel } from '../src/host/kernel.ts'
 import { piHarness } from '../src/host/pi.ts'
@@ -62,12 +64,20 @@ for (const phone of [false, true]) {
         else delete process.env.CODEX_HOME
         rmSync(root, { force: true, recursive: true })
       })
+      const attachments = attachmentStore(root)
       const api = {
+        attachment: (request: AttachmentWrite) =>
+          attachments.write(
+            request.op === 'append'
+              ? { ...request, bytes: Uint8Array.from(Object.values(request.bytes)) }
+              : request,
+          ),
         list: () => ws.list(),
         openProject: () => ws.project(folder),
         catalog: () => catalog(root),
         create: ws.create.bind(ws),
-        send: ws.send.bind(ws),
+        send: (...args: Parameters<ThreadBridge['send']>) =>
+          attachments.send(args[3], () => ws.send(...args)),
         stop: ws.stop.bind(ws),
         read: ws.read.bind(ws),
         search: ws.search.bind(ws),
@@ -79,6 +89,7 @@ for (const phone of [false, true]) {
           list: methods.list,
           openProject: methods.openProject,
           catalog: methods.catalog,
+          attachment: methods.attachment,
           create: methods.create,
           send: methods.send,
           stop: methods.stop,
@@ -121,6 +132,24 @@ for (const phone of [false, true]) {
       for (const name of ['High', 'Fast']) await tap(page.getByRole('radio', { name, exact: true }))
       if (phone) await hit('完了')
       else await page.keyboard.press('Escape')
+      if (!phone) {
+        for (const [width, height] of [
+          [504, 44],
+          [503, 77],
+        ] as const) {
+          await page.setViewportSize({ width, height: 730 })
+          const [box, input, prefs] = await Promise.all([
+            page.locator('.composer').boundingBox(),
+            editor.boundingBox(),
+            page.locator('.prefs').boundingBox(),
+          ])
+          assert.ok(box && input && prefs)
+          assert.equal(box.height, height)
+          if (width === 503) assert.ok(prefs.y >= input.y + input.height)
+          else assert.ok(prefs.x >= input.x + input.width)
+        }
+        await page.setViewportSize({ width: 960, height: 730 })
+      }
       await page
         .locator('[type=file]')
         .setInputFiles({ name: 'memo.md', mimeType: 'text/plain', buffer: Buffer.from('今週の計画') })
@@ -133,6 +162,24 @@ for (const phone of [false, true]) {
         await page.waitForFunction(() => document.getElementById('root')?.clientHeight === 390)
         assert.equal(await modes.evaluate((m) => m.getBoundingClientRect().bottom), 390)
         await page.setViewportSize({ width: 390, height: 730 })
+      }
+      await page.locator('[type=file]').setInputFiles([
+        { name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          name: 'memo' + i + '.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from('test'),
+        })),
+      ])
+      await button('report.pdfを外す').waitFor()
+      assert.equal(await page.locator('.composer .att').count(), 11)
+      assert.ok(await button('ファイルを添付').isEnabled())
+      for (let i = 0; i < 9; i++) await tap(button('memo' + i + '.txtを外す'))
+      for (const name of ['フルアクセス', '編集を自動承認', '監督付き']) {
+        await tap(page.locator('.choice-permission'))
+        await tap(page.getByRole('menuitemradio', { name, exact: true }))
+        assert.equal(await page.getByRole('dialog').count(), 0)
+        assert.equal(await page.locator('.choice-permission').innerText(), name)
       }
       await hit('一覧')
       await checkPlacement()
@@ -162,7 +209,9 @@ for (const phone of [false, true]) {
       assert.equal(turn.options?.selection?.fast, true)
       assert.equal(turn.agent.model, 'gpt-fixture')
       assert.match(turn.reply!.text, /今週の計画/)
-      assert.equal(await page.locator('.prompt .att').innerText(), 'memo.md')
+      assert.deepEqual(await page.locator('.prompt .att').allTextContents(), ['memo.md', 'report.pdf'])
+      assert.equal(turn.options?.permission, 'ask')
+      assert.ok(turn.reply?.text.includes(JSON.stringify(attachmentPath(root, turn.options!.files[1]!))))
       await editor.fill('未送信')
       await page.reload()
       await editor.waitFor()

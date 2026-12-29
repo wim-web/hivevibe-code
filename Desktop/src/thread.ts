@@ -1,4 +1,4 @@
-import type { Catalog, SendOptions } from './settings.ts'
+import type { AttachmentWrite, Catalog, SendOptions } from './settings.ts'
 
 export type Scope = { role: 'assistant' } | { role: 'coordinator' | 'task'; project: string }
 
@@ -93,6 +93,7 @@ export interface ThreadBridge {
   list(): Promise<ThreadSummary[]>
   create(scope?: Scope): Promise<ThreadSummary>
   openProject?(): Promise<ThreadSummary | null>
+  attachment?(write: AttachmentWrite): Promise<string>
   catalog?(): Promise<Catalog>
   read(threadId: ThreadId): Promise<Thread>
   search(query: string): Promise<SearchHit[]>

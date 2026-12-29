@@ -1,10 +1,10 @@
 import { useRef, useState, type RefObject } from 'react'
 import { MAX_INPUT } from '../thread.ts'
-import { MAX_FILES, type SendOptions } from '../settings.ts'
+import type { SendOptions } from '../settings.ts'
 import { Button, TextArea, FileInput } from './shared/controls.tsx'
 import { Icon } from './shared/icons.tsx'
 import { Preferences } from './model-picker.tsx'
-import { readAttachments } from './attachments.ts'
+import { discard, readAttachments } from './attachments.ts'
 import { usePhone } from './device.ts'
 
 interface Props {
@@ -42,7 +42,7 @@ export function Composer({
   async function select(next: File[]) {
     setReading(true)
     try {
-      update({ files: await readAttachments(next, files) })
+      update({ files: await readAttachments(next, files, window.thread.attachment) })
     } catch (e) {
       report(e instanceof Error ? e.message : '添付を読み込めませんでした。')
     } finally {
@@ -70,7 +70,10 @@ export function Composer({
                   size={14}
                   label={file.name + 'を外す'}
                   disabled={busy}
-                  onClick={() => update({ files: files.filter((_, n) => n !== i) })}
+                  onClick={() => {
+                    discard(file)
+                    update({ files: files.filter((_, n) => n !== i) })
+                  }}
                 />
               </span>
             ))}
@@ -83,7 +86,7 @@ export function Composer({
             icon="file"
             size={phone ? 20 : 18}
             busy={reading}
-            disabled={pending || files.length >= MAX_FILES}
+            disabled={pending}
             onClick={() => picker.current?.click()}
           />
           <TextArea

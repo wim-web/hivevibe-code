@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ConversationError, type Harness } from './harness.ts'
+import { attachmentPath } from './attachments.ts'
 import { fastModels } from './catalog.ts'
 import { policy } from './pi-policy.ts'
 import { isRecord, runRpc } from './pi-rpc.ts'
@@ -64,12 +65,20 @@ export function piHarness(cwd: string, confirmTool?: ConfirmTool): Harness {
           args.push('-e', path)
         }
         const images = files
-          .filter((f) => f.type !== 'text')
+          .filter((f) => f.type.startsWith('image/'))
           .map((f) => ({ type: 'image', mimeType: f.type, data: f.data }))
         const requestText =
           [
             prompt,
-            ...files.filter((f) => f.type === 'text').map((f) => '添付ファイル ' + f.name + '\n' + f.data),
+            !tools && files.some((f) => f.type === 'file')
+              ? 'ツールが無効のため、以下のローカルパスの内容は参照できません。読み取りが必要な場合は権限の変更を案内してください。'
+              : '',
+            ...files.map((f) => {
+              if (f.type === 'text') return '添付ファイル ' + f.name + '\n' + f.data
+              if (f.type === 'file')
+                return '添付ファイル（ローカルパス） ' + JSON.stringify(attachmentPath(cwd, f))
+              return ''
+            }),
           ]
             .filter(Boolean)
             .join('\n\n') || '添付画像を確認してください。'
