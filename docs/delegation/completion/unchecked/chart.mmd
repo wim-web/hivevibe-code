@@ -1,0 +1,59 @@
+---
+title: "追加指示と完了報告"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 掲載
+    lg1: 準備
+    lg2: 保留
+    lg3: 集約
+    lg4: Breaks CurrentAtPublish
+    lg5: Path to the CurrentAtPublish bug
+  }
+  class lg0 teal
+  class lg1 blue
+  class lg2 orange
+  class lg3 purple
+  class lg4 breaks
+  class lg5 bugPath
+  s0: A と B の報告待ち
+  s1: A の最新報告待ち
+  s2: B の報告待ち
+  s3: 両方の報告が到着
+  s4: 掲載待ち
+  s5: 最新の結果を掲載
+  s6: A の再報告待ち
+  s7: 旧版を誤って掲載
+  s8: 要約の更新待ち
+  [*] --> s0
+  s0 --> s0: A の作業終了
+  s0 --> s1: B の報告を受信
+  s0 --> s2: A の報告を受信
+  s2 --> s0: A に追加指示
+  s2 --> s3: B の報告を受信
+  s1 --> s3: A の報告を受信
+  s3 --> s1: A に追加指示
+  s3 --> s4: 結果を要約
+  s4 --> s5: 元の会話に掲載
+  s4 --> s6: A に追加指示
+  s6 --> s7: 元の会話に掲載
+  s6 --> s8: A の報告を受信
+  s8 --> s4: 要約を更新
+  s8 --> s7: 元の会話に掲載
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 purple
+  class s0 bugPath
+  class s1 purple
+  class s2 purple
+  class s2 bugPath
+  class s3 purple
+  class s3 bugPath
+  class s4 blue
+  class s4 bugPath
+  class s5 teal
+  class s6 orange
+  class s6 bugPath
+  class s7 teal
+  class s7 breaks
+  class s7 bugPath
+  class s8 orange

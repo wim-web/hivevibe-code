@@ -1,0 +1,42 @@
+---
+title: "追加指示と完了報告"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 掲載
+    lg1: 準備
+    lg2: 保留
+    lg3: 集約
+  }
+  class lg0 teal
+  class lg1 blue
+  class lg2 orange
+  class lg3 purple
+  s0: A と B の報告待ち
+  s1: A の最新報告待ち
+  s2: B の報告待ち
+  s3: 両方の報告が到着
+  s4: 掲載待ち
+  s5: 最新の結果を掲載
+  s6: A の再報告待ち
+  s7: 要約の更新待ち
+  [*] --> s0
+  s0 --> s1: B の報告を受信
+  s0 --> s2: A の報告を受信
+  s2 --> s0: A に追加指示
+  s2 --> s3: B の報告を受信
+  s1 --> s3: A の報告を受信
+  s3 --> s1: A に追加指示
+  s3 --> s4: 結果を要約
+  s4 --> s5: 元の会話に掲載
+  s4 --> s6: A に追加指示
+  s6 --> s7: A の報告を受信
+  s7 --> s4: 要約を更新
+  class s0 purple
+  class s1 purple
+  class s2 purple
+  class s3 purple
+  class s4 blue
+  class s5 teal
+  class s6 orange
+  class s7 orange
