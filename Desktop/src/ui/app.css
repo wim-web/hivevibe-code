@@ -7,6 +7,8 @@
 @import './window-picker.css';
 @import './transcript.css';
 @import './composer.css';
+@import './model-picker.css';
+@import './phone.css';
 
 * {
   box-sizing: border-box;
@@ -49,7 +51,6 @@ strong {
 }
 #root,
 #thread,
-.overview-page,
 .picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -62,7 +63,6 @@ strong {
   overflow: hidden;
 }
 #thread,
-.overview-page,
 .picker {
   grid-template-rows: minmax(0, 1fr) auto;
 }

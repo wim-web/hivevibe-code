@@ -83,3 +83,25 @@ export function CopyButton({ label, text }: { label: string; text: () => string 
     />
   )
 }
+
+export function FileInput({
+  field,
+  select,
+}: {
+  field: React.RefObject<HTMLInputElement | null>
+  select: (files: File[]) => void
+}) {
+  return (
+    <input
+      type="file"
+      hidden
+      multiple
+      ref={field}
+      onChange={(event) => {
+        const files = Array.from(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+        if (files.length) select(files)
+      }}
+    />
+  )
+}

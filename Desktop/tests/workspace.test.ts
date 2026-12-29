@@ -188,3 +188,43 @@ test('search returns the latest matching turn of each conversation even after 20
   )
   assert.deepEqual(db.search('  '), [])
 })
+
+test('consultations and work retain their own scope, options and attachments on restart', async (t) => {
+  const db = pathFor(t)
+  const { workspace: w, runs, finish } = start(db)
+  const folder = join(tmpdir(), 'Project')
+  assert.throws(() => w.create({ role: 'task', project: folder }), /Unknown project/)
+  const coordinator = w.project(folder)
+  assert.equal(w.project(folder).id, coordinator.id)
+  const task = w.create({ role: 'task', project: folder })
+  const assistant = w.create({ role: 'assistant' })
+  const selection = { provider: 'openai-codex', id: 'gpt-fixture', effort: 'high', fast: true }
+  const options = {
+    permission: 'ask',
+    selection,
+    files: [{ name: 'note.md', type: 'text', data: 'abc' }],
+  } as const
+  const request = { ...options, files: [...options.files] }
+  assert.equal(w.send(assistant.id, '', 0, request).ok, true)
+  assert.deepEqual(runs[0]?.options, request)
+  assert.deepEqual(runs[0]?.scope, { role: 'assistant' })
+  await finish(0, 'ok')
+  assert.equal(
+    w.send(task.id, 'hello', 0, { ...request, selection: { ...selection, id: '--bad' } }).ok,
+    false,
+  )
+  assert.equal(w.send(task.id, 'hello', 0, { ...request, files: Array(9).fill(options.files[0]) }).ok, false)
+  await w.close()
+  const next = start(db)
+  const roles = next.workspace.list().map((t) => t.scope)
+  assert.deepEqual(roles, [
+    undefined,
+    { role: 'coordinator', project: folder },
+    { role: 'task', project: folder },
+    { role: 'assistant' },
+  ])
+  assert.deepEqual(next.workspace.read(assistant.id).turns[0]?.options, request)
+  assert.equal(next.workspace.list().at(-1)?.firstPrompt, 'note.md')
+  assert.equal(next.workspace.read(coordinator.id).turns.length, 0)
+  await next.workspace.close()
+})

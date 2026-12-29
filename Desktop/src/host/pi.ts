@@ -1,6 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ConversationError, type Harness } from './harness.ts'
+import { fastModels } from './catalog.ts'
+import { policy } from './pi-policy.ts'
 import { isRecord, runRpc } from './pi-rpc.ts'
 
 function providerError(message: unknown) {
@@ -17,10 +19,11 @@ function providerError(message: unknown) {
   return new ConversationError('Piが依頼を処理できませんでした。モデルと認証を確認してください。')
 }
 
-export function piHarness(cwd: string): Harness {
+export type ConfirmTool = (title: string, details: string) => Promise<boolean>
+export function piHarness(cwd: string, confirmTool?: ConfirmTool): Harness {
   return {
     name: 'pi',
-    async run({ prompt, session, signal, progress }) {
+    async run({ prompt, session, signal, progress, options, scope }) {
       const dir = await mkdtemp(join(cwd, 'run-'))
       const file = join(dir, 'thread.jsonl')
       let model: string | null = null
@@ -36,11 +39,63 @@ export function piHarness(cwd: string): Harness {
 
       try {
         if (session) await writeFile(file, session, { mode: 0o600 })
+        const { permission = 'chat', selection, files = [] } = options ?? {}
+        const args: string[] = []
+        const tools = permission !== 'chat'
+        const project = scope && scope.role !== 'assistant' ? scope.project : undefined
+        const role =
+          scope?.role === 'assistant' ? 'Assistant' : scope?.role === 'coordinator' ? 'Coordinator' : null
+        if (role)
+          args.push(
+            '--append-system-prompt',
+            role === 'Assistant'
+              ? 'あなたはユーザー専属の Assistant です。プロジェクトを横断する相談を受けます。'
+              : 'あなたは現在のプロジェクトの Coordinator です。担当プロジェクトの相談を受けます。',
+          )
+        if (selection)
+          args.push('--model', selection.provider + '/' + selection.id, '--thinking', selection.effort)
+        const fast = selection?.fast ?? false
+        if (fast && (selection?.provider !== 'openai-codex' || !(await fastModels()).has(selection.id)))
+          throw new ConversationError('このモデルではFastを使用できません。Standardを選んでください。')
+        let ready = !tools && !fast
+        if (!ready) {
+          const path = join(dir, 'policy.mjs')
+          await writeFile(path, policy(permission, fast), { mode: 0o600 })
+          args.push('-e', path)
+        }
+        const images = files
+          .filter((f) => f.type !== 'text')
+          .map((f) => ({ type: 'image', mimeType: f.type, data: f.data }))
+        const requestText =
+          [
+            prompt,
+            ...files.filter((f) => f.type === 'text').map((f) => '添付ファイル ' + f.name + '\n' + f.data),
+          ]
+            .filter(Boolean)
+            .join('\n\n') || '添付画像を確認してください。'
+        const workingDirectory = project ?? (tools ? join(cwd, 'workspace') : cwd)
+        if (!project && tools) await mkdir(workingDirectory, { recursive: true, mode: 0o700 })
         await runRpc({
-          cwd,
+          cwd: workingDirectory,
+          tools,
+          args,
           file,
           signal,
           receive(record, send) {
+            if (record.type === 'extension_ui_request') {
+              if (record.method === 'notify' && record.message === 'hvc-policy-ready') ready = true
+              if (record.method === 'confirm') {
+                const respond = (confirmed: boolean) =>
+                  send({ type: 'extension_ui_response', id: record.id, confirmed })
+                if (!ready || !tools || !confirmTool || !sent) respond(false)
+                else
+                  void confirmTool(
+                    String(record.title),
+                    workingDirectory + '\n' + String(record.message),
+                  ).then(respond, () => respond(false))
+              }
+              return
+            }
             if (record.type === 'response') {
               if (record.success !== true) throw providerError(record.error)
               const data = isRecord(record.data) ? record.data : {}
@@ -53,10 +108,30 @@ export function piHarness(cwd: string): Harness {
                     'ターミナルでPiにログインし、モデルを選んでから再送してください。',
                   )
                 }
+                if (!ready)
+                  throw new ConversationError('Piで権限または速度を設定できないため送信を止めました。')
+                if (
+                  selection &&
+                  (selection.id !== data.model.id ||
+                    selection.provider !== data.model.provider ||
+                    data.thinkingLevel !== selection.effort)
+                )
+                  throw new ConversationError(
+                    '選んだモデルまたはEffortを利用できません。選択し直してください。',
+                  )
+                if (fast && data.model.api !== 'openai-codex-responses')
+                  throw new ConversationError('Fastに対応しない接続先です。')
+                if (images.length && Array.isArray(data.model.input) && !data.model.input.includes('image'))
+                  throw new ConversationError('画像に対応するモデルを選択してください。')
                 model = data.model.id
                 update()
                 sent = true
-                send({ id: 'send', type: 'prompt', message: prompt })
+                send({
+                  id: 'send',
+                  type: 'prompt',
+                  message: requestText,
+                  ...(images.length ? { images } : {}),
+                })
               } else if (record.command === 'prompt' && data.disposition === 'handled') {
                 throw new ConversationError('Piがこの入力をコマンドとして処理しました。')
               }

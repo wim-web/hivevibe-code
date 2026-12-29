@@ -1,3 +1,7 @@
+import type { Catalog, SendOptions } from './settings.ts'
+
+export type Scope = { role: 'assistant' } | { role: 'coordinator' | 'task'; project: string }
+
 export interface Agent {
   harness: 'pi'
   model: string | null
@@ -13,6 +17,7 @@ export type Phase = 'running' | 'answered' | 'completed' | 'cancelled' | 'failed
 export interface Turn {
   id: number
   agent: Agent
+  options?: SendOptions
   prompt: Message<'user'>
   reply: Message<'assistant'> | null
   phase: Phase
@@ -29,6 +34,8 @@ export interface Thread {
 
 // Tab and overview data. Full transcripts only cross IPC when a conversation is opened.
 export interface ThreadSummary {
+  scope?: Scope
+  selection?: SendOptions['selection']
   id: ThreadId
   firstPrompt: string
   latestPrompt: string
@@ -76,6 +83,7 @@ export const MAX_INPUT = 120_000
 export type CommandResult = { ok: true } | { ok: false; error: string }
 
 export interface LifecycleBridge {
+  onPhoneMode?(listener: (phone: boolean) => void): () => void
   onResume(listener: () => void): () => void
   onQuitRequest(listener: (request: number) => void): () => void
   respondToQuit(request: number, stop: boolean): Promise<void>
@@ -83,10 +91,12 @@ export interface LifecycleBridge {
 
 export interface ThreadBridge {
   list(): Promise<ThreadSummary[]>
-  create(): Promise<ThreadSummary>
+  create(scope?: Scope): Promise<ThreadSummary>
+  openProject?(): Promise<ThreadSummary | null>
+  catalog?(): Promise<Catalog>
   read(threadId: ThreadId): Promise<Thread>
   search(query: string): Promise<SearchHit[]>
-  send(threadId: ThreadId, text: string, after: number): Promise<CommandResult>
+  send(threadId: ThreadId, text: string, after: number, options?: SendOptions): Promise<CommandResult>
   stop(threadId: ThreadId, turnId: number): Promise<CommandResult>
   onTurn(listener: (update: TurnUpdate) => void): () => void
 }

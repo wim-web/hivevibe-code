@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { FIRST_THREAD, type Phase, type SearchHit, type Thread, type ThreadId, type Turn } from '../thread.ts'
+import {
+  FIRST_THREAD,
+  type Scope,
+  type Phase,
+  type SearchHit,
+  type Thread,
+  type ThreadId,
+  type Turn,
+} from '../thread.ts'
 
 interface Row {
+  options: string | null
   id: number
   phase: Phase
   model: string | null
@@ -15,6 +24,7 @@ function asTurn(row: Row): Turn {
   return {
     id: row.id,
     phase: row.phase,
+    ...(row.options ? { options: JSON.parse(row.options) } : {}),
     error: row.error,
     agent: { harness: 'pi', model: row.model },
     prompt: { role: 'user', text: row.prompt },
@@ -78,6 +88,17 @@ export class History {
     this.db = new DatabaseSync(path)
     try {
       initialize(this.db)
+      // Additive metadata keeps old conversations and their Pi checkpoints intact.
+      this.db.exec(`
+       CREATE TABLE IF NOT EXISTS thread_scope (
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id),
+        role TEXT NOT NULL CHECK(role IN ('assistant','task','coordinator')), project TEXT,
+        CHECK((role='assistant')=(project IS NULL))
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS turn_options (
+        thread_id TEXT NOT NULL, id INTEGER NOT NULL, options TEXT NOT NULL,
+        PRIMARY KEY(thread_id,id), FOREIGN KEY(thread_id,id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;`)
     } catch (error) {
       this.db.close()
       throw error
@@ -86,15 +107,34 @@ export class History {
 
   threads(): ThreadHistory[] {
     return this.db
-      .prepare('SELECT id FROM threads ORDER BY rowid')
+      .prepare(
+        'SELECT id,role,project FROM threads LEFT JOIN thread_scope ON thread_id=id ORDER BY threads.rowid',
+      )
       .all()
-      .map((row) => new ThreadHistory(this.db, String(row.id)))
+      .map(
+        (row) =>
+          new ThreadHistory(
+            this.db,
+            String(row.id),
+            row.role === null
+              ? undefined
+              : row.role === 'assistant'
+                ? { role: 'assistant' }
+                : { role: row.role as 'task' | 'coordinator', project: String(row.project) },
+          ),
+      )
   }
 
-  create(): ThreadHistory {
+  create(scope?: Scope): ThreadHistory {
     const id = randomUUID()
-    this.db.prepare('INSERT INTO threads VALUES (?)').run(id)
-    return new ThreadHistory(this.db, id)
+    transaction(this.db, () => {
+      this.db.prepare('INSERT INTO threads VALUES (?)').run(id)
+      if (scope)
+        this.db
+          .prepare('INSERT INTO thread_scope VALUES(?,?,?)')
+          .run(id, scope.role, scope.role === 'assistant' ? null : scope.project)
+    })
+    return new ThreadHistory(this.db, id, scope)
   }
 
   search(query: string): SearchHit[] {
@@ -131,29 +171,38 @@ export class History {
 export class ThreadHistory {
   private readonly db: DatabaseSync
   readonly id: ThreadId
-  constructor(db: DatabaseSync, id: ThreadId) {
+  readonly scope?: Scope
+  constructor(db: DatabaseSync, id: ThreadId, scope?: Scope) {
+    this.scope = scope
     this.db = db
     this.id = id
   }
 
   read(): Thread {
     const rows = this.db
-      .prepare('SELECT * FROM thread_turns WHERE thread_id=? ORDER BY id')
+      .prepare(
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) WHERE thread_id=? ORDER BY id',
+      )
       .all(this.id) as unknown as Row[]
     return { id: this.id, turns: rows.map(asTurn) }
   }
 
   latest(): Turn | undefined {
     const row = this.db
-      .prepare('SELECT * FROM thread_turns WHERE thread_id=? ORDER BY id DESC LIMIT 1')
+      .prepare(
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) WHERE thread_id=? ORDER BY id DESC LIMIT 1',
+      )
       .get(this.id)
     return row ? asTurn(row as unknown as Row) : undefined
   }
 
   firstPrompt(): string {
     return String(
-      this.db.prepare('SELECT prompt FROM thread_turns WHERE thread_id=? ORDER BY id LIMIT 1').get(this.id)
-        ?.prompt ?? '',
+      this.db
+        .prepare(
+          "SELECT COALESCE(NULLIF(prompt,''),json_extract(options,'$.files[0].name')) AS prompt FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) WHERE thread_id=? ORDER BY id LIMIT 1",
+        )
+        .get(this.id)?.prompt ?? '',
     )
   }
 
@@ -191,6 +240,11 @@ export class ThreadHistory {
           turn.reply?.text ?? null,
           turn.error,
         )
+      if (turn.options && !turn.reply && turn.agent.model === null && turn.phase === 'running') {
+        this.db
+          .prepare('INSERT OR IGNORE INTO turn_options VALUES (?,?,?)')
+          .run(this.id, turn.id, JSON.stringify(turn.options))
+      }
       if (session && turn.phase === 'completed') {
         this.db
           .prepare('INSERT OR REPLACE INTO thread_sessions (thread_id,session) VALUES (?,?)')

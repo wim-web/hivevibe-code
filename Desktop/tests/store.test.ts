@@ -211,30 +211,38 @@ test('a closed thread receives status updates without keeping its pending transc
   assert.equal(item('local').turns?.length, 1)
 })
 
-test('overview sends once into a new thread, preserving both drafts on rejection or concurrent editing', async () => {
+test('an old overview draft becomes an Assistant draft without sending it or opening a work tab', async () => {
   const create = Promise.withResolvers<ThreadSummary>()
-  const attempts: string[] = []
-  const { store, item, saved } = setup([summarize('local', '', null)], {
-    create: () => create.promise,
-    async send(id, message) {
-      attempts.push(id + ' ' + message)
-      return { ok: false, error: '保存失敗' }
+  const saved = new Map([['overview-draft', '依頼']])
+  let calls = 0
+  const { store, item } = setup(
+    [summarize('local', '', '')],
+    {
+      create: async (scope) => {
+        calls++
+        assert.deepEqual(scope, { role: 'assistant' })
+        return create.promise
+      },
     },
-  })
+    saved,
+  )
   await setImmediate()
   store.edit('local', '前のメモ')
   store.overview()
-  store.edit(null, '依頼')
-  const pending = store.create(true)
-  await store.create(true)
-  store.edit(null, '次の相談')
-  create.resolve(summarize('b', '', null))
+  const pending = store.consult()
+  await store.consult()
+  create.resolve({ ...summarize('a', '', ''), scope: { role: 'assistant' } })
   await pending
-  assert.deepEqual(attempts, ['b 依頼'])
-  assert.equal(item('b').error, '保存失敗')
-  assert.equal(saved.get('b:draft'), '依頼')
-  assert.equal(saved.get('overview-draft'), '次の相談')
+  assert.equal(calls, 1)
+  assert.equal(item('a').view.draft, '依頼')
   assert.equal(saved.get('draft'), '前のメモ')
+  assert.ok(!saved.has('overview-draft'))
+  assert.equal(store.getSnapshot().layout.chat, 'a')
+  assert.deepEqual(store.getSnapshot().layout.tabs, ['local'])
+  store.overview()
+  await store.consult()
+  assert.equal(calls, 1)
+  assert.equal(item('a').error, '')
 })
 
 test('a snooze follows the reply, respects undo, and never wakes a later turn', async () => {

@@ -2,6 +2,7 @@ import {
   FIRST_THREAD,
   summarize,
   type CommandResult,
+  type Scope,
   type Phase,
   type ThreadBridge,
   type ThreadId,
@@ -9,8 +10,9 @@ import {
   type Turn,
   type TurnUpdate,
 } from '../thread.ts'
+import { validSelection, type SendOptions } from '../settings.ts'
 import { closeTab, moveTab, openTab, restoreLayout, type Layout } from './layout.ts'
-import { describeThread, type Decision, type ThreadView } from './thread-state.ts'
+import { areaOf, isChat, describeThread, type Decision, type ThreadView } from './thread-state.ts'
 import { deadline, decodeDecision, encodeDecision, formatTime, isFuture } from './snooze.ts'
 
 export interface Item {
@@ -18,6 +20,7 @@ export interface Item {
   view: ThreadView
   decision: Decision
   turns?: Turn[]
+  options: SendOptions
   pending: boolean
   error: string
 }
@@ -29,7 +32,6 @@ interface Snapshot {
   failed: boolean
   items: Item[]
   layout: Layout
-  homeDraft: string
   creating: boolean
   error: string
   undo: Undo | null
@@ -57,7 +59,8 @@ function append(turns: Turn[], turn: Turn) {
   if (!last) return [turn]
   if (!advances(last.id, last.phase, turn)) return turns
   if (last.id < turn.id) return [...turns, turn]
-  return [...turns.slice(0, -1), turn]
+  const next = last.options && !turn.options ? { ...turn, options: last.options } : turn
+  return [...turns.slice(0, -1), next]
 }
 
 export class ThreadStore {
@@ -72,7 +75,6 @@ export class ThreadStore {
     layout: restoreLayout([], null),
     creating: false,
     error: '',
-    homeDraft: '',
     undo: null,
   }
 
@@ -122,8 +124,16 @@ export class ThreadStore {
     const draft = this.readKey(key(summary.id, 'draft')) ?? ''
     const saved = this.readKey(key(summary.id, 'handled'))
     const decision = decodeDecision(summary.lastId, saved)
+    let selection = summary.selection
+    try {
+      const value = JSON.parse(this.readKey(summary.id + ':model') ?? 'null')
+      if (validSelection(value)) selection = value
+    } catch {
+      /* A previous selection is optional. */
+    }
     return {
       summary,
+      options: { permission: 'chat', files: [], selection },
       decision,
       view: describeThread(summary, decision, draft, index + 1),
       turns: summary.lastId ? undefined : [],
@@ -144,11 +154,28 @@ export class ThreadStore {
       .then((summaries) => {
         if (!live) return
         const items = summaries.map((summary, index) => this.restoreItem(summary, index))
+        const saved = this.readKey(layoutKey)
         const layout = restoreLayout(
-          summaries.map((t) => t.id),
-          this.readKey(layoutKey),
+          items.filter((i) => !isChat(i.view)).map((i) => i.view.id),
+          saved,
         )
-        this.update({ loading: false, items, layout, homeDraft: this.readKey(homeKey) ?? '' })
+        if (!saved && items.every((item) => !item.view.lastId && !item.view.draft)) layout.overview = true
+        if (saved) {
+          try {
+            const previous = JSON.parse(saved)
+            if (typeof previous?.area === 'string' && items.some((i) => areaOf(i.view) === previous.area))
+              layout.area = previous.area
+            if (
+              items.some(
+                (i) => i.view.id === previous?.chat && isChat(i.view) && areaOf(i.view) === layout.area,
+              )
+            )
+              layout.chat = previous.chat
+          } catch {
+            /* restoreLayout already supplied the fallback. */
+          }
+        }
+        this.update({ loading: false, items, layout })
         for (const update of early) this.receive(update)
         early.length = 0
       })
@@ -165,8 +192,12 @@ export class ThreadStore {
     const item = this.item(threadId)
     if (!item || !advances(item.summary.lastId, item.summary.phase, turn)) return
     this.reads.get(threadId)?.push(turn)
-    const first = item.summary.firstPrompt || turn.prompt.text
-    const summary = summarize(threadId, first, item.view.model, turn)
+    const first = item.summary.firstPrompt || turn.prompt.text || turn.options?.files[0]?.name || ''
+    const summary = {
+      ...summarize(threadId, first, item.view.model, turn),
+      scope: item.summary.scope,
+      selection: turn.options?.selection ?? item.summary.selection,
+    }
     const decision = turn.id === item.summary.lastId ? item.decision : null
     const undo = this.snapshot.undo
     if (undo?.threadId === threadId && undo.turnId !== turn.id) this.update({ undo: null })
@@ -188,7 +219,7 @@ export class ThreadStore {
     try {
       const result = await this.bridge.read(id)
       if (result.id !== id) throw new Error('Unexpected thread')
-      if (this.snapshot.layout.tabs.includes(id))
+      if (isChat(item.view) || this.snapshot.layout.tabs.includes(id))
         this.replace(id, { turns: events.reduce(append, result.turns), error: '' })
     } catch {
       this.replace(id, { error: '会話を読み込めませんでした。' })
@@ -208,64 +239,138 @@ export class ThreadStore {
   }
 
   open(id: ThreadId) {
-    if (this.item(id)) this.setLayout(openTab(this.snapshot.layout, id))
+    const item = this.item(id)
+    if (!item) return
+    if (!isChat(item.view)) return this.setLayout(openTab(this.snapshot.layout, id))
+    const area = areaOf(item.view)
+    this.setLayout({ ...this.snapshot.layout, overview: true, area, chat: id })
+    try {
+      this.write('recent:' + JSON.stringify(area ?? null), id)
+    } catch {
+      this.update({ error: saveError })
+    }
   }
   close(id: ThreadId) {
-    this.setLayout(closeTab(this.snapshot.layout, id))
-    // A tab only owns the renderer cache. The separate host execution lives on.
+    const { layout } = this.snapshot
+    if (!layout.tabs.includes(id)) return
+    let next = closeTab(layout, id)
+    if (layout.selected === id && !layout.overview) {
+      const tabs = this.siblings(id)
+      const index = tabs.indexOf(id)
+      const sibling = tabs[index + 1] ?? tabs[index - 1]
+      next = sibling ? { ...next, selected: sibling } : { ...next, overview: true }
+    }
+    this.setLayout(next)
     this.replace(id, { turns: undefined })
+  }
+  private siblings(id: string) {
+    const area = areaOf(this.item(id)!.view)
+    return this.snapshot.layout.tabs.filter((key) => areaOf(this.item(key)!.view) === area)
   }
   reopen() {
     const id = this.snapshot.layout.closed.at(-1)
     if (id) this.open(id)
   }
   move(id: ThreadId, index: number) {
-    this.setLayout(moveTab(this.snapshot.layout, id, index))
+    const layout = this.snapshot.layout
+    if (!layout.tabs.includes(id)) return
+    const dest = this.siblings(id)[index]
+    if (dest) this.setLayout(moveTab(layout, id, layout.tabs.indexOf(dest)))
   }
-  overview() {
-    this.setLayout({ ...this.snapshot.layout, overview: true })
+  overview(area?: string) {
+    this.setLayout({ ...this.snapshot.layout, overview: true, area, chat: undefined })
+  }
+  back() {
+    const { layout } = this.snapshot
+    if (!layout.overview) this.setLayout({ ...layout, overview: true })
+    else this.overview(layout.chat ? layout.area : undefined)
   }
   group(grouping: Layout['grouping']) {
     this.setLayout({ ...this.snapshot.layout, grouping })
   }
 
-  async create(fromHome = false) {
+  history(area?: string) {
+    const recent = this.snapshot.layout.chat
+    return this.snapshot.items
+      .filter((i) => isChat(i.view) && areaOf(i.view) === area)
+      .reverse()
+      .sort((a, b) => Number(b.view.id === recent) - Number(a.view.id === recent))
+  }
+  async consult(area?: string, fresh = false) {
+    if (area === '') return
+    const history = this.history(area)
+    const recent = this.readKey('recent:' + JSON.stringify(area ?? null))
+    const item = fresh
+      ? history.find((i) => !i.view.lastId && !i.view.draft && !i.options.files.length)
+      : (history.find((i) => i.view.id === recent) ?? history[0])
+    if (item) return this.open(item.view.id)
+    await this.add(() =>
+      this.bridge.create(area ? { role: 'coordinator', project: area } : { role: 'assistant' }),
+    )
+  }
+  async openProject() {
+    await this.add(() => this.bridge.openProject!(), true)
+  }
+  async create(project?: string) {
+    const scope: Scope | undefined = project ? { role: 'task', project } : undefined
+    await this.add(() => this.bridge.create(scope))
+  }
+  private async add(create: () => Promise<ThreadSummary | null>, project = false) {
     if (this.snapshot.creating || this.snapshot.loading) return
-    const text = fromHome ? this.snapshot.homeDraft : ''
+    const dest = this.snapshot.layout
     this.update({ creating: true, error: '' })
     try {
-      const summary = await this.bridge.create()
-      const item = this.restoreItem(summary, this.snapshot.items.length)
-      this.update({ items: [...this.snapshot.items, item] })
-      this.open(summary.id)
-      if (text.trim()) {
-        this.edit(summary.id, text, true)
-        if (this.snapshot.homeDraft === text) this.edit(null, '', true)
-        await this.send(summary.id)
+      const summary = await create()
+      if (!summary) return
+      if (!this.item(summary.id)) {
+        const item = this.restoreItem(summary, this.snapshot.items.length)
+        this.update({ items: [...this.snapshot.items, item] })
+        if (summary.scope?.role === 'assistant') {
+          const legacy = this.readKey(homeKey)
+          if (legacy) {
+            this.edit(summary.id, legacy)
+            if (!this.item(summary.id)?.error) this.write(homeKey, '')
+          }
+        }
+      }
+      if (dest === this.snapshot.layout) {
+        if (project && summary.scope?.role === 'coordinator') this.overview(summary.scope.project)
+        else this.open(summary.id)
       }
     } catch {
-      this.update({ error: '新しい会話を準備できませんでした。保存先を確認してください。' })
+      this.update({ error: '会話を準備できませんでした。保存先を確認してください。' })
     } finally {
       this.update({ creating: false })
     }
   }
-
-  edit(id: ThreadId | null, value: string, requireSave = false) {
+  edit(id: ThreadId, value: string) {
+    const item = this.item(id)
+    if (!item) return
     let error = ''
     try {
-      this.write(id === null ? homeKey : key(id, 'draft'), value)
-    } catch (reason) {
-      if (requireSave) throw reason
+      this.write(key(id, 'draft'), value)
+    } catch {
       error = saveError
     }
-    if (id === null) {
-      this.update({ homeDraft: value, error })
-      return
-    }
-    const item = this.item(id)
-    if (item) this.replace(id, { view: { ...item.view, draft: value }, error })
+    this.replace(id, { view: { ...item.view, draft: value }, error })
   }
-
+  configure(id: string, change: Partial<SendOptions>) {
+    const item = this.item(id)
+    if (!item) return
+    const options = { ...item.options, ...change }
+    let error = ''
+    if ('selection' in change) {
+      try {
+        this.write(id + ':model', options.selection ? JSON.stringify(options.selection) : '')
+      } catch {
+        error = saveError
+      }
+    }
+    this.replace(id, { options, error })
+  }
+  report(id: string, error: string) {
+    this.replace(id, { error })
+  }
   decide(id: ThreadId, turnId: number, next: Decision, allowUndo = true) {
     const item = this.item(id)
     if (
@@ -333,14 +438,17 @@ export class ThreadStore {
     this.decide(undo.threadId, undo.turnId, until !== null && !isFuture(until) ? null : undo.previous, false)
   }
 
-  private async command(id: ThreadId, execute: () => Promise<CommandResult>, clear?: string) {
+  private async command(id: ThreadId, execute: () => Promise<CommandResult>, clear?: Item) {
     const item = this.item(id)
     if (!item || item.pending) return
     this.replace(id, { pending: true, error: '' })
     try {
       const result = await execute()
       if (!result.ok) this.replace(id, { error: result.error })
-      else if (clear !== undefined && this.item(id)?.view.draft === clear) this.edit(id, '')
+      else if (clear) {
+        if (this.item(id)?.view.draft === clear.view.draft) this.edit(id, '')
+        if (this.item(id)?.options.files === clear.options.files) this.configure(id, { files: [] })
+      }
     } catch {
       this.replace(id, { error: 'アプリとの接続が切れました。画面を再読み込みしてください。' })
     } finally {
@@ -350,13 +458,19 @@ export class ThreadStore {
 
   async send(id: ThreadId) {
     const item = this.item(id)
-    if (!item || !item.view.draft.trim() || item.view.state === 'running') return
+    if (!item || (!item.view.draft.trim() && !item.options.files.length) || item.view.state === 'running')
+      return
     const { draft, lastId } = item.view
-    await this.command(id, () => this.bridge.send(id, draft, lastId), draft)
+    await this.command(id, () => this.bridge.send(id, draft, lastId, item.options), item)
   }
   async retry(id: ThreadId, turn: Turn) {
     if (turn.phase === 'failed' || turn.phase === 'cancelled') {
-      await this.command(id, () => this.bridge.send(id, turn.prompt.text, turn.id))
+      await this.command(id, () =>
+        this.bridge.send(id, turn.prompt.text, turn.id, {
+          ...this.item(id)!.options,
+          files: turn.options?.files ?? [],
+        }),
+      )
     }
   }
   async stop(id: ThreadId, turnId: number) {

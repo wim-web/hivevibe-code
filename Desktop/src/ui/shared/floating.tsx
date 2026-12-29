@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { usePhone } from '../device.ts'
 import { createPortal } from 'react-dom'
 import { Button, type ButtonProps } from './controls.tsx'
 
@@ -6,9 +7,9 @@ function clamp(value: number, size: number, viewport: number) {
   return Math.max(8, Math.min(value, viewport - size - 8))
 }
 
-function position(panel: HTMLElement, anchor: DOMRect, centered = false) {
+function position(panel: HTMLElement, anchor: DOMRect, centered = false, end = false) {
   const { offsetWidth: width, offsetHeight: height } = panel
-  const x = centered ? anchor.x + (anchor.width - width) / 2 : anchor.x
+  const x = end ? anchor.right - width : centered ? anchor.x + (anchor.width - width) / 2 : anchor.x
   const above = anchor.bottom + height + 14 > innerHeight && anchor.top > innerHeight - anchor.bottom
   panel.style.left = clamp(x, width, innerWidth) + 'px'
   panel.style.top = clamp(above ? anchor.top - height - 6 : anchor.bottom + 6, height, innerHeight) + 'px'
@@ -18,23 +19,30 @@ interface PopoverProps {
   trigger: ButtonProps
   label: string
   menu?: boolean
+  end?: boolean
   children: (close: () => void) => ReactNode
 }
 
-export function Popover({ trigger, label, menu, children }: PopoverProps) {
+export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
+  const phone = usePhone()
+  const drag = useRef<number | null>(null)
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const id = useId()
   function close() {
     setOpen(false)
-    anchor.current?.focus({ preventScroll: true })
+    if (!phone) anchor.current?.focus({ preventScroll: true })
   }
   useLayoutEffect(() => {
     if (!open) return
     const target = anchor.current!
     const box = panel.current!
-    const place = () => position(box, target.getBoundingClientRect())
+    const root = document.getElementById('root')
+    if (root && phone) root.inert = true
+    const place = () => {
+      if (!phone) position(box, target.getBoundingClientRect(), false, end)
+    }
     const outside = (event: Event) => {
       if (event.target instanceof Node && !target.contains(event.target) && !box.contains(event.target)) {
         setOpen(false)
@@ -46,15 +54,18 @@ export function Popover({ trigger, label, menu, children }: PopoverProps) {
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside)
     window.addEventListener('resize', place)
-    const first = box.querySelector<HTMLElement>('input,button:enabled')
+    const first = phone
+      ? box
+      : (box.querySelector<HTMLElement>('input') ?? box.querySelector<HTMLElement>('button:enabled'))
     ;(first ?? box).focus({ preventScroll: true })
     return () => {
+      if (root && phone) root.inert = false
       observer.disconnect()
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
       window.removeEventListener('resize', place)
     }
-  }, [open])
+  }, [open, phone, end])
   const role = menu ? 'menu' : 'dialog'
   return (
     <>
@@ -74,38 +85,61 @@ export function Popover({ trigger, label, menu, children }: PopoverProps) {
       />
       {open &&
         createPortal(
-          <div
-            ref={panel}
-            className="popover"
-            role={role}
-            id={id}
-            aria-label={label}
-            tabIndex={-1}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
-              if (event.key === 'Escape') {
-                event.stopPropagation()
+          <>
+            {phone && <div aria-hidden="true" className="sheet-backdrop" />}
+            <div
+              ref={panel}
+              className={phone ? 'popover bottom-sheet' : 'popover'}
+              role={role}
+              id={id}
+              aria-label={label}
+              tabIndex={-1}
+              onKeyDown={(event) => {
+                if (event.defaultPrevented || event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.stopPropagation()
+                  event.preventDefault()
+                  close()
+                  return
+                }
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+                if (event.target instanceof HTMLInputElement) return
+                const entries = [...event.currentTarget.querySelectorAll<HTMLElement>('input,button:enabled')]
+                if (!entries.length) return
                 event.preventDefault()
-                close()
-                return
-              }
-              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-              if (event.target instanceof HTMLInputElement) return
-              const entries = [...event.currentTarget.querySelectorAll<HTMLElement>('input,button:enabled')]
-              if (!entries.length) return
-              event.preventDefault()
-              const i = entries.indexOf(document.activeElement as HTMLElement)
-              const next =
-                event.key === 'Home'
-                  ? 0
-                  : event.key === 'End'
-                    ? entries.length - 1
-                    : (i + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length
-              entries[next]?.focus()
-            }}
-          >
-            {children(close)}
-          </div>,
+                const i = entries.indexOf(document.activeElement as HTMLElement)
+                const next =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? entries.length - 1
+                      : (i + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length
+                entries[next]?.focus()
+              }}
+            >
+              {phone && (
+                <header
+                  className="sheet-title"
+                  onPointerDown={(e) => {
+                    if ((e.target as HTMLElement).closest('button')) return
+                    drag.current = e.clientY
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                  }}
+                  onPointerUp={(e) => {
+                    if (drag.current !== null && e.clientY - drag.current > 40) close()
+                    drag.current = null
+                  }}
+                  onPointerCancel={() => (drag.current = null)}
+                >
+                  <strong>{label}</strong>
+                  <Button label="完了" variant="plain" onClick={close}>
+                    完了
+                  </Button>
+                </header>
+              )}
+              {children(close)}
+            </div>
+          </>,
           document.body,
         )}
     </>

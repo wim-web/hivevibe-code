@@ -20,7 +20,12 @@ export async function ready(page: Page, errors: string[]) {
     if (!request.url().startsWith('file:')) errors.push(request.url())
   })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('textbox').waitFor()
+  await page.locator('.overview,#thread').first().waitFor()
+  const first = page.getByRole('button', { name: '新しい会話', exact: true })
+  if (await first.isVisible()) {
+    await first.click()
+    await page.getByRole('textbox').waitFor()
+  }
 }
 
 export async function waitForTurn(page: Page, id: number, phase: Phase, threadId = 'local') {

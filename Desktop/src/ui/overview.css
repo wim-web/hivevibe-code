@@ -318,3 +318,33 @@
     padding: 0 var(--space-5) var(--space-7);
   }
 }
+
+.your-turn::before {
+  display: none;
+}
+.your-turn {
+  gap: var(--space-5);
+}
+.work-grid:has(> .work-card:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cells {
+  padding-bottom: var(--space-14);
+}
+.other-work .overview-title > svg {
+  display: block;
+}
+@media (min-width: 640px) {
+  .other-work {
+    grid-template-columns: 174px minmax(0, 1fr);
+  }
+  .your-turn:has(> .project-group:nth-child(2)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .your-turn:has(> .project-group:nth-child(2)) .work-title {
+    gap: var(--space-5);
+  }
+  .your-turn:has(> .project-group:nth-child(2)) .work-body {
+    padding-inline: var(--space-10);
+  }
+}

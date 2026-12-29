@@ -2,6 +2,9 @@ import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type Turn } from '../thread.ts'
+import { ThreadPill, type ThreadActions } from './overview.tsx'
+import type { ThreadView } from './thread-state.ts'
+import { Icon } from './shared/icons.tsx'
 import { Button, CopyButton } from './shared/controls.tsx'
 import { HandleButton, type Handling } from './handle-button.tsx'
 import { SnoozeButton } from './snooze-button.tsx'
@@ -48,6 +51,16 @@ const Exchange = memo(function Exchange({
   return (
     <article className="exchange" id={'turn-' + turn.id} tabIndex={-1}>
       <div className="prompt" aria-label="あなた">
+        {!!turn.options?.files.length && (
+          <div className="atts">
+            {turn.options.files.map((f, i) => (
+              <span key={i} className="att">
+                <Icon name="file" size={14} />
+                <span className="ellipsis">{f.name}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {turn.prompt.text}
         <CopyButton label="依頼をコピー" text={() => turn.prompt.text} />
       </div>
@@ -83,6 +96,8 @@ const Exchange = memo(function Exchange({
 export const Transcript = memo(function Transcript({
   turns,
   position,
+  related,
+  actions,
   retry,
   pending,
   state,
@@ -90,6 +105,8 @@ export const Transcript = memo(function Transcript({
   until,
   choose,
 }: Handling & {
+  related?: ThreadView[]
+  actions: ThreadActions
   until: number | null
   choose: (decision: Decision) => boolean
   turns: Turn[]
@@ -102,6 +119,11 @@ export const Transcript = memo(function Transcript({
   const initial = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
   const last = turns.at(-1)
+  // Resolve references locally. A model never receives another conversation implicitly.
+  const links =
+    last?.phase === 'completed'
+      ? related?.filter((t) => t.lastId && t.name.length >= 3 && last.reply?.text.includes(t.name))
+      : undefined
 
   function jump() {
     const scroller = viewport.current
@@ -164,6 +186,13 @@ export const Transcript = memo(function Transcript({
             {turns.map((turn) => (
               <Exchange key={turn.id} turn={turn} canRetry={!pending && turn === last} retry={retry} />
             ))}
+            {!!links?.length && (
+              <div className="pills" aria-label="関連する作業">
+                {links.map((t) => (
+                  <ThreadPill key={t.id} thread={t} actions={actions} />
+                ))}
+              </div>
+            )}
             {(state === 'attention' || state === 'failed') && (
               <div className="finish">
                 <SnoozeButton choose={choose} />

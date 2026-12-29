@@ -90,3 +90,51 @@
   font-size: var(--type-ui);
   border-radius: var(--radius-tab);
 }
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.popover.bottom-sheet {
+  inset: auto 0 calc(100dvh - var(--viewport-top, 0px) - var(--usable-height, 100dvh));
+  max-height: calc(var(--usable-height, 100dvh) - 48px);
+  width: 100%;
+  max-width: none;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  padding: 0 var(--space-12) max(var(--space-14), env(safe-area-inset-bottom));
+  animation: arrive var(--appear) var(--ez);
+}
+.sheet-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper);
+  padding: var(--space-12) var(--space-4) 0;
+  font-size: var(--type-title);
+  touch-action: none;
+}
+.sheet-title::before {
+  content: '';
+  position: absolute;
+  top: var(--space-8);
+  height: 4px;
+  width: 36px;
+  background: var(--line2);
+  left: 50%;
+  translate: -50% 0;
+  border-radius: var(--radius-pill);
+}
+.sheet-title .button {
+  height: 44px;
+  min-width: 44px;
+  font-size: var(--type-body);
+  font-weight: var(--weight-label);
+}
+.bottom-sheet .button-menu {
+  min-height: 44px;
+}

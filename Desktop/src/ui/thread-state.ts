@@ -1,10 +1,11 @@
-import type { ThreadId, ThreadSummary } from '../thread.ts'
+import type { Scope, ThreadId, ThreadSummary } from '../thread.ts'
 import { deadline, type Decision } from './snooze.ts'
 
 export type ThreadState = 'idle' | 'running' | 'attention' | 'handled' | 'later' | 'failed'
 export type { Decision } from './snooze.ts'
 
 export interface ThreadView {
+  scope?: Scope
   id: ThreadId
   name: string
   state: ThreadState
@@ -42,8 +43,12 @@ export function describeThread(
             : 'failed'
   }
   return {
+    scope: summary.scope,
     id: summary.id,
-    name: name || (number === 1 ? '新しい会話' : '新しい会話 ' + number),
+    name:
+      name ||
+      (summary.scope && summary.scope.role !== 'task' ? '新しい相談' : null) ||
+      (number === 1 ? '新しい会話' : '新しい会話 ' + number),
     lastId: summary.lastId,
     state,
     model: summary.model,
@@ -52,4 +57,15 @@ export function describeThread(
     draft,
     until: state === 'later' ? deadline(decision) : null,
   }
+}
+
+export function isChat(t: ThreadView) {
+  return t.scope?.role === 'assistant' || t.scope?.role === 'coordinator'
+}
+export function areaOf(t: ThreadView): string | undefined {
+  if (t.scope?.role === 'assistant') return undefined
+  return t.scope?.project ?? ''
+}
+export function areaName(path?: string) {
+  return path === undefined ? '全体' : path ? path.split('/').at(-1) || path : 'プロジェクトなし'
 }

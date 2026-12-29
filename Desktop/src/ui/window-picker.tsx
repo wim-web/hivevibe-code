@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SearchHit } from '../thread.ts'
 import type { ThreadView } from './thread-state.ts'
-import { needsResponse } from './thread-state.ts'
+import { areaName, areaOf, isChat, needsResponse } from './thread-state.ts'
 import { formatTime } from './snooze.ts'
 import { Button, TextField } from './shared/controls.tsx'
 import { Icon } from './shared/icons.tsx'
@@ -53,9 +53,11 @@ export function WindowPicker({
   const match = (thread: ThreadView) =>
     !term ||
     latest.has(thread.id) ||
-    [thread.name, thread.draft, thread.model].some((value) => value?.toLowerCase().includes(term))
+    [thread.name, thread.draft, thread.model, areaName(areaOf(thread)), thread.scope?.role].some((value) =>
+      value?.toLowerCase().includes(term),
+    )
   const visible = tabs.filter(match)
-  const closed = term || !tabs.length ? threads.filter((t) => !tabIds.has(t.id) && match(t)) : []
+  const closed = threads.filter((t) => !tabIds.has(t.id) && match(t) && (!!term || !tabs.length || isChat(t)))
   const results = [...visible, ...closed]
   const selected = cursor === null ? null : Math.max(0, Math.min(cursor, results.length - 1))
   const resultsKey = visible.map((t) => t.id + ':' + t.state).join(',')
@@ -164,7 +166,7 @@ export function WindowPicker({
             </section>
           )}
           {!!closed.length && (
-            <div className="pills" aria-label="閉じている会話">
+            <div className="pills" aria-label="その他の会話">
               {closed.map((thread, index) => (
                 <div className={selected === index + visible.length ? 'picked' : ''} key={thread.id}>
                   <ThreadPill thread={thread} actions={{ ...actions, open: () => choose(thread) }} />

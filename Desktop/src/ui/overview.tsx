@@ -1,12 +1,12 @@
-import { useState } from 'react'
+import { useState, useRef, useLayoutEffect } from 'react'
 import type { Layout } from './layout.ts'
+import { usePhone } from './device.ts'
 import { Button } from './shared/controls.tsx'
 import { Icon, ProjectIcon } from './shared/icons.tsx'
 import { ThreadFace } from './agent.tsx'
 import { HandleButton } from './handle-button.tsx'
 import { SnoozeButton } from './snooze-button.tsx'
-import { needsResponse, type Decision, type ThreadView } from './thread-state.ts'
-import { project } from './workspace.tsx'
+import { areaName, areaOf, needsResponse, type Decision, type ThreadView } from './thread-state.ts'
 
 export interface ThreadActions {
   open: (id: string, turnId?: number) => void
@@ -14,11 +14,11 @@ export interface ThreadActions {
   stop: (id: string, turnId: number) => void
 }
 
-export function ProjectHeading({ open }: { open: () => void }) {
+export function ProjectHeading({ open, area }: { open: () => void; area?: string }) {
   return (
-    <Button variant="plain" label={project} className="overview-title" onClick={open}>
+    <Button variant="plain" label={areaName(area) + ' の一覧'} className="overview-title" onClick={open}>
       <ProjectIcon />
-      {project}
+      <span className="ellipsis">{areaName(area)}</span>
       <Icon name="chevron" />
     </Button>
   )
@@ -90,6 +90,20 @@ export function TextPreview() {
 }
 
 function ThreadCard({ thread, actions }: { thread: ThreadView; actions: ThreadActions }) {
+  const phone = usePhone()
+  const snooze = (
+    <>
+      {' '}
+      <Button
+        icon="clock"
+        label="あとで見る"
+        hint="あとで見る（期限なし）"
+        size={15}
+        onClick={() => actions.decide(thread.id, thread.lastId, 'later')}
+      />
+      <SnoozeButton placement="card" choose={(value) => actions.decide(thread.id, thread.lastId, value)} />
+    </>
+  )
   return (
     <article className={'work-card ' + thread.state}>
       <TextPreview />
@@ -104,17 +118,7 @@ function ThreadCard({ thread, actions }: { thread: ThreadView; actions: ThreadAc
           >
             <span>{thread.name}</span>
           </Button>
-          <Button
-            icon="clock"
-            label="あとで見る"
-            hint="あとで見る（期限なし）"
-            size={15}
-            onClick={() => actions.decide(thread.id, thread.lastId, 'later')}
-          />
-          <SnoozeButton
-            placement="card"
-            choose={(value) => actions.decide(thread.id, thread.lastId, value)}
-          />
+          {!phone && snooze}
         </div>
         <p className="work-result">{thread.preview}</p>
         <div className="work-actions">
@@ -124,6 +128,7 @@ function ThreadCard({ thread, actions }: { thread: ThreadView; actions: ThreadAc
             compact
             markHandled={() => actions.decide(thread.id, thread.lastId, 'handled')}
           />
+          {phone && snooze}
         </div>
       </div>
     </article>
@@ -134,57 +139,133 @@ export function ThreadOverview({
   threads,
   grouping,
   actions,
-  resume,
+  area,
+  board,
+  offsets,
 }: {
   threads: ThreadView[]
   grouping: Layout['grouping']
   actions: ThreadActions
-  resume: () => void
+  area?: string
+  board: (area: string) => void
+  offsets: Map<string, number>
 }) {
+  const pane = useRef<HTMLElement>(null)
+  const slot = JSON.stringify([area, grouping])
+  useLayoutEffect(() => {
+    const el = pane.current!
+    el.scrollTop = offsets.get(slot) ?? 0
+    return () => {
+      offsets.set(slot, el.scrollTop)
+    }
+  }, [slot, offsets])
   // While pointing at a target, keep newly completed jobs in their own slots.
   // They still get the attention color and count immediately.
   const [fixed, setFixed] = useState<Set<string> | null>(null)
   const cards = threads.filter((thread) => needsResponse(thread) && (!fixed || fixed.has(thread.id)))
   const expanded = new Set(cards.map((t) => t.id))
   const small = threads.filter((t) => !expanded.has(t.id))
-  const head = <ProjectHeading open={resume} />
-  const large = cards.map((t) => <ThreadCard key={t.id} thread={t} actions={actions} />)
-  const pills = small.length > 0 && (
-    <div className="pills">
-      {small.map((t) => (
-        <ThreadPill thread={t} key={t.id} actions={actions} />
-      ))}
-    </div>
-  )
-  return (
-    <main className="viewport overview" aria-label="会話の一覧">
-      <div className="cells" onPointerEnter={() => setFixed(expanded)} onPointerLeave={() => setFixed(null)}>
-        {grouping === 'project' ? (
-          <section className="project-group">
-            {head}
-            <div className="work-grid">
-              {large}
-              {pills}
-            </div>
-          </section>
+
+  const groups = [...new Set(threads.map((t) => areaOf(t)!))]
+  const section = (path: string, kind: 'all' | 'due' | 'rest') => {
+    const large = kind === 'rest' ? [] : cards.filter((t) => areaOf(t) === path)
+    const rest = kind === 'due' ? [] : small.filter((t) => areaOf(t) === path)
+    if (!large.length && !rest.length) return null
+    const pills = rest.length > 0 && (
+      <div className="pills">
+        {rest.map((t) => (
+          <ThreadPill key={t.id} thread={t} actions={actions} />
+        ))}
+      </div>
+    )
+    return (
+      <section className={kind === 'rest' ? 'project-group other-work' : 'project-group'} key={path}>
+        <ProjectHeading area={path} open={() => board(path)} />
+        {kind === 'rest' ? (
+          pills
         ) : (
+          <div className="work-grid">
+            {large.map((t) => (
+              <ThreadCard key={t.id} thread={t} actions={actions} />
+            ))}
+            {pills}
+          </div>
+        )}
+      </section>
+    )
+  }
+  return (
+    <main
+      className={'viewport overview' + (area !== undefined ? ' local-board' : '')}
+      ref={pane}
+      aria-label="会話の一覧"
+    >
+      <div
+        className="cells"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch') setFixed(expanded)
+        }}
+        onPointerLeave={() => setFixed(null)}
+      >
+        {area !== undefined ? (
           <>
-            {large.length > 0 && (
-              <section className="your-turn" aria-label="あなたの番">
+            {!!cards.length && (
+              <section className="your-turn">
                 <div className="project-group">
-                  {head}
-                  <div className="work-grid">{large}</div>
+                  <div className="overview-title">あなたの番</div>
+                  <div className="work-grid">
+                    {cards.map((t) => (
+                      <ThreadCard key={t.id} thread={t} actions={actions} />
+                    ))}
+                  </div>
                 </div>
               </section>
             )}
-            {pills && (
-              <section className="other-work project-group" aria-label="そのほか">
-                {head}
-                {pills}
+            {!!small.length && (
+              <section className="work-lines">
+                <div className="overview-title">{cards.length ? 'ほかの作業' : '作業一覧'}</div>
+                {small.map((t) =>
+                  t.state === 'later' ? (
+                    <ThreadPill key={t.id} thread={t} actions={actions} />
+                  ) : (
+                    <Button
+                      key={t.id}
+                      className="work-detail"
+                      variant="plain"
+                      label={t.name}
+                      onClick={() => actions.open(t.id)}
+                    >
+                      <ThreadFace thread={t} />
+                      <span className="summary">
+                        <strong className="ellipsis">{t.name}</strong>
+                        <small className="ellipsis">
+                          {t.draft
+                            ? '下書き　' + t.draft
+                            : t.state === 'running'
+                              ? '返答中'
+                              : t.preview || 'まだメッセージはありません'}
+                        </small>
+                      </span>
+                      <Icon name="chevron" size={15} />
+                    </Button>
+                  ),
+                )}
               </section>
             )}
           </>
+        ) : grouping === 'project' ? (
+          groups.map((g) => section(g, 'all'))
+        ) : (
+          <>
+            {!!cards.length && (
+              <section className="your-turn" aria-label="あなたの番">
+                {groups.map((g) => section(g, 'due'))}
+              </section>
+            )}
+            {groups.map((g) => section(g, 'rest'))}
+          </>
         )}
+        {!threads.length && <p className="empty">まだ作業はありません</p>}
       </div>
     </main>
   )

@@ -1,4 +1,11 @@
 const paths = {
+  file: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM9 14h6M12 11v6',
+  list: 'M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1',
+  compose:
+    'M13 5H5a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h12a2 2 0 0 0 2-2v-8M17 3a2.4 2.4 0 0 1 3.4 3.4l-9.3 9.3L7 17l1.2-4.1Z',
+  zap: 'M13 2 3 14h8l-1 8 11-13h-8z',
+  history: 'M3 12a9 9 0 1 1 2.7 6.4M3 4v8h7M12 7v5l3 2',
+  star: 'M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.75 5.82 21 7 14.14 2 9.27l6.91-1.01Z',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
   hex: 'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z',
   me: 'M16.5 8a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M20 21a8 8 0 0 0-16 0',
@@ -30,7 +37,7 @@ export function Icon({ name, size = 16, stroke = 1.9 }: { name: IconName; size?:
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill={name === 'stop' ? 'currentColor' : 'none'}
+      fill={name === 'stop' || name === 'zap' ? 'currentColor' : 'none'}
       stroke="currentColor"
       strokeWidth={stroke}
       strokeLinecap="round"
@@ -57,8 +64,8 @@ export function ProjectIcon() {
 }
 
 export function AgentIcon({ model, size = 14 }: { model?: string | null; size?: number }) {
-  const claude = model?.toLowerCase().includes('claude')
-  const codex = model?.toLowerCase().includes('codex')
+  const claude = /claude|anthropic/i.test(model ?? '')
+  const codex = /codex|openai|^gpt-/i.test(model ?? '')
   return (
     <svg
       width={size}

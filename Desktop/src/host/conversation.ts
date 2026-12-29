@@ -1,3 +1,4 @@
+import { validOptions, type SendOptions } from '../settings.ts'
 import { isActive, summarize, MAX_INPUT, type CommandResult, type Thread, type Turn } from '../thread.ts'
 import { ConversationError, type Harness } from './harness.ts'
 import type { ThreadHistory } from './history.ts'
@@ -31,12 +32,20 @@ export class Conversation {
     }
   }
 
+  get scope() {
+    return this.history.scope
+  }
+
   get running() {
     return isActive(this.last)
   }
 
   summary() {
-    return summarize(this.history.id, this.history.firstPrompt(), this.history.lastModel(), this.last)
+    return {
+      ...summarize(this.history.id, this.history.firstPrompt(), this.history.lastModel(), this.last),
+      scope: this.history.scope,
+      selection: this.last?.options?.selection,
+    }
   }
 
   read(): Thread {
@@ -45,8 +54,10 @@ export class Conversation {
     return thread
   }
 
-  send(text: string, after: number): CommandResult {
-    if (typeof text !== 'string' || !text.trim() || text.length > MAX_INPUT) {
+  send(text: string, after: number, options?: SendOptions): CommandResult {
+    if (options !== undefined && !validOptions(options))
+      return { ok: false, error: '添付または送信設定を確認してください。' }
+    if (typeof text !== 'string' || (!text.trim() && !options?.files.length) || text.length > MAX_INPUT) {
       return { ok: false, error: '1〜120,000文字で入力してください。' }
     }
     if (this.closing || after !== (this.last?.id ?? 0)) return rejected
@@ -56,6 +67,7 @@ export class Conversation {
     const turn: Turn = {
       id,
       phase,
+      ...(options ? { options } : {}),
       agent: { harness: this.harness.name, model: null },
       prompt: { role: 'user', text },
       reply: null,
@@ -84,6 +96,8 @@ export class Conversation {
     try {
       const context = await this.harness.run({
         prompt: turn.prompt.text,
+        options: turn.options,
+        scope: this.history.scope,
         session,
         signal,
         progress: ({ type, text, model }) => {
@@ -122,7 +136,9 @@ export class Conversation {
       this.active?.abort()
     }
     this.last = next
-    this.publish(next)
+    // The first event and explicit transcript reads already carry the attachments.
+    // Avoid cloning megabytes of file contents for each text delta.
+    this.publish(next.options?.files.length ? { ...next, options: undefined } : next)
     return true
   }
 

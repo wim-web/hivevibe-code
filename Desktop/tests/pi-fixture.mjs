@@ -5,7 +5,26 @@ import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const args = process.argv.slice(2)
-if (args[args.indexOf('--mode') + 1] !== 'rpc' || !args.includes('--no-tools')) process.exit(2)
+if (args[args.indexOf('--mode') + 1] !== 'rpc' || (!args.includes('--no-tools') && !args.includes('-e')))
+  process.exit(2)
+const models = [
+  {
+    provider: 'anthropic',
+    id: 'fixture',
+    name: 'Claude Fixture',
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null },
+  },
+  {
+    provider: 'openai-codex',
+    id: 'gpt-fixture',
+    name: 'GPT-Fixture',
+    api: 'openai-codex-responses',
+    reasoning: true,
+    thinkingLevelMap: { off: null, xhigh: 'xhigh', max: 'max' },
+  },
+]
+const model = models.find((m) => args.includes(m.provider + '/' + m.id)) ?? models[0]
 const file = args[args.indexOf('--session') + 1]
 const history = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
 const event = (value) => process.stdout.write(JSON.stringify(value) + '\n')
@@ -27,8 +46,30 @@ const assistant = (text, reason, error) =>
 
 async function receive({ type, id, message }) {
   const response = (data) => event({ id, type: 'response', command: type, success: true, data })
+  if (type === 'get_available_models') {
+    response({ models })
+    return
+  }
   if (type === 'get_state') {
-    response({ model: { id: 'fixture' }, messageCount: history.length })
+    if (args.includes('-e')) {
+      const extension = await import(args[args.indexOf('-e') + 1])
+      const events = {}
+      extension.default({ on: (name, callback) => (events[name] = callback) })
+      events.session_start(
+        {},
+        { ui: { notify: (message) => event({ type: 'extension_ui_request', method: 'notify', message }) } },
+      )
+      if (events.before_provider_request)
+        appendFileSync(
+          'tiers',
+          JSON.stringify(events.before_provider_request({ payload: { model: model.id } })) + '\n',
+        )
+    }
+    response({
+      model,
+      thinkingLevel: args.includes('--thinking') ? args[args.indexOf('--thinking') + 1] : 'medium',
+      messageCount: history.length,
+    })
     return
   }
   if (type === 'abort') {

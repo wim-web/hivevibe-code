@@ -16,8 +16,8 @@ const displays = [
   [390, 'light'],
 ] as const
 
-// Render the tracked original in the same Chromium as the app. The only
-// modifications remove the demo controls outside the simulated product window.
+// Render the tracked original in the same Chromium as the app. The split navigation reserves
+// 68px for Back. The rest of the tab strip still follows the original mock.
 async function measure(page: Page, reference: boolean, empty: boolean) {
   return page.evaluate(
     ({ reference, empty }) => {
@@ -96,10 +96,10 @@ async function measure(page: Page, reference: boolean, empty: boolean) {
         tab: [tab.y, tab.height, tab.size, tab.radius],
         composer: part('.pane .comp', '.composer'),
         input: part('.pane .comp textarea', '.composer textarea'),
-        attach: part('.pane .comp [data-a^="add:"]', '.composer [aria-label="添える"]'),
-        terminal: part('.pane .comp [data-a^="term:"]', '.composer [aria-label="端末"]'),
+        attach: part('.pane .comp [data-a^="add:"]', '.composer [aria-label="ファイルを添付"]'),
+
         mic: part('.pane .comp .mic', '.composer [aria-label="話す"]'),
-        agent: part('.pane .comp .ai', '.composer .agent'),
+        settings: part('.pane .comp .ai', '.composer .prefs'),
         send: [button.x, button.y, button.height, button.width, button.radius],
       }
     },
@@ -124,7 +124,8 @@ async function openMock(app: ElectronApplication) {
   const mock = await created
   mock.setDefaultTimeout(5000)
   await mock.addStyleTag({
-    content: '#demo{display:none}#hvc{height:100vh;grid-template-rows:minmax(0,1fr)}',
+    content:
+      '#demo{display:none}#bar .lo{margin-left:68px}#hvc{height:100vh;grid-template-rows:minmax(0,1fr)}',
   })
   await mock.emulateMedia({ reducedMotion: 'reduce' })
   return mock
@@ -187,6 +188,25 @@ test(
           const inset = Math.max(0, (await controlsEnd()) - expected.bee.x)
           expected.bee.x += inset
           expected.mark.x += inset
+          // The composer no longer has a terminal button. The settings occupy the
+          // old model slot, or a dedicated 32px row with a 1px gap on narrow screens.
+          const compact = expected.composer.width <= 485
+          expected.input.x = expected.attach.x + expected.attach.width + 1
+          const end = expected.mic.x - 1
+          if (compact) {
+            expected.composer.y -= 33
+            expected.composer.height += 33
+            if (expected.pane.bee) expected.pane.bee.y -= 16.5
+            expected.settings.x = expected.attach.x
+            expected.settings.width = expected.composer.width - 12
+            expected.settings.y -= 33
+          } else {
+            assert.ok(actual.settings.width > 120 && actual.settings.width < 350)
+            expected.settings.width = actual.settings.width
+            expected.settings.x = end - actual.settings.width
+          }
+          expected.settings.radius = '0px'
+          expected.input.width = (compact ? end : expected.settings.x - 1) - expected.input.x
           for (const key of Object.keys(actual) as (keyof typeof actual)[])
             assert.deepEqual(actual[key], expected[key])
         }
@@ -231,22 +251,30 @@ async function measureWorkspace(page: Page, reference: boolean, mode: 'tabs' | '
         }
       }
       if (mode === 'home') {
+        // The approved desktop mode bar replaces the overview composer.
+        const offset = reference ? 49 : 0
         const cards = nodes('.tz.me .card', '.your-turn .work-card')
         const compact = nodes('.tz .pill', '.other-work .thread-pill').find((p) => p.width > 80)!
         // Approved B puts the arrow in the original clock slot. The clock
         // keeps the same size and moves one button plus a 1px gap to the left.
         const clock = nodes('.tz.me .ct .ib', '.your-turn .work-title [aria-label="あとで見る"]')[0]!
+        const title = nodes('.tz.me .ph', '.your-turn .overview-title')[0]!
         const snooze = nodes('.tz.me .ct .ib', '.your-turn .work-title .snooze-trigger')[0]!
         return {
           cards: cards.slice(0, 2).map(({ x, width, radius, color }) => ({ x, width, radius, color })),
-          cardTop: cards[0]?.y,
-          title: nodes('.tz.me .ph', '.your-turn .overview-title')[0],
+          cardTop: cards[0]!.y + offset,
+          title: { ...title, y: title.y + offset },
           small: [compact.height, compact.radius],
-          group: nodes('.cw.hm .grp', '.home-composer .grouping')[0],
-          field: nodes('.cw.hm .comp', '.home-composer .composer')[0],
-          input: nodes('.cw.hm textarea', '.home-composer textarea')[0],
-          clock: reference ? { ...clock, x: clock.x - clock.width - 1 } : clock,
-          snooze,
+          group: reference
+            ? [76, 34, 47]
+            : Array.from(document.querySelectorAll<HTMLElement>('.modebar .list-sort')).flatMap((g) => [
+                g.offsetWidth,
+                g.offsetHeight,
+                g.getBoundingClientRect().y,
+              ]),
+          hasComposer: reference ? false : !!document.querySelector('.composer'),
+          clock: reference ? { ...clock, y: clock.y + offset, x: clock.x - clock.width - 1 } : clock,
+          snooze: { ...snooze, y: snooze.y + offset },
         }
       }
       return {

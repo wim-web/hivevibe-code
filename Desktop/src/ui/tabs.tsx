@@ -181,7 +181,7 @@ export function Tabs({ tabs, selected, open, close, move, create, creating }: Pr
         ref={row}
         className="thread-tabs"
         role="tablist"
-        aria-label="プロジェクトなし"
+        aria-label="開いている作業"
         onPointerMove={dragTab}
         onPointerUp={(event) => end(event, true)}
         onPointerCancel={(event) => end(event, false)}

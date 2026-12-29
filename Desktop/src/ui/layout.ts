@@ -6,6 +6,8 @@ export interface Layout {
   overview: boolean
   grouping: 'me' | 'project'
   closed: ThreadId[]
+  area?: string
+  chat?: ThreadId
 }
 
 export function restoreLayout(ids: ThreadId[], saved: string | null): Layout {

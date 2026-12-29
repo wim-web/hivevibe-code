@@ -11,14 +11,15 @@ import { createRoot } from 'react-dom/client'
 import type { LifecycleBridge, ThreadBridge, Turn } from '../thread.ts'
 import { Button } from './shared/controls.tsx'
 import { Confirmation, Tooltips } from './shared/floating.tsx'
-import { WorkspaceBar, type Navigation } from './workspace.tsx'
+import { WorkspaceBar, Modes, type Navigation } from './workspace.tsx'
 import { Composer } from './composer.tsx'
 import { Transcript } from './transcript.tsx'
 import { ThreadStore, type Item } from './store.ts'
 import { ThreadOverview, type ThreadActions } from './overview.tsx'
 import { WindowPicker } from './window-picker.tsx'
 import type { Decision } from './snooze.ts'
-import { needsResponse, type ThreadView } from './thread-state.ts'
+import { PhoneContext, usePhone, useDevice } from './device.ts'
+import { areaOf, isChat, needsResponse, type ThreadView } from './thread-state.ts'
 
 declare global {
   interface Window {
@@ -39,11 +40,16 @@ function ThreadPanel({
   item,
   position,
   target,
+  actions,
+  work,
 }: {
   item: Item
   position: Position
   target: Destination | null
+  actions: ThreadActions
+  work: ThreadView[]
 }) {
+  const phone = usePhone()
   const { view, turns, pending, error } = item
   const { id, state, model, draft, lastId } = view
   const input = useRef<HTMLTextAreaElement>(null)
@@ -65,8 +71,8 @@ function ThreadPanel({
       const el = document.getElementById('turn-' + target.turnId)
       el?.scrollIntoView({ block: 'center' })
       el?.focus({ preventScroll: true })
-    } else input.current?.focus({ preventScroll: true })
-  }, [target, turns, id])
+    } else if (!phone) input.current?.focus({ preventScroll: true })
+  }, [target, turns, id, phone])
   const markHandled = useCallback(
     (turn: number | null) => {
       store.decide(id, lastId, turn === null ? null : 'handled')
@@ -77,23 +83,28 @@ function ThreadPanel({
   const retry = useCallback(
     (turn: Turn) => {
       void store.retry(id, turn)
-      input.current?.focus()
+      if (phone) input.current?.blur()
+      else input.current?.focus()
     },
-    [id],
+    [id, phone],
   )
   function send() {
     void store.send(id)
-    input.current?.focus()
+    if (phone) input.current?.blur()
+    else input.current?.focus()
   }
   function stop() {
     void store.stop(id, lastId)
-    input.current?.focus()
+    if (phone) input.current?.blur()
+    else input.current?.focus()
   }
   return (
     <div id="thread" role="tabpanel" aria-label={view.name}>
       {turns ? (
         <Transcript
           turns={turns}
+          related={isChat(view) ? work : undefined}
+          actions={actions}
           position={position}
           retry={retry}
           pending={pending}
@@ -116,13 +127,25 @@ function ThreadPanel({
       <Composer
         input={input}
         draft={draft}
-        edit={(value, requireSave) => store.edit(id, value, requireSave)}
+        edit={(value) => store.edit(id, value)}
         send={send}
         stop={state === 'running' ? stop : undefined}
         pending={pending}
-        empty={lastId === 0}
+        placeholder={
+          isChat(view)
+            ? lastId
+              ? '相談を続ける'
+              : view.scope?.role === 'assistant'
+                ? 'Assistant に相談する'
+                : 'Coordinator に相談する'
+            : lastId
+              ? '続けて伝える'
+              : '何をしますか？'
+        }
+        options={item.options}
+        update={(change) => store.configure(id, change)}
+        report={(error) => store.report(id, error)}
         model={model}
-        reply={turns?.at(-1)?.reply?.text}
         error={error}
       />
     </div>
@@ -154,7 +177,7 @@ function QuitConfirmation({ items, tabs }: { items: Item[]; tabs: string[] }) {
           {active.map(({ view }) => (
             <li key={view.id}>
               <span className="ellipsis">{view.name}</span>
-              {!tabs.includes(view.id) && <small>タブは閉じています</small>}
+              {!isChat(view) && !tabs.includes(view.id) && <small>タブは閉じています</small>}
             </li>
           ))}
         </ul>
@@ -221,11 +244,12 @@ function SnoozeTimer({ views, nav, muted }: { views: ThreadView[]; nav: Navigati
 }
 
 function App() {
+  const phone = useDevice()
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const { items, layout, undo, loading, failed, creating, error, homeDraft } = snapshot
+  const { items, layout, undo, loading, failed, creating, error } = snapshot
   const [windows, setWindows] = useState(false)
   const [target, setTarget] = useState<Destination | null>(null)
-  const homeInput = useRef<HTMLTextAreaElement>(null)
+  const offsets = useRef(new Map<string, number>())
   const positions = useRef(new Map<string, Position>())
   useEffect(() => store.connect(), [])
   useEffect(() => {
@@ -233,6 +257,14 @@ function App() {
     const timer = setTimeout(() => store.dismissUndo(), 6000)
     return () => clearTimeout(timer)
   }, [undo])
+  const views = useMemo(() => items.map((i) => i.view), [items])
+  const byId = new Map(items.map((item) => [item.view.id, item]))
+  const chosen = layout.overview ? layout.chat : layout.selected
+  const selected = chosen ? byId.get(chosen) : undefined
+  const area = selected ? areaOf(selected.view) : layout.area
+  const work = views.filter((t) => !isChat(t) && (area === undefined || areaOf(t) === area))
+  const allTabs = layout.tabs.map((id) => byId.get(id)!.view)
+  const tabs = allTabs.filter((t) => areaOf(t) === area)
   const nav = useMemo<Navigation>(
     () => ({
       open(id, turnId) {
@@ -251,7 +283,30 @@ function App() {
       create() {
         setWindows(false)
         setTarget(null)
-        void store.create()
+        void store.create(area)
+      },
+      board(project) {
+        setWindows(false)
+        setTarget(null)
+        store.overview(project)
+      },
+      consult(project, fresh) {
+        setWindows(false)
+        setTarget(null)
+        void store.consult(project, fresh)
+      },
+      folder() {
+        setWindows(false)
+        setTarget(null)
+        void store.openProject()
+      },
+      back() {
+        setTarget(null)
+        setWindows(false)
+        store.back()
+      },
+      group(grouping) {
+        store.group(grouping)
       },
       showOverview() {
         setWindows(false)
@@ -263,7 +318,7 @@ function App() {
         setWindows((active) => !active)
       },
     }),
-    [],
+    [area],
   )
   const actions = useMemo<ThreadActions>(
     () => ({
@@ -275,35 +330,31 @@ function App() {
     }),
     [nav],
   )
-  const views = useMemo(() => items.map((item) => item.view), [items])
-  const byId = new Map(items.map((item) => [item.view.id, item]))
-  const tabs = layout.tabs.map((id) => byId.get(id)!.view)
-  const selected = layout.selected ? byId.get(layout.selected) : undefined
-  function resume() {
-    const id = layout.selected ?? layout.closed.at(-1) ?? views[0]?.id
-    if (id) nav.open(id)
-    else nav.create()
-  }
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
-        document.querySelector('dialog[open]')
+        document.querySelector('dialog[open],.popover')
       )
         return
       const key = event.key.toLowerCase()
       const command = event.metaKey && !event.altKey && !event.ctrlKey
-      const { tabs, selected, overview } = layout
+      const { selected, overview } = layout
+      const ids = tabs.map((t) => t.id)
       let action: (() => void) | undefined
       if (key === 'escape' && windows) action = nav.toggleWindows
-      else if (key === 'escape' && overview && selected) action = () => nav.open(selected)
-      else if (event.ctrlKey && key === 'tab' && tabs.length) {
-        const index = selected ? tabs.indexOf(selected) : 0
-        action = () => nav.open(tabs[(index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length]!)
+      else if (key === 'escape' && overview && layout.chat && !(event.target instanceof HTMLTextAreaElement))
+        action = nav.back
+      else if (key === 'escape' && overview && !layout.chat && area !== undefined) action = nav.showOverview
+      else if (key === 'escape' && overview && !layout.chat && selected) action = () => nav.open(selected)
+      else if (event.ctrlKey && key === 'tab' && ids.length) {
+        const index = selected ? ids.indexOf(selected) : 0
+        action = () => nav.open(ids[(index + (event.shiftKey ? -1 : 1) + ids.length) % ids.length]!)
       } else if (command) {
-        if (key === 'n' && !event.shiftKey) action = nav.create
+        if (key === 'n' && !event.shiftKey)
+          action = overview && layout.chat ? () => nav.consult(area, true) : nav.create
         else if (key === 'w' && !event.shiftKey && selected && !overview && !windows)
           action = () => nav.close(selected)
         else if (key === 't' && event.shiftKey)
@@ -320,7 +371,7 @@ function App() {
         )
           action = nav.showOverview
         else if (/^[1-9]$/.test(key)) {
-          const id = tabs[Number(key) - 1]
+          const id = ids[Number(key) - 1]
           if (id) action = () => nav.open(id)
         } else if (
           key === 'z' &&
@@ -338,7 +389,7 @@ function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [nav, layout, windows, undo])
+  }, [nav, layout, windows, undo, tabs, area])
 
   if (failed)
     return (
@@ -352,58 +403,62 @@ function App() {
   if (loading) return null
   if (selected && !positions.current.has(selected.view.id))
     positions.current.set(selected.view.id, { top: null })
+  const history = layout.overview ? store.history(area).map((i) => i.view) : []
+  const modes = !windows && layout.overview && (
+    <Modes
+      nav={nav}
+      area={area}
+      current={selected?.view}
+      history={history}
+      grouping={layout.grouping}
+      creating={creating}
+    />
+  )
   return (
-    <>
+    <PhoneContext.Provider value={phone}>
       <WorkspaceBar
         threads={views}
-        resume={resume}
         tabs={tabs}
         selected={selected?.view}
+        area={area}
         overview={layout.overview}
         windows={windows}
         creating={creating}
         nav={nav}
       />
-      {windows ? (
-        <WindowPicker
-          threads={views}
-          tabs={tabs}
-          current={layout.selected}
-          actions={actions}
-          close={nav.close}
-          resume={resume}
-        />
-      ) : layout.overview || !selected ? (
-        <div className="overview-page">
-          <ThreadOverview
-            key={layout.grouping}
+      <div className={'workspace-content' + (modes ? (phone ? ' phone-modes' : ' desktop-modes') : '')}>
+        {!phone && modes}
+        {windows ? (
+          <WindowPicker
             threads={views}
+            tabs={allTabs}
+            current={chosen ?? null}
+            actions={actions}
+            close={nav.close}
+            resume={nav.showOverview}
+          />
+        ) : selected ? (
+          <ThreadPanel
+            key={selected.view.id}
+            item={selected}
+            position={positions.current.get(selected.view.id)!}
+            target={target}
+            actions={actions}
+            work={work}
+          />
+        ) : (
+          <ThreadOverview
+            key={area ?? 'all'}
+            threads={work}
+            area={area}
             grouping={layout.grouping}
             actions={actions}
-            resume={resume}
+            board={nav.board}
+            offsets={offsets.current}
           />
-          <Composer
-            input={homeInput}
-            draft={homeDraft}
-            edit={(value, requireSave) => store.edit(null, value, requireSave)}
-            send={() => {
-              if (homeDraft.trim()) void store.create(true)
-            }}
-            pending={creating}
-            empty
-            model={null}
-            error=""
-            overview={{ grouping: layout.grouping, group: (g) => store.group(g), create: nav.create }}
-          />
-        </div>
-      ) : (
-        <ThreadPanel
-          key={selected.view.id}
-          item={selected}
-          position={positions.current.get(selected.view.id)!}
-          target={target}
-        />
-      )}
+        )}
+        {phone && modes}
+      </div>
       {error && (
         <div className="save-error" role="alert">
           {error}
@@ -417,10 +472,10 @@ function App() {
           </Button>
         </div>
       )}
-      <Tooltips />
+      {!phone && <Tooltips />}
       <SnoozeTimer views={views} nav={nav} muted={!!undo} />
       <QuitConfirmation items={items} tabs={layout.tabs} />
-    </>
+    </PhoneContext.Provider>
   )
 }
 

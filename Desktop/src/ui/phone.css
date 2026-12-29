@@ -1,0 +1,184 @@
+[data-phone] #root {
+  position: fixed;
+  top: var(--viewport-top, 0);
+  left: 0;
+  width: 100%;
+  height: var(--usable-height, 100dvh);
+}
+.phone-heading {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-5) 0 max(var(--space-5), env(titlebar-area-x, 0px));
+  background: var(--cell);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+.phone-heading .bee {
+  width: 46px;
+  height: 38px;
+}
+.phone-heading .button-icon {
+  width: 44px;
+  height: 44px;
+}
+.phone-heading .phone-back svg {
+  rotate: 180deg;
+}
+.heading-copy {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.35;
+  flex: 1;
+  margin-inline: var(--space-6);
+}
+.heading-copy strong {
+  font-size: var(--type-title);
+}
+.heading-copy small {
+  color: var(--sub);
+  font-size: var(--type-hint);
+}
+.phone-heading .bee + .heading-copy {
+  margin-left: var(--space-12);
+}
+.phone-modes .modebar {
+  position: relative;
+  justify-content: space-between;
+  background: var(--paper);
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+  padding: var(--space-7) var(--space-10) max(var(--space-7), env(safe-area-inset-bottom));
+  gap: var(--space-5);
+}
+.phone-modes:has(#thread) .modebar {
+  border-top-color: transparent;
+}
+.phone-modes .modebar .scope-switch .button,
+.phone-modes .list-sort .button {
+  height: 36px;
+  font-size: var(--type-ui);
+  font-weight: var(--weight-label);
+}
+.phone-modes .list-sort .button {
+  min-width: 36px;
+  flex: none;
+}
+.phone-modes .modebar .button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.phone-modes .history-trigger,
+.phone-modes .desk-new {
+  height: 42px;
+  min-width: 42px;
+  white-space: nowrap;
+  font-size: var(--type-ui);
+}
+.phone-modes .history-trigger {
+  padding-inline: var(--space-10);
+}
+[data-phone] .work-card {
+  grid-template-columns: 30% minmax(0, 1fr);
+}
+[data-phone] .work-body {
+  padding: var(--space-10);
+}
+[data-phone] .work-title {
+  gap: var(--space-5);
+}
+[data-phone] .work-title .button-icon {
+  opacity: 1;
+}
+[data-phone] .work-actions .button {
+  height: 40px;
+  width: 44px;
+}
+[data-phone] .thread-pill {
+  height: 36px;
+}
+[data-phone] .overview-title {
+  font-size: var(--type-base);
+  min-height: 38px;
+}
+[data-phone] .overview .cells {
+  gap: var(--space-7);
+}
+[data-phone] .work-lines .work-detail {
+  min-height: 74px;
+}
+[data-phone] .history-panel {
+  width: auto;
+}
+[data-phone] .history-panel .histories {
+  max-height: none;
+}
+[data-phone] .history-panel .find input {
+  font-size: 16px;
+  height: 40px;
+}
+[data-phone] .transcript {
+  padding: var(--space-16) var(--space-14);
+}
+[data-phone] .bottom-sheet .snooze-options {
+  width: 100%;
+}
+[data-phone] .toast {
+  bottom: 142px;
+}
+@media (max-width: 365px) {
+  .phone-modes .modebar .scope-switch .button {
+    gap: 4px;
+    padding-inline: var(--space-6);
+    font-size: var(--type-control);
+  }
+  .phone-modes .modebar {
+    padding-inline: var(--space-7);
+  }
+  .phone-modes .history-trigger {
+    padding-inline: var(--space-4);
+    gap: 4px;
+  }
+  .phone-modes .list-sort .button {
+    min-width: 30px;
+  }
+  [data-phone] .choice {
+    padding-inline: var(--space-3);
+    gap: 3px;
+    font-size: var(--type-control);
+  }
+}
+
+[data-phone] {
+  -webkit-tap-highlight-color: transparent;
+}
+[data-phone] .work-actions {
+  gap: 0;
+}
+[data-phone] .work-actions .button-action {
+  margin-right: auto;
+}
+[data-phone] .work-actions .snooze-trigger svg {
+  rotate: 90deg;
+}
+[data-phone] .composer-area::before {
+  display: none;
+}
+[data-phone] .pill-group > .button:is(.button-icon, .button-action) {
+  position: relative;
+  pointer-events: auto;
+  opacity: 1;
+  background: transparent;
+  box-shadow: none;
+}
+[data-phone] .phone-heading .button {
+  flex: none;
+}
+[data-phone] .mobile-list {
+  overflow: auto;
+}
+[data-phone] .model-row:hover {
+  background: none;
+}

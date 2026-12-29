@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { Workspace } from './workspace.ts'
 import { History } from './history.ts'
 import { loadKernel } from './kernel.ts'
+import { catalog } from './catalog.ts'
 import { piHarness } from './pi.ts'
 
 const name = 'HiveVibe Code Thread Preview'
@@ -96,7 +97,18 @@ function start() {
   const chat = new Workspace(
     new History(join(root, 'history.sqlite')),
     loadKernel(join(__dirname, 'turn.wasm')),
-    piHarness(root),
+    piHarness(root, async (tool, detail) => {
+      if (!window || window.isDestroyed() || quitting || detail.length > 8000) return false
+      const result = await dialog.showMessageBox(window, {
+        type: 'question',
+        message: 'Pi に ' + tool + ' の実行を許可しますか？',
+        detail,
+        buttons: ['許可しない', '今回のみ許可'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      return result.response === 1
+    }),
     (turn) => {
       if (window && !window.isDestroyed()) window.webContents.send('thread:turn', turn)
     },
@@ -116,9 +128,30 @@ function start() {
     authorize(event)
     return chat.list()
   })
-  ipcMain.handle('thread:create', (event) => {
+  let listing: ReturnType<typeof catalog> | undefined
+  ipcMain.handle('thread:catalog', async (event) => {
     authorize(event)
-    return chat.create()
+    try {
+      return await (listing ??= catalog(root))
+    } catch {
+      return { models: [] }
+    } finally {
+      listing = undefined
+    }
+  })
+  ipcMain.handle('thread:project', async (event) => {
+    authorize(event)
+    const result = await dialog.showOpenDialog(window!, {
+      title: 'プロジェクトを開く',
+      properties: ['openDirectory'],
+    })
+    const folder = result.filePaths[0]
+    if (result.canceled || !folder || quitting) return null
+    return chat.project(folder)
+  })
+  ipcMain.handle('thread:create', (event, scope) => {
+    authorize(event)
+    return chat.create(scope)
   })
   ipcMain.handle('thread:read', (event, threadId) => {
     authorize(event)
@@ -128,10 +161,10 @@ function start() {
     authorize(event)
     return chat.search(query)
   })
-  ipcMain.handle('thread:send', (event, threadId, text, after) => {
+  ipcMain.handle('thread:send', (event, threadId, text, after, options) => {
     authorize(event)
     if (activePrompt !== undefined) return { ok: false, error: '終了の確認を閉じてから送信してください。' }
-    return chat.send(threadId, text, after)
+    return chat.send(threadId, text, after, options)
   })
   ipcMain.handle('thread:stop', (event, threadId, turnId) => {
     authorize(event)
@@ -146,6 +179,12 @@ function start() {
         role: 'viewMenu',
         submenu: [
           { role: 'reload' },
+          {
+            id: 'phone',
+            label: 'スマホ表示',
+            type: 'checkbox',
+            click: (item) => window?.webContents.send('window:phone', item.checked),
+          },
           { type: 'separator' },
           { role: 'resetZoom' },
           { role: 'zoomIn' },
@@ -185,6 +224,10 @@ function start() {
   powerMonitor.on('resume', resume)
   win.once('closed', () => powerMonitor.off('resume', resume))
   win.on('close', requestQuit)
+  win.webContents.on('did-finish-load', () => {
+    if (Menu.getApplicationMenu()?.getMenuItemById('phone')?.checked)
+      win.webContents.send('window:phone', true)
+  })
   const resetPrompt = () => {
     if (promptReady) activePrompt = undefined
     promptReady = false

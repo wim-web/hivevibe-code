@@ -3,10 +3,12 @@ import type { LifecycleBridge, ThreadBridge, TurnUpdate } from './thread.ts'
 
 const bridge: ThreadBridge = {
   list: () => ipcRenderer.invoke('thread:list'),
-  create: () => ipcRenderer.invoke('thread:create'),
+  create: (scope) => ipcRenderer.invoke('thread:create', scope),
+  openProject: () => ipcRenderer.invoke('thread:project'),
+  catalog: () => ipcRenderer.invoke('thread:catalog'),
   read: (id) => ipcRenderer.invoke('thread:read', id),
   search: (query) => ipcRenderer.invoke('thread:search', query),
-  send: (id, text, after) => ipcRenderer.invoke('thread:send', id, text, after),
+  send: (id, text, after, options) => ipcRenderer.invoke('thread:send', id, text, after, options),
   stop: (id, turnId) => ipcRenderer.invoke('thread:stop', id, turnId),
   onTurn(listener) {
     const receive = (_event: IpcRendererEvent, update: TurnUpdate) => listener(update)
@@ -18,6 +20,11 @@ const bridge: ThreadBridge = {
 contextBridge.exposeInMainWorld('thread', bridge)
 
 const lifecycle: LifecycleBridge = {
+  onPhoneMode(listener) {
+    const receive = (_event: IpcRendererEvent, phone: boolean) => listener(phone)
+    ipcRenderer.on('window:phone', receive)
+    return () => ipcRenderer.off('window:phone', receive)
+  },
   onResume(listener) {
     const receive = () => listener()
     ipcRenderer.on('system:resume', receive)

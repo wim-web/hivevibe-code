@@ -1,4 +1,5 @@
-import type { CommandResult, ThreadId, TurnUpdate } from '../thread.ts'
+import type { SendOptions } from '../settings.ts'
+import type { Scope, CommandResult, ThreadId, TurnUpdate } from '../thread.ts'
 import { Conversation } from './conversation.ts'
 import type { Harness } from './harness.ts'
 import type { History, ThreadHistory } from './history.ts'
@@ -38,9 +39,26 @@ export class Workspace {
     return count
   }
 
-  create() {
+  private coordinator(path: string) {
+    for (const chat of this.conversations.values()) {
+      if (chat.scope?.role === 'coordinator' && chat.scope.project === path) return chat
+    }
+  }
+
+  project(path: string) {
     if (this.closing) throw new Error('Workspace is closing')
-    return this.attach(this.db.create()).summary()
+    const existing = this.coordinator(path)?.summary()
+    return existing ?? this.attach(this.db.create({ role: 'coordinator', project: path })).summary()
+  }
+
+  create(scope?: Scope) {
+    if (this.closing) throw new Error('Workspace is closing')
+    if (scope === undefined) return this.attach(this.db.create()).summary()
+    if (scope?.role === 'assistant') return this.attach(this.db.create({ role: 'assistant' })).summary()
+    if ((scope?.role === 'coordinator' || scope?.role === 'task') && this.coordinator(scope.project)) {
+      return this.attach(this.db.create({ role: scope.role, project: scope.project })).summary()
+    }
+    throw new Error('Unknown project')
   }
 
   read(threadId: ThreadId) {
@@ -51,8 +69,8 @@ export class Workspace {
     return this.db.search(query)
   }
 
-  send(threadId: ThreadId, text: string, after: number): CommandResult {
-    return this.get(threadId).send(text, after)
+  send(threadId: ThreadId, text: string, after: number, options?: SendOptions): CommandResult {
+    return this.get(threadId).send(text, after, options)
   }
 
   stop(threadId: ThreadId, turnId: number): CommandResult {

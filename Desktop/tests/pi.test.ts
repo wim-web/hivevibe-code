@@ -28,7 +28,7 @@ function fixture(t: TestContext, binary = resolve('tests/pi-fixture.mjs')) {
         if (update.text === '書きかけ') controller.abort()
       },
     })
-  return { run, updates, dir }
+  return { run, updates, dir, harness }
 }
 
 test('Pi handles split UTF-8 and Unicode separators and uses the authoritative reply and saved session', async (t) => {
@@ -95,3 +95,75 @@ for (const [prompt, match] of [
     })
   })
 }
+
+test('Pi picker, model, effort, Codex priority and attached text reach the configured RPC process', async (t) => {
+  const { dir, harness } = fixture(t)
+  const { catalog } = await import('../src/host/catalog.ts')
+  const { writeFileSync } = await import('node:fs')
+  const previous = process.env.CODEX_HOME
+  process.env.CODEX_HOME = dir
+  t.after(() => {
+    if (previous) process.env.CODEX_HOME = previous
+    else delete process.env.CODEX_HOME
+  })
+  writeFileSync(
+    join(dir, 'models_cache.json'),
+    JSON.stringify({ models: [{ slug: 'gpt-fixture', service_tiers: [{ id: 'priority' }] }] }),
+  )
+  const { models, current } = await catalog(dir)
+  assert.equal(current?.id, 'fixture')
+  assert.equal(models.length, 2)
+  assert.ok(models[1]?.supportsFast)
+  const selection = { provider: 'openai-codex', id: 'gpt-fixture', effort: 'high', fast: true }
+  const input = {
+    prompt: '読む',
+    session: undefined,
+    signal: new AbortController().signal,
+    progress: () => {},
+    options: {
+      permission: 'chat' as const,
+      selection,
+      files: [{ name: 'memo.md', type: 'text' as const, data: '本文' }],
+    },
+  }
+  await harness.run(input)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'tiers'), 'utf8')).service_tier, 'priority')
+  assert.equal(JSON.parse(readFileSync(join(dir, 'requests'), 'utf8')), '読む\n\n添付ファイル memo.md\n本文')
+  await assert.rejects(
+    harness.run({
+      ...input,
+      options: { ...input.options, selection: { ...selection, id: 'missing', fast: false } },
+    }),
+    /モデルまたはEffort/,
+  )
+})
+
+test('supervised tools fail closed, chat denies tools and auto edit still asks for commands', async () => {
+  const { policy } = await import('../src/host/pi-policy.ts')
+  for (const permission of ['chat', 'ask', 'edit', 'full'] as const) {
+    const hooks: Record<string, Function> = {}
+    const extension = await import('data:text/javascript,' + encodeURIComponent(policy(permission, false)))
+    extension.default({
+      on: (key: string, fn: Function) => {
+        hooks[key] = fn
+      },
+    })
+    for (const toolName of ['read', 'edit', 'write', 'bash']) {
+      let asked = 0
+      const response = await hooks.tool_call!(
+        { toolName, input: {} },
+        {
+          ui: {
+            confirm: async () => {
+              asked++
+              return false
+            },
+          },
+        },
+      )
+      const need = permission === 'ask' || (permission === 'edit' && toolName === 'bash')
+      assert.equal(asked, Number(need))
+      assert.equal(!!response?.block, need || permission === 'chat')
+    }
+  }
+})

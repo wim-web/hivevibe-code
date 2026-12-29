@@ -58,7 +58,7 @@ test(
       await page.locator('.work-card').waitFor()
       await button(page, 'スヌーズ').click()
       await button(page, '15分後').click()
-      await button(page, '見渡す').click()
+      await button(page, '別の会話の下書き').click()
       await page.reload()
       await page.getByRole('tab', { name: '新しい会話 2', selected: true }).waitFor()
       await page.clock.fastForward(14 * 60_000)

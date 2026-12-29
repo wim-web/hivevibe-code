@@ -37,13 +37,15 @@ function cliEnvironment() {
 interface RpcOptions {
   cwd: string
   file: string
+  args?: string[]
+  tools?: boolean
   signal: AbortSignal
   receive: (event: RecordValue, send: (command: RecordValue) => void) => 'done' | void
 }
 
 // Pi session events have no command ID. One process per Turn binds even late
 // notifications to their original Turn and gives each attempt a private file.
-export function runRpc({ cwd, file, signal, receive }: RpcOptions): Promise<void> {
+export function runRpc({ cwd, file, signal, receive, args = [], tools = false }: RpcOptions): Promise<void> {
   const binary = process.env.HVC_PI_BINARY || 'pi'
   if (binary !== 'pi' && !isAbsolute(binary))
     throw new ConversationError('Piの実行ファイルは絶対パスで指定してください。')
@@ -58,7 +60,8 @@ export function runRpc({ cwd, file, signal, receive }: RpcOptions): Promise<void
       '--session-dir',
       dirname(file),
       '--offline',
-      '--no-tools',
+      ...(tools ? ['--tools', 'read,edit,write,bash'] : ['--no-tools']),
+      ...args,
       '--no-mcp',
       '--no-extensions',
       '--no-skills',
