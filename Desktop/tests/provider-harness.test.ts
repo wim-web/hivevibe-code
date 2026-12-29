@@ -458,3 +458,55 @@ test('Pi keeps a native session only for the original connection and working dir
   assert.match(f.replies.at(-1)!, /prior reply/)
   assert.doesNotMatch(Buffer.from(f.input.session).toString(), /private tool result/)
 })
+
+for (const kind of ['claude', 'codex', 'copilot', 'opencode'] as const) {
+  test(kind + ' keeps the native process and refreshes context and callbacks per thread', async (t) => {
+    const f = await scenario(t, kind)
+    f.policy()
+    f.input.threadId = 'a'
+    const approvals: number[] = []
+    let release!: () => void
+    for (const turn of [1, 2]) {
+      f.input.policy = {
+        ...f.input.policy!,
+        turnContext: JSON.stringify({ turn }),
+        nativeStarted: (revoke) => { release = revoke },
+        approveNative: async () => { approvals.push(turn); return true },
+      }
+      f.setAnswer(async (_, o) => {
+        assert.equal(await o.host.approve({ tool: 'Bash', details: 'pwd' }), true)
+        return 'ok'
+      })
+      f.input.session = await f.harness.run(f.input)
+      release()
+    }
+    assert.deepEqual(f.events, ['turn','turn'])
+    assert.deepEqual(approvals,[1,2])
+    assert.equal(f.opened.length, 1)
+    assert.equal(f.opened[0]!.instructions, 'role policy')
+    assert.equal(f.opened[0]!.signal?.aborted,false)
+    assert.deepEqual(f.turns.map(turn => turn.context), ['{"turn":1}','{"turn":2}'])
+    assert.equal(await f.opened[0]!.host.approve({tool:'Bash', details:'pwd'}),false)
+    f.input.threadId = 'b'
+    f.input.session = undefined
+    await f.harness.run(f.input)
+    assert.equal(f.opened.length,2)
+    assert.equal(f.opened[1]!.session,undefined)
+    await f.harness.close!()
+    assert.deepEqual(f.events,['turn','turn','turn','close','close'])
+  })
+}
+
+test('changing the Claude role cannot restore a stale system prompt snapshot',async(t)=>{
+  const f = await scenario(t,'claude')
+  f.policy()
+  f.input.threadId = 'role'
+  f.input.session = await f.harness.run(f.input)
+  f.input.policy!.system = 'new policy'
+  f.input.history = () => [{ phase:'completed', prompt:{text:'visible'}, reply:{text:'answer'} }] as Turn[]
+  await f.harness.run(f.input)
+  assert.equal(f.opened[1]!.session,undefined)
+  assert.equal(f.opened[1]!.instructions,'new policy')
+  assert.match(f.calls[1]!,/visible/)
+  await f.harness.close!()
+})
