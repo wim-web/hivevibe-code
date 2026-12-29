@@ -27,6 +27,7 @@ function fixture() {
   const options: CloudflareOptions = { signal: controller.signal, progress, choose, vault, account: "this-mac" };
   const cli = {
     login: vi.fn(async (show: (url: string, code: string) => void) => show("https://dash.cloudflare.com/authorize", "ACBD")),
+    revoke: vi.fn(async () => {}),
     accounts: vi.fn(async () => accounts),
     deploy: vi.fn(async (_id: string, name: string) => "https://" + name + ".my-account.workers.dev"),
     createTurn: vi.fn(async (_id: string, _name: string) => turn),
@@ -36,6 +37,17 @@ function fixture() {
   const setup = cloudflareSetup(process.execPath, remote, client, run);
   return { setup, options, values, cli, run, controller };
 }
+
+test("revokes the setup credentials before deleting the temporary profile", async () => {
+  const { setup, options, cli, run } = fixture();
+  let directoryPresentAtRevocation = false;
+  cli.revoke.mockImplementation(async () => {
+    directoryPresentAtRevocation = existsSync(run.mock.calls[0]![2]);
+  });
+  await setup(options);
+  expect(directoryPresentAtRevocation).toBe(true);
+  expect(existsSync(run.mock.calls[0]![2])).toBe(false);
+});
 
 test("the Worker receives the host and TURN credentials only as secrets on setup and update", async () => {
   const { setup, options, cli, run } = fixture();
