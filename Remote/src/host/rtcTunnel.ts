@@ -7,7 +7,8 @@ import { maxUploadBytes } from "../shared/protocol";
 // stream as HTTPS. Never accept a target origin, arbitrary headers or a URL
 // to fetch from the peer. Responses go back over the same data channel.
 export function rtcTunnel(hub: Hub, origin: string, respond: (request: Request) => Promise<Response>,
-  authorized: () => string | "invite" | undefined, send: (text: string) => Promise<void>, stop: () => void) {
+  authorized: () => string | "invite" | undefined, send: (text: string) => Promise<void>, stop: () => void,
+  pairingEnded?: () => void) {
   const pending = new Map<number, {
     head: PeerRequest; body: Uint8Array<ArrayBuffer>; offset: number; running: boolean;
     cancel?: () => void;
@@ -52,6 +53,7 @@ export function rtcTunnel(hub: Hub, origin: string, respond: (request: Request) 
     const cookie = readCookie(response.headers.get("set-cookie"));
     const device = cookie && hub.authenticate("WebRTC", cookie);
     if (device) paired = device.id;
+    if (identity === "invite" && (device || !hub.pairingOpen())) pairingEnded?.();
     const header = { id, status: response.status, type: response.headers.get("content-type"),
       serialized: response.headers.has("x-tss-serialized"),
       ...(device ? { session: { id: device.id, token: cookie } } : cookie === "" ? { session: null } : {}) };

@@ -142,9 +142,6 @@ function dial(access: Access, signal: AbortSignal, onClose: () => void) {
       const peer = pc = new RTCPeerConnection({ iceServers: offer.ice });
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") close();
-        if (peer.connectionState === "disconnected") setTimeout(() => {
-          if (peer.connectionState === "disconnected") close();
-        }, 4000);
       };
       peer.ondatachannel = ({ channel }) => {
         if (channel.label !== "hvc-v1" || link || closed) return close();

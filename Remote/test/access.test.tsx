@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { acceptAccessFragment, accessStorageUnavailable, forgetAccess, remember, rememberMacName, savedMacs, selectDevice,
   startAccess, unknownDevice, type Access } from "../src/peer/access";
 import { createPhone, phoneChannel, readAccess } from "../src/peer/connection";
+import { digest, randomSecret, seal, sealingKey, unseal } from "../src/shared/rtc";
 import { MacConnections } from "../src/ui/MacConnections";
 import { Attachments } from "../src/ui/attachments";
 import { rememberStartingProject, startingProject } from "../src/ui/projects";
@@ -204,6 +205,56 @@ test("switching Macs separates the starting project and cleanup of abandoned upl
   back.discard = discard;
   back.reclaim();
   expect(discard).toHaveBeenCalledWith("from-b");
+});
+
+test("a temporary network interruption keeps the same phone connection until WebRTC reports failure", async () => {
+  bothMacs();
+  const socket = { send: vi.fn(), close: vi.fn(), onmessage: (_event: { data: string }) => {} };
+  const peer = {
+    close: vi.fn(), connectionState: "connected", iceGatheringState: "complete", localDescription: { sdp: "answer" },
+    setRemoteDescription: async () => {}, setLocalDescription: async () => {}, createAnswer: async () => ({}),
+    ondatachannel: (_event: { channel: typeof channel }) => {}, onconnectionstatechange: () => {},
+  };
+  const channel = {
+    label: "hvc-v1", readyState: "open", bufferedAmount: 0, onmessage: (_event: { data: string }) => {},
+    send(text: string) {
+      const { id } = JSON.parse(text);
+      channel.onmessage({ data: JSON.stringify({ id, status: 200, type: "text/plain" }) });
+      channel.onmessage({ data: JSON.stringify({ id, end: true }) });
+    },
+  };
+  const connect = vi.fn(function () { return socket; });
+  vi.stubGlobal("WebSocket", connect);
+  vi.stubGlobal("RTCPeerConnection", function () { return peer; });
+  const phone = createPhone();
+  try {
+    const first = phone.request("/api/events");
+    const challenge = randomSecret();
+    const key = await sealingKey(await digest(macB.token));
+    socket.onmessage({ data: challenge });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
+    const nonce = await unseal(key, "hello:" + challenge, socket.send.mock.calls[0]![0].split(":")[1]);
+    socket.onmessage({ data: await seal(key, "offer:" + challenge + ":" + nonce, { sdp: "offer", ice: [] }) });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2));
+    peer.ondatachannel({ channel });
+    expect((await first).ok).toBe(true);
+    expect(socket.close).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    peer.connectionState = "disconnected";
+    peer.onconnectionstatechange();
+    vi.advanceTimersByTime(5_000);
+    expect(peer.close).not.toHaveBeenCalled();
+    peer.connectionState = "connected";
+    peer.onconnectionstatechange();
+    expect((await phone.request("/api/events")).ok).toBe(true);
+    expect(connect).toHaveBeenCalledOnce();
+    peer.connectionState = "failed";
+    peer.onconnectionstatechange();
+    expect(peer.close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    phone.reset();
+  }
 });
 
 test("an authenticated channel cannot restore a locally forgotten pairing with its session refresh", async () => {

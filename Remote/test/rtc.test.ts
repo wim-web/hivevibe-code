@@ -18,6 +18,7 @@ const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0).reverse()) fn();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function fixture() {
@@ -204,7 +205,7 @@ test("a second Mac gets temporary ICE credentials from the shared Worker using o
   }));
 });
 
-test("a withdrawn Mac cannot open signaling or repeatedly request TURN", async () => {
+test("an unregistered Mac cannot open signaling or repeatedly request TURN", async () => {
   const { hub, respond } = await fixture();
   const member = { role: "member", origin, hostToken: "1".repeat(64) } as const;
   const request = vi.fn(async () => new Response(null, { status: 403 }));
@@ -218,34 +219,145 @@ test("a withdrawn Mac cannot open signaling or repeatedly request TURN", async (
   expect(request).toHaveBeenCalledOnce();
 });
 
-test.each(["message", "close"])("revocation by %s closes the added Mac’s open peer", async event => {
+test.each([
+  { mac: "primary", config },
+  { mac: "additional", config: { role: "member" as const, origin, hostToken: "2".repeat(64) } },
+])("the $mac Mac retires signaling after pairing, resumes on reload, and keeps connected phones working", async ({ config }) => {
   const { hub, respond } = await fixture();
-  const member = { role: "member", origin, hostToken: "2".repeat(64) } as const;
-  const ws = { send: vi.fn(), close: vi.fn(), readyState: 1 } as unknown as WebSocket;
-  const emit = vi.fn();
-  const host = startRtc({ config: member, hub, respond, emit, connect: () => ws, credentials: async () => ice });
+  vi.useFakeTimers();
+  const connect = vi.fn(() => ({ send: vi.fn(), close: vi.fn(), readyState: 1 }) as unknown as WebSocket);
+  const emit = vi.fn<(event: AppEvent) => void>();
+  const host = startRtc({ config, hub, emit, connect, credentials: async () => ice,
+    respond: async request => {
+      const response = await respond(request);
+      if (response.headers.has("set-cookie")) vi.advanceTimersByTime(25_000);
+      return response;
+    },
+  });
   cleanup.push(host.close);
-  const ticket = randomSecret();
-  host.pairing(ticket);
-  await vi.waitFor(() => expect(ws.onmessage).toBeTypeOf("function"));
-  const id = crypto.randomUUID();
-  const receive = (data: string) => ws.onmessage!.call(ws, new MessageEvent("message", { data: JSON.stringify({ id, data }) }));
-  receive("join");
-  const challenge = JSON.parse(vi.mocked(ws.send).mock.calls[0]![0] as string).data;
-  const key = await sealingKey(await digest(ticket));
-  const nonce = randomSecret();
-  receive("invite:" + await seal(key, "hello:" + challenge, nonce));
-  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "offer", ice } }));
-  host.receive(id, { op: "offer", sdp: "offer" });
-  await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
-  receive(await seal(key, "answer:" + challenge + ":" + nonce, "answer"));
-  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "answer", sdp: "answer" } }));
-  host.receive(id, { op: "open" });
+  let access = { id: "invite", token: randomSecret(), phone: await digest(config.hostToken) };
+  host.pairing(access.token);
+
+  async function socket(index: number) {
+    await vi.waitFor(() => expect(connect.mock.results[index]?.value?.onmessage).toBeTypeOf("function"));
+    return connect.mock.results[index]!.value;
+  }
+  function relay(ws: WebSocket, id: string, data: string) {
+    ws.onmessage!.call(ws, new MessageEvent("message", { data: JSON.stringify({ id, data }) }));
+  }
+  async function openPeer(ws: WebSocket, beforeOpen?: () => void) {
+    const id = crypto.randomUUID();
+    const sent = vi.mocked(ws.send).mock.calls.length;
+    const signal = (data: string) => relay(ws, id, data);
+    signal("join");
+    const challenge = JSON.parse(vi.mocked(ws.send).mock.lastCall![0] as string).data;
+    const key = await sealingKey(await digest(access.token));
+    const nonce = randomSecret();
+    signal(access.id + ":" + await seal(key, "hello:" + challenge, nonce));
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "offer", ice } }));
+    host.receive(id, { op: "offer", sdp: "offer" });
+    await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(sent + 2));
+    signal(await seal(key, "answer:" + challenge + ":" + nonce, "answer"));
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "answer", sdp: "answer" } }));
+    beforeOpen?.();
+    host.receive(id, { op: "open" });
+
+    const channel = { bufferedAmount: 0, send: (text: string) => host.receive(id, { op: "data", text }) } as RTCDataChannel;
+    emit.mockImplementation(event => {
+      if (event.type !== "rtcPeer" || event.id !== id || event.packet.op !== "send") return;
+      channel.onmessage!.call(channel, new MessageEvent("message", { data: event.packet.text }));
+      host.receive(id, { op: "drain" });
+    });
+    const link = phoneChannel(channel, access, value => { access = value!; }, () => host.receive(id, { op: "close" }));
+    cleanup.push(link.close);
+    return link;
+  }
+
+  async function pair(page: ReturnType<typeof phoneChannel>, code: string) {
+    const response = await page.request("/_serverFn/" + functionID("pairDevice"), {
+      method: "POST", body: JSON.stringify(await toJSONAsync({ data: { code } })),
+    });
+    return (fromCrossJSON(await response.json(), { refs: new Map() }) as { result: unknown }).result;
+  }
+  const first = await socket(0);
+  const expired = await openPeer(first);
+  for (let i = 0; i < 5; i++) expect(await pair(expired, "00000000")).toMatchObject({ ok: false });
+  expect(hub.pairingOpen()).toBe(false);
+  expect(first.close).not.toHaveBeenCalled();
+  const other = crypto.randomUUID();
+  relay(first, other, "join");
+  expect(JSON.parse(vi.mocked(first.send).mock.lastCall![0] as string).id).toBe(other);
+  relay(first, other, "bye");
+  expired.close();
+
+  hub.handle({ type: "pairing", code: "12345678", expiresAt: 2_000_000_000_000 });
+  host.pairing(access.token);
+  const page = await openPeer(first);
+  expect(await pair(page, "1234 5678")).toEqual({ ok: true });
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(hub.authenticate("WebRTC", access.token)?.id).toBe(access.id);
+  page.close();
+
+  const second = await socket(1);
+  const staleClose = second.onclose!;
+  const joining = crypto.randomUUID();
+  const reloaded = await openPeer(second, () => relay(second, joining, "join"));
+  expect(second.close).not.toHaveBeenCalled();
+  const challenge = JSON.parse(vi.mocked(second.send).mock.lastCall![0] as string).data;
+  relay(second, joining, access.id + ":" + await seal(await sealingKey(await digest(access.token)), "hello:" + challenge, randomSecret()));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id: joining, packet: { op: "offer", ice } }));
+  host.receive(joining, { op: "close" });
+  expect(second.close).toHaveBeenCalledOnce();
+  const checkSession = async () => {
+    const response = await reloaded.request("/_serverFn/" + functionID("getSession"), {});
+    expect((fromCrossJSON(await response.json(), { refs: new Map() }) as { result: unknown }).result).toMatchObject({ paired: true });
+  };
+  vi.advanceTimersByTime(75_000);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(second.send).not.toHaveBeenCalledWith("ping");
+  await checkSession();
+
+  hub.handle({ type: "pairing", code: "87654321", expiresAt: 2_000_000_000_000 });
+  host.pairing(randomSecret());
+  const pairing = await socket(2);
+  staleClose.call(second, new CloseEvent("close", { code: 4003 }));
+  expect(pairing.close).not.toHaveBeenCalled();
+  pairing.onmessage!.call(pairing, new MessageEvent("message", { data: "revoked" }));
+  pairing.onclose!.call(pairing, new CloseEvent("close", { code: 4003 }));
+  expect(emit.mock.calls.flat().filter(event => event.type === "rtcState")).toEqual([]);
+  await checkSession();
+  vi.advanceTimersByTime(1000);
+  const retry = await socket(3);
+  hub.handle({ type: "pairing" });
+  host.pairing();
+  expect(retry.close).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(75_000);
+  expect(connect).toHaveBeenCalledTimes(4);
+  expect(retry.send).not.toHaveBeenCalledWith("ping");
+  await checkSession();
+
   emit.mockClear();
-  if (event === "message") ws.onmessage!.call(ws, new MessageEvent("message", { data: "revoked" }));
-  else ws.onclose!.call(ws, new CloseEvent("close", { code: 4003 }));
-  expect(emit).toHaveBeenCalledWith({ type: "rtcPeer", id, packet: { op: "close" } });
-  expect(emit).toHaveBeenCalledWith({ type: "rtcState", state: "revoked" });
+  hub.handle({ type: "revoke", id: access.id });
+  host.revoke(access.id);
+  expect(emit.mock.calls.flat()).toContainEqual(expect.objectContaining({ type: "rtcPeer", packet: { op: "close" } }));
+  await socket(4);
+});
+
+test("changing pairing during the initial credential request cannot duplicate signaling or reopen a closed host", async () => {
+  const { hub, respond } = await fixture();
+  const pending = Promise.withResolvers<RTCIceServer[]>();
+  const credentials = vi.fn(() => pending.promise);
+  const connect = vi.fn<() => WebSocket>();
+  const emit = vi.fn();
+  const host = startRtc({ config, hub, respond, emit, connect, credentials });
+  host.pairing(randomSecret());
+  host.pairing();
+  expect(credentials).toHaveBeenCalledOnce();
+  host.close();
+  pending.resolve(ice);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(connect).not.toHaveBeenCalled();
+  expect(emit).not.toHaveBeenCalled();
 });
 
 test("concurrent calls share a single dial and recovery never replays a failed write", async () => {

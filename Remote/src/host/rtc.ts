@@ -62,10 +62,8 @@ interface Options {
 
 export function startRtc({ config, hub, respond, emit, connect = (url, protocols) => new WebSocket(url, protocols),
   credentials = cloudflareIce }: Options) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  const member = "role" in config;
-  let socket: WebSocket | undefined;
+  let stopped = false;
+  let listening: AbortController | undefined;
   let invite: string | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let backoff = 1000;
@@ -73,14 +71,15 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
   const peers = new Map<string, ReturnType<typeof peer>>();
 
   const state = (state: Extract<AppEvent, { type: "rtcState" }>["state"]) => emit({ type: "rtcState", state });
-  async function ice() {
+  async function ice(signal: AbortSignal) {
     if (cached && cached.until > Date.now()) return cached.ice;
     const servers = await credentials(config, signal);
+    signal.throwIfAborted();
     cached = { ice: servers, until: Date.now() + 300_000 };
     return servers;
   }
 
-  function peer(id: string, ws: WebSocket) {
+  function peer(id: string, ws: WebSocket, signal: AbortSignal) {
     const challenge = randomSecret();
     let context = "";
     let key: CryptoKey;
@@ -93,7 +92,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
     let tail = Promise.resolve();
     const timeout = setTimeout(close, 35_000);
     function signalPhone(data: string) {
-      if (!closed) ws.send(JSON.stringify({ id, data }));
+      if (!closed && !signal.aborted) ws.send(JSON.stringify({ id, data }));
     }
     function renderer(packet: ToPeer) {
       emit({ type: "rtcPeer", id, packet });
@@ -110,7 +109,10 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
         renderer({ op: "send", text });
       }));
       return tail;
-    }, close);
+    }, close, () => {
+      if (invite === pairing) invite = undefined;
+      syncSignaling();
+    });
 
     function close() {
       if (closed) return;
@@ -120,14 +122,13 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       tunnel.close();
       waiting?.reject(new Error("Closed"));
       renderer({ op: "close" });
-      if (ws.readyState === 1) ws.send(JSON.stringify({ id, data: "bye" }));
+      if (!signal.aborted && ws.readyState === 1) ws.send(JSON.stringify({ id, data: "bye" }));
+      syncSignaling();
     }
 
     async function fromPhone(data: string) {
-      if (data === "bye") {
-        if (step !== "open" && step !== "opening") close();
-        return;
-      }
+      if (step === "open" || step === "opening") return;
+      if (data === "bye") return close();
       if (step === "hello") {
         step = "busy";
         const [name, proof] = data.split(":");
@@ -138,9 +139,9 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
         if (!hash || !authorized()) return close();
         key = await sealingKey(hash);
         const nonce = await unseal(key, "hello:" + challenge, proof);
-        if (typeof nonce !== "string" || !secretPattern.test(nonce)) return close();
+        if (closed || typeof nonce !== "string" || !secretPattern.test(nonce)) return close();
         context = challenge + ":" + nonce;
-        servers = await ice();
+        servers = await ice(signal);
         if (!closed && authorized()) {
           step = "offer";
           renderer({ op: "offer", ice: servers });
@@ -151,6 +152,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
         if (closed || typeof sdp !== "string" || !authorized()) return close();
         step = "opening";
         renderer({ op: "answer", sdp });
+        syncSignaling();
       } else close();
     }
 
@@ -163,6 +165,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       } else if (packet.op === "open" && step === "opening" && authorized()) {
         clearTimeout(timeout);
         step = "open";
+        syncSignaling();
       } else if (packet.op === "drain" && waiting) {
         waiting.resolve();
         waiting = undefined;
@@ -171,22 +174,62 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       } else close();
     }
     signalPhone(challenge);
-    return { close, fromRenderer, fromPhone, ready: () => step === "open", device: () => tunnel.device() ?? login };
+    function phase() {
+      if (step !== "open" && step !== "opening") return "signaling";
+      return tunnel.device() || authorized() ? step : "expired";
+    }
+    return { close, fromRenderer, fromPhone, phase, device: () => tunnel.device() ?? login };
   }
 
-  function restart() {
-    if (signal.aborted || retry) return;
-    retry = setTimeout(() => { retry = undefined; void start(); }, backoff);
-    backoff = Math.min(backoff * 2, 30_000);
+  function acceptingJoins() {
+    return Boolean(invite && hub.pairingOpen()) || ![...peers.values()].some(p => p.phase() === "open");
   }
 
-  async function start() {
+  function stopListening() {
+    clearTimeout(retry);
+    retry = undefined;
+    listening?.abort();
+    listening = undefined;
+  }
+
+  function syncSignaling() {
+    if (stopped || (!acceptingJoins() && ![...peers.values()].some(p => p.phase() === "signaling"))) {
+      stopListening();
+    } else if (!listening && !retry) {
+      listening = new AbortController();
+      void start(listening.signal);
+    }
+  }
+
+  async function start(signal: AbortSignal) {
+    function failed(status: "turnFailed" | "revoked" | "offline", httpStatus?: number) {
+      if (signal.aborted) return;
+      stopListening();
+      if ("role" in config) cached = undefined;
+      const connected = [...peers.values()].some(p => {
+        const phase = p.phase();
+        return phase === "open" || phase === "opening";
+      });
+      if (status === "revoked") {
+        if (!connected) {
+          stopped = true;
+          state("revoked");
+        }
+        return;
+      }
+      if (!connected) {
+        if (status === "offline") emit({ type: "rtcState", state: status, httpStatus });
+        else state(status);
+      }
+      retry = setTimeout(() => { retry = undefined; syncSignaling(); }, backoff);
+      backoff = Math.min(backoff * 2, 30_000);
+      for (const p of peers.values()) if (p.phase() === "signaling") p.close();
+      syncSignaling();
+    }
     try {
-      await ice();
+      await ice(signal);
     } catch (error) {
-      if (!signal.aborted && error instanceof AccessRevoked) return state("revoked");
-      if (!signal.aborted) { state("turnFailed"); restart(); }
-      return;
+      return failed(error instanceof AccessRevoked ? "revoked" : "turnFailed");
     }
     if (signal.aborted) return;
     let handshake: ReturnType<typeof handshakeID>;
@@ -207,51 +250,38 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       if (!handshake) return;
       handshake = undefined;
       received.unsubscribe(readStatus);
-      signal.removeEventListener("abort", stopWatching);
     }
     let ws: WebSocket;
     created.subscribe(capture);
     try {
       ws = connect(config.origin.replace(/^https:/, "wss:") + "/signal", ["hvc-host", "key." + config.hostToken]);
     } catch {
-      state("offline");
-      restart();
-      return;
+      return failed("offline");
     } finally {
       created.unsubscribe(capture);
     }
     if (handshake) {
       received.subscribe(readStatus);
-      signal.addEventListener("abort", stopWatching, { once: true });
       ws.onopen = stopWatching;
     }
-    socket = ws;
     let last = Date.now();
     const interval = setInterval(() => {
-      if (Date.now() - last > 55_000 || ws.readyState !== 1) return lost();
+      if (signal.aborted) return;
+      if (!acceptingJoins()) return syncSignaling();
+      if (Date.now() - last > 55_000 || ws.readyState !== 1) return failed("offline", httpStatus);
       ws.send("ping");
     }, 25_000);
-    function lost(code?: number) {
+    signal.addEventListener("abort", () => {
       stopWatching();
       clearInterval(interval);
-      if (socket !== ws) return;
-      socket = undefined;
+      ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
       ws.close();
-      if (member) cached = undefined;
-      for (const p of peers.values()) if (member || !p.ready()) p.close();
-      if (!signal.aborted && member && code === 4003) return state("revoked");
-      if (!signal.aborted) {
-        emit({ type: "rtcState", state: "offline", httpStatus });
-        restart();
-      }
-    }
-    ws.onclose = event => lost(event.code);
-    ws.onerror = () => lost();
+    }, { once: true });
+    ws.onclose = ws.onerror = () => failed("offline", httpStatus);
     ws.onmessage = ({ data }) => {
-      if (ws !== socket || typeof data !== "string" || data.length > signalLimit) return;
+      if (signal.aborted || typeof data !== "string" || data.length > signalLimit) return;
       last = Date.now();
       if (data === "pong") return;
-      if (member && data === "revoked") return lost(4003);
       if (data === "ready") {
         backoff = 1000;
         state("ready");
@@ -261,7 +291,8 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
         const message = JSON.parse(data);
         const id = message.id;
         if (!threadIDPattern.test(id) || typeof message.data !== "string") return;
-        if (message.data === "join" && !peers.has(id) && peers.size < 12) peers.set(id, peer(id, ws));
+        if (message.data === "join" && !peers.has(id) && peers.size < 12 && acceptingJoins())
+          peers.set(id, peer(id, ws, signal));
         else {
           const p = peers.get(id);
           if (p) void p.fromPhone(message.data).catch(p.close);
@@ -269,7 +300,7 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
       } catch { /* Ignore malformed signaling. */ }
     };
   }
-  void start();
+  syncSignaling();
   return {
     receive(id: string, packet: FromPeer) {
       const p = peers.get(id);
@@ -278,14 +309,14 @@ export function startRtc({ config, hub, respond, emit, connect = (url, protocols
     pairing(value?: string) {
       invite = value;
       for (const p of peers.values()) if (p.device() === "invite") p.close();
+      syncSignaling();
     },
     revoke(id: string) {
       for (const p of peers.values()) if (p.device() === id) p.close();
     },
     close() {
-      controller.abort();
-      clearTimeout(retry);
-      socket?.close();
+      stopped = true;
+      stopListening();
       for (const p of peers.values()) p.close();
     },
   };
