@@ -43,4 +43,4 @@ Piは外部プロセスとして起動し、ホストからRPCでやり取りす
 
 Rustの実装をWebAssembly（Wasm）にコンパイルし、TypeScriptのホストから呼び出す。ホストが通知に正しいIDを対応付けることや、外部プロセスが実際に停止することは、カーネルの証明の範囲外なので結合テストで確かめる。
 
-決定時点で完了しているのはUIモックの比較と小規模な動作実験。製品用の制御カーネルの実装とVerusによる証明はこれから行う。
+[Turn](../Desktop/kernel/turn.rs) と [委譲の遷移](../Desktop/kernel/delegation.rs) は同じ Wasm にビルドする。[複数の状態を照合する関数](../Desktop/kernel/delegation/policy.rs) は返信の確定、実行枠と停止確認、操作の許可などを扱う。[メモの更新](../Desktop/kernel/delegation/memory.rs) も同じ Verus の検証対象。ホストとカーネルの責任分担は [委譲の検証範囲](delegation/README.md#形式検証の対象) を参照。

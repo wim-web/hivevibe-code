@@ -90,20 +90,26 @@ button{cursor:pointer}
     const item=(title,sub,desc,notes=[],mini=sub,example='')=>({title,sub,desc,notes,mini,example});
     const catalog={
       user:item('User','本人','Assistantに相談するほか、担当PJのCoordinatorにも、個別のThreadにも直接入れる。'),
-      assistant:item('Assistant','本人専属の相談相手','本人専属の相談相手。PJを決める前から相談できる。本人との会話はThreadに残し、必要に応じて担当PJのCoordinatorへ依頼する。',[],'本人専属のAI'),
+      assistant:item('Assistant','本人専属の相談相手','PJを決める前から相談できる。送信後に登録済みのPJから担当を選び、Coordinatorに依頼する。作業中も相談でき、結果は元の会話に届く。',[],'本人専属のAI'),
       personal:item('Memory','Assistant用','本人専属のAssistantが持つ記憶領域。PJごとのCoordinatorの記憶と区別する。中に入る記録は0件以上。',[
 
       ]),
-      coordinator:item('Coordinator','PJ専属の相談相手','担当するProjectと、そのPJ用のMemoryを1つずつ持つ。本人との相談をThreadに残す。個別の作業用Threadを調整することもできる。',[
+      coordinator:item('Coordinator','PJ専属の相談相手','担当するProjectと、そのPJ用のMemoryを1つずつ持つ。作業Threadを調整し、本人の判断が必要かを見極める。必要なときは判断材料を添えて元の会話で尋ねる。',[
         yes('PJごとに同じ担当','HarnessやModelを替えても、そのPJのCoordinatorとMemoryは同じまま。','PJごとの担当'),
+        yes('既存の会話で受け取る','新しい依頼は、宛先の指定がなければそのPJで最後に使ったCoordinatorとの会話に届く。追記と再送は元の会話に届ける。','既存の会話で|受け取る'),
+        yes('指示は担当だけに適用','設定の「Coordinatorへの指示」はそのPJのCoordinatorだけが使う。今回の依頼で本人が指定した条件は作業Threadにも伝える。','指示は担当だけに|適用'),
         yes('入力中は振り分けない','入力中のリアルタイム判定や正規表現による振り分けは行わない。','入力中は|振り分けない'),
 
       ],'PJ専属のAI'),
-      memory:item('Memory','Coordinator用','各Coordinatorが持つ担当PJの記憶領域。本人のMessageを根拠に、決定と候補を区別して記録する。記録は0件以上。',[
+      memory:item('Memory','PJ内で共有','共有メモリはすべてのPJで常にオン。切り替え設定は設けない。各PJのCoordinatorとそのPJの全作業Threadが同じMemoryを直接読み書きする。作業Thread専用のMemoryは持たない。ほかのPJやAssistantのMemoryは独立している。',[
+        yes('PJ内で常に共有','Coordinatorとの相談でも作業Threadでも「覚えて」「忘れて」と頼める。書き手をCoordinatorに絞る指示は任意で、作業Threadの書き込み権限は変わらない。','PJ内で常に|共有'),
+        yes('開始時に索引を読む','新しい作業Threadは所属PJのMEMORY.mdを読み、必要に応じて詳細のMarkdownファイルを開く。','開始時に|索引を読む'),
+        yes('古い版での更新を拒否','更新前に対象のメモを読む。その後に別の更新が入ると書き込みは拒否される。最新版を読み直して変更内容を見直す。PJ全体の方針との整合性は自動判定しない。','古い版での|更新を拒否'),
         yes('明確な決定は自動記録','AIが本人の発言から抽出し、意思と対象が明確なら再確認を求めず記録する。','明確な決定は|自動記録'),
         yes('曖昧なら候補に留める','提案や仮の判断を確定事項として扱わない。今回限りの指示でPJの決定を上書きしない。','曖昧なら候補')
-      ],'担当PJ用','「4秒で決定」のあとに「2秒がいいかも」と言っても、2秒は候補のまま。'),
-      agent:item('Agent','作業するAI','相談に答えたり、依頼を受けて作業したりするAI。Assistant、Coordinator、個別のThreadで、それぞれ使うハーネスやモデルを選べる。',[
+      ],'PJ内で共有','「通知は4秒で消す。覚えておいて」と伝えると、同じPJの次の作業に引き継ぐ。「2秒がいいかも」は候補に留める。'),
+      agent:item('Agent','作業するAI','Assistant、Coordinator、個別のThreadで、それぞれ使うハーネスやモデルを選べる。作業Threadが成果物を確認し、Coordinatorが報告をまとめる。',[
+        yes('担当ごとの権限で動く','Assistant、Coordinator、作業Threadはそれぞれの権限で動く。本人の「調査だけ」などの条件は全員が守る。','担当ごとの|権限で動く'),
         yes('すべてHarnessを介す','すべてのAI実行はハーネスを介する。役割ごとにハーネスを固定しない。','必ずHarnessを|介して動く')
       ]),
       harness:item('Harness','Model・Effort','Agentを動かす実行基盤。CodexやClaude Codeをそのまま利用する。選べるModelと指定できるEffortはハーネスやアカウントによる。',[
@@ -131,7 +137,7 @@ button{cursor:pointer}
 
 
       ],'発言・記憶・資料'),
-      request:item('質問・承認依頼','本人の判断待ち','質問への回答と操作の許可を区別する。本人は未確認の成果も含め、どの会話で自分の判断が必要かをPJごとに確認できる。',[
+      request:item('質問・承認依頼','本人の判断待ち','担当からの質問はCoordinatorがまず検討する。本人の判断が必要なときは元の会話で尋ねる。操作の許可は該当Threadで本人が判断する。',[
         yes('対象ごとに確認','別のThreadや別の対象への許可を、内容を確認せずまとめて与えない。','対象ごとに確認')
       ],'本人の判断待ち'),
       repository:item('Repository','Gitリポジトリ','Projectは作業ディレクトリやリポジトリを0件以上扱える。コードの規約やテスト手順は作業先に従う。',[
@@ -159,10 +165,8 @@ button{cursor:pointer}
     const detail={
       user:{...catalog.user,desc:'本人は発言し、返答を読み、質問に答え、操作を許可または却下する。読んだことと、対応を終えたことを区別する。'},
       request:catalog.request,
-      thread:{...catalog.thread,desc:'どの相談や作業でも、Threadには発言（Message）と実行（Turn）がそれぞれ残る。送信を予約した発言は、まだTurnに渡っていなくてもThreadに属する。',notes:[catalog.thread.notes[0],catalog.thread.notes[1]]},
-      ...subset('agent','harness','message','turn'),
-      memory:{...catalog.memory,sub:'Coordinator用',mini:'Coordinator用',desc:'PJの決定を残すときは、本人の発言を根拠に、該当するCoordinatorのMemoryに記録する。Assistant専用のMemoryは別に扱う。'},
-      context:catalog.context
+      thread:{...catalog.thread,desc:'Threadには発言（Message）と実行（Turn）がそれぞれ残る。予約中の発言もThreadに属する。各Threadは自分の会話履歴を使い、他のThreadの会話は自動共有しない。',notes:[catalog.thread.notes[0],catalog.thread.notes[1]]},
+      ...subset('agent','harness','message','turn','memory','context')
     };
     const descriptions={
       overview:'本人はAssistant、Coordinator、個別の作業に直接入れる。相談も個別作業もThreadとして扱う。Coordinatorは担当ProjectとMemoryを1つずつ持ち、個別作業のThreadを調整する。',
