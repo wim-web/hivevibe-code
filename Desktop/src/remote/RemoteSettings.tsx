@@ -5,7 +5,7 @@ import { date } from "../domain";
 import { t } from "../i18n";
 import { rtcConfig } from "./contract";
 import { Input } from "../ui/input";
-import type { RemoteDevice, RemoteProblem, RemoteRequest, RemoteResponse } from "./contract";
+import type { CloudflareSetup, RemoteDevice, RemoteProblem, RemoteRequest, RemoteResponse } from "./contract";
 import { Row, Section } from "../settings/components";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -88,6 +88,55 @@ function deviceDetails(device: RemoteDevice) {
     .filter(Boolean).join(" · ");
 }
 
+function cloudflareProgress(step: CloudflareSetup["step"]): string {
+  switch (step.kind) {
+    case "starting": return t("Preparing Cloudflare setup…", "Cloudflare の設定を準備しています…");
+    case "login": return t("Approve in your browser. If asked, enter this code.", "ブラウザで承認してください。コードを求められたら、下のコードを入力します。");
+    case "account": return t("Choose the account to use for this Mac.", "この Mac で使用するアカウントを選んでください。");
+    case "publishing": return t("Publishing your Worker and phone app…", "Worker とスマホ用のアプリを公開しています…");
+    case "turn": return t("Setting up TURN…", "TURN を設定しています…");
+    case "saving": return t("Saving your setup to Keychain…", "設定をキーチェーンに保存しています…");
+    case "cancelling": return t("Cancelling setup…", "設定をキャンセルしています…");
+  }
+}
+
+function CloudflareSettings({ status, busy, request, openExternal, openFailed }: {
+  status: RemoteResponse;
+  busy: boolean;
+  request: (event: RemoteRequest) => Promise<unknown>;
+  openExternal?: RemoteSettingsProps["openExternal"];
+  openFailed: () => void;
+}) {
+  const setup = status.cloudflareSetup;
+  const step = setup?.step;
+  const update = Boolean(status.rtcManaged && status.rtcOrigin);
+  return <Row title={t("Phone access with Cloudflare", "Cloudflare でスマホから接続")} description={step
+    ? <span role="status">{cloudflareProgress(step)}</span>
+    : update
+      ? t("Cloudflare is ready. Turn on remote access to pair a phone. Updating the Worker keeps your paired devices.",
+        "Cloudflare の準備ができました。リモートアクセスをオンにするとスマホをペアリングできます。Worker を更新してもペアリング済みの端末は引き続き使えます。")
+      : t("Approve once to publish a Worker and create a TURN key in your Cloudflare account. All phones you pair share this setup. Cloudflare usage fees may apply.",
+        "初回の承認で Worker を公開し、TURN キーを発行します。この Mac に接続するすべてのスマホで共有できます。利用量に応じて Cloudflare の料金がかかる場合があります。")}
+    body={step?.kind === "login" ? <div className="flex flex-wrap items-center gap-3 py-2">
+      <strong className="hvc-remote-code select-text">{step.code}</strong>
+      <a className="text-sm underline" href={step.url} target="_blank" rel="noreferrer noopener"
+        onClick={openExternal ? async event => {
+          event.preventDefault();
+          try { await openExternal(step.url); } catch { openFailed(); }
+        } : undefined}>{t("Open Cloudflare", "Cloudflare を開く")}</a>
+    </div> : setup && step?.kind === "account" ? <div className="flex flex-wrap gap-2 py-2" role="group"
+      aria-label={t("Cloudflare accounts", "Cloudflare アカウント")}>
+      {step.accounts.map(({ id, name }) => <Button key={id} size="sm" variant="outline" disabled={busy}
+        onClick={() => void request({ type: "chooseCloudflareAccount", attempt: setup.id, id })}>{name}</Button>)}
+    </div> : undefined}>
+    {setup ? <Button size="sm" variant="outline" disabled={busy || step?.kind === "saving" || step?.kind === "cancelling"}
+      onClick={() => void request({ type: "cancelCloudflare", attempt: setup.id })}>{t("Cancel setup", "設定をキャンセル")}</Button>
+      : <Button size="sm" disabled={busy} onClick={() => void request({ type: "setupCloudflare", update })}>
+        {update ? t("Update Worker", "Worker を更新") : t("Set up Cloudflare", "Cloudflare を設定")}
+      </Button>}
+  </Row>;
+}
+
 function WebRTCSettings({ origin, busy, request }: {
   origin?: string; busy: boolean; request: (event: RemoteRequest) => Promise<unknown>;
 }) {
@@ -95,11 +144,14 @@ function WebRTCSettings({ origin, busy, request }: {
   const [forget, setForget] = useState(false);
   const [draft, setDraft] = useState({ origin: origin ?? "", hostToken: "", turnID: "", turnSecret: "" });
   const parsed = rtcConfig.safeParse(draft);
-  if (origin && !editing) return <Row title="Cloudflare" description={forget
-    ? t("Remove these keys and all WebRTC pairings?", "キーとすべての WebRTC ペアリングを削除しますか？") : origin}>
+  if (forget || (origin && !editing)) return <Row title="Cloudflare" description={forget
+    ? t("Remove saved setup, keys and WebRTC pairings from this Mac? Your Cloudflare resources will remain.",
+      "この Mac から設定とキー、WebRTC のペアリングを削除しますか？Cloudflare 上の Worker と TURN キーは残ります。") : origin}>
     {forget ? <>
       <Button size="sm" variant="outline" onClick={() => setForget(false)}>{t("Cancel", "キャンセル")}</Button>
-      <Button size="sm" variant="destructive-outline" disabled={busy} onClick={() => void request({ type: "forgetRtc" })}>
+      <Button size="sm" variant="destructive-outline" disabled={busy} onClick={async () => {
+        if (await request({ type: "forgetRtc" })) setForget(false);
+      }}>
         {t("Remove keys and devices", "キーと端末を削除")}
       </Button>
     </> : <>
@@ -112,7 +164,7 @@ function WebRTCSettings({ origin, busy, request }: {
     "自分で管理する Worker と TURN キーを使用します。Worker がスマホ用の画面を配信します。認証情報はキーチェーンに保存します。")}
     body={<div className="grid gap-2 pt-3 pb-2">
       {([["origin", "Worker URL"], ["hostToken", t("Worker token", "Worker トークン")],
-        ["turnID", "TURN Key ID"], ["turnSecret", "TURN Key Secret"]] as const).map(([key, label]) =>
+        ["turnID", "Turn Token ID"], ["turnSecret", "API Token (TURN)"]] as const).map(([key, label]) =>
         <label key={key} className="grid gap-1 text-xs text-muted-foreground">
           {label}
           <Input nativeInput size="sm" type={key === "hostToken" || key === "turnSecret" ? "password" : "text"}
@@ -121,7 +173,9 @@ function WebRTCSettings({ origin, busy, request }: {
             disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
         </label>)}
       <div className="flex justify-end gap-2">
-        {origin && <Button size="sm" variant="outline" onClick={() => setEditing(false)}>{t("Cancel", "キャンセル")}</Button>}
+        {origin
+          ? <Button size="sm" variant="outline" onClick={() => setEditing(false)}>{t("Cancel", "キャンセル")}</Button>
+          : <Button size="sm" variant="outline" onClick={() => setForget(true)}>{t("Reset setup", "設定をリセット")}</Button>}
         <Button size="sm" disabled={busy || !parsed.success} onClick={async () => {
           if (!parsed.success) return;
           if (await request({ type: "saveRtc", config: parsed.data })) {
@@ -139,7 +193,9 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [removing, setRemoving] = useState<string>();
+  const [manual, setManual] = useState(false);
   const active = useRef(false);
+  const ownedCloudflare = useRef<string | undefined>(undefined);
   const inFlight = useRef(false);
   const revision = useRef(0);
   const invokeRef = useRef(invoke);
@@ -147,7 +203,11 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
 
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+      const attempt = ownedCloudflare.current;
+      if (attempt) void invokeRef.current({ type: "cancelCloudflare", attempt }).catch(() => {});
+    };
   }, []);
 
   useEffect(() => {
@@ -160,7 +220,10 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
       const current = revision.current;
       try {
         const status = await invokeRef.current({ type: "status" });
-        if (live && current === revision.current) setLocal(status);
+        if (live && current === revision.current) {
+          if (!status.cloudflareSetup) ownedCloudflare.current = undefined;
+          setLocal(status);
+        }
       } catch (error) {
         if (live && current === revision.current) setError(error instanceof Error ? error.message : String(error));
       } finally {
@@ -180,6 +243,11 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
     setError("");
     try {
       const next = await invokeRef.current(event);
+      if (event.type === "setupCloudflare" && next.cloudflareSetup) {
+        const attempt = next.cloudflareSetup.id;
+        if (active.current) ownedCloudflare.current = attempt;
+        else void invokeRef.current({ type: "cancelCloudflare", attempt }).catch(() => {});
+      }
       if (active.current) setLocal(next);
       return true;
     } catch (error) {
@@ -191,6 +259,17 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
   };
 
   const status = response ?? local ?? unknownStatus;
+  const login = status.cloudflareSetup?.step;
+  const loginURL = login?.kind === "login" ? login.url : undefined;
+  const attempt = status.cloudflareSetup?.id;
+  const openedLogin = useRef<string>(undefined);
+  useEffect(() => {
+    if (!attempt || !loginURL || !openExternal || ownedCloudflare.current !== attempt || openedLogin.current === attempt) return;
+    openedLogin.current = attempt;
+    void Promise.resolve().then(() => openExternal(loginURL)).catch(() => {
+      if (active.current && ownedCloudflare.current === attempt) setError(t("Could not open Cloudflare.", "Cloudflare を開けませんでした。"));
+    });
+  }, [attempt, loginURL, openExternal]);
   const ready = status.phase.kind === "ready" ? status.phase.address : undefined;
   const saving = busy || (!local && response === undefined && !error);
   const failure = status.phase.kind === "problem" ? status.phase.problem : undefined;
@@ -205,6 +284,9 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
   };
 
   const rtc = status.mode === "webrtc";
+  const configuring = Boolean(status.cloudflareSetup);
+  const showCloudflare = !status.enabled && (configuring || (status.cloudflareAvailable
+    && (!status.rtcOrigin || (rtc && status.rtcManaged))));
   const label = t("Remote access", "リモートアクセス");
   return <div className="flex flex-col gap-8" data-testid="remote-access-settings">
     <Section title={label} id="remote-access">
@@ -212,18 +294,33 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
         ? t("Turn off remote access to change this.", "変更するにはリモートアクセスをオフにしてください。") : undefined}>
         {(["tailscale", "webrtc"] as const).map(mode => <Button key={mode} size="sm"
           variant={rtc === (mode === "webrtc") ? "default" : "outline"} aria-pressed={rtc === (mode === "webrtc")}
-          disabled={saving || status.enabled} onClick={() => void request({ type: "transport", mode })}>
+          disabled={saving || configuring || status.enabled} onClick={() => void request({ type: "transport", mode })}>
           {mode === "webrtc" ? "WebRTC" : "Tailscale"}
         </Button>)}
       </Row>
-      {rtc && !status.enabled && <WebRTCSettings key={status.rtcOrigin} origin={status.rtcOrigin} busy={saving} request={request} />}
+      {showCloudflare && <CloudflareSettings status={status} busy={saving} openExternal={openExternal}
+        openFailed={() => setError(t("Could not open Cloudflare.", "Cloudflare を開けませんでした。"))}
+        request={event => {
+          if (event.type === "setupCloudflare") setManual(false);
+          return request(event);
+        }} />}
+      {rtc && !status.enabled && !configuring && <Row title={t("Manual WebRTC settings", "WebRTC の手動設定")}
+        description={status.rtcOrigin} body={manual && <div id="manual-webrtc">
+          <WebRTCSettings key={status.rtcOrigin} origin={status.rtcOrigin} busy={saving} request={request} />
+        </div>}>
+        <Button size="sm" variant="outline" aria-expanded={manual} aria-controls={manual ? "manual-webrtc" : undefined}
+          onClick={() => setManual(open => !open)}>
+          {manual ? t("Hide advanced settings", "詳細設定を閉じる") : t("Advanced settings", "詳細設定")}
+        </Button>
+      </Row>}
       <Row title={t("Allow remote access", "リモートアクセスを許可")} description={<span id="hvc-remote-access-description">{rtc ? t(
         "Connect directly from your phone, using Cloudflare TURN if necessary. Keep this Mac awake with HiveVibe Code running.",
         "スマホから直接接続し、必要な場合は Cloudflare TURN を経由します。Mac をスリープさせず HiveVibe Code を開いておいてください。") : t(
         "Read your threads, start new ones, send messages and files, answer questions, and respond to approval requests from a phone or another computer on your tailnet. HiveVibe Code sets up Tailscale Serve and removes it when remote access is off or the app quits.",
         "tailnet 上のスマートフォンや別のコンピューターから、スレッドの閲覧や作成、メッセージやファイルの送信、質問への回答や承認依頼への応答ができます。HiveVibe Code は Tailscale Serve を設定し、オフにするかアプリを終了すると解除します。",
       )}</span>}>
-        <Switch aria-label={label} aria-describedby="hvc-remote-access-description" checked={status.enabled} disabled={saving || (rtc && !status.rtcOrigin)}
+        <Switch aria-label={label} aria-describedby="hvc-remote-access-description" checked={status.enabled}
+          disabled={saving || configuring || (rtc && !status.rtcOrigin)}
           onCheckedChange={enabled => { setCopied(""); setRemoving(undefined); void request({type: "setEnabled", enabled}); }} />
       </Row>
       {status.enabled && <Row title={t("Address", "アドレス")} description={
@@ -255,6 +352,7 @@ export function RemoteSettings({ invoke, response, openExternal, writeClipboard 
       `Remote access settings could not be saved · ${status.saveError}`, `リモートアクセス設定を保存できませんでした · ${status.saveError}`,
     )}</p>}
     {error && <p className="settings-error" role="alert">{error}</p>}
+    {showCloudflare && status.cloudflareError && <p className="settings-error" role="alert">{status.cloudflareError}</p>}
     {status.enabled && <Section title={t("Devices", "デバイス")} action={
       <Button size="xs" variant="ghost-muted" disabled={saving || !ready || Boolean(status.pairing)} onClick={() => void request({ type: "startPairing" })}>
         <Plus size={15} />{t("Pair a device", "デバイスをペアリング")}

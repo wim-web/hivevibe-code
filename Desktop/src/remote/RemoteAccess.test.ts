@@ -10,12 +10,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { generateRequestDetails, generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { AppCommand, AppRequest, Outcome } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
-import { RemoteAccess, type RemoteAccessOptions } from "./RemoteAccess";
+import { RemoteAccess, type CloudflareOptions, type RemoteAccessOptions } from "./RemoteAccess";
 import { RemoteThreadFeed, buildThreadList } from "./RemoteThreadFeed";
 import { rasterSVG } from "./raster";
 import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRows";
 import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
-import { remoteRequest, type RemoteAction } from "./contract";
+import { CloudflareSetupError, remoteRequest, type RemoteAction } from "./contract";
 import { serverEvent } from "./serverEvents";
 
 vi.mock("web-push", async importOriginal => ({
@@ -41,6 +41,150 @@ async function fixture() {
 
 afterEach(async () => {
   await Promise.all(created.splice(0).map((host) => host.terminate()));
+});
+
+describe("Cloudflare setup", () => {
+  const config = {
+    origin: "https://mac.example.workers.dev", hostToken: "h".repeat(64), turnID: "fixture-key-id", turnSecret: "t".repeat(64),
+  };
+  const login = { kind: "login", url: "https://dash.cloudflare.com/oauth2/device", code: "FIXT-URES" } as const;
+  const accounts = [{ id: "personal", name: "Personal" }, { id: "company", name: "Company" }];
+
+  async function setupFixture(setupCloudflare: NonNullable<RemoteAccessOptions["setupCloudflare"]>) {
+    const root = await fixture();
+    const entries = new Map<string, string>();
+    const vault = {
+      get: async (account: string) => entries.get(account),
+      exists: async (account: string) => entries.has(account),
+      set: vi.fn(async (account: string, value: string) => { entries.set(account, value); }),
+      remove: async (account: string) => { entries.delete(account); },
+    };
+    const options: RemoteAccessOptions = {
+      root, nodePath: "/no-server", entry: "/no-server-entry", snapshot: () => makeSnapshot(root),
+      perform: async () => ({ ok: true }), vault, setupCloudflare, peerFactory: () => { throw new Error("Server should be off"); },
+    };
+    const make = () => {
+      const access = new RemoteAccess(options);
+      created.push(access);
+      return access;
+    };
+    return { access: make(), entries, make, root, vault };
+  }
+
+  test("sets up once, stays off, and updates explicitly without losing the phone pairings", async () => {
+    const publish = Promise.withResolvers<void>();
+    const setup = vi.fn(async ({ account, choose, previous, progress, vault }: CloudflareOptions) => {
+      if (previous) return { ...previous, turnID: "replacement-key-id" };
+      progress(login);
+      await publish.promise;
+      expect(await choose(accounts)).toBe("personal");
+      progress({ kind: "turn" });
+      await vault.set(account + ".setup", "retry checkpoint");
+      return config;
+    });
+    const { access, root, entries, make } = await setupFixture(setup);
+    access.start();
+    await access.invoke({ type: "retry" });
+    await access.invoke({ type: "startPairing" });
+    expect(setup).not.toHaveBeenCalled();
+    const initial = await access.invoke({ type: "setupCloudflare", update: false });
+    expect(initial.cloudflareSetup?.step.kind).toBe("starting");
+    const attempt = initial.cloudflareSetup!.id;
+    expect(access.status().cloudflareSetup?.step).toEqual(login);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await access.invoke({ type: "saveRtc", config });
+    await expect(access.invoke({ type: "setupCloudflare", update: false })).rejects.toThrow("already in progress");
+    expect(access.status()).toMatchObject({ enabled: false, mode: "tailscale" });
+    expect(entries.size).toBe(0);
+    expect(setup).toHaveBeenCalledOnce();
+    publish.resolve();
+    await vi.waitFor(() => expect(access.status().cloudflareSetup?.step).toEqual({ kind: "account", accounts }));
+    await expect(access.invoke({ type: "chooseCloudflareAccount", attempt, id: "../personal" })).rejects.toThrow();
+    await expect(access.invoke({ type: "chooseCloudflareAccount", attempt, id: "unknown" })).rejects.toThrow();
+    await access.invoke({ type: "chooseCloudflareAccount", attempt, id: "personal" });
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    const account = setup.mock.calls[0]![0].account;
+    expect(setup.mock.calls[0]![0].previous).toBeUndefined();
+    expect(access.status()).toMatchObject({ enabled: false, mode: "webrtc", rtcOrigin: config.origin, rtcManaged: true });
+    expect(JSON.parse(entries.get(account)!)).toEqual(config);
+    const path = join(root, "remote-access.json");
+    const saved = await readFile(path, "utf8");
+    for (const secret of [config.hostToken, config.turnID, config.turnSecret]) {
+      expect(saved).not.toContain(secret);
+      expect(JSON.stringify(access.status())).not.toContain(secret);
+    }
+
+    await access.terminate();
+    const device = { id: projectID, name: "Phone", login: "phone", pairedAt: 100, tokenHash: "0".repeat(64), webrtc: true };
+    await writeFile(path, JSON.stringify({ ...JSON.parse(saved), devices: [device] }));
+    const again = make();
+    again.start();
+    await again.invoke({ type: "setupCloudflare", update: false });
+    expect(setup).toHaveBeenCalledOnce();
+    expect(again.status().devices).toMatchObject([{ id: device.id, name: "Phone" }]);
+    await again.invoke({ type: "setupCloudflare", update: true });
+    await vi.waitFor(() => expect(again.status().cloudflareSetup).toBeUndefined());
+    expect(setup.mock.calls[1]![0].previous).toEqual(config);
+    expect(JSON.parse(entries.get(account)!)).toEqual({ ...config, turnID: "replacement-key-id" });
+    expect(again.status().devices).toMatchObject([{ id: device.id, name: "Phone" }]);
+    await again.invoke({ type: "forgetRtc" });
+    expect(again.status()).toMatchObject({ rtcManaged: undefined, rtcOrigin: undefined, devices: [] });
+    expect(entries.size).toBe(0);
+  });
+
+  test("releases account selection on cancel and close and discards a late result", async () => {
+    const cancelled = vi.fn();
+    const hold = Promise.withResolvers<void>();
+    let attempts = 0;
+    const setup = vi.fn(async ({ choose, signal }: CloudflareOptions) => {
+      const first = ++attempts === 1;
+      await choose(accounts).catch(() => { cancelled(signal.aborted); });
+      if (first) await hold.promise;
+      return config;
+    });
+    const { access, entries } = await setupFixture(setup);
+    const initial = await access.invoke({ type: "setupCloudflare", update: false });
+    const attempt = initial.cloudflareSetup!.id;
+    expect(access.status().cloudflareSetup?.step.kind).toBe("account");
+    expect((await access.invoke({ type: "cancelCloudflare", attempt })).cloudflareSetup?.step.kind).toBe("cancelling");
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledWith(true));
+    await expect(access.invoke({ type: "setupCloudflare", update: false })).rejects.toThrow("already in progress");
+    expect(setup).toHaveBeenCalledOnce();
+    hold.resolve();
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    expect(access.status().cloudflareError).toBeUndefined();
+    expect(entries.size).toBe(0);
+
+    const retry = await access.invoke({ type: "setupCloudflare", update: false });
+    expect(retry.cloudflareSetup!.id).not.toBe(attempt);
+    await access.invoke({ type: "cancelCloudflare", attempt });
+    expect(access.status().cloudflareSetup?.step.kind).toBe("account");
+    await access.terminate();
+    expect(cancelled).toHaveBeenCalledTimes(2);
+    expect(entries.size).toBe(0);
+  });
+
+  test("shows safe feedback and preserves a manual setup", async () => {
+    const setup = vi.fn()
+      .mockRejectedValueOnce(new Error(config.turnSecret))
+      .mockRejectedValueOnce(new CloudflareSetupError("Cloudflare approval expired."))
+      .mockResolvedValue(config);
+    const { access, vault, entries } = await setupFixture(setup);
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Cloudflare setup could not finish. Try again."));
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Cloudflare approval expired."));
+    vault.set.mockRejectedValueOnce(new Error(config.hostToken));
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Check Keychain access."));
+    expect(entries.size).toBe(0);
+    expect(access.status().rtcOrigin).toBeUndefined();
+    await access.invoke({ type: "saveRtc", config });
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await access.invoke({ type: "setupCloudflare", update: true });
+    expect(setup).toHaveBeenCalledTimes(3);
+    expect(access.status()).toMatchObject({ rtcOrigin: config.origin, rtcManaged: undefined, cloudflareError: undefined });
+  });
 });
 
 afterAll(async () => {

@@ -15,7 +15,8 @@ import { t } from "../i18n";
 import { repository } from "../update/release";
 import type { FromPeer, RtcConfig, ToPeer } from "../../../Remote/src/shared/rtc";
 import type { CredentialVault } from "../providers/credentials";
-import { rtcConfig, remoteRequest, type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
+import { CloudflareSetupError, rtcConfig, remoteRequest, type CloudflareSetup, type CloudflareStep,
+  type RemoteAction, type RemotePairing, type RemotePhase, type RemoteResponse } from "./contract";
 import { RemoteTailscale } from "./RemoteTailscale";
 import { RemoteThreadFeed, type FeedOptions } from "./RemoteThreadFeed";
 import { loadAttachments, stageMedia, type ReadSentImage, type ResizeImage } from "./media";
@@ -33,6 +34,7 @@ const savedDevice = device.extend({
 const settingsSchema = z.object({
   mode: z.enum(["tailscale", "webrtc"]).default("tailscale"),
   rtcOrigin: z.string().optional(),
+  rtcManaged: z.boolean().optional(),
   enabled: z.boolean().nullish().transform((value) => value ?? false),
   port: port.nullish().transform((value) => value ?? undefined),
   served: z.object({ httpsPort: port, localPort: port }).nullish().transform((value) => value ?? undefined),
@@ -73,6 +75,22 @@ export type PeerFactory = (receive: (id: string, packet: FromPeer) => void, fail
   close(): void;
 };
 
+export interface CloudflareOptions {
+  signal: AbortSignal;
+  progress: (step: CloudflareStep) => void;
+  choose: (accounts: { id: string; name: string }[]) => Promise<string>;
+  vault: CredentialVault;
+  account: string;
+  previous?: RtcConfig;
+}
+
+interface CloudflareAttempt {
+  state: CloudflareSetup;
+  controller: AbortController;
+  choose?: { resolve: (id: string) => void; reject: (error: unknown) => void };
+  finished?: Promise<void>;
+}
+
 interface Server {
   peer?: ReturnType<PeerFactory>;
   phoneKey?: string;
@@ -100,6 +118,7 @@ export interface RemoteAccessOptions extends FeedOptions {
   onChange?: () => void;
   vault?: CredentialVault;
   peerFactory?: PeerFactory;
+  setupCloudflare?: (options: CloudflareOptions) => Promise<RtcConfig>;
   findTailscale?: () => RemoteTailscale | undefined;
   clock?: () => number;
 }
@@ -108,6 +127,8 @@ export class RemoteAccess {
   private settings: Settings;
   private readonly rtcAccount: string;
   private editingRtc = false;
+  private cloudflare?: CloudflareAttempt;
+  private cloudflareError?: string;
   private phase: RemotePhase = { kind: "off" };
   private pairing?: RemotePairing;
   private pairingNotice?: "attempts";
@@ -136,9 +157,12 @@ export class RemoteAccess {
   status(): RemoteResponse {
     return {
       mode: this.settings.mode, rtcOrigin: this.settings.rtcOrigin,
+      rtcManaged: this.settings.rtcManaged, cloudflareAvailable: Boolean(this.options.setupCloudflare && this.options.vault && this.options.peerFactory),
+      cloudflareSetup: this.cloudflare?.state, cloudflareError: this.cloudflareError,
       enabled: this.settings.enabled, phase: this.phase, pairing: this.pairing,
       pairingNotice: this.pairingNotice, openPages: this.openPages, saveError: this.saveError,
-      devices: this.settings.devices.filter(device => !!device.webrtc === (this.settings.mode === "webrtc")).map(({ id, name, login, pairedAt, lastSeenAt, push, pushKinds }) =>
+      devices: this.settings.devices.filter(device => !!device.webrtc === (this.settings.mode === "webrtc"))
+        .map(({ id, name, login, pairedAt, lastSeenAt, push, pushKinds }) =>
         ({ id, name, login, pairedAt, lastSeenAt, notifications: Boolean(push) && pushKinds?.length !== 0 })),
     };
   }
@@ -146,12 +170,34 @@ export class RemoteAccess {
   async invoke(value: unknown): Promise<RemoteResponse> {
     const request = remoteRequest.parse(value);
     if (this.terminated) return this.status();
-    if (this.editingRtc) return this.status();
+    if (request.type === "cancelCloudflare" || request.type === "chooseCloudflareAccount") {
+      const attempt = this.cloudflare;
+      if (attempt?.state.id === request.attempt) {
+        if (request.type === "cancelCloudflare") this.cancelCloudflare(attempt);
+        else if (attempt.state.step.kind === "account" && attempt.choose) {
+          if (!attempt.state.step.accounts.some(account => account.id === request.id)) {
+            throw new Error(t("Choose a listed Cloudflare account.", "一覧から Cloudflare アカウントを選んでください。"));
+          }
+          const choice = attempt.choose;
+          attempt.choose = undefined;
+          this.cloudflareStep(attempt, { kind: "starting" });
+          choice.resolve(request.id);
+        }
+      }
+      return this.status();
+    }
+    if (this.cloudflare && request.type === "setupCloudflare") {
+      throw new Error(t("Setup is already in progress on this Mac.", "この Mac では設定が進行中です。"));
+    }
+    if (this.editingRtc || this.cloudflare) return this.status();
     switch (request.type) {
       case "transport":
         if (this.settings.enabled) break;
         this.settings.mode = request.mode;
         this.save();
+        break;
+      case "setupCloudflare":
+        this.beginCloudflare(request.update);
         break;
       case "saveRtc":
       case "forgetRtc": {
@@ -165,10 +211,13 @@ export class RemoteAccess {
             this.settings.rtcOrigin = request.config.origin;
             this.settings.mode = "webrtc";
           } else {
+            await vault.remove(this.rtcAccount + ".setup");
             await vault.remove(this.rtcAccount);
             delete this.settings.rtcOrigin;
             this.settings.devices = this.settings.devices.filter(device => !device.webrtc);
           }
+          delete this.settings.rtcManaged;
+          this.cloudflareError = undefined;
           this.save();
         } catch {
           throw new Error(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
@@ -313,9 +362,114 @@ export class RemoteAccess {
   async terminate(): Promise<void> {
     if (this.terminated) return;
     this.terminated = true;
+    const cloudflare = this.cloudflare;
+    if (cloudflare) this.cancelCloudflare(cloudflare);
     const closed = this.closeServer();
     this.setPhase({ kind: "off" });
-    await Promise.all([closed, this.removeServe()]);
+    await Promise.all([closed, this.removeServe(), cloudflare?.finished]);
+  }
+
+  private beginCloudflare(update: boolean): void {
+    const { setupCloudflare, vault, peerFactory } = this.options;
+    if (this.settings.enabled) return;
+    if (!setupCloudflare || !vault || !peerFactory) {
+      throw new Error(t("Cloudflare setup is unavailable here.", "この環境では Cloudflare を設定できません。"));
+    }
+    if (update ? !this.settings.rtcManaged || !this.settings.rtcOrigin : this.settings.rtcOrigin) return;
+    const attempt: CloudflareAttempt = {
+      state: { id: randomUUID(), step: { kind: "starting" } },
+      controller: new AbortController(),
+    };
+    this.cloudflare = attempt;
+    this.cloudflareError = undefined;
+    attempt.finished = Promise.resolve().then(() => this.runCloudflare(attempt, setupCloudflare, vault, update));
+    this.publish();
+  }
+
+  private cloudflareStep(attempt: CloudflareAttempt, step: CloudflareSetup["step"]): void {
+    attempt.state = { id: attempt.state.id, step };
+    this.publish();
+  }
+
+  private cancelCloudflare(attempt: CloudflareAttempt): void {
+    const { kind } = attempt.state.step;
+    if (kind === "saving" || kind === "cancelling") return;
+    this.cloudflareStep(attempt, { kind: "cancelling" });
+    attempt.controller.abort();
+    attempt.choose?.reject(attempt.controller.signal.reason);
+    attempt.choose = undefined;
+  }
+
+  private async runCloudflare(attempt: CloudflareAttempt, setup: NonNullable<RemoteAccessOptions["setupCloudflare"]>,
+    vault: CredentialVault, update: boolean): Promise<void> {
+    const { signal } = attempt.controller;
+    const keychainError = () => new CloudflareSetupError(t("Check Keychain access.", "キーチェーンへのアクセスを確認してください。"));
+    try {
+      signal.throwIfAborted();
+      let saved: string | undefined;
+      let previous: RtcConfig | undefined;
+      if (update) {
+        try {
+          saved = await vault.get(this.rtcAccount);
+          previous = rtcConfig.parse(JSON.parse(saved ?? ""));
+          if (previous.origin !== this.settings.rtcOrigin) throw keychainError();
+        } catch {
+          throw keychainError();
+        }
+      }
+      signal.throwIfAborted();
+      const result = await setup({
+        signal, vault, account: this.rtcAccount, ...(previous && { previous }),
+        progress: step => {
+          if (this.cloudflare !== attempt || signal.aborted || attempt.choose || attempt.state.step.kind === "saving") return;
+          this.cloudflareStep(attempt, step.kind === "login" ? { kind: "login", url: step.url, code: step.code } : { kind: step.kind });
+        },
+        choose: accounts => new Promise((resolve, reject) => {
+          signal.throwIfAborted();
+          if (this.cloudflare !== attempt || attempt.choose || attempt.state.step.kind === "saving" || !accounts.length) {
+            throw new Error("Cannot select a Cloudflare account");
+          }
+          attempt.choose = { resolve, reject };
+          this.cloudflareStep(attempt, { kind: "account", accounts: accounts.map(({ id, name }) => ({ id, name })) });
+        }),
+      });
+      signal.throwIfAborted();
+      const config = rtcConfig.parse(result);
+      if (previous && (config.origin !== previous.origin || config.hostToken !== previous.hostToken)) {
+        throw new CloudflareSetupError(t(
+          "The updated Worker could not keep its existing address and pairings.",
+          "Worker の更新で既存のアドレスとペアリングを維持できませんでした。",
+        ));
+      }
+      const next: Settings = { ...this.settings, mode: "webrtc", rtcOrigin: config.origin, rtcManaged: true };
+      this.cloudflareStep(attempt, { kind: "saving" });
+      try {
+        await vault.set(this.rtcAccount, JSON.stringify(config));
+      } catch {
+        throw keychainError();
+      }
+      try {
+        saveSettings(this.options.root, next);
+      } catch {
+        if (saved === undefined) await vault.remove(this.rtcAccount);
+        else await vault.set(this.rtcAccount, saved);
+        throw new CloudflareSetupError(t(
+          "Could not save remote access settings. Check that the settings folder is writable and try again.",
+          "リモートアクセス設定を保存できませんでした。設定フォルダに書き込めることを確認して再試行してください。",
+        ));
+      }
+      this.settings = next;
+      this.saveError = undefined;
+    } catch (error) {
+      if (!signal.aborted) this.cloudflareError = error instanceof CloudflareSetupError ? error.message : t(
+        "Cloudflare setup could not finish. Try again.", "Cloudflare の設定を完了できませんでした。もう一度お試しください。",
+      );
+    } finally {
+      attempt.choose?.reject(new Error("Cloudflare setup ended"));
+      attempt.choose = undefined;
+      this.cloudflare = undefined;
+      this.publish();
+    }
   }
 
   private publish(): void {

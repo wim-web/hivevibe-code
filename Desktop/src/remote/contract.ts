@@ -5,6 +5,7 @@ import type { ComposerAttachment } from "../domain";
 
 const stateRequest = z.strictObject({ type: z.literal("status") });
 const deviceID = z.string().regex(threadIDPattern);
+const cloudflareAttemptID = z.uuid();
 
 export const rtcConfig = z.strictObject({
   origin: z.string().trim().max(255).regex(/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/?$/i)
@@ -19,6 +20,9 @@ export const remoteRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("transport"), mode: z.enum(["tailscale", "webrtc"]) }),
   z.strictObject({ type: z.literal("saveRtc"), config: rtcConfig }),
   z.strictObject({ type: z.literal("forgetRtc") }),
+  z.strictObject({ type: z.literal("setupCloudflare"), update: z.boolean() }),
+  z.strictObject({ type: z.literal("chooseCloudflareAccount"), attempt: cloudflareAttemptID, id: z.string().regex(/^[\w-]{1,128}$/) }),
+  z.strictObject({ type: z.literal("cancelCloudflare"), attempt: cloudflareAttemptID }),
   z.strictObject({ type: z.literal("setEnabled"), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("retry") }),
   z.strictObject({ type: z.literal("startPairing") }),
@@ -27,6 +31,19 @@ export const remoteRequest = z.discriminatedUnion("type", [
 ]);
 
 export type RemoteRequest = z.infer<typeof remoteRequest>;
+
+export type CloudflareStep =
+  | { kind: "login"; url: string; code: string }
+  | { kind: "starting" | "publishing" | "turn" };
+
+export type CloudflareSetup = {
+  id: string;
+  step: CloudflareStep
+    | { kind: "account"; accounts: { id: string; name: string }[] }
+    | { kind: "saving" | "cancelling" };
+};
+
+export class CloudflareSetupError extends Error {}
 
 export type RemoteProblem =
   | { kind: "rtcSetup" | "rtcOffline" | "rtcTurn" }
@@ -54,6 +71,10 @@ export interface RemoteDevice extends Omit<Device, "tokenHash"> {
 export interface RemoteResponse {
   mode?: "tailscale" | "webrtc";
   rtcOrigin?: string;
+  rtcManaged?: boolean;
+  cloudflareAvailable?: boolean;
+  cloudflareSetup?: CloudflareSetup;
+  cloudflareError?: string;
   enabled: boolean;
   phase: RemotePhase;
   pairing?: RemotePairing;
