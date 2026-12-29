@@ -626,7 +626,7 @@ describe("remote settings validation and Tailscale ownership", () => {
     await access.invoke({ type: "setEnabled", enabled: true });
     await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
     expect(phases).toContainEqual({ kind: "problem", problem: { kind: "rtcOffline", httpStatus: 500 } });
-    expect((await access.invoke({ type: "transport", mode: "tailscale" })).mode).toBe("webrtc");
+    expect((await access.invoke({ type: "transport", mode: "webrtc" })).phase).toEqual({ kind: "ready", address: config.origin });
     const first = await access.invoke({ type: "startPairing" });
     expect(first.pairing?.address).toMatch(/^https:\/\/test.example.com\/#hvc=[a-f0-9]{64}\.[\w-]{43}$/);
     await vi.waitFor(() => expect(peer.send).toHaveBeenCalledWith(peerID, { op: "close" }));
@@ -650,59 +650,135 @@ describe("remote settings validation and Tailscale ownership", () => {
     expect(cli).not.toHaveBeenCalled();
   });
 
-  test("disable waits behind in-flight setup and removes the mount it just created", async () => {
+  test("switches live transports, ends pending pairing and restores each network's devices", async () => {
+    const root = await fixture();
+    const entry = join(root, "transport.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      import { rmSync, writeFileSync } from "node:fs";
+      let listener;
+      createInterface({ input: process.stdin }).on("close", () => {
+        if (listener) setTimeout(() => rmSync(listener), 100);
+      }).on("line", line => {
+        const command = JSON.parse(line);
+        if (command.type !== "configure" || !command.devices) return;
+        if (!command.rtc) {
+          const port = ${JSON.stringify(join(root, "listener-"))} + command.port;
+          try {
+            writeFileSync(port, "", { flag: "wx" });
+            listener = port;
+          } catch {
+            console.log(JSON.stringify({ type: "failed", code: "portInUse", message: "Port is still in use" }));
+            return;
+          }
+        }
+        const ids = command.devices.map(device => device.id);
+        if (ids.length !== 1 || ids[0] !== (command.rtc ? "${threadID}" : "${projectID}")) return;
+        const event = command.rtc ? { type: "rtcState", state: "ready" } : { type: "listening", port: command.port };
+        console.log(JSON.stringify(event));
+      });
+    `);
+    const config = { origin: "https://rtc.example.com", hostToken: "a".repeat(64), turnID: "fixture-key", turnSecret: "b".repeat(64) };
+    const phone = { name: "Phone", login: "phone", pairedAt: 100, tokenHash: "0".repeat(64) };
+    const path = join(root, "remote-access.json");
+    await writeFile(path, JSON.stringify({ mode: "webrtc", enabled: true, rtcOrigin: config.origin, rtcManaged: true, port: 32100,
+      devices: [{ ...phone, id: projectID }, { ...phone, id: threadID, webrtc: true }] }));
+    const fake = tailscaleFixture();
+    const peer = { send: vi.fn(), close: vi.fn() };
+    const access = new RemoteAccess({
+      root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root), perform: async () => ({ ok: true }),
+      vault: { get: async () => JSON.stringify(config), exists: async () => true, set: vi.fn(), remove: vi.fn() },
+      peerFactory: () => peer, findTailscale: () => fake.cli,
+    });
+    created.push(access);
+    access.start();
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    const invite = (await access.invoke({ type: "startPairing" })).pairing;
+    expect(invite?.address).toBeDefined();
+    expect((await access.invoke({ type: "transport", mode: "webrtc" })).pairing).toEqual(invite);
+    expect(peer.close).not.toHaveBeenCalled();
+
+    expect(await access.invoke({ type: "transport", mode: "tailscale" })).toMatchObject({
+      mode: "tailscale", enabled: true, devices: [{ id: projectID }], pairing: undefined,
+    });
+    expect(peer.close).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: origin }));
+    expect(fake.mounts.get(443)).toBe("http://127.0.0.1:32100");
+    const pin = (await access.invoke({ type: "startPairing" })).pairing;
+    expect(pin?.code).toMatch(/^\d{8}$/);
+    expect(pin?.address).toBeUndefined();
+
+    const leaving = access.invoke({ type: "transport", mode: "webrtc" });
+    await Promise.all([leaving, access.invoke({ type: "transport", mode: "tailscale" })]);
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: origin }));
+    expect(fake.mounts.get(443)).toBe("http://127.0.0.1:32100");
+
+    expect(await access.invoke({ type: "transport", mode: "webrtc" })).toMatchObject({
+      mode: "webrtc", enabled: true, devices: [{ id: threadID }], pairing: undefined,
+    });
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(fake.mounts.size).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      mode: "webrtc", enabled: true, rtcOrigin: config.origin, rtcManaged: true, port: 32100,
+      devices: [{ ...phone, id: projectID }, { ...phone, id: threadID, webrtc: true }],
+    });
+  });
+
+  async function pendingServe(rtcOrigin?: string) {
     const root = await fixture();
     const entry = join(root, "fixture.mjs");
     await writeFile(entry, `
       import { createInterface } from "node:readline";
-      const lines = createInterface({ input: process.stdin });
-      let configured = false;
-      lines.on("line", (line) => {
+      createInterface({ input: process.stdin }).on("line", line => {
         const command = JSON.parse(line);
-        if (!configured && command.type === "configure") {
-          configured = true;
+        if (command.type === "configure" && command.port && !command.origins.length) {
           console.log(JSON.stringify({ type: "listening", port: command.port }));
         }
       });
-      lines.on("close", () => process.exit(0));
     `);
-    let finishServe: (() => void) | undefined;
-    let proxy: string | undefined;
-    const stopped = vi.fn();
-    const tailscale = new RemoteTailscale(async (args) => {
-      if (args[0] === "status") {
-        return JSON.stringify({ BackendState: "Running", Self: { DNSName: host }, CertDomains: [host] });
-      }
-      if (args[1] === "status") {
-        return JSON.stringify(proxy ? { Web: { [`${host}:443`]: { Handlers: { "/": { Proxy: proxy } } } } } : {});
-      }
-      if (args.at(-1) === "off") {
-        stopped();
-        proxy = undefined;
-      } else {
-        await new Promise<void>((resolve) => { finishServe = resolve; });
-        proxy = args.at(-1);
-      }
-      return "";
+    const path = join(root, "remote-access.json");
+    if (rtcOrigin) await writeFile(path, JSON.stringify({ rtcOrigin }));
+    const fake = tailscaleFixture();
+    const resume = Promise.withResolvers<void>();
+    const serve = fake.cli.serve.bind(fake.cli);
+    const pending = vi.spyOn(fake.cli, "serve").mockImplementationOnce(async (...args) => {
+      await resume.promise;
+      return serve(...args);
     });
     const access = new RemoteAccess({
       root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
-      perform: async () => ({ ok: true }), findTailscale: () => tailscale,
+      perform: async () => ({ ok: true }), findTailscale: () => fake.cli,
     });
     created.push(access);
     await access.invoke({ type: "setEnabled", enabled: true });
-    await vi.waitFor(() => expect(finishServe).toBeTypeOf("function"));
-    try {
-      const disabling = access.invoke({ type: "setEnabled", enabled: false });
-      expect(access.status().phase).toEqual({ kind: "off" });
-      finishServe?.();
-      await disabling;
-      expect(proxy).toBeUndefined();
-      expect(stopped).toHaveBeenCalledOnce();
-      expect(JSON.parse(await readFile(join(root, "remote-access.json"), "utf8"))).toMatchObject({ enabled: false });
-    } finally {
-      finishServe?.();
-    }
+    await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+    return { access, fake, finish: resume.resolve, path };
+  }
+
+  test.each(["disable", "select unconfigured WebRTC"])("%s retires an in-flight Tailscale mount", async action => {
+    const { access, fake, finish, path } = await pendingServe();
+    const mode = action === "disable" ? "tailscale" : "webrtc";
+    const stopped = access.invoke(action === "disable" ? { type: "setEnabled", enabled: false } : { type: "transport", mode });
+    const immediate = access.status();
+    finish();
+    expect(immediate).toMatchObject({ enabled: false, mode, phase: { kind: "off" } });
+    expect(await stopped).toMatchObject({ enabled: false, mode, phase: { kind: "off" } });
+    expect(fake.mounts.size).toBe(0);
+    expect(fake.calls.filter(args => args.at(-1) === "off")).toHaveLength(1);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ enabled: false, mode });
+  });
+
+  test.each(["disable", "terminate"])("%s during a switch keeps the replacement host off", async action => {
+    const { access, fake, finish } = await pendingServe("https://rtc.example.com");
+    const switching = access.invoke({ type: "transport", mode: "webrtc" });
+    const retry = await access.invoke({ type: "retry" });
+    const stopped = action === "disable" ? access.invoke({ type: "setEnabled", enabled: false }) : access.terminate();
+    finish();
+    await Promise.all([switching, stopped]);
+    expect(retry.phase).toEqual({ kind: "starting" });
+    expect(access.status()).toMatchObject({ mode: "webrtc", phase: { kind: "off" }, enabled: action === "terminate" });
+    expect(fake.mounts.size).toBe(0);
+    expect(fake.calls.filter(args => args.at(-1) === "off")).toHaveLength(1);
   });
 });
 

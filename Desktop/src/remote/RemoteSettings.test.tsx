@@ -87,6 +87,8 @@ it("sets up Cloudflare from the off state and guides approval and account select
 
     await draw(login);
     expect(host.textContent).toContain("APRV-CODE");
+    expect(button("Tailscale")?.disabled).toBe(true);
+    expect(button("WebRTC")?.disabled).toBe(true);
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
     await draw(login);
     expect(openExternal).toHaveBeenCalledOnce();
@@ -151,6 +153,45 @@ function macSettingsFixture(invoke: (request: RemoteRequest) => Promise<RemoteRe
     },
   };
 }
+
+it("switches between active transports without asking the user to turn access off", async () => {
+  const rtc: RemoteResponse = { ...rtcOff, enabled: true, rtcOrigin: macOrigin, rtcManaged: true,
+    phase: { kind: "ready", address: macOrigin }, openPages: 1 };
+  const tailnet: RemoteResponse = { ...rtc, mode: "tailscale", phase: { kind: "starting" }, openPages: 0 };
+  const switching = Promise.withResolvers<RemoteResponse>();
+  const invoke = vi.fn(async (request: RemoteRequest) => request.type === "transport" && request.mode === "webrtc" ? rtc : tailnet)
+    .mockReturnValueOnce(switching.promise);
+  const { host, draw, button, clear } = macSettingsFixture(invoke);
+  const click = (name: string) => act(async () => button(name)!.click());
+  try {
+    await draw(rtc);
+    await click("WebRTC");
+    expect(invoke).not.toHaveBeenCalled();
+    await click("Tailscale");
+    expect(invoke).toHaveBeenCalledExactlyOnceWith({ type: "transport", mode: "tailscale" });
+    expect(button("WebRTC")?.disabled).toBe(true);
+    expect(host.querySelector('[data-testid="remote-access-address"]')).toBeNull();
+    await act(async () => switching.resolve(tailnet));
+    await draw(tailnet);
+    expect(button("Tailscale")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("Setting up Tailscale Serve");
+    expect(button("Add a Mac")).toBeDefined();
+    await draw({ ...tailnet, phase: { kind: "ready", address: "https://mac.example.ts.net" } });
+    expect(host.querySelector('[data-testid="remote-access-address"]')?.textContent).toBe("https://mac.example.ts.net");
+    await draw(tailnet);
+    await click("WebRTC");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "transport", mode: "webrtc" });
+    await draw({ ...rtc, phase: { kind: "problem", problem: { kind: "rtcOffline" } } });
+    await click("Tailscale");
+    expect(invoke).toHaveBeenLastCalledWith({ type: "transport", mode: "tailscale" });
+    expect(invoke).toHaveBeenCalledTimes(3);
+    await draw({ ...tailnet, rtcManaged: undefined, rtcOrigin: undefined });
+    expect(host.textContent).toContain("Selecting WebRTC turns off remote access");
+  } finally {
+    await clear();
+  }
+});
 
 it.each([
   [500, /Worker returned HTTP 500.*automatically.*deploy/i, /Worker が HTTP 500.*自動.*公開直後/],
