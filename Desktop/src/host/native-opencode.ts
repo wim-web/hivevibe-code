@@ -1,16 +1,21 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmod, copyFile, mkdir } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import type { Selection } from '../settings.ts'
+import type { NativeMode } from './native.ts'
 import { ConversationError } from './harness.ts'
 import { outputLimit, runNative } from './native-process.ts'
 
 type Command = Omit<Parameters<typeof runNative>[0], 'args' | 'input'> & { input: string }
 type RecordValue = Record<string, unknown>
 
-const denyAll = { action: '*', resource: '*', effect: 'deny' }
+function permissions(mode?: NativeMode) {
+  if (mode === 'full') return { '*': 'allow' }
+  if (mode === 'search') return { '*': 'deny', websearch: 'allow' }
+  return { '*': 'deny' }
+}
 const failed = () =>
   new ConversationError('OpenCodeの応答に失敗しました。CLIのバージョンと認証を確認してください。')
 
@@ -62,7 +67,13 @@ async function* events(body: ReadableStream<Uint8Array>) {
   }
 }
 
-async function localCredentials(command: Command, folder: string, home: string | undefined) {
+async function localCredentials(
+  command: Command,
+  folder: string,
+  home: string | undefined,
+  mode: NativeMode | undefined,
+  provider: string,
+) {
   const env = command.env
   const userHome = env.HOME || homedir()
   const userData = isAbsolute(env.XDG_DATA_HOME ?? '')
@@ -74,8 +85,20 @@ async function localCredentials(command: Command, folder: string, home: string |
   const destination = join(local, 'auth.json')
   await mkdir(local, { recursive: true, mode: 0o700 })
   try {
-    await copyFile(source, destination)
-    await chmod(destination, 0o600)
+    if (mode === 'full') {
+      const auth = await readFile(source, 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return '{}'
+        throw error
+      })
+      const key = env.OPENCODE_API_KEY
+      const selected =
+        provider === 'opencode' && key ? { type: 'api', key } : record(JSON.parse(auth))[provider]
+      if (selected) await writeFile(destination, JSON.stringify({ [provider]: selected }), { mode: 0o600 })
+      delete env.OPENCODE_API_KEY
+    } else {
+      await copyFile(source, destination)
+      await chmod(destination, 0o600)
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw failed()
   }
@@ -90,8 +113,13 @@ async function localCredentials(command: Command, folder: string, home: string |
     XDG_DATA_HOME: data,
     XDG_STATE_HOME: join(folder, 'state'),
     XDG_CACHE_HOME: join(folder, 'cache'),
-    OPENCODE_CONFIG_CONTENT:
-      '{"permission":{"*":"deny"},"plugin":[],"mcp":{},"autoupdate":false,"share":"disabled"}',
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permission: permissions(mode),
+      plugin: [],
+      mcp: {},
+      autoupdate: false,
+      share: 'disabled',
+    }),
     OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
     OPENCODE_DISABLE_EXTERNAL_SKILLS: '1',
@@ -99,8 +127,14 @@ async function localCredentials(command: Command, folder: string, home: string |
   })
 }
 
-export async function openCodeReply(command: Command, selection: Selection, folder: string, home?: string) {
-  await localCredentials(command, folder, home)
+export async function openCodeReply(
+  command: Command,
+  selection: Selection,
+  folder: string,
+  home?: string,
+  mode?: NativeMode,
+) {
+  await localCredentials(command, folder, home, mode, selection.id.split('/')[0]!)
   const password = randomBytes(32).toString('base64url')
   Object.assign(command.env, { OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password })
   return runNative(
@@ -108,7 +142,7 @@ export async function openCodeReply(command: Command, selection: Selection, fold
     async ({ stdout, exited, signal }) => {
       return Promise.race([
         address(stdout).then((base) =>
-          openCodeSession({ base, password, signal, selection, text: command.input, cwd: command.cwd }),
+          runSession({ base, password, signal, selection, text: command.input, cwd: command.cwd }, mode),
         ),
         exited.then(() => {
           throw failed()
@@ -118,15 +152,7 @@ export async function openCodeReply(command: Command, selection: Selection, fold
   )
 }
 
-export async function openCodeSession({
-  base,
-  password,
-  signal,
-  selection,
-  text,
-  cwd,
-  onStart,
-}: {
+interface SessionOptions {
   base: string
   password?: string
   signal: AbortSignal
@@ -134,7 +160,16 @@ export async function openCodeSession({
   text: string
   cwd?: string
   onStart?: () => void
-}) {
+}
+
+export function openCodeSession(options: SessionOptions) {
+  return runSession(options)
+}
+
+async function runSession(
+  { base, password, signal, selection, text, cwd, onStart }: SessionOptions,
+  mode?: NativeMode,
+) {
   const headers = {
     ...(password ? { Authorization: 'Basic ' + Buffer.from('opencode:' + password).toString('base64') } : {}),
     'Content-Type': 'application/json',
@@ -171,6 +206,11 @@ export async function openCodeSession({
     if (event.done) throw failed()
 
     const [providerID, ...segments] = selection.id.split('/')
+    const rules = Object.entries(permissions(mode)).map(([action, effect]) => ({
+      action,
+      resource: '*',
+      effect,
+    }))
     const created = record(
       (
         await (
@@ -182,20 +222,26 @@ export async function openCodeSession({
               id: segments.join('/'),
               ...(selection.effort !== 'off' ? { variant: selection.effort } : {}),
             },
-            permissions: [denyAll],
+            permissions: rules,
           })
         ).json()
       ).data,
     )
     if (typeof created.id !== 'string' || !/^ses_[\w-]+$/.test(created.id)) throw failed()
     session = '/api/session/' + encodeURIComponent(created.id)
-    const rules = created.permissions
+    const confirmed = created.permissions
     if (
-      !Array.isArray(rules) ||
-      rules.length !== 1 ||
-      Object.entries(denyAll).some(([key, value]) => record(rules[0])[key] !== value)
+      !Array.isArray(confirmed) ||
+      confirmed.length !== rules.length ||
+      rules.some((rule, i) =>
+        Object.entries(rule).some(([key, value]) => record(confirmed[i])[key] !== value),
+      )
     ) {
-      throw new ConversationError('OpenCodeの組み込みツールを無効にできませんでした。')
+      throw new ConversationError(
+        mode
+          ? 'OpenCodeのツール権限を確認できませんでした。'
+          : 'OpenCodeの組み込みツールを無効にできませんでした。',
+      )
     }
     onStart?.()
     const reply = await request(session + '/prompt', 'POST', {
@@ -209,7 +255,12 @@ export async function openCodeSession({
     for await (const next of updates) {
       const data = record(next.data)
       if (data.sessionID !== created.id && record(data.form).sessionID !== created.id) continue
-      if (next.type === 'session.text.ended' && typeof data.text === 'string') {
+      if (
+        next.type === 'session.tool.input.started' &&
+        (mode === 'full' || (mode === 'search' && data.name === 'websearch'))
+      ) {
+        texts.clear()
+      } else if (next.type === 'session.text.ended' && typeof data.text === 'string') {
         size += Buffer.byteLength(data.text)
         if (size > outputLimit) throw failed()
         texts.set(data.assistantMessageID + ':' + data.ordinal, data.text)
@@ -222,7 +273,10 @@ export async function openCodeSession({
         next.type === 'session.execution.interrupted' ||
         next.type === 'permission.asked' ||
         next.type === 'form.created' ||
-        (typeof next.type === 'string' && next.type.startsWith('session.tool.'))
+        (typeof next.type === 'string' &&
+          next.type.startsWith('session.tool.') &&
+          mode !== 'full' &&
+          (mode !== 'search' || (next.type === 'session.tool.input.started' && data.name !== 'websearch')))
       ) {
         throw failed()
       }

@@ -6,6 +6,7 @@ import type { DelegationKernel, SlotAction } from './delegation-kernel.ts'
 import { Assignments, issue, requireValue, summaryData, transitions } from './assignments.ts'
 import { inputContext, originals, projectContext, Routing } from './routing.ts'
 import { Operations, respond } from './operations.ts'
+import { directReviewContext } from './owner-scope.ts'
 import { ConversationError, UnconfirmedStart, type Steer, type SteerStatus } from './harness.ts'
 import { ownerPlan, type OwnerEvent, type OwnerPlan } from './owner-inputs.ts'
 import type { Proposal, Purpose } from './proposals.ts'
@@ -15,6 +16,8 @@ import {
   describeRequest,
   evidence,
   inputEvidence,
+  localConsultation,
+  pendingDecision,
   report,
   reportKind,
   revisedWrite,
@@ -67,12 +70,14 @@ export class Delegation {
       state,
       () => this.save(),
       (id) => host.list().find((t) => t.id === id),
-      (a, d, w) =>
-        a.source
-          ? [host.message(a.source).prompt.text]
-          : d && w
-            ? this.originals(d, w).original.map((i) => i.text)
-            : [],
+      (a, d, w) => {
+        if (a.source) {
+          const { threadId, turnId } = a.source
+          const previous = turnId > 1 ? host.message({ threadId, turnId: turnId - 1 }) : undefined
+          return directReviewContext(host.message(a.source).prompt.text, previous)
+        }
+        return { originals: d ? this.originals(d, w).original.map((i) => i.text) : [], task: w?.title }
+      },
     )
     this.restore()
     this.scheduleWake()
@@ -82,9 +87,9 @@ export class Delegation {
     const approvals = this.operations.list()
     return {
       revision: this.revision,
-      requests: this.state.requests.map((r) =>
-        describeRequest(r, this.state.active, approvals, this.host.projectName),
-      ),
+      requests: this.state.requests
+        .filter((r) => !localConsultation(r))
+        .map((r) => describeRequest(r, this.state.active, approvals, this.host.projectName)),
       approvals,
     }
   }
@@ -402,6 +407,12 @@ export class Delegation {
         if (!resolved.has(proposal.requestId) || proposal.additionalRequests?.some((id) => !resolved.has(id)))
           return
       }
+      if (
+        (proposal.hvc === 'answer' || proposal.hvc === 'clarify') &&
+        proposal.resolveProjectRequestId &&
+        !resolved.has(proposal.resolveProjectRequestId)
+      )
+        return
       if (proposal.hvc === 'delegate' && proposal.requestId && !resolved.has(proposal.requestId)) return
     }
     if (target?.inputs?.length && change?.intent === 'resume' && !plans.get(target)?.resolved) {
@@ -420,7 +431,7 @@ export class Delegation {
     }
     const initiator = typeof a.recheck === 'object' ? a.recheck.requestId : undefined
     for (const [r, plan] of plans) {
-      if (r.published || stopping(r)) continue
+      if (localConsultation(r) || r.published || stopping(r)) continue
       const next = this.applyInputs(r, plan)
       if (this.control.resumeInput(r, initiator, target?.id, plan.resolved, next.inputs.length))
         this.resume(r, initiator === r.id)
@@ -709,6 +720,7 @@ export class Delegation {
         context,
         files,
         readOnly:
+          (!initial && pendingDecision(this.control, r, d)) ||
           !!next.readOnly ||
           !!next.reviewOnly ||
           !!affected?.readOnly ||
@@ -766,6 +778,8 @@ export class Delegation {
       brief: d.brief,
       original,
       assignment: w.instruction,
+      directInstruction: !!direct,
+      readOnly: !revisedWrite(d, w) && (w.readOnly || d.brief.access === 'read'),
       scheduled: queue && queue.length > 1 ? queue.slice(1).map((m) => m.text) : undefined,
       inquiry: w.inquiry?.instruction,
       authorResult: review ? w.result : undefined,
@@ -810,7 +824,7 @@ export class Delegation {
           !!w.verifyOnly ||
           w.reviewOnly ||
           d.brief.review === 'only' ||
-          (!direct && !revisedWrite(d, w) && (w.readOnly || d.brief.access === 'read')),
+          (!revisedWrite(d, w) && (w.readOnly || d.brief.access === 'read')),
       },
       () => {
         if (a.direct && direct) {
@@ -1084,7 +1098,7 @@ export class Delegation {
   private pump() {
     if (this.closing) return
     for (const r of this.state.requests) {
-      if (r.published || r.paused || r.scopeQuestion) continue
+      if (localConsultation(r) || r.published || r.paused || r.scopeQuestion) continue
       try {
         for (const d of r.deliveries) {
           if (d.stopped || d.failure) continue
@@ -1212,10 +1226,10 @@ export class Delegation {
     } else if (action.kind === 'approve') {
       if (!this.operations.respond(action)) return stale
     } else if (action.kind === 'stop') {
-      const request = this.state.requests.find((r) => r.id === action.id)
+      const request = this.state.requests.find((r) => !localConsultation(r) && r.id === action.id)
       if (!request || !this.cancel(request)) return stale
     } else if (action.kind === 'resume' || action.kind === 'reconcile') {
-      const r = this.state.requests.find((r) => r.id === action.id)
+      const r = this.state.requests.find((r) => !localConsultation(r) && r.id === action.id)
       if (!r || r.published) return stale
       if (action.kind === 'resume') {
         if (!this.resume(r, true))
@@ -1331,7 +1345,7 @@ export class Delegation {
       this.reconcile(a)
     }
     for (const r of this.state.requests) {
-      if (r.published) continue
+      if (localConsultation(r) || r.published) continue
       r.reports = r.reports.filter((x) => x.kind !== 'approval')
       if (stopping(r)) {
         if (!this.state.active.some((a) => a.requestId === r.id)) {

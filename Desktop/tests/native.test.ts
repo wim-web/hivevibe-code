@@ -96,6 +96,91 @@ test('Codex starts with supported feature names and returns the reply after a CL
   assert.ok(!args.some((arg) => /^(tools\.view_image|features\.(view_image_tool|skills))=/.test(arg)))
 })
 
+test('Codex full access runs native tools in the assigned worktree and returns the final answer', async (t) => {
+  const { input, calls } = await setup(t, 'codex', 'codex--work')
+  const changed: string[] = []
+  assert.equal(
+    await nativeReply({
+      ...input,
+      mode: 'full',
+      onFileChange: (file) => changed.push(file),
+      text: 'tools:command_execution,file_change,mcp_tool_call,web_search',
+    }),
+    'Result after tools',
+  )
+  assert.deepEqual(changed, ['notes.md'])
+  const [call] = await calls()
+  assert.equal(call!.cwd, input.directory)
+  assert.equal(call!.codexHome, input.runtime.home)
+  assert.ok(call!.args.includes('danger-full-access'))
+  assert.ok(call!.args.includes('live'))
+  assert.ok(!call!.args.includes('--ignore-user-config'))
+  assert.ok(!call!.args.includes('mcp_servers={}'))
+  assert.ok(!call!.args.includes('features.shell_tool=false'))
+})
+
+test('Codex read access can inspect the worktree and search with native read-only permissions', async (t) => {
+  const { input, calls } = await setup(t, 'codex')
+  const env = process.env
+  process.env = { ...env, CODEX_EXEC_SERVER_URL: 'http://127.0.0.1:1', CODEX_PERMISSION_PROFILE: 'ambient' }
+  t.after(() => {
+    process.env = env
+  })
+  assert.equal(
+    await nativeReply({
+      ...input,
+      mode: 'read',
+      text: 'tools:command_execution,tool_call=view_image,web_search',
+    }),
+    'Result after tools',
+  )
+  const [call] = await calls()
+  assert.notEqual(call!.cwd, input.directory)
+  assert.equal(call!.args[call!.args.indexOf('--cd') + 1], input.directory)
+  assert.equal(call!.codexExecServer, undefined)
+  assert.equal(call!.codexPermissionProfile, undefined)
+  for (const flag of [
+    '--ignore-user-config',
+    '--ignore-rules',
+    'read-only',
+    'approval_policy="never"',
+    'live',
+    'features.plugins=false',
+    'features.hooks=false',
+    'mcp_servers={}',
+  ])
+    assert.ok(call!.args.includes(flag), flag)
+  assert.ok(!call!.args.includes('features.shell_tool=false'))
+  await assert.rejects(nativeReply({ ...input, mode: 'read', text: 'tools:mcp_tool_call' }), /許可/)
+})
+
+test('Codex managed commands use an isolated work directory and only native web search', async (t) => {
+  const { input, calls } = await setup(t, 'codex')
+  assert.equal(
+    await nativeReply({ ...input, mode: 'search', text: 'tools:web_search' }),
+    'Result after tools',
+  )
+  const [call] = await calls()
+  assert.notEqual(call!.cwd, input.directory)
+  assert.ok(call!.args.includes('features.shell_tool=false'))
+  assert.ok(call!.args.includes('live'))
+  await assert.rejects(readFile(call!.cwd), { code: 'ENOENT' })
+  await assert.rejects(nativeReply({ ...input, mode: 'search', text: 'tools:command_execution' }), /許可/)
+  await assert.rejects(nativeReply({ ...input, text: 'tools:web_search' }), /許可/)
+})
+
+test('Codex requires a fresh reply after native tool activity', async (t) => {
+  const { input } = await setup(t, 'codex')
+  await assert.rejects(
+    nativeReply({ ...input, mode: 'full', text: 'tools:command_execution,missing-answer' }),
+    /有効な応答/,
+  )
+  await assert.rejects(
+    nativeReply({ ...input, mode: 'full', text: 'tools:command_execution,commentary-only' }),
+    /有効な応答/,
+  )
+})
+
 test('Codex accepts a completed retry and reports failures without exposing CLI messages', async (t) => {
   const { input } = await setup(t, 'codex')
   assert.equal(await nativeReply({ ...input, text: 'reconnect' }), 'Codex answer')
@@ -342,3 +427,125 @@ test('external OpenCode fails explicitly before spawning', async (t) => {
   )
   assert.deepEqual(await opencode.calls(), [])
 })
+
+test('Claude exposes full workspace tools or isolated WebSearch using the assigned account', async (t) => {
+  const { input, calls } = await setup(t, 'claude', 'claude--work')
+  for (const mode of ['full', 'search'] as const) {
+    assert.equal(await nativeReply({ ...input, mode }), 'Claude answer')
+    const call = (await calls()).at(-1)!
+    const tools = call.args[call.args.indexOf('--tools') + 1]
+    const allowed = call.args[call.args.indexOf('--allowedTools') + 1]
+    assert.equal(call.claudeHome, input.runtime.home)
+    assert.equal(JSON.parse(call.args[call.args.indexOf('--settings') + 1]!).disableAllHooks, true)
+    if (mode === 'full') {
+      assert.equal(call.cwd, input.directory)
+      assert.equal(call.claudeScrub, '1')
+      assert.equal(tools, 'default')
+      for (const tool of ['Bash', 'Read', 'Edit', 'WebSearch']) assert.ok(allowed?.split(',').includes(tool))
+    } else {
+      assert.notEqual(call.cwd, input.directory)
+      assert.equal(tools, 'WebSearch')
+      assert.equal(allowed, 'WebSearch')
+    }
+  }
+})
+
+test('Copilot grants full workspace tools without forwarding login tokens to its shell', async (t) => {
+  const { input, calls } = await setup(t, 'copilot')
+  const previous = process.env
+  process.env = { ...previous, UNRELATED_NATIVE_TEST_VALUE: 'private' }
+  t.after(() => {
+    process.env = previous
+  })
+  assert.equal(await nativeReply({ ...input, mode: 'full' }), 'Copilot answer')
+  const [call] = await calls()
+  assert.equal(call!.cwd, input.directory)
+  assert.equal(call!.ambientPresent, false)
+  assert.ok(call!.args.includes('--allow-all'))
+  assert.ok(call!.args.every((arg) => !arg.startsWith('--available-tools')))
+  const secrets = call!.args
+    .find((arg) => arg.startsWith('--secret-env-vars='))
+    ?.split('=')[1]
+    ?.split(',')
+  for (const name of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) assert.ok(secrets?.includes(name))
+})
+
+for (const mode of ['full', 'search'] as const) {
+  test('OpenCode honors the ' + mode + ' session rule before processing tool events', async (t) => {
+    const { input, calls } = await setup(t, 'opencode')
+    await writeFile(
+      join(input.runtime.home!, 'auth.json'),
+      JSON.stringify({
+        openai: { type: 'api', key: 'test-selected' },
+        unrelated: { type: 'api', key: 'test-other' },
+      }),
+    )
+    const rule = { action: '*', resource: '*', effect: mode === 'full' ? 'allow' : 'deny' }
+    const rules = mode === 'full' ? [rule] : [rule, { action: 'websearch', resource: '*', effect: 'allow' }]
+    let directory: string | undefined
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const emit = (type: string, data: object = {}) =>
+      stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ type, data }) + '\n\n'))
+    let promptSent = false
+    t.mock.method(globalThis, 'fetch', async (href: string, options: RequestInit) => {
+      switch (new URL(href).pathname) {
+        case '/api/info':
+          return Response.json({ version: '2.6.7' })
+        case '/api/event':
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                stream = controller
+                emit('server.connected')
+              },
+            }),
+          )
+        case '/api/session': {
+          const body = JSON.parse(String(options.body))
+          assert.deepEqual(body.permissions, rules)
+          directory = body.location.directory
+          return Response.json({ data: { id: 'ses_local', permissions: body.permissions } })
+        }
+        case '/api/session/ses_local/prompt':
+          promptSent = true
+          emit('session.text.ended', {
+            sessionID: 'ses_local',
+            assistantMessageID: 'progress',
+            ordinal: 0,
+            text: '調査します。',
+          })
+          emit('session.tool.input.started', {
+            sessionID: 'ses_local',
+            name: mode === 'full' ? 'bash' : 'websearch',
+          })
+          emit('session.tool.called', { sessionID: 'ses_local' })
+          emit('session.text.ended', {
+            sessionID: 'ses_local',
+            assistantMessageID: 'answer',
+            ordinal: 0,
+            text: 'Answer',
+          })
+          emit('session.execution.succeeded', { sessionID: 'ses_local' })
+          return Response.json({})
+        case '/api/session/ses_local':
+          return new Response(null, { status: 204 })
+        default:
+          throw new Error('unexpected OpenCode request')
+      }
+    })
+    assert.equal(await nativeReply({ ...input, mode }), 'Answer')
+    const [call] = await calls()
+    assert.equal(promptSent, true)
+    assert.equal(directory, call?.cwd)
+    assert.equal(directory === input.directory, mode === 'full')
+    if (mode === 'full') {
+      assert.deepEqual(call?.opencodeAccounts, ['openai'])
+      assert.equal(call?.opencodeEnvKey, false)
+    }
+    const config = JSON.parse(String(call?.opencodeConfig))
+    assert.deepEqual(
+      config.permission,
+      mode === 'full' ? { '*': 'allow' } : { '*': 'deny', websearch: 'allow' },
+    )
+  })
+}

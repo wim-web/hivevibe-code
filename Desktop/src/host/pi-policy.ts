@@ -8,10 +8,24 @@ export function policy(
   permission: Permission,
   fast: boolean,
   run?: Pick<RunPolicy, 'system' | 'readOnly' | 'readMemory'>,
+  inspect = false,
 ) {
   return `export default function(pi) {
  const permission=${JSON.stringify(permission)}
  const managed=${!!run}
+ ${
+   inspect
+     ? `pi.registerTool({
+    name:'inspect', label:'読み取り専用でコマンドを実行',
+    description:'Run a read-only shell command or test in the project. No network. Only $TMPDIR is writable.',
+    parameters:{type:'object', additionalProperties:false, required:['command'], properties:{command:{type:'string'}}},
+    async execute(_id,params,_signal,_onUpdate,ctx) {
+      const result=await ctx.ui.input('inspect',JSON.stringify(params))
+      return {content:[{type:'text',text:result ?? 'Command not executed'}],details:{}}
+    }
+ })`
+     : ''
+ }
  ${
    run?.readMemory
      ? `const memoryTool=${JSON.stringify(memoryReadTool)}
@@ -37,6 +51,7 @@ export function policy(
  }
  ${run ? `pi.on('before_agent_start',event=>({systemPrompt:event.systemPrompt+'\\n\\n'+${JSON.stringify(run.system)}}))` : ''}
  pi.on('tool_call',async(event,ctx)=>{
+   ${inspect ? "if(event.toolName==='inspect')return" : ''}
    ${run?.readMemory ? 'if(event.toolName===memoryTool)return' : ''}
    if(permission==='chat'||(${!!run?.readOnly} && event.toolName!=='read'))return {block:true,terminate:true,reason:'Tools disabled'}
    if(!managed && permission==='full')return

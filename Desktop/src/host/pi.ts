@@ -5,6 +5,7 @@ import { validSelection, type Selection } from '../settings.ts'
 import { attachmentPath } from './attachments.ts'
 import { fastModels } from './catalog.ts'
 import { policy } from './pi-policy.ts'
+import { inspectCommand } from './agent-call.ts'
 import { memoryReadTool } from './memory.ts'
 import { isRecord, runRpc, Steering, type RecordValue } from './pi-rpc.ts'
 
@@ -85,6 +86,8 @@ export function piHarness(
         if (runtime?.credential && (tools || run?.readMemory))
           throw new ConversationError('認証情報を安全に渡せないため、送信を中止しました。')
         const toolNames = tools ? (run?.readOnly ? ['read'] : ['read', 'edit', 'write', 'bash']) : []
+        const inspect = tools && !!run?.readOnly && process.platform === 'darwin'
+        if (inspect) toolNames.push('inspect')
         if (run?.readMemory) toolNames.push(memoryReadTool)
         const project = scope && scope.role !== 'assistant' ? scope.project : undefined
         const role =
@@ -104,7 +107,7 @@ export function piHarness(
         let ready = !tools && !fast && !run
         if (!ready) {
           const path = join(dir, 'policy.mjs')
-          await writeFile(path, policy(permission, fast, run), { mode: 0o600 })
+          await writeFile(path, policy(permission, fast, run, inspect), { mode: 0o600 })
           args.push('-e', path)
         }
         const images = files
@@ -142,14 +145,15 @@ export function piHarness(
               if (record.method === 'input' && typeof record.id === 'string' && record.id) {
                 const response = { type: 'extension_ui_response', id: record.id }
                 const target = record.placeholder
+                const command = inspect && record.title === 'inspect'
                 if (
                   !ready ||
                   !sent ||
                   signal.aborted ||
-                  !run?.readMemory ||
-                  record.title !== memoryReadTool ||
+                  !run ||
+                  (!command && (!run.readMemory || record.title !== memoryReadTool)) ||
                   typeof target !== 'string' ||
-                  target.length > 512
+                  target.length > (command ? 256 * 1024 : 512)
                 ) {
                   send({ ...response, cancelled: true })
                 } else {
@@ -160,7 +164,12 @@ export function piHarness(
                     send({ ...response, cancelled: true })
                     return
                   }
-                  send({ ...response, value: JSON.stringify(run.readMemory(params)) })
+                  if (command) {
+                    void inspectCommand(params, run, signal, workingDirectory, activeModel).then(
+                      (result) => send({ ...response, value: JSON.stringify(result) }),
+                      () => send({ ...response, cancelled: true }),
+                    )
+                  } else send({ ...response, value: JSON.stringify(run.readMemory!(params)) })
                 }
               }
               if (record.method === 'confirm') {

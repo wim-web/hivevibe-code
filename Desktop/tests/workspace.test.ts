@@ -190,6 +190,51 @@ test('search returns the latest matching turn of each conversation even after 20
   assert.deepEqual(db.search('  '), [])
 })
 
+test('a projectless Assistant and a confirmed Coordinator task survive a real SQLite restart', async (t) => {
+  const db = pathFor(t)
+  const first = start(db)
+  const assistant = first.workspace.create({ role: 'assistant' }).id
+  const coordinator = first.workspace.project(join(tmpdir(), 'fixture')).id
+  assert.ok(first.workspace.send(assistant, 'dshのテストをしたい', 0).ok)
+  await first.finish(0, JSON.stringify({ hvc: 'clarify', scope: 'project', text: '対象は？' }))
+  const pending = first.workspace.delegations().requests[0]!
+  assert.ok(first.workspace.send(assistant, 'DeepSeek Harness、プロジェクトなしで', 1).ok)
+  await first.finish(
+    1,
+    JSON.stringify({ hvc: 'answer', text: 'ここで確認します', resolveProjectRequestId: pending.id }),
+  )
+  const files = [{ name: 'sample.txt', type: 'text' as const, data: 'テスト対象' }]
+  assert.ok(first.workspace.send(coordinator, '添付をテスト。編集は禁止', 0, { files, permission: 'ask' }).ok)
+  await first.finish(2, JSON.stringify({ hvc: 'clarify', text: 'どのテストですか？' }))
+  assert.ok(first.workspace.send(coordinator, '単体テスト', 1).ok)
+  await first.finish(3, JSON.stringify({ hvc: 'clarify', text: '両方ですか？' }))
+  await first.workspace.close()
+
+  const next = start(db)
+  assert.deepEqual(next.workspace.delegations().requests, [])
+  assert.ok(next.workspace.send(coordinator, 'はい', 2).ok)
+  await next.finish(
+    0,
+    JSON.stringify({
+      hvc: 'plan',
+      actions: [{ kind: 'start', title: '確認', instruction: '単体テスト', access: 'read', review: 'none' }],
+    }),
+  )
+  const work = next.runs[1]!
+  assert.equal(work.scope?.role, 'task')
+  assert.deepEqual(work.options?.files, files)
+  assert.match(work.policy!.system, /添付をテスト。編集は禁止/)
+  assert.doesNotMatch(work.policy!.system, /DeepSeek/)
+  assert.equal(work.policy!.readOnly, true)
+  await next.finish(
+    1,
+    JSON.stringify({ hvc: 'work', status: 'complete', text: '成功', checked: '両方', unverified: '' }),
+  )
+  await next.finish(2, JSON.stringify({ hvc: 'summary', text: '両方成功' }))
+  assert.equal(next.workspace.delegations().requests[0]?.reports.at(-1)?.kind, 'completed')
+  await next.workspace.close()
+})
+
 test('consultations and work retain their own scope, options and attachments on restart', async (t) => {
   const db = pathFor(t)
   const { workspace: w, runs, finish } = start(db)

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { validSelection, type Model, type Selection } from '../settings.ts'
+import type { NativeMode } from './native.ts'
 import { ConversationError } from './harness.ts'
 import { nativeBinary, nativeEnv, outputLimit, runNative, stdoutText } from './native-process.ts'
 import { claudeAccountEnv, model, record } from './provider-discovery.ts'
@@ -32,14 +33,21 @@ function configure(env: NodeJS.ProcessEnv, provider: string, home?: string) {
   })
 }
 
-function claudeArgs(options: string[], fastMode?: boolean) {
+function claudeArgs(options: string[], fastMode?: boolean, mode?: NativeMode) {
+  const allowed =
+    mode === 'full'
+      ? 'Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,WebSearch'
+      : mode === 'search'
+        ? 'WebSearch'
+        : ''
   return [
     '--print',
     ...options,
     '--settings',
     JSON.stringify({ disableAllHooks: true, fastMode }),
     '--tools',
-    '',
+    mode === 'full' ? 'default' : allowed,
+    ...(allowed ? ['--allowedTools', allowed] : []),
     '--disable-slash-commands',
     '--no-session-persistence',
     '--no-chrome',
@@ -154,7 +162,9 @@ export async function claudeReply(
   extra: string[],
   fast: boolean,
   home?: string,
+  mode?: NativeMode,
 ) {
+  if (mode === 'full') command.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '1'
   configure(command.env, selection.provider, home)
   const args = claudeArgs(
     [
@@ -168,6 +178,7 @@ export async function claudeReply(
       ...(efforts.has(selection.effort) ? ['--effort', selection.effort] : []),
     ],
     fast,
+    mode,
   )
   return runNative({ ...command, args }, async ({ stdout, exited }) => {
     const output = await stdoutText(stdout, label)

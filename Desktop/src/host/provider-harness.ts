@@ -2,18 +2,38 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { agentCall, decodeAgentSession, encodeAgentSession } from './agent-call.ts'
 import { ConversationError, type Harness } from './harness.ts'
-import { nativeReply } from './native.ts'
+import { nativeReply, type NativeMode } from './native.ts'
 import { openCodeSession } from './native-opencode.ts'
 import { piHarness, type ConfirmTool } from './pi.ts'
 import { piKeyEnvironment, type ProviderRuntime, type createProviders } from './providers.ts'
 import { agentKind } from '../providers.ts'
-import { modelKey, offeredPermissions, type Attachment, type Selection } from '../settings.ts'
+import {
+  modelKey,
+  offeredPermissions,
+  type Attachment,
+  type Selection,
+  type Permission,
+} from '../settings.ts'
 import { isRecord } from './pi-rpc.ts'
-import { judgeOwnerScope } from './owner-scope.ts'
+import { directReviewContext, reviewOperation } from './owner-scope.ts'
 
 type Input = Parameters<Harness['run']>[0]
 type Inventory = Pick<ReturnType<typeof createProviders>, 'current' | 'list' | 'runtime'> & {
   generation?: (id: string) => number
+}
+
+function nativeMode(
+  runtime: ProviderRuntime,
+  permission: Permission,
+  readOnly: boolean,
+): NativeMode | undefined {
+  const kind = runtime.entry.kind
+  if (kind === 'local' || kind === 'pi' || runtime.endpoint || permission === 'chat') return
+  if (permission === 'full') {
+    if (!readOnly) return 'full'
+    if (kind === 'codex') return 'read'
+  }
+  if (kind !== 'copilot') return 'search'
 }
 
 function handoff(input: Input) {
@@ -136,15 +156,19 @@ export function providerHarness(
         readOnly: false,
         authorize: async (tool: string, _target: string, content: string) => {
           if (!current() || options.permission === 'chat') return false
-          if (options.permission === 'full' || (options.permission === 'edit' && tool !== 'bash')) return true
+          if (
+            options.permission === 'full' ||
+            (options.permission === 'edit' && tool !== 'bash' && tool !== 'inspect')
+          )
+            return true
           if (
             options.permission === 'auto' &&
             offeredPermissions(selection.provider).includes('auto') &&
-            (await judgeOwnerScope(
+            (await reviewOperation(
               harness,
               undefined,
               selection,
-              { originals: [input.prompt], previouslyReadOnly: false },
+              directReviewContext(input.prompt, input.history?.().at(-1)),
               signal,
               directory,
               { tool, target: directory, content },
@@ -180,6 +204,8 @@ export function providerHarness(
           )
         options.files = options.files.filter((f) => !f.type.startsWith('image/'))
       }
+      const mode = nativeMode(runtime, options.permission, effectivePolicy.readOnly)
+      const nativeTools = mode === 'full' || mode === 'read'
       return agentCall(
         {
           ...input,
@@ -190,7 +216,7 @@ export function providerHarness(
         {
           root,
           selection,
-          tools: entry.kind !== 'local' || !!entry.preferences.tools,
+          tools: !nativeTools && (entry.kind !== 'local' || !!entry.preferences.tools),
           reply: async (text, onStart) => {
             verify()
             if (entry.kind === 'local') return localReply(runtime, selection, text, onStart, signal, images)
@@ -234,7 +260,23 @@ export function providerHarness(
               })
               return reply
             }
-            return runNative({ runtime, selection, text, signal, directory, onStart })
+            if (nativeTools && policy?.nativeStarted) {
+              const access = new AbortController()
+              return runNative({
+                runtime,
+                selection,
+                text,
+                directory,
+                mode,
+                onFileChange: policy.onFileChange,
+                signal: AbortSignal.any([signal, access.signal]),
+                onStart: (pid) => {
+                  onStart(pid)
+                  policy.nativeStarted?.(() => access.abort())
+                },
+              })
+            }
+            return runNative({ runtime, selection, text, signal, directory, onStart, mode })
           },
         },
       )

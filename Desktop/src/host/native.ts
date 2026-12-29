@@ -6,10 +6,15 @@ import { agentKind } from '../providers.ts'
 import { validSelection, type Selection } from '../settings.ts'
 import { ConversationError } from './harness.ts'
 import { cancelled, homePath, nativeBinary, nativeEnv, runNative, stdoutText } from './native-process.ts'
+import { claudeAccountEnv } from './provider-discovery.ts'
 import { claudeReply } from './native-claude.ts'
 import { openCodeReply } from './native-opencode.ts'
 
+export type NativeMode = 'full' | 'read' | 'search'
+
 interface NativeInput {
+  mode?: NativeMode
+  onFileChange?(path: string): void
   runtime: {
     entry: ProviderEntry
     binary?: string
@@ -82,11 +87,49 @@ export async function nativeReply(input: NativeInput): Promise<string> {
     if (signal.aborted) throw cancelled()
 
     const processEnv: NodeJS.ProcessEnv = { ...env, TMPDIR: folder, TEMP: folder, TMP: folder, NO_COLOR: '1' }
-    const command = { binary, cwd, env: processEnv, input: text, label, signal, onStart }
+    const full = kind !== 'codex' && input.mode === 'full'
+    const copilotTokens = ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']
+    if (full) {
+      const account =
+        kind === 'claude'
+          ? [...claudeAccountEnv, 'CLAUDE_CONFIG_DIR']
+          : kind === 'copilot'
+            ? [...copilotTokens, 'COPILOT_HOME', 'GH_HOST']
+            : ['OPENCODE_API_KEY']
+      const allowed = new Set([
+        'HOME',
+        'PATH',
+        'SHELL',
+        'USER',
+        'LOGNAME',
+        'LANG',
+        'LC_ALL',
+        'TMPDIR',
+        'TEMP',
+        'TMP',
+        'NO_COLOR',
+        'AQUA_GLOBAL_CONFIG',
+        'XDG_CONFIG_HOME',
+        'XDG_DATA_HOME',
+        'XDG_STATE_HOME',
+        'XDG_CACHE_HOME',
+        ...account,
+      ])
+      for (const key of Object.keys(processEnv)) if (!allowed.has(key)) delete processEnv[key]
+    }
+    const command = {
+      binary,
+      cwd: full ? directory : cwd,
+      env: processEnv,
+      input: text,
+      label,
+      signal,
+      onStart,
+    }
     const model = entry.models.find((model) => model.id === selection.id && model.provider === entry.id)
     const fast = selection.fast && model?.supportsFast === true
 
-    if (kind === 'opencode') return await openCodeReply(command, selection, folder, home)
+    if (kind === 'opencode') return await openCodeReply(command, selection, folder, home, input.mode)
 
     if (kind === 'copilot') {
       const config = join(folder, 'copilot')
@@ -114,7 +157,6 @@ export async function nativeReply(input: NativeInput): Promise<string> {
           await writeFile(join(config, 'config.json'), JSON.stringify({ logged_in_users }), { mode: 0o600 })
         }
       }
-      // The only allowlisted tool is also disabled, leaving all operations to HVC.
       const args = [
         '--silent',
         '--no-color',
@@ -122,7 +164,9 @@ export async function nativeReply(input: NativeInput): Promise<string> {
         '--disable-client-telemetry',
         '--no-custom-instructions',
         '--disable-builtin-mcps',
-        '--available-tools=ask_user',
+        ...(full
+          ? ['--allow-all', '--secret-env-vars=' + copilotTokens.join(',')]
+          : ['--available-tools=ask_user']),
         '--no-ask-user',
         '--no-bash-env',
         '--sync-session=off',
@@ -156,48 +200,72 @@ export async function nativeReply(input: NativeInput): Promise<string> {
           }
         }
       }
-      const settings = [
+      const { mode } = input
+      const full = mode === 'full'
+      const shell = full || mode === 'read'
+      // Start a local executor even when HVC was launched from inside another agent session.
+      for (const key of Object.keys(processEnv)) {
+        if (
+          key.startsWith('CODEX_') &&
+          !['CODEX_HOME', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_CA_CERTIFICATE'].includes(key)
+        )
+          delete processEnv[key]
+      }
+      const restricted = [
         'mcp_servers={}',
-        'web_search="disabled"',
-        'features.shell_tool=false',
-        'features.view_image=false',
-        'features.unified_exec=false',
+        'features.shell_tool=' + shell,
+        'features.view_image=' + shell,
+        'features.unified_exec=' + shell,
         'features.apply_patch_freeform=false',
         'features.browser_use=false',
         'features.browser_use_external=false',
+        'features.computer_use=false',
+        'features.image_generation=false',
         'features.plugins=false',
         'features.apps=false',
         'features.hooks=false',
+        'features.goals=false',
         'features.multi_agent=false',
         'features.multi_agent_v2=false',
         'features.memories=false',
         'features.skip_host_skill_discovery=true',
         'features.skill_mcp_dependency_install=false',
+        'shell_environment_policy.inherit="core"',
+        'allow_login_shell=false',
+      ]
+      const settings = [
+        ...(full ? [] : restricted),
+        'shell_environment_policy.ignore_default_excludes=false',
         'approval_policy="never"',
-        'cli_auth_credentials_store="auto"',
+        ...(full ? [] : ['cli_auth_credentials_store="auto"']),
         ...(fast ? ['service_tier="fast"'] : []),
         `model_reasoning_effort="${selection.effort === 'off' ? 'none' : selection.effort}"`,
       ]
       const args = [
         ...runtime.args,
+        '--no-daemon',
         'exec',
-        '--ignore-user-config',
+        ...(full ? [] : ['--ignore-user-config', '--ignore-rules']),
+        ...(mode === 'read' ? ['--cd', directory] : []),
         '--ephemeral',
         '--skip-git-repo-check',
         '--color',
         'never',
         '--sandbox',
-        'read-only',
+        full ? 'danger-full-access' : 'read-only',
+        '--web-search',
+        mode ? 'live' : 'disabled',
         '--model',
         selection.id,
         '--json',
         ...settings.flatMap((setting) => ['--config', setting]),
         '-',
       ]
-      return await runNative({ ...command, args }, async ({ stdout, exited }) => {
+      const launch = { ...command, cwd: full ? directory : cwd, args }
+      return await runNative(launch, async ({ stdout, exited }) => {
         const output = await stdoutText(stdout, label)
         let failed = (await exited) !== 0
-        let answer: string | undefined
+        let finalReply: string | undefined
         let completed = false
         for (const line of output.split('\n').filter(Boolean)) {
           const event = JSON.parse(line)
@@ -234,35 +302,49 @@ export async function nativeReply(input: NativeInput): Promise<string> {
             completed = true
             continue
           }
-          if (event.type === 'item.completed') {
-            if (
-              event.item?.type === 'error' &&
-              event.item.severity === 'warning' &&
-              typeof event.item.message === 'string'
-            )
+          if (['item.started', 'item.updated', 'item.completed'].includes(event.type)) {
+            const item = event.item
+            if (item?.type === 'agent_message') {
+              if (event.type === 'item.completed')
+                finalReply =
+                  item.phase !== 'commentary' && typeof item.text === 'string' ? item.text : undefined
               continue
-            if (event.item?.type === 'agent_message' && typeof event.item.text === 'string')
-              answer = event.item.text
-            else if (!['reasoning', 'todo_list'].includes(event.item?.type)) {
-              throw new ConversationError('Codexが許可されていない操作を開始しました。')
             }
+            if (['reasoning', 'todo_list'].includes(item?.type)) continue
+            if (item?.type === 'error') {
+              if (item.severity === 'warning' && typeof item.message === 'string') continue
+              failed = true
+              continue
+            }
+            const readTool =
+              item?.type === 'command_execution' || (item?.type === 'tool_call' && item.tool === 'view_image')
+            const allowed =
+              (full && typeof item?.type === 'string') ||
+              (mode && item?.type === 'web_search') ||
+              (mode === 'read' && readTool)
+            if (!allowed) throw new ConversationError('Codexが許可されていない操作を開始しました。')
+            if (
+              full &&
+              event.type === 'item.completed' &&
+              item.type === 'file_change' &&
+              Array.isArray(item.changes)
+            ) {
+              for (const change of item.changes)
+                if (typeof change?.path === 'string') input.onFileChange?.(change.path)
+            }
+            finalReply = undefined
             continue
           }
-          if (
-            ['item.started', 'item.updated'].includes(event.type) &&
-            ['agent_message', 'reasoning', 'todo_list'].includes(event.item?.type)
-          )
-            continue
           throw new ConversationError('Codexから有効な応答を受け取れませんでした。')
         }
         if (failed)
           throw new ConversationError('Codexの応答に失敗しました。CLIの終了前に返信を確認できませんでした。')
-        if (completed && answer?.trim()) return answer
+        if (completed && finalReply?.trim()) return finalReply
         throw new ConversationError('Codexから有効な応答を受け取れませんでした。')
       })
     }
 
-    return await claudeReply(command, selection, runtime.args, fast, home)
+    return await claudeReply(command, selection, runtime.args, fast, home, input.mode)
   } catch (error) {
     if (signal.aborted) throw cancelled()
     if (error instanceof ConversationError) throw error

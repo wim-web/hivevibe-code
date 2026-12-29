@@ -215,7 +215,10 @@ export function runRpc({
           buffer = buffer.slice(end + 1)
           if (!isRecord(record) || typeof record.type !== 'string') throw new Error()
           clearTimeout(deadline)
-          if (record.type === 'extension_ui_request' && record.method === 'confirm') {
+          if (
+            record.type === 'extension_ui_request' &&
+            (record.method === 'confirm' || (record.method === 'input' && record.title === 'inspect'))
+          ) {
             if (typeof record.id !== 'string' || !record.id || confirmations.has(record.id)) throw new Error()
             confirmations.add(record.id)
           }

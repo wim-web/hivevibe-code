@@ -38,6 +38,7 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     args: [],
   }
   const calls: string[] = []
+  const modes: unknown[] = []
   const replies: string[] = []
   const confirmations: string[] = []
   let start = 0
@@ -67,6 +68,7 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     async (data) => {
       assert.equal(data.selection.provider, kind)
       calls.push(data.text)
+      modes.push(data.mode)
       data.onStart(3)
       return answer(data.text)
     },
@@ -78,6 +80,7 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     input,
     selection,
     confirmations,
+    modes,
     calls,
     replies,
     runtime,
@@ -98,6 +101,28 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     started: () => start,
   }
 }
+
+test('Codex uses native tools in the chosen workspace, keeping private checks isolated', async (t) => {
+  const f = await scenario(t, 'codex')
+  f.policy()
+  for (const [permission, readOnly, mode] of [
+    ['full', false, 'full'],
+    ['full', true, 'read'],
+    ['auto', false, 'search'],
+    ['ask', false, 'search'],
+    ['edit', true, 'search'],
+    ['chat', true, undefined],
+  ] as const) {
+    f.input.options!.permission = permission
+    f.input.policy!.readOnly = readOnly
+    await f.harness.run(f.input)
+    assert.equal(f.modes.at(-1), mode)
+    const prompt = f.calls.at(-1)!
+    assert.match(prompt, /role policy/)
+    if (permission === 'full' || permission === 'chat') assert.doesNotMatch(prompt, /hvcTool/)
+    else assert.match(prompt, /hvcTool/)
+  }
+})
 
 test('a saved Claude selection can omit effort after the CLI starts reporting levels', async (t) => {
   const f = await scenario(t, 'claude')
@@ -281,6 +306,7 @@ test('an automatic review in a projectless thread uses a separate tool-free invo
   })
   await f.harness.run(f.input)
   assert.equal(f.calls.length, 3)
+  assert.deepEqual(f.modes, ['search', undefined, 'search'])
   assert.doesNotMatch(f.calls[1]!, /hvcTool/)
   assert.match(f.calls[1]!, /operation/)
   assert.match(f.calls[2]!, /automatic review test input/)

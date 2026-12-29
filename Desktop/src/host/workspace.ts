@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DelegationCommand, DelegationView } from '../delegation.ts'
 import type { ProjectChange, ProjectDisplay } from '../project-registration.ts'
 import {
@@ -37,7 +37,7 @@ import { ConversationError, UnconfirmedStart, type Harness, type RunPolicy } fro
 import type { History, ProjectRecord, ThreadHistory } from './history.ts'
 import type { Kernel } from './kernel.ts'
 import { ScopedMemory, memoryInstructions, type MemorySnapshot } from './memory.ts'
-import { judgeOwnerScope } from './owner-scope.ts'
+import { reviewOperation } from './owner-scope.ts'
 import { decisionPrompt, displayReply, parseProposal, type Proposal } from './proposals.ts'
 import { ProjectError } from './projects.ts'
 
@@ -464,7 +464,26 @@ export class Workspace {
     }
     const snapshot = basis
     const finished = new AbortController()
-    let judgment: { basis: string; allowed: Promise<boolean> } | undefined
+    const onFileChange = (path: string) => {
+      if (!directory || !a.workId || job.readOnly || !path || path.includes('\0') || finished.signal.aborted)
+        return
+      const file = resolve(directory, path)
+      const local = relative(directory, file)
+      if (!local || local === '..' || local.startsWith('..' + sep) || isAbsolute(local)) return
+      const outputs = (a.outputPaths ??= [])
+      if (!outputs.includes(file)) outputs.push(file)
+    }
+    const currentSettings = () => {
+      const latest = role()
+      return (
+        stillBound() &&
+        !finished.signal.aborted &&
+        !this.closing &&
+        latest.permission === current.permission &&
+        JSON.stringify(latest.selection) === JSON.stringify(current.selection) &&
+        latest.workFolder === current.workFolder
+      )
+    }
     const policy: RunPolicy = {
       system: decisionPrompt(
         a.purpose,
@@ -483,6 +502,9 @@ export class Workspace {
           }
         : {}),
       spawned: hooks.spawned,
+      nativeStarted: (revoke) =>
+        this.delegation.operations.watchNative(a, job.readOnly, currentSettings, revoke),
+      onFileChange,
       started: (steer) =>
         hooks.started(
           steer &&
@@ -502,6 +524,7 @@ export class Workspace {
             }),
         ),
       authorize: async (tool, target, content, signal, activeModel) => {
+        const model = selection ?? activeModel
         const allowed = await this.delegation.operations.authorize(
           a,
           permission,
@@ -509,42 +532,13 @@ export class Workspace {
           tool,
           target,
           content,
-          () => {
-            const latest = role()
-            return (
-              stillBound() &&
-              latest.permission === current.permission &&
-              JSON.stringify(latest.selection) === JSON.stringify(current.selection) &&
-              latest.workFolder === current.workFolder &&
-              !this.closing &&
-              !signal.aborted
-            )
-          },
-          (request) => {
-            const model = selection ?? activeModel
-            if (!model) return Promise.resolve(false)
-            const basis = JSON.stringify([request, model])
-            if (judgment?.basis !== basis) {
-              judgment = {
-                basis,
-                allowed: judgeOwnerScope(
+          () => currentSettings() && !signal.aborted,
+          permission === 'auto' && model && offeredPermissions(model.provider).includes('auto')
+            ? (request) =>
+                reviewOperation(
                   this.harness,
                   scope,
                   model,
-                  request,
-                  AbortSignal.any([signal, finished.signal]),
-                  directory,
-                ),
-              }
-            }
-            return judgment.allowed
-          },
-          permission === 'auto' && selection && offeredPermissions(selection.provider).includes('auto')
-            ? (request) =>
-                judgeOwnerScope(
-                  this.harness,
-                  scope,
-                  selection,
                   request,
                   AbortSignal.any([signal, finished.signal]),
                   directory,
@@ -555,9 +549,7 @@ export class Workspace {
         if (allowed && a.workId && (tool === 'write' || tool === 'edit')) {
           const path = JSON.parse(content)?.path
           if (typeof path !== 'string' || !path || path.includes('\0')) return false
-          const outputs = (a.outputPaths ??= [])
-          const resolved = resolve(target, path)
-          if (!outputs.includes(resolved)) outputs.push(resolved)
+          onFileChange(resolve(target, path))
         }
         return allowed
       },
@@ -594,6 +586,7 @@ export class Workspace {
       projectReply: (raw) => {
         if (a.slot.phase !== 2) throw new UnconfirmedStart()
         proposal = parseProposal(a.purpose, raw)
+        if (proposal.hvc === 'work') proposal.changedFiles?.forEach(onFileChange)
         if (proposal.memory && memory && snapshot) {
           let result
           try {

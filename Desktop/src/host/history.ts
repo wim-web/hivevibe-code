@@ -190,7 +190,9 @@ export class History {
   ledger(): Ledger {
     const requests = this.db.prepare('SELECT data FROM delegated_requests ORDER BY rowid').all()
     const active = this.db.prepare('SELECT data FROM execution_slots').all()
+    const clarifications = this.value('coordinator-clarifications') as Ledger['coordinatorClarifications']
     return {
+      ...(clarifications && { coordinatorClarifications: clarifications }),
       requests: requests.map((row) => JSON.parse(String(row.data))),
       active: active.map((row) => JSON.parse(String(row.data))),
     }
@@ -198,6 +200,8 @@ export class History {
 
   saveLedger(state: Ledger, accepted?: Source) {
     transaction(this.db, () => {
+      if (state.coordinatorClarifications)
+        this.setValue('coordinator-clarifications', state.coordinatorClarifications)
       if (accepted?.fingerprint)
         this.db
           .prepare('INSERT INTO accepted_inputs VALUES (?,?)')

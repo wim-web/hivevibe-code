@@ -152,6 +152,7 @@ export interface Request {
   id: string
   origin: Source
   previous?: string
+  projectCorrections?: Source[]
   scopeQuestion?: { id: string; source: Source }
   routing: number
   phase: number
@@ -195,6 +196,7 @@ export interface Attempt {
 }
 
 export interface Ledger {
+  coordinatorClarifications?: { project: string; sources: Source[] }[]
   requests: Request[]
   active: Attempt[]
 }
@@ -264,6 +266,10 @@ export function stopping(request: Request) {
   return !!request.cancelled || (request.deliveries.length > 0 && request.deliveries.every((d) => d.stopped))
 }
 
+export function localConsultation(request: Request) {
+  return request.routing === 1
+}
+
 export function associated(request: Request, threadId: string) {
   return (
     request.origin.threadId === threadId ||
@@ -296,6 +302,15 @@ export function awaitingChoice(control: DelegationKernel, r: Request, d: Deliver
         planned: q.issue.kind === 'request' || !!q.issue.planned,
       },
     ),
+  )
+}
+
+export function pendingDecision(control: DelegationKernel, r: Request, d: Delivery, workId?: string) {
+  return (
+    awaitingChoice(control, r, d, workId) ||
+    d.issues.some(
+      (i) => (i.kind === 'correct' || i.kind === 'cancel') && (!i.workId || !workId || i.workId === workId),
+    )
   )
 }
 

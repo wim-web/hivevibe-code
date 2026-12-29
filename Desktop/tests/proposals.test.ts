@@ -141,3 +141,28 @@ test('source selectors admit only same-thread turn numbers, exact excerpt lists 
     ),
   )
 })
+
+test('local project resolution and direct plan source selection are limited to the deciding role', () => {
+  const decision = { hvc: 'answer', text: 'ここで調べます。', resolveProjectRequestId: 'pending' }
+  assert.deepEqual(parseProposal('assistant', JSON.stringify(decision)), decision)
+  for (const role of ['coordinator', 'task', 'plan', 'final'] as const)
+    assert.throws(() => parseProposal(role, JSON.stringify(decision)))
+  assert.throws(() => parseProposal('assistant', JSON.stringify({ ...decision, resolveProjectRequestId: 3 })))
+  const wait = { hvc: 'answer', text: '確認しますか？', awaitingConfirmation: true }
+  assert.deepEqual(parseProposal('coordinator', JSON.stringify(wait)), wait)
+  assert.throws(() => parseProposal('assistant', JSON.stringify(wait)))
+  const explicit = {
+    hvc: 'plan',
+    sources: [{ turnId: 2, excerpts: ['指定条件'], attachments: [1] }],
+    actions: [{ kind: 'start', title: '調査', instruction: '確認', access: 'read', review: 'none' }],
+  }
+  assert.deepEqual(parseProposal('coordinator', JSON.stringify(explicit)), explicit)
+  assert.throws(() => parseProposal('plan', JSON.stringify(explicit)))
+  assert.throws(() => parseProposal('coordinator', JSON.stringify({ ...explicit, sources: [] })))
+  assert.throws(() =>
+    parseProposal(
+      'coordinator',
+      JSON.stringify({ ...explicit, sources: [{ ...explicit.sources[0], threadId: 'other' }] }),
+    ),
+  )
+})

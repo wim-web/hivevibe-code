@@ -27,6 +27,8 @@ export interface RunPolicy {
   ): Promise<boolean>
   spawned?(pid: number): void
   started?(steer?: Steer): void
+  nativeStarted?(revoke: () => void): void
+  onFileChange?(path: string): void
 }
 
 export interface Harness {

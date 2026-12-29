@@ -4,6 +4,7 @@ import type { Scope } from '../thread.ts'
 import { Assignments, issue, requireValue, summaryData } from './assignments.ts'
 import {
   associated,
+  localConsultation,
   report,
   type Delivery,
   type Instruction,
@@ -49,6 +50,26 @@ export function originals(host: DelegationHost, instructions: Instruction[], wor
   return { original, files }
 }
 
+function sourceDetails(host: DelegationHost, source: TurnRef) {
+  const turn = host.message(source)
+  return {
+    turnId: turn.id,
+    text: turn.prompt.text,
+    attachments: (turn.options?.files ?? []).map(({ name, type }, index) => ({ index, name, type })),
+  }
+}
+
+function pendingClarification(state: Ledger, project: string, threadId: string, turnId: number) {
+  return (
+    state.coordinatorClarifications?.find(
+      (c) =>
+        c.project === project &&
+        c.sources[0]?.threadId === threadId &&
+        c.sources.at(-1)?.turnId === turnId - 1,
+    )?.sources ?? []
+  )
+}
+
 export function inputContext(
   state: Ledger,
   host: DelegationHost,
@@ -59,7 +80,7 @@ export function inputContext(
 ) {
   const attachments = files.map(({ name, type }, index) => ({ index, name, type }))
   const requests = state.requests
-    .filter((r) => associated(r, threadId))
+    .filter((r) => !localConsultation(r) && associated(r, threadId))
     .map((r) => {
       const owner = r.origin.threadId === threadId
       const deliveries = r.deliveries.filter(
@@ -78,6 +99,10 @@ export function inputContext(
       return {
         requestId: r.id,
         original: visible,
+        ...(owner &&
+          r.projectCorrections?.length && {
+            projectCorrections: r.projectCorrections.map((source) => sourceDetails(host, source)),
+          }),
         pendingInputs: r.inputs
           ?.filter((i) => i.source.threadId === threadId)
           .map((i) => {
@@ -151,14 +176,22 @@ export function inputContext(
         result: owner ? r.reports.find((x) => x.id === r.published)?.text : undefined,
       }
     })
-  if (scope.role === 'coordinator')
+  if (scope.role === 'coordinator') {
+    const previous = { threadId, turnId: turnId - 1 }
+    const prior = turnId > 1 ? host.message(previous) : undefined
     return {
+      ...(prior?.phase === 'completed' &&
+        !prior.relay && { previousUserTurn: sourceDetails(host, previous) }),
+      pendingClarifications: pendingClarification(state, scope.project, threadId, turnId).map((s) =>
+        sourceDetails(host, s),
+      ),
       project: scope.project,
       turnId,
       attachments,
       requests,
       threads: projectContext(host, scope.project),
     }
+  }
   if (scope.role === 'task') return { project: scope.project, turnId, attachments, requests }
   const projects = new Map<
     string,
@@ -247,6 +280,7 @@ export class Routing {
       this.state.requests.find(
         (r) =>
           r.id === id &&
+          !localConsultation(r) &&
           (r.origin.threadId === source.threadId ||
             r.deliveries.some((d) => d.key.threadId === source.threadId)),
       ),
@@ -280,10 +314,14 @@ export class Routing {
     required: boolean,
     selections?: SourceSelection[],
     legacyFiles?: number[],
+    additional?: Source[],
   ): Instruction[] | undefined {
     if (primary.threadId !== current.threadId || (required && !selections)) return
     const parts = selections ?? [
       { turnId: primary.turnId, excerpts: undefined, attachments: legacyFiles },
+      ...(additional ?? [])
+        .filter((s) => s.turnId !== current.turnId && s.turnId !== primary.turnId)
+        .map((s) => ({ turnId: s.turnId, excerpts: undefined, attachments: undefined })),
       ...(primary.turnId === current.turnId
         ? []
         : [{ turnId: current.turnId, excerpts: undefined, attachments: undefined }]),
@@ -321,7 +359,16 @@ export class Routing {
         return
       result.push({ source, ranges, attachments, note: '' })
     }
-    if (!result.some((i) => i.source.turnId === primary.turnId || i.source.turnId === current.turnId)) return
+    if (!result.some((i) => i.source.turnId === primary.turnId || i.source.turnId === current.turnId)) {
+      const thread = this.host.list().find((t) => t.id === current.threadId)
+      if (
+        !consultation(thread?.scope, project) ||
+        !result.some(
+          (i) => i.source.turnId === current.turnId - 1 && this.host.message(i.source).phase === 'completed',
+        )
+      )
+        return
+    }
     return result.sort(
       (a, b) => Number(b.source.turnId === primary.turnId) - Number(a.source.turnId === primary.turnId),
     )
@@ -386,7 +433,15 @@ export class Routing {
     const selections = targets.map(
       (t) =>
         previous?.get(t.project) ??
-        this.selectSources(t.project, r.origin, source, required, t.sources, t.attachments),
+        this.selectSources(
+          t.project,
+          r.origin,
+          source,
+          required,
+          t.sources,
+          t.attachments,
+          r.projectCorrections,
+        ),
     )
     if (
       selections.some((s) => !s) ||
@@ -603,6 +658,39 @@ export class Routing {
   accept(source: Source, proposal: Proposal) {
     const scope = requireValue(this.host.list().find((t) => t.id === source.threadId)?.scope)
     const { move } = this.assignments
+    if ((proposal.hvc === 'answer' || proposal.hvc === 'clarify') && proposal.resolveProjectRequestId) {
+      const r = this.selected(source, proposal.resolveProjectRequestId)
+      requireValue(
+        scope.role === 'assistant' &&
+          r.origin.threadId === source.threadId &&
+          r.routing === 2 &&
+          !r.deliveries.length &&
+          !r.cancelled &&
+          !r.published,
+      )
+      this.resolvedScope(r)
+      for (const q of r.reports) if (q.kind === 'question') q.response = 'handled'
+      r.routing = move(1, move(1, r.routing, 'answer', true), 'consult')
+      return
+    }
+    if (
+      scope.role === 'coordinator' &&
+      ((proposal.hvc === 'clarify' && (!proposal.scope || proposal.scope === 'local')) ||
+        (proposal.hvc === 'answer' && proposal.awaitingConfirmation))
+    ) {
+      if (this.host.list().find((t) => t.id === source.threadId)?.lastId === source.turnId) {
+        const pending = proposal.newRequest
+          ? []
+          : pendingClarification(this.state, scope.project, source.threadId, source.turnId)
+        const others = (this.state.coordinatorClarifications ?? []).filter(
+          (c) => c.sources[0]?.threadId !== source.threadId,
+        )
+        this.state.coordinatorClarifications = [
+          ...others,
+          { project: scope.project, sources: [...pending, source] },
+        ]
+      }
+    }
     if (proposal.hvc === 'answer') {
       if (proposal.withdrawFollowup) this.withdrawFollowup(source.threadId, proposal.withdrawFollowup)
       move(1, 0, 'consult')
@@ -613,6 +701,22 @@ export class Routing {
         this.selected(source, id),
       )
       if (proposal.intent === 'status') return
+      const pending = requests[0]
+      if (
+        proposal.intent === 'correct' &&
+        requests.length === 1 &&
+        pending?.routing === 2 &&
+        !pending.deliveries.length &&
+        !pending.published &&
+        !pending.cancelled &&
+        pending.origin.threadId === source.threadId &&
+        !proposal.scopes &&
+        !proposal.projects
+      ) {
+        const corrections = (pending.projectCorrections ??= [])
+        if (!corrections.some((c) => c.messageId === source.messageId)) corrections.push(source)
+        return
+      }
       if (requests.length > 1)
         requireValue(
           requests.every((r) => !r.published && !r.cancelled && r.deliveries.every((d) => !d.stopped)),
@@ -705,7 +809,7 @@ export class Routing {
       if (proposal.scope === 'request') {
         for (const r of this.related(source.threadId))
           if (!r.cancelled && r.routing !== 2) r.pendingTarget ??= source
-      } else if (scope.role === 'assistant') {
+      } else if (scope.role === 'assistant' && proposal.scope !== 'local') {
         const r = fresh(source)
         r.routing = move(1, 0, 'ask-project')
         this.state.requests.push(r)
@@ -725,13 +829,22 @@ export class Routing {
       return
     }
     if (proposal.hvc === 'plan' && scope.role === 'coordinator') {
-      const r = fresh(source)
+      const pending = pendingClarification(this.state, scope.project, source.threadId, source.turnId)
+      const primary =
+        pending.find((s) => !proposal.sources || proposal.sources.some((p) => p.turnId === s.turnId)) ??
+        source
+      const inputs = requireValue(
+        this.selectSources(scope.project, primary, source, false, proposal.sources, undefined, pending),
+      )
+      const r = fresh(primary)
       r.routing = move(1, 0, 'select-project', !!this.host.recent(scope.project))
       const d = this.assignments.delivery(
         r,
         {
           project: scope.project,
-          goal: this.host.message(source).prompt.text,
+          goal: originals(this.host, inputs)
+            .original.map((i) => i.text)
+            .join('\n\n'),
           conditions: '',
           known: '',
           open: '',
@@ -739,7 +852,7 @@ export class Routing {
           review: 'none',
         },
         source.threadId,
-        requireValue(this.selectSources(scope.project, source, source, false)),
+        inputs,
         true,
       )
       r.deliveries.push(d)
@@ -753,6 +866,6 @@ export class Routing {
   }
 
   related(threadId: string) {
-    return this.state.requests.filter((r) => !r.published && associated(r, threadId))
+    return this.state.requests.filter((r) => !localConsultation(r) && !r.published && associated(r, threadId))
   }
 }

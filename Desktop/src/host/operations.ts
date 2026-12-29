@@ -4,7 +4,7 @@ import type { ThreadSummary } from '../thread.ts'
 import type { DelegationCommand, ReportView } from '../delegation.ts'
 import type { ApprovalKey, DelegationKernel, HandlingAction, ReportHandling } from './delegation-kernel.ts'
 import {
-  awaitingChoice,
+  pendingDecision,
   report,
   revisedWrite,
   type Approval,
@@ -14,15 +14,13 @@ import {
   type Work,
 } from './delegation-state.ts'
 import { transitions } from './assignments.ts'
+import type { ReviewContext } from './owner-scope.ts'
 
 function permissionFor(permission: Permission, tool: string, readOnly: boolean) {
-  if (
-    permission === 'chat' ||
-    !['read', 'edit', 'write', 'bash'].includes(tool) ||
-    (readOnly && tool !== 'read')
-  )
-    return 'deny'
-  if (permission === 'full' || (permission === 'edit' && tool !== 'bash')) return 'allow'
+  const available = readOnly ? ['read', 'inspect'] : ['read', 'edit', 'write', 'bash']
+  if (permission === 'chat' || !available.includes(tool)) return 'deny'
+  if (permission === 'full' || (permission === 'edit' && tool !== 'bash' && tool !== 'inspect'))
+    return 'allow'
   return 'ask'
 }
 
@@ -34,7 +32,7 @@ function reasonForApproval(permission: Permission, tool: string, target: string,
         ? '自動レビューで判断できなかったため'
         : 'コマンドを実行するため'
   let destination = target
-  if (tool !== 'bash') {
+  if (tool !== 'bash' && tool !== 'inspect') {
     try {
       const path = JSON.parse(content)?.path
       if (typeof path === 'string' && path) destination = path
@@ -45,32 +43,27 @@ function reasonForApproval(permission: Permission, tool: string, target: string,
   return reason + '、担当スレッドで ' + tool + ' の許可が必要です。\n\n対象　' + destination
 }
 
-export interface OwnerScope {
-  originals: string[]
-  task?: string
-  previouslyReadOnly: boolean
-}
-
 export class Operations {
   private readonly pending = new Map<string, Approval>()
+  private readonly native = new Map<string, { valid: () => boolean; revoke: () => void }>()
   private readonly state: Ledger
   private readonly control: DelegationKernel
   private readonly changed: () => void
   private readonly thread: (id: string) => ThreadSummary | undefined
-  private readonly originals: (a: Attempt, d?: Delivery, w?: Work) => string[]
+  private readonly reviewContext: (a: Attempt, d?: Delivery, w?: Work) => ReviewContext
 
   constructor(
     control: DelegationKernel,
     state: Ledger,
     changed: () => void,
     thread: (id: string) => ThreadSummary | undefined,
-    originals: (a: Attempt, d?: Delivery, w?: Work) => string[],
+    reviewContext: (a: Attempt, d?: Delivery, w?: Work) => ReviewContext,
   ) {
     this.control = control
     this.state = state
     this.changed = changed
     this.thread = thread
-    this.originals = originals
+    this.reviewContext = reviewContext
   }
 
   list() {
@@ -90,25 +83,17 @@ export class Operations {
     if (!a.requestId) return true
     const { r, d, w } = this.work(a)
     if (!r || !d || r.published || r.cancelled || r.paused || r.scopeQuestion || d.stopped) return false
-    const applies = (workId?: string) => !workId || !a.workId || a.workId === workId
-    const awaitingDecision =
-      awaitingChoice(this.control, r, d, a.workId) ||
-      d.issues.some((i) => (i.kind === 'correct' || i.kind === 'cancel') && applies(i.workId))
-    if (awaitingDecision && !(tool === 'read' && (a.probe || a.purpose === 'assess'))) return false
-    const ownerAddition = w && d.instructions.findLast((i) => !i.workId || i.workId === w.id)
-    const ownerCanRevise =
-      w &&
-      ownerAddition?.workId === w.id &&
-      ownerAddition.source.threadId === a.threadId &&
-      ownerAddition.source.turnId === a.turnId
+    const read = tool === 'read' || tool === 'inspect'
+    if (pendingDecision(this.control, r, d, a.workId) && !(read && (a.probe || a.purpose === 'assess')))
+      return false
     if (
-      tool !== 'read' &&
+      !read &&
       (d.brief.review === 'only' ||
         w?.reviewOnly ||
         w?.verifyOnly ||
         a.review ||
         a.probe ||
-        (!ownerCanRevise && !(w && revisedWrite(d, w)) && (d.brief.access === 'read' || w?.readOnly)))
+        (!(w && revisedWrite(d, w)) && (d.brief.access === 'read' || w?.readOnly)))
     )
       return false
     return (
@@ -120,6 +105,14 @@ export class Operations {
     )
   }
 
+  // Native tools run inside the provider process. Revoking the attempt must
+  // also stop that process, since there is no per-command callback to reject.
+  watchNative(a: Attempt, readOnly: boolean, currentSettings: () => boolean, revoke: () => void) {
+    const valid = () => currentSettings() && this.active(a, readOnly ? 'read' : 'bash')
+    if (!valid()) return revoke()
+    this.native.set(a.id, { valid, revoke })
+  }
+
   async authorize(
     a: Attempt,
     permission: Permission,
@@ -128,37 +121,15 @@ export class Operations {
     target: string,
     content: string,
     currentSettings: () => boolean,
-    judge?: (scope: OwnerScope) => Promise<boolean>,
-    review?: (scope: OwnerScope) => Promise<boolean>,
+    review?: (context: ReviewContext) => Promise<boolean>,
   ) {
     const { d, w } = this.work(a)
     const version = a.version
     const gate = permissionFor(permission, tool, readOnly)
-    const needsJudgment =
-      tool !== 'read' &&
-      (a.source ||
-        (w &&
-          d &&
-          (revisedWrite(d, w) ||
-            d.instructions.some((i) => i.workId === w.id && i.source.threadId === w.threadId))))
     const latestInput = () =>
       d?.instructions.findLast((i) => !i.withdrawn && (!w || !i.workId || i.workId === w.id))
-    const input = needsJudgment ? latestInput() : undefined
-    const valid = () =>
-      currentSettings() && version === a.version && (!needsJudgment || latestInput() === input)
-    if (needsJudgment) {
-      if (!judge || gate === 'deny' || !valid() || !this.active(a, tool) || !target || !content) return false
-      const originals = this.originals(a, d, w)
-      if (
-        !originals.at(-1)?.trim() ||
-        !(await judge({
-          originals,
-          task: w?.title,
-          previouslyReadOnly: !!w?.readOnly || d?.brief.access === 'read',
-        }))
-      )
-        return false
-    }
+    const input = latestInput()
+    const valid = () => currentSettings() && version === a.version && latestInput() === input
     let reviewed = false
     if (
       permission === 'auto' &&
@@ -169,14 +140,8 @@ export class Operations {
       this.active(a, tool) &&
       valid()
     ) {
-      const originals = this.originals(a, d, w)
-      if (originals.some((line) => line.trim())) {
-        reviewed = await review({
-          originals,
-          task: w?.title,
-          previouslyReadOnly: !!w?.readOnly || d?.brief.access === 'read',
-        })
-      }
+      const context = this.reviewContext(a, d, w)
+      if (context.originals.some((line) => line.trim())) reviewed = await review(context)
     }
     let phase: number = this.control.approvalIssue({
       inScope: this.active(a, tool) && valid() && gate !== 'deny' && !!content && !!target,
@@ -258,6 +223,11 @@ export class Operations {
   }
 
   invalidate(attempt?: Attempt) {
+    for (const [id, run] of this.native) {
+      if (attempt ? id !== attempt.id : run.valid()) continue
+      this.native.delete(id)
+      run.revoke()
+    }
     for (const p of this.pending.values()) {
       if (attempt ? p.attempt.id !== attempt.id : this.active(p.attempt, p.view.tool) && p.valid()) continue
       p.phase = transitions(this.control)(9, p.phase, 'invalidate')

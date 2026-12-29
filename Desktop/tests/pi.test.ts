@@ -201,6 +201,39 @@ test('Pi gets the saved path of an arbitrary binary attachment, never an image o
   assert.deepEqual(readFileSync(path), Buffer.from([80, 75, 0, 1, 255]))
 })
 
+test(
+  'Pi read-only inspection commands go through the role approval',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { harness, dir } = fixture(t)
+    for (const allow of [false, true]) {
+      let answer = ''
+      const asked: string[] = []
+      await harness.run({
+        prompt: 'inspect-check',
+        session: undefined,
+        signal: new AbortController().signal,
+        progress(p) {
+          if (p.type === 'reply') answer = p.text
+        },
+        options: { permission: 'ask', files: [] },
+        policy: {
+          system: 'test',
+          directory: dir,
+          readOnly: true,
+          async authorize(tool, _directory, payload) {
+            asked.push(tool, JSON.parse(payload).command)
+            return allow
+          },
+        },
+      })
+      assert.deepEqual(asked, ['inspect', 'printf pi-ok'])
+      assert.equal(JSON.parse(answer).ok, allow)
+      if (allow) assert.equal(JSON.parse(answer).output, 'pi-ok')
+    }
+  },
+)
+
 test('chat-only Pi reads indexed memory through the host and receives no filesystem tools', async (t) => {
   const { dir, harness } = fixture(t)
   const { ScopedMemory, memoryInstructions } = await import('../src/host/memory.ts')

@@ -69,6 +69,7 @@ export type Action =
 export interface WorkReport {
   hvc: 'work'
   status: 'complete' | 'findings' | 'question' | 'failed'
+  changedFiles?: string[]
   checked: string
   unverified: string
   text: string
@@ -89,10 +90,24 @@ export type Change = {
 }
 
 export type Proposal = (
-  | { hvc: 'answer' | 'summary'; text: string; withdrawFollowup?: string }
-  | { hvc: 'clarify'; text: string; scope?: 'request' | 'project' }
+  | {
+      hvc: 'answer'
+      text: string
+      withdrawFollowup?: string
+      resolveProjectRequestId?: string
+      awaitingConfirmation?: true
+      newRequest?: true
+    }
+  | { hvc: 'summary'; text: string }
+  | {
+      hvc: 'clarify'
+      text: string
+      scope?: 'request' | 'project' | 'local'
+      newRequest?: true
+      resolveProjectRequestId?: string
+    }
   | { hvc: 'delegate'; targets: Target[]; requestId?: string }
-  | { hvc: 'plan'; actions: Action[]; supersedes?: string[] }
+  | { hvc: 'plan'; actions: Action[]; supersedes?: string[]; sources?: SourceSelection[] }
   | Change
   | WorkReport
 ) & { memory?: unknown; reply?: string }
@@ -219,11 +234,21 @@ function proposal(x: unknown): x is Proposal {
   if (x.reply !== undefined && typeof x.reply !== 'string') return false
   switch (x.hvc) {
     case 'answer':
-      return text(x.text) && (x.withdrawFollowup === undefined || text(x.withdrawFollowup))
+      return (
+        text(x.text) &&
+        (x.withdrawFollowup === undefined || text(x.withdrawFollowup)) &&
+        (x.resolveProjectRequestId === undefined || text(x.resolveProjectRequestId)) &&
+        (x.awaitingConfirmation === undefined || x.awaitingConfirmation === true)
+      )
     case 'summary':
       return text(x.text)
     case 'clarify':
-      return text(x.text) && (x.scope === undefined || x.scope === 'request' || x.scope === 'project')
+      return (
+        text(x.text) &&
+        (x.scope === undefined || x.scope === 'request' || x.scope === 'project' || x.scope === 'local') &&
+        (x.resolveProjectRequestId === undefined ||
+          ((x.scope === undefined || x.scope === 'local') && text(x.resolveProjectRequestId)))
+      )
     case 'delegate':
       return (
         (x.requestId === undefined || text(x.requestId)) &&
@@ -237,7 +262,8 @@ function proposal(x: unknown): x is Proposal {
         Array.isArray(x.actions) &&
         x.actions.length > 0 &&
         x.actions.every(action) &&
-        (x.supersedes === undefined || ids(x.supersedes))
+        (x.supersedes === undefined || ids(x.supersedes)) &&
+        (x.sources === undefined || (sources(x.sources) && x.sources.length > 0))
       )
     case 'change':
       return (
@@ -262,6 +288,7 @@ function proposal(x: unknown): x is Proposal {
     case 'work':
       return (
         text(x.text) &&
+        (x.changedFiles === undefined || (Array.isArray(x.changedFiles) && x.changedFiles.every(text))) &&
         typeof x.unverified === 'string' &&
         (x.status === 'complete' || x.status === 'findings'
           ? text(x.checked)
@@ -294,7 +321,19 @@ export function parseProposal(purpose: Purpose, raw: string): Proposal {
   }
   if (value.hvc === 'change' && value.intent === 'status' && !text(value.context) && text(value.text))
     value.context = value.text
-  if (!proposal(value) || !available[purpose].includes(value.hvc)) throw invalid
+  if (
+    !proposal(value) ||
+    !available[purpose].includes(value.hvc) ||
+    ('resolveProjectRequestId' in value &&
+      (purpose !== 'assistant' || (value.hvc !== 'answer' && value.hvc !== 'clarify'))) ||
+    ('awaitingConfirmation' in value && (purpose !== 'coordinator' || value.hvc !== 'answer')) ||
+    ('newRequest' in value &&
+      (purpose !== 'coordinator' ||
+        value.newRequest !== true ||
+        (value.hvc !== 'clarify' && !(value.hvc === 'answer' && value.awaitingConfirmation)))) ||
+    (value.hvc === 'plan' && value.sources !== undefined && purpose !== 'coordinator')
+  )
+    throw invalid
   return value
 }
 
@@ -350,10 +389,12 @@ export function displayReply(result: Proposal, control: DelegationKernel): strin
 }
 
 const answer = '直接の返事は {"hvc":"answer","text":"本人への返事"}。'
+const research =
+  '「できる？」「どうすれば？」という相談には、できることや手順を答える。「調べて」「試して」は実施の依頼として扱う。利用できる検索・読み取り・検証ツールを、本人の条件と現在の権限の範囲で使う。短い確認のために毎回本人の許可を取り直さない。実行結果と推測を分け、使えなかったツールや未確認の点は具体的に伝える。'
 const fields =
   'access は調査だけ・編集禁止なら read、変更を依頼されたときだけ write。review は独立レビューが必要なら required、レビューだけなら only、それ以外は none。'
 const follow = [
-  '本人が解釈や前提を訂正したら、誤解を前提にした作業や質問を放置しない。進行中の依頼に影響する訂正は、同じ requestId に対する change (intent: correct) で担当にも伝える。reply に、取り違えた点と次に確認することを本人向けに書く。謝罪だけで終えない。',
+  '本人が解釈や前提を訂正したら、誤解を前提にした作業や質問を放置しない。すでに担当がいる依頼に影響する訂正は、同じ requestId に対する change (intent: correct) で担当にも伝える。reply に、取り違えた点と次に確認することを本人向けに書く。謝罪だけで終えない。',
   '「それで？」「で？」など短い続きにも、今分かっていること、未確認の点、次にとる行動を答える。依頼と関係のない認証や環境を理由に持ち出さない。pendingInputs は未反映の発言。保留中の作業を開始・完了したと書かない。',
   'HVCの担当AIへの接続エラーと、依頼されたプロジェクトの実行エラーを区別する。担当AIが起動できなければ作業は未実施。調査対象が同じ接続先を必要とする根拠にはならない。',
   '「追記を取り消す。両方の作業はそのまま」など、対象を確認中の追記自体を撤回した場合のみ、answer に withdrawFollowup として pendingTarget.messageId を指定する。元の依頼の中止とは区別する。',
@@ -381,7 +422,7 @@ const assessment = [
   '最新の原文、追加指示、既存の決定と報告から次の手配を選ぶ。actions に {"kind":"revise","workId":"対象ID","instruction":"具体的な依頼"} を入れる。',
   'kind は revise（影響する作業への修正・回答・続き）、inquire（事実不足を担当に照会）、optional（レビューの指摘が任意提案だけ）、retry（失敗原因と状態を確認して再開）、abandon（復旧不能）。',
   '訂正や中止で以前の質問が不要になった場合だけ、plan の supersedes に該当の questionId を列挙する。無関係な選択は保留したまま進める。',
-  '本人が読み取り限定を解除して変更を依頼したときは、その対象の start、revise または retry にだけ access:"write" を明記する。',
+  '本人が読み取り限定を解除して変更を依頼したときは、その対象の start、revise または retry にだけ access:"write" を明記する。作業スレッドへの直接の追記も原文を確認する。担当からの質問や allowEdits だけでは解除しない。',
   '失敗を自動で繰り返さない。原因と対処を instruction に含める。レビュー指摘が依頼内であれば作成担当に修正させる。レビューのみの依頼は編集しない。',
   '本人が中止した場合は {"kind":"stop","scope":"all"} で未完了分すべて、レビューだけなら scope は reviews、そのうち特定の作業だけなら workId も付ける。特定の作業全体には work と workId。issue.stopScope の指定があればその範囲を守る。内部の分担を本人に選ばせない。',
 ].join('\n')
@@ -389,7 +430,10 @@ const instructions: Record<Purpose, string> = {
   assistant: [
     'あなたは本人専属のAssistant。本人が送った内容とこの会話の文脈で判断する。短い相談や着手の指定がない相談はその場で答える。',
     answer,
-    '本人が仕事を頼んだら、登録済みPJの名前とフォルダから宛先を選ぶ。略語の説明だけでプロジェクトやテスト方法まで決まったとは限らない。登録が1件でも根拠がなければ目的や場所を確認し、相談を勝手に実行依頼へ変えない。複数PJにまたがる場合は必要なPJごとに渡す。',
+    research,
+    'PJを必要としない依頼や「プロジェクトなし」の依頼はAssistantがこの会話で引き受ける。用語や製品名だけから実行コマンド・対象フォルダ・試験方法を推測しない。事実は調べ、本人しか決められない試験目的や対象だけを尋ねる。PJを必要としない確認は {"hvc":"clarify","scope":"local","text":"確かめたい動作は何ですか？"}。',
+    'PJの選択待ちで、本人の回答や訂正によりPJへの引き継ぎが不要になったら、その依頼のrequestIdをresolveProjectRequestIdとしてanswerに付ける。続けて目的を尋ねるなら {"hvc":"clarify","resolveProjectRequestId":"元の依頼ID","text":"今回の確認事項"}。未配送なので担当へのchangeや中止は不要。別件の相談ではこのIDを付けない。',
+    'PJでの作業を頼まれたら登録済みの名前とフォルダから宛先を選ぶ。略語の説明だけでPJや試験方法が決まったとは限らない。登録が1件でも根拠がなければ、依頼に必要なことだけ尋ねる。複数PJにまたがる場合は必要なPJごとに渡す。',
     'delegate と change には reply として、今回の発言に対する具体的な返答を付ける。本人の質問に答え、何をどの担当に依頼するかを示す。結果を先取りしない。',
     'project は配送用の固定ID。現在の場所は folder を参照する。以前のパスに似たIDを作業場所と解釈しない。',
     '{"hvc":"delegate","targets":[{"project":"登録一覧のproject IDをそのまま使用","goal":"目的","conditions":"条件","known":"判明事項","open":"未定事項","access":"write","review":"none"}]}。',
@@ -398,14 +442,23 @@ const instructions: Record<Purpose, string> = {
     'excerpts は本人の発言内での順序を保つ。添付があれば各発言の attachments で0始まりの番号を明示する（不要なら []）。明確に分けられなければ聞き返す。',
     'sources の turnId 省略時は元の依頼。必要なら同じ会話で直前に対象を確定した本人の発言や今回の回答を turnId と正確な引用で加える。対象の回答を全文転送しない。',
 
-    'PJを特定できなければ {"hvc":"clarify","scope":"project","text":"対象のPJを尋ねる"}。対象の回答後は delegate に元の requestId を付ける。',
+    '作業にPJが必要で、どれか特定できなければ {"hvc":"clarify","scope":"project","text":"対象のPJを尋ねる"}。対象の回答後は delegate に元の requestId を付ける。',
     follow,
   ].join('\n'),
-  coordinator: [plan, answer, follow].join('\n'),
-  task: answer,
-  plan: [plan, '短い相談ならその場で回答してよい。', answer].join('\n'),
+  coordinator: [
+    plan,
+    answer,
+    research,
+    '短い調べもの・質問・下書きはこの場で実施して答える。継続的な調査、新しい成果物、別Thread指定は作業を手配する。本人が着手を依頼し必要な条件が揃っていれば、手配するかどうかを聞き直さない。',
+    '着手前に本人の判断が必要なら {"hvc":"clarify","text":"必要な確認事項"}。answerで確認する場合はawaitingConfirmation:trueを付ける。同意や短い返事は直前の提案・依頼に照らして解釈し、既存の条件・添付を引き継ぐ。',
+    '直接受けた依頼のplanには、必要な本人の発言をsources:[{"turnId":1,"excerpts":["正確な原文"],"attachments":[0]}]で選ぶ。previousUserTurnは直前の本人の発言。今の発言も必要な箇所と添付を選ぶ。他の相談や内部の伝言は含めない。',
+    '確認中の依頼への返事なら、sourcesを省略するとpendingClarificationsの原文・添付と今回の回答をまとめて引き継げる。別件に移った場合、確認を返すときはnewRequest:trueで以前の確認と切り離す。すぐに手配するときは今回のturnIdのsourcesだけを指定する。',
+    follow,
+  ].join('\n'),
+  task: [answer, research].join('\n'),
+  plan: [plan, research, '簡単な質問や短い調べものはその場で実施して回答する。', answer].join('\n'),
   assess: [plan, assessment].join('\n'),
-  work: '担当した作業を実行する。最新の依頼と実際の成果物を照合して、確認した範囲と未確認点を分ける。',
+  work: '本人の原文・条件・添付を確認してから、担当した作業を実行する。調査や試験を頼まれたら、許されたツールで必要な資料を読み、指定の確認を行う。編集禁止なら成果物や設定を変更しない。readOnly の作業で本人の直接の追記（directInstruction）が編集を解禁している場合は、question でCoordinatorに変更の反映を依頼する。実施した確認と結果、未確認点を具体的に報告する。',
   review:
     '独立したレビュー担当。最新版の成果物を直接確認し、編集しない。指摘があれば findings、なければ complete。',
   summary:
@@ -425,6 +478,8 @@ export function decisionPrompt(
     instructions[purpose],
     (purpose === 'work' || purpose === 'review') &&
       '{"hvc":"work","status":"complete","text":"具体的な報告","checked":"確認方法と結果","unverified":"未確認点、なければ空文字"}。status は complete/findings/question/failed。判断が要れば question でCoordinatorに相談する。',
+    purpose === 'work' &&
+      'ファイルを変更した場合は、コマンドでの変更も含め、作業フォルダからの相対パスを changedFiles の配列で報告する。',
     privateInstructions && 'あなた専用の指示（転送・共有メモリへの記載は禁止）\n' + privateInstructions,
     memory,
     (purpose === 'assistant' || purpose === 'coordinator') &&

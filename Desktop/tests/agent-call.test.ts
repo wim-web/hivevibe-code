@@ -137,7 +137,55 @@ test('a denied write leaves the file unchanged and returns only the final answer
   )
 })
 
-test('read-only work may read a regular file but cannot edit, write or run bash', async (t) => {
+test(
+  'inspection can run tests but cannot change project files',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { run, note, root } = fixture(t)
+    writeFileSync(
+      join(root, 'test.cjs'),
+      'require("node:assert").equal(require("node:fs").readFileSync("note.txt","utf8"),"before"); console.log("unit ok")',
+    )
+    const commands = [
+      'node test.cjs',
+      'echo changed > note.txt',
+      'rm note.txt',
+      'touch "$TMPDIR/probe" && echo temp-ok',
+    ]
+    let i = 0
+    const approved: string[] = []
+    await run(
+      async (text, start) => {
+        start()
+        assert.match(text, /inspect .*command/)
+        if (i < commands.length) return toolRequest(text, 'inspect', { command: commands[i++] })
+        const trace = JSON.parse(text.split('\n').at(-1)!)
+        assert.deepEqual(
+          trace.map((x: { result: { ok: boolean } }) => x.result.ok),
+          [true, false, false, true],
+        )
+        assert.match(trace[0].result.output, /unit ok/)
+        assert.match(trace[3].result.output, /temp-ok/)
+        return 'テストしました'
+      },
+      {
+        system: '',
+        readOnly: true,
+        authorize: async (tool) => {
+          approved.push(tool)
+          return true
+        },
+      },
+    )
+    assert.deepEqual(
+      approved,
+      commands.map(() => 'inspect'),
+    )
+    assert.equal(readFileSync(note, 'utf8'), 'before')
+  },
+)
+
+test('read-only work may read a regular file but cannot edit, write or run unrestricted bash', async (t) => {
   const { run, note } = fixture(t)
   writeFileSync(note, 'scope fixture data')
   const calls = [

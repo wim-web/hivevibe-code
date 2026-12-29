@@ -250,6 +250,17 @@ test('a correction during the final draft invalidates it and only changes one of
     context: 'PNGのみに訂正',
   })
   assert.equal(s.running('assess').job.attempt.threadId, coordinator)
+  const assessment = s.running('assess').job
+  let revoked = false
+  s.workflow.operations.watchNative(
+    assessment.attempt,
+    assessment.readOnly,
+    () => true,
+    () => {
+      revoked = true
+    },
+  )
+  assert.equal(revoked, false, 'the coordinator can inspect the correction before revising the task')
   s.finish('assess', {
     hvc: 'plan',
     actions: [{ kind: 'revise', workId: work.workId!, instruction: 'PNGだけに修正' }],
@@ -427,6 +438,57 @@ test('an approval requires the exact executing Thread, remains separate from ans
   s.workflow.permissionsChanged()
   assert.equal(await revoked, false)
   assert.equal(s.request().reports.length, 0)
+})
+
+test('a confined inspection command follows the permission selected for read-only work', async () => {
+  const s = example()
+  s.submit('READMEのテスト手順を確認して')
+  s.finish('assistant', { hvc: 'delegate', targets: [{ ...target(), access: 'read' }] })
+  s.finish('plan', { hvc: 'plan', actions: [start('README')] })
+  const { attempt, readOnly } = s.running('work').job
+  assert.equal(readOnly, true)
+  const command = '{"command":"npm test"}'
+  const authorize = (permission: 'ask' | 'edit' | 'auto' | 'full' | 'chat', confined: boolean = readOnly) =>
+    s.workflow.operations.authorize(attempt, permission, confined, 'inspect', project, command, () => true)
+  assert.equal(await authorize('full'), true)
+  assert.equal(await authorize('full', false), false)
+  assert.equal(await authorize('chat'), false)
+  for (const permission of ['ask', 'edit'] as const) {
+    const waiting = authorize(permission)
+    const approval = s.workflow.view().approvals[0]!
+    assert.equal(approval.tool, 'inspect')
+    assert.ok(
+      s.workflow.command({ kind: 'approve', id: approval.id, threadId: attempt.threadId, allow: true }).ok,
+    )
+    assert.equal(await waiting, true)
+  }
+  const pending = Promise.withResolvers<boolean>()
+  let reviews = 0
+  const reviewed = s.workflow.operations.authorize(
+    attempt,
+    'auto',
+    true,
+    'inspect',
+    project,
+    command,
+    () => true,
+    async ({ originals }) => {
+      reviews++
+      assert.deepEqual(originals, ['READMEのテスト手順を確認して'])
+      return pending.promise
+    },
+  )
+  assert.equal(reviews, 1)
+  s.submit('対象を変更')
+  s.finish('assistant', {
+    hvc: 'change',
+    requestId: s.request().id,
+    intent: 'correct',
+    context: '対象を変更',
+  })
+  pending.resolve(true)
+  assert.equal(await reviewed, false)
+  assert.deepEqual(s.workflow.view().approvals, [])
 })
 
 test('cancelling the user request waits for termination and never starts the reserved review', () => {
@@ -915,6 +977,38 @@ for (const during of ['restart', 'failure', 'rejected destination'] as const)
       ['PNGだけに修正しました'],
     )
   })
+
+test('a direct owner correction can lift a single assigned task restriction through the Coordinator', async () => {
+  const s = example()
+  s.submit('まず調査のみ。READMEはまだ編集しないで')
+  s.finish('assistant', { hvc: 'delegate', targets: [{ ...target(), access: 'read' }] })
+  s.finish('plan', { hvc: 'plan', actions: [start()] })
+  const task = s.running('work').job.attempt
+  const instruction = '読み取り制限を解除。READMEを編集して'
+  s.submit(instruction, task.threadId)
+  s.finish('work', done())
+  assert.equal(s.running('work').job.readOnly, true)
+  s.finish('work', {
+    hvc: 'work',
+    status: 'question',
+    text: '直接の追記で編集依頼に変更',
+    checked: '原文を確認',
+    unverified: '編集前',
+  })
+  const assess = s.running('assess').job
+  assert.ok(JSON.stringify(assess.context).includes(instruction))
+  s.finish('assess', {
+    hvc: 'plan',
+    actions: [{ kind: 'revise', workId: task.workId!, instruction, access: 'write' }],
+  })
+  const next = s.running('work').job
+  assert.equal(next.attempt.threadId, task.threadId)
+  assert.equal(next.readOnly, false)
+  assert.equal(
+    await s.workflow.operations.authorize(next.attempt, 'full', false, 'edit', project, '{}', () => true),
+    true,
+  )
+})
 
 test('an artifact changed after review cannot pass on the old version during the final draft', () => {
   const s = example()
@@ -2693,26 +2787,10 @@ test('an explicit owner correction permits only the reassessed edit on this vers
   s.finish('work', done(), a!.job.attempt.threadId)
   const edit = s.running('work', a!.job.attempt.threadId).job
   assert.equal(edit.readOnly, false)
-  const ask = (attempt: Attempt) =>
-    s.workflow.operations.authorize(
-      attempt,
-      'full',
-      false,
-      'edit',
-      project,
-      '{"path":"README"}',
-      () => true,
-      async (scope) => {
-        assert.equal(scope.previouslyReadOnly, true)
-        assert.deepEqual(scope.originals, [
-          '両方の README を調査するだけ',
-          'Aの調査が済んだのでAだけ編集して。Bは引き続き調査だけ。',
-        ])
-        return true
-      },
-    )
-  assert.equal(await ask(edit.attempt), true)
-  assert.equal(await ask(b!.job.attempt), false)
+  const editReadme = (attempt: Attempt) =>
+    s.workflow.operations.authorize(attempt, 'full', false, 'edit', project, '{"path":"README"}', () => true)
+  assert.equal(await editReadme(edit.attempt), true)
+  assert.equal(await editReadme(b!.job.attempt), false)
   s.submit('もう一度チェックだけ')
   s.finish('assistant', { hvc: 'change', requestId: s.request().id, intent: 'correct', context: '確認' })
   s.finish('assess', {
@@ -2958,3 +3036,199 @@ for (const afterAnswer of [false, true])
       assert.ok(s.request().reports.at(-1)?.kind === 'question' || s.request().paused)
     },
   )
+
+test('projectless handling closes only the specified Assistant selection, even after restart', () => {
+  for (const hvc of ['answer', 'clarify'] as const) {
+    const s = example()
+    s.submit('もう一つの依頼')
+    s.finish('assistant', { hvc: 'clarify', scope: 'project', text: 'どちらで？' })
+    const other = s.request().id
+    s.submit('dshのテストをしたい')
+    s.finish('assistant', { hvc: 'clarify', scope: 'project', text: 'どのPJですか？' })
+    const id = s.workflow.view().requests[1]!.id
+    s.submit('deepseek harnes プロジェクトなしで')
+    s.finish('assistant', { hvc, resolveProjectRequestId: id, text: 'DeepSeek Harnessの何を試しますか？' })
+    s.restart()
+    s.submit('はい')
+    assert.deepEqual(
+      s.workflow.view().requests.map((r) => r.id),
+      [other],
+    )
+    assert.ok(!JSON.stringify(s.running('assistant').job.context).includes(id))
+    s.finish('assistant', { hvc: 'answer', text: '目的を確認します。' })
+    assert.ok(s.jobs.every((j) => j.job.attempt.purpose === 'assistant'))
+  }
+})
+
+test('a pre-delivery correction keeps the exact amendment with its open project choice', () => {
+  const s = example()
+  s.submit('dshのテストをしたい')
+  s.finish('assistant', { hvc: 'clarify', scope: 'project', text: 'どのPJですか？' })
+  const requestId = s.request().id
+  s.submit('deepseek harnes プロジェクトなしで')
+  s.finish('assistant', { hvc: 'answer', text: 'dshを実行しますか？' })
+  s.submit('はい')
+  s.finish('assistant', { hvc: 'answer', text: 'コマンドの確認が必要です。' })
+  const correction = 'dshってコマンドじゃないですが'
+  s.submit(correction)
+  s.finish('assistant', { hvc: 'change', intent: 'correct', requestId, context: '解釈を再確認します。' })
+  assert.deepEqual(s.request().reports, [])
+  s.submit('HVCで調べて')
+  assert.ok(JSON.stringify(s.running('assistant').job.context).includes(correction))
+  s.finish('assistant', { hvc: 'delegate', requestId, targets: [target()] })
+  assert.ok(JSON.stringify(s.running('plan').job.context).includes(correction))
+})
+
+const constraints = '添付の設定を調べてください。編集は禁止です。'
+const sample = { type: 'text' as const, name: '設定.txt', data: '許可された設定' }
+const unrelated = { type: 'text' as const, name: '別件.txt', data: '別件だけの内容' }
+
+test('a confirmed direct Coordinator plan sends the original conditions and file across restart', () => {
+  for (const prior of [
+    { hvc: 'clarify', text: 'この設定について調査しますか？' },
+    { hvc: 'answer', text: 'この設定について調査しますか？', awaitingConfirmation: true },
+  ] as const) {
+    const s = example()
+    s.submit('前回の無関係な相談', coordinator, [unrelated])
+    s.finish('coordinator', { hvc: 'answer', text: '説明しました。' })
+    s.submit(constraints, coordinator, [sample])
+    s.finish('coordinator', prior)
+    s.restart()
+    s.submit('はい', coordinator)
+    s.finish('coordinator', { hvc: 'plan', actions: [start()] })
+    const work = s.running('work').job
+    assert.deepEqual(work.files, [sample])
+    assert.ok(JSON.stringify(work.context).includes(constraints))
+    assert.ok(!JSON.stringify(work.context).includes('前回の無関係な相談'))
+    assert.equal(s.request().origin.turnId, 2)
+  }
+})
+
+test('two successive clarifications keep the initial file and both owner decisions after restart', () => {
+  const s = example()
+  s.submit(constraints, coordinator, [sample])
+  s.finish('coordinator', { hvc: 'clarify', text: 'どちらの形式ですか？' })
+  s.submit('両方', coordinator)
+  s.finish('coordinator', { hvc: 'clarify', text: '既存のテストを使いますか？' })
+  s.restart()
+  s.submit('はい', coordinator)
+  s.finish('coordinator', { hvc: 'plan', actions: [start()] })
+  const work = s.running('work').job
+  assert.deepEqual(work.files, [sample])
+  assert.deepEqual(
+    (work.context as { original: { text: string }[] }).original.map((i) => i.text),
+    [constraints, '両方', 'はい'],
+  )
+})
+
+test('starting a separate clarification never attaches the abandoned request to its answer', () => {
+  const s = example()
+  s.submit('別の相談', coordinator, [unrelated])
+  s.finish('coordinator', { hvc: 'clarify', text: '最初の件を進めますか？' })
+  s.submit(constraints, coordinator, [sample])
+  s.finish('coordinator', { hvc: 'clarify', text: '今回の件を進めますか？', newRequest: true })
+  s.submit('はい', coordinator)
+  s.finish('coordinator', { hvc: 'plan', actions: [start()] })
+  const work = s.running('work').job
+  assert.deepEqual(work.files, [sample])
+  assert.ok(!JSON.stringify(work.context).includes('別の相談'))
+})
+
+test('a plan may select just the prior owner request after a plain confirmation', () => {
+  const s = example()
+  s.submit(constraints, coordinator, [sample])
+  s.finish('coordinator', { hvc: 'answer', text: 'この条件で進めますか？' })
+  s.submit('はい', coordinator)
+  s.finish('coordinator', {
+    hvc: 'plan',
+    sources: [{ turnId: 1, excerpts: [constraints], attachments: [0] }],
+    actions: [start()],
+  })
+  assert.deepEqual(s.running('work').job.files, [sample])
+})
+
+test('direct plan sources select the exact earlier excerpts and attachments after an ordinary reply', () => {
+  const s = example()
+  s.submit('別件の相談です。' + constraints, coordinator, [unrelated, sample])
+  s.finish('coordinator', { hvc: 'answer', text: '調査してよいですか？' })
+  s.submit('はい', coordinator)
+  assert.ok(JSON.stringify(s.running('coordinator').job.context).includes('設定.txt'))
+  s.finish('coordinator', {
+    hvc: 'plan',
+    sources: [
+      { turnId: 1, excerpts: [constraints], attachments: [1] },
+      { turnId: 2, excerpts: ['はい'] },
+    ],
+    actions: [start()],
+  })
+  const work = s.running('work').job
+  assert.deepEqual(work.files, [sample])
+  assert.ok(JSON.stringify(work.context).includes(constraints))
+  assert.ok(!JSON.stringify(work.context).includes('別件の相談です。'))
+})
+
+test('direct plan sources for a new task exclude the adjacent outstanding clarification', () => {
+  const s = example()
+  s.submit('前回の相談', coordinator, [unrelated])
+  s.finish('coordinator', { hvc: 'clarify', text: '検討しますか？' })
+  s.submit('新しい仕事を始めて', coordinator)
+  s.finish('coordinator', {
+    hvc: 'plan',
+    actions: [start()],
+    sources: [{ turnId: 2, excerpts: ['新しい仕事を始めて'] }],
+  })
+  assert.deepEqual(s.running('work').job.files, [])
+  assert.ok(!JSON.stringify(s.running('work').job.context).includes('前回の相談'))
+})
+
+test('a confirmed direct plan only inherits a clarification in the same project thread and next turn', () => {
+  const s = example()
+  s.submit('最初の相談', coordinator, [unrelated])
+  s.finish('coordinator', { hvc: 'clarify', text: '開始しますか？' })
+  const elsewhere = s.add('other-coordinator', { role: 'coordinator', project: '/Projects/Other' })
+  s.submit('別PJの依頼', elsewhere)
+  s.finish('coordinator', { hvc: 'plan', actions: [start()] }, elsewhere)
+  const other = s.running('work')
+  assert.deepEqual(other.job.files, [])
+  assert.ok(!JSON.stringify(other.job.context).includes('最初の相談'))
+  s.submit('今回は保留します', coordinator)
+  s.finish('coordinator', { hvc: 'answer', text: '了解しました。' }, coordinator)
+  s.submit('新規の調査を始めて', coordinator)
+  s.finish('coordinator', { hvc: 'plan', actions: [start()] }, coordinator)
+  const direct = s.jobs.findLast((j) => j.job.attempt.purpose === 'work')!.job
+  assert.deepEqual(direct.files, [])
+  assert.ok(!JSON.stringify(direct.context).includes('最初の相談'))
+})
+
+test('direct plan sources reject a relayed turn or an invalid selection before creating a worker', () => {
+  for (const invalid of ['relay', 'file', 'excerpt'] as const) {
+    const s = example()
+    s.submit('本人の依頼', coordinator, [sample])
+    s.finish('coordinator', { hvc: 'answer', text: '確認しますか？' })
+    if (invalid === 'relay')
+      s.threads.get(coordinator)!.turns[0]!.relay = { from: 'assistant', requestId: 'relay' }
+    s.submit('はい', coordinator)
+    if (invalid === 'relay')
+      assert.ok(!JSON.stringify(s.running('coordinator').job.context).includes(sample.name))
+    s.finish('coordinator', {
+      hvc: 'plan',
+      sources: [
+        {
+          turnId: 1,
+          excerpts: [invalid === 'excerpt' ? '別の原文' : '本人の依頼'],
+          attachments: [invalid === 'file' ? 2 : 0],
+        },
+        { turnId: 2, excerpts: ['はい'] },
+      ],
+      actions: [start()],
+    })
+    assert.ok(!s.jobs.some((j) => j.job.attempt.purpose === 'work'))
+  }
+})
+
+test('a projectless local clarification can ask about the task before any project request exists', () => {
+  const s = example()
+  s.submit('プロジェクトなしでdshを試したい')
+  s.finish('assistant', { hvc: 'clarify', scope: 'local', text: '確かめたい動作は何ですか？' })
+  assert.deepEqual(s.workflow.view().requests, [])
+})

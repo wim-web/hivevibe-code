@@ -559,7 +559,20 @@ export class Assignments {
     } else w.phase = this.move(4, w.phase, 'interrupted')
     if (!success) {
       w.problem = workText(result)
-      d.issues.push(issue(result.status === 'failed' ? 'failure' : 'question', w.problem, w.id))
+      const next = issue(result.status === 'failed' ? 'failure' : 'question', w.problem, w.id)
+      if (
+        run.direct &&
+        result.status === 'question' &&
+        !run.review &&
+        !w.reviewOnly &&
+        !w.verifyOnly &&
+        d.brief.review !== 'only' &&
+        (w.readOnly || d.brief.access === 'read')
+      ) {
+        const latest = d.instructions.findLast((i) => !i.withdrawn && (!i.workId || i.workId === w.id))
+        if (latest?.source.messageId === run.direct.messageId) next.allowEdits = true
+      }
+      d.issues.push(next)
     }
   }
 }

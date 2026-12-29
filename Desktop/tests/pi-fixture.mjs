@@ -203,6 +203,17 @@ async function receive({ type, id, message, value, confirmed }) {
     const result = await hooks.get('tool_call')({ toolName: 'read', input: { path: 'README' } }, { ui })
     text = result?.block ? 'denied' : 'approved'
   }
+  if (message === 'inspect-check') {
+    const inspect = tools.get('inspect')
+    assert.ok(inspect)
+    assert.equal(args[args.indexOf('--tools') + 1], 'read,inspect')
+    assert.equal((await hooks.get('tool_call')({ toolName: 'bash' }, {})).block, true)
+    assert.equal(await hooks.get('tool_call')({ toolName: 'inspect' }, {}), undefined)
+    const result = await inspect.execute('test', { command: 'printf pi-ok' }, undefined, undefined, {
+      ui: { input: bridge },
+    })
+    text = result.content[0].text
+  }
   if (message === 'memory-check') {
     const tool = tools.get('hvc_read_memory')
     assert.ok(tool)
