@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "hvc-remote",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-05-01",
+  "assets": {
+    "directory": "../dist/client",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "SIGNAL", "class_name": "Signaling" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Signaling"] }]
+}

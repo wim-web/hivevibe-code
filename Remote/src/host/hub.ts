@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import {
@@ -53,6 +54,7 @@ const maxImageBytes = 68 * 1024 * 1024;
 const maxPreviewBytes = 8 * 1024 * 1024;
 
 export interface HubConfig {
+  webrtc: boolean;
   appName: string;
   dev: boolean;
   /** The addresses the page is opened at, as a browser names its origin. */
@@ -140,7 +142,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
   /** The paired device a request comes from: its cookie's token, sent from the Tailscale account it paired from. */
   function authenticate(login: string, token: string | undefined): Device | undefined {
     const found = token ? devices.get(sha256(token)) : undefined;
-    if (!found || found.login.toLowerCase() !== login.toLowerCase()) return undefined;
+    if (!found || !!found.webrtc !== !!config?.webrtc || found.login.toLowerCase() !== login.toLowerCase()) return undefined;
     const time = now();
     if (time - (lastSeen.get(found.id) ?? -Infinity) >= seenIntervalMs) {
       lastSeen.set(found.id, time);
@@ -169,7 +171,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     }
     pairing = null;
     const { token, tokenHash } = newDeviceToken();
-    const device: Device = { id: randomUUID(), tokenHash, login, name: deviceName(userAgent) };
+    const device: Device = { id: randomUUID(), tokenHash, login, ...(config?.webrtc && { webrtc: true as const }), name: deviceName(userAgent) };
     devices.set(tokenHash, device);
     emit({ type: "paired", device });
     emit({ type: "pairingEnded", reason: "used" });
@@ -452,7 +454,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     switch (command?.type) {
       case "configure": {
         const local = [`127.0.0.1:${command.port}`, `localhost:${command.port}`];
-        config = { appName: command.appName ?? "HiveVibe Code", dev: Boolean(command.dev), origins: new Set(command.origins ?? []),
+        config = { webrtc: !!command.rtc, appName: command.appName ?? "HiveVibe Code", dev: Boolean(command.dev), origins: new Set(command.origins ?? []),
           hosts: new Set([...(command.hosts ?? []), ...local].map((host) => host.toLowerCase())),
           // The app names the folder once, when it starts the server; a later configure leaves it.
           uploads: typeof command.uploads === "string" && command.uploads.startsWith("/") ? command.uploads : config?.uploads ?? null };
@@ -496,6 +498,9 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
   return {
     handle,
     authenticate,
+    rtcDevice(id: string) {
+      for (const device of devices.values()) if (device.webrtc && device.id === id) return device;
+    },
     pairingOpen,
     pair,
     unpair,
@@ -505,6 +510,7 @@ export function createHub({ emit, now = Date.now, unwatchDelayMs = defaultUnwatc
     once,
     uploads,
     get config() { return config; },
+    get macName() { return threadList?.machine?.label || hostname(); },
     /** Lets a port the server took by itself count as its own address. */
     addLocalPort(port: number) {
       for (const host of [`127.0.0.1:${port}`, `localhost:${port}`]) config?.hosts.add(host);

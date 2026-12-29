@@ -6,13 +6,33 @@ type DevicePush = PushSettings & { manager: PushManager; subscription: PushSubsc
 type State = "loading" | "unsupported" | "unavailable" | DevicePush;
 type Preference = NotificationKind | "thisDeviceOnly";
 
+async function pushManager(settings: PushSettings) {
+  const workers = navigator.serviceWorker;
+  if (!settings.perMac) {
+    await workers.register("/push.js");
+    return (await workers.ready).pushManager;
+  }
+  const registration = await workers.register("/push.js", { scope: "/push/" + encodeURIComponent(settings.publicKey) + "/" });
+  const worker = registration.installing ?? registration.waiting;
+  if (!registration.active && worker) await new Promise<void>((resolve, reject) => {
+    const changed = () => {
+      if (worker.state !== "activated" && worker.state !== "redundant") return;
+      worker.removeEventListener("statechange", changed);
+      if (registration.active) resolve();
+      else reject(new Error("Notification worker failed"));
+    };
+    worker.addEventListener("statechange", changed);
+    changed();
+  });
+  return registration.pushManager;
+}
+
 // Prepare the worker and key ahead of the tap. The permission prompt needs a user gesture.
-async function prepare(read: () => Promise<PushSettings>): Promise<State> {
+export async function preparePush(read: () => Promise<PushSettings>): Promise<State> {
   if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) return "unsupported";
-  await navigator.serviceWorker.register("/push.js");
-  const { pushManager } = await navigator.serviceWorker.ready;
-  const [settings, subscription] = await Promise.all([read(), pushManager.getSubscription()]);
-  return { ...settings, manager: pushManager, subscription };
+  const settings = await read();
+  const manager = await pushManager(settings);
+  return { ...settings, manager, subscription: await manager.getSubscription() };
 }
 
 function serverKey(encoded: string) {
@@ -44,7 +64,7 @@ export function PushNotifications({ request }: { request: (options: { data: Push
 
   useEffect(() => {
     let active = true;
-    void prepare(async () => {
+    void preparePush(async () => {
       const outcome = await request({ data: {} });
       if (!outcome.ok || !outcome.push) throw new Error("unavailable");
       return outcome.push;

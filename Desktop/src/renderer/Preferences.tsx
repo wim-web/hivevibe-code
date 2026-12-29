@@ -59,7 +59,7 @@ export function Preferences({ update, startup, desktop, device, destination, onN
       browser: <BrowserSettings invoke={desktop.browser} />,
       "scheduled-tasks": <SettingsTasks snapshot={snapshot} invoke={desktop.tasks} provider={desktop.provider} preferredProject={projectID}
         openThread={openThread} taskID={anchor} />,
-      "remote-access": <RemoteSettings invoke={desktop.remote}
+      "remote-access": <RemoteSettings invoke={desktop.remote} machineName={machine}
         openExternal={async url => { await desktop.workspace({ action: "external", url }); }}
         writeClipboard={async text => { await desktop.workspace({ action: "copy", text }); }} />,
     }} />;

@@ -20,6 +20,8 @@ import { keychainService, keyringVault } from "../providers/credentials";
 import { linkedVaultService } from "../keychain/protocol";
 import { pairEnvironmentFromStdin } from "../tasks/linked";
 import { WorkspaceStore, WorkspaceStoreError } from "../workspace/store";
+import { cloudflareSetup } from "../remote/cloudflareSetup";
+import { createPeerRenderer } from "../remote/rtcRenderer";
 import { createHost, type DesktopHost } from "./host";
 import { launchOptions, loginEnvironment } from "./launch";
 import { allowLocalFonts, appURL, externalURL, frameOrigin, Previews, serveUI, trustedURL } from "./origin";
@@ -33,6 +35,8 @@ import { acceptsImage, captureTargets } from "../capture/model";
 
 const home = homedir();
 const resources = app.isPackaged ? process.resourcesPath : resolve(__dirname, "../..");
+const remoteRoot = join(resources, "Remote");
+const remoteDist = app.isPackaged ? remoteRoot : join(remoteRoot, "dist");
 const helpers = join(app.isPackaged ? join(resources, "..") : __dirname, "Helpers");
 const metadata = join(resources, "release.json");
 const release: Build | undefined = app.isPackaged && existsSync(metadata)
@@ -172,10 +176,11 @@ async function openWorkspace(restoring: boolean): Promise<Failure | undefined> {
       host = createHost(store, data, {
         env, language: app.getLocale(), release: !!release, allowTailscale: !options.custom,
         vault: keyringVault(options.custom ? keychainService + "." + workspaceKey : keychainService, app.isPackaged),
-        linkedVault,
+        linkedVault, peerFactory: options.custom ? undefined : createPeerRenderer,
         nodePath: join(helpers, "node"), clonePath: join(helpers, "clone"),
         server: join(resources, "Server"),
-        remoteEntry: join(resources, app.isPackaged ? "Remote" : "Remote/dist", "server/server.js"),
+        remoteEntry: join(remoteDist, "server/server.js"),
+        setupCloudflare: options.custom ? undefined : cloudflareSetup(join(helpers, "node"), remoteRoot, join(remoteDist, "client")),
         updates: release && updater ? {
           updater, current: release.version,
           canRestart: () => !closing && !quitting && !!windows.length && windows.every(target => target.ready && !target.closing),

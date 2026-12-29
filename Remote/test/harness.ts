@@ -17,7 +17,7 @@ const serverFile = resolve("dist/server/server.js");
 const built = readFileSync(serverFile, "utf8");
 
 /** The address the page calls a server function at: the build names each by a hash. */
-function functionID(name: string) {
+export function functionID(name: string) {
   const match = new RegExp(`"([0-9a-f]{64})": \\{\\s*functionName: "${name}_createServerFn_handler"`).exec(built);
   if (!match?.[1]) throw new Error(`The build has no server function ${name}.`);
   return match[1];

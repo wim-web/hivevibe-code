@@ -16,6 +16,7 @@ export interface Session {
   paired: boolean;
   /** The name Settings lists this device under. */
   device: string | null;
+  macName?: string;
   appName: string;
   dev: boolean;
   japanese: boolean;
@@ -26,7 +27,7 @@ export const getSession = createServerFn().handler((): Session => {
   // Each visit pushes the cookie's end out again.
   if (device && token) setResponseHeader("set-cookie", sessionCookie(token));
   return { paired: Boolean(device), device: device?.name ?? null, appName: hub.config?.appName ?? "HiveVibe Code",
-    dev: hub.config?.dev ?? false, japanese };
+    ...(device?.webrtc && { macName: hub.macName }), dev: hub.config?.dev ?? false, japanese };
 });
 
 export type PairResult = { ok: true } | { ok: false; error: "code"; remaining: number } | { ok: false; error: "closed" };

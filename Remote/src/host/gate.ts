@@ -7,9 +7,8 @@ import { previewDocument, previewPolicy } from "./preview";
 import { runInScope } from "./scope";
 import { maxUploadBytes } from "./uploads";
 
-// hvc's door for a paired phone or browser. The server listens on loopback only and is reached through
-// `tailscale serve`, which adds HTTPS and names the Tailscale user of each request. Every request passes here
-// before the page's own code (the TanStack Start app) sees it.
+// Tailscale Serve reaches a loopback-only listener. WebRTC supplies in-memory
+// requests from an authenticated data channel. Both go through the same gate.
 
 export const cookieName = "__Host-hvc-remote";
 /** The header `tailscale serve` sets on every request it proxies, and removes when a client sends it. */
@@ -103,7 +102,8 @@ export function createGate({ hub, app, clientDir }: GateOptions) {
     }
 
     const japanese = /^\s*ja\b/i.test(headers.get("accept-language") ?? "");
-    const login = (headers.get(loginHeader) ?? "").trim();
+    // WebRTC requests arrive in memory from a verified data channel. This mode has no HTTP listener.
+    const login = config.webrtc ? "WebRTC" : (headers.get(loginHeader) ?? "").trim();
     // Without it the request did not come through `tailscale serve`, or it came from a tagged device.
     if (!login || login.includes(",")) {
       return calls ? json(403, { error: "tailscale" }) : secure(notThroughTailscale(japanese));

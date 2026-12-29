@@ -1,5 +1,6 @@
 import { build } from "esbuild";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,12 +11,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { generateRequestDetails, generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { AppCommand, AppRequest, Outcome } from "../../../Remote/src/shared/protocol";
 import type { Snapshot } from "../domain";
-import { RemoteAccess, type RemoteAccessOptions } from "./RemoteAccess";
+import { RemoteAccess, type CloudflareOptions, type RemoteAccessOptions } from "./RemoteAccess";
 import { RemoteThreadFeed, buildThreadList } from "./RemoteThreadFeed";
 import { rasterSVG } from "./raster";
 import { applyRowAction, remoteThread, setShelf, snoozeThread } from "./threadRows";
 import { RemoteTailscale, tailscaleServeConfig, tailscaleStatus } from "./RemoteTailscale";
-import { remoteRequest, type RemoteAction } from "./contract";
+import { CloudflareSetupError, remoteRequest, type RemoteAction } from "./contract";
 import { serverEvent } from "./serverEvents";
 
 vi.mock("web-push", async importOriginal => ({
@@ -33,6 +34,19 @@ const messageID = "assistant-1";
 const created: RemoteAccess[] = [];
 const temporary: string[] = [];
 
+test("only accepts HTTP error statuses on offline signaling events", () => {
+  const event = { type: "rtcState", state: "offline" };
+  for (const httpStatus of [undefined, 400, 500, 599]) {
+    expect(serverEvent(JSON.stringify({ ...event, httpStatus }))).toEqual({ ...event, httpStatus });
+  }
+  for (const httpStatus of [399, 600, 500.5, "500", null]) {
+    expect(serverEvent(JSON.stringify({ ...event, httpStatus }))).toBeUndefined();
+  }
+  for (const state of ["ready", "revoked", "turnFailed"]) {
+    expect(serverEvent(JSON.stringify({ ...event, state, httpStatus: 500 }))).toBeUndefined();
+  }
+});
+
 async function fixture() {
   const folder = await mkdtemp(join(tmpdir(), "hvc-remote-test-"));
   temporary.push(folder);
@@ -41,6 +55,380 @@ async function fixture() {
 
 afterEach(async () => {
   await Promise.all(created.splice(0).map((host) => host.terminate()));
+  vi.unstubAllGlobals();
+});
+
+describe("Cloudflare setup", () => {
+  const config = {
+    origin: `https://hvc-remote-${"a".repeat(24)}.account-name.workers.dev`, hostToken: "h".repeat(64), turnID: "fixture-key-id", turnSecret: "t".repeat(64),
+  };
+  const login = { kind: "login", url: "https://dash.cloudflare.com/oauth2/device", code: "FIXT-URES" } as const;
+  const accounts = [{ id: "personal", name: "Personal" }, { id: "company", name: "Company" }];
+
+  async function setupFixture(setupCloudflare: NonNullable<RemoteAccessOptions["setupCloudflare"]>,
+    extra?: Partial<Pick<RemoteAccessOptions, "clock" | "nodePath" | "entry" | "peerFactory">>) {
+    const root = await fixture();
+    const entries = new Map<string, string>();
+    const vault = {
+      get: async (account: string) => entries.get(account),
+      exists: async (account: string) => entries.has(account),
+      set: vi.fn(async (account: string, value: string) => { entries.set(account, value); }),
+      remove: async (account: string) => { entries.delete(account); },
+    };
+    const options: RemoteAccessOptions = {
+      root, nodePath: "/no-server", entry: "/no-server-entry", snapshot: () => makeSnapshot(root),
+      perform: async () => ({ ok: true }), vault, setupCloudflare, peerFactory: () => { throw new Error("Server should be off"); }, ...extra,
+    };
+    const make = () => {
+      const access = new RemoteAccess(options);
+      created.push(access);
+      return access;
+    };
+    return { access: make(), entries, make, root, vault };
+  }
+
+  test("sets up once, stays off, and updates explicitly without losing the phone pairings", async () => {
+    const publish = Promise.withResolvers<void>();
+    const setup = vi.fn(async ({ account, choose, previous, progress, vault }: CloudflareOptions) => {
+      if (previous) return { ...previous, turnID: "replacement-key-id" };
+      progress(login);
+      await publish.promise;
+      expect(await choose(accounts)).toBe("personal");
+      progress({ kind: "turn" });
+      await vault.set(account + ".setup", "retry checkpoint");
+      return config;
+    });
+    const { access, root, entries, make } = await setupFixture(setup);
+    access.start();
+    await access.invoke({ type: "retry" });
+    await access.invoke({ type: "startPairing" });
+    expect(setup).not.toHaveBeenCalled();
+    const initial = await access.invoke({ type: "setupCloudflare", update: false });
+    expect(initial.cloudflareSetup?.step.kind).toBe("starting");
+    const attempt = initial.cloudflareSetup!.id;
+    expect(access.status().cloudflareSetup?.step).toEqual(login);
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await access.invoke({ type: "saveRtc", config });
+    await expect(access.invoke({ type: "setupCloudflare", update: false })).rejects.toThrow("already in progress");
+    expect(access.status()).toMatchObject({ enabled: false, mode: "tailscale" });
+    expect(entries.size).toBe(0);
+    expect(setup).toHaveBeenCalledOnce();
+    publish.resolve();
+    await vi.waitFor(() => expect(access.status().cloudflareSetup?.step).toEqual({ kind: "account", accounts }));
+    await expect(access.invoke({ type: "chooseCloudflareAccount", attempt, id: "../personal" })).rejects.toThrow();
+    await expect(access.invoke({ type: "chooseCloudflareAccount", attempt, id: "unknown" })).rejects.toThrow();
+    await access.invoke({ type: "chooseCloudflareAccount", attempt, id: "personal" });
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    const account = setup.mock.calls[0]![0].account;
+    expect(setup.mock.calls[0]![0].previous).toBeUndefined();
+    expect(access.status()).toMatchObject({ enabled: false, mode: "webrtc", rtcOrigin: config.origin, rtcManaged: true });
+    expect(JSON.parse(entries.get(account)!)).toEqual(config);
+    const path = join(root, "remote-access.json");
+    const saved = await readFile(path, "utf8");
+    for (const secret of [config.hostToken, config.turnID, config.turnSecret]) {
+      expect(saved).not.toContain(secret);
+      expect(JSON.stringify(access.status())).not.toContain(secret);
+    }
+
+    await access.terminate();
+    const device = { id: projectID, name: "Phone", login: "phone", pairedAt: 100, tokenHash: "0".repeat(64), webrtc: true };
+    await writeFile(path, JSON.stringify({ ...JSON.parse(saved), devices: [device] }));
+    const again = make();
+    again.start();
+    await again.invoke({ type: "setupCloudflare", update: false });
+    expect(setup).toHaveBeenCalledOnce();
+    expect(again.status().devices).toMatchObject([{ id: device.id, name: "Phone" }]);
+    await again.invoke({ type: "setupCloudflare", update: true });
+    await vi.waitFor(() => expect(again.status().cloudflareSetup).toBeUndefined());
+    expect(setup.mock.calls[1]![0].previous).toEqual(config);
+    expect(JSON.parse(entries.get(account)!)).toEqual({ ...config, turnID: "replacement-key-id" });
+    expect(again.status().devices).toMatchObject([{ id: device.id, name: "Phone" }]);
+    await again.invoke({ type: "forgetRtc" });
+    expect(again.status()).toMatchObject({ rtcManaged: undefined, rtcOrigin: undefined, devices: [] });
+    expect(entries.size).toBe(0);
+  });
+
+  test("releases account selection on cancel and close and discards a late result", async () => {
+    const cancelled = vi.fn();
+    const hold = Promise.withResolvers<void>();
+    let attempts = 0;
+    const setup = vi.fn(async ({ choose, signal }: CloudflareOptions) => {
+      const first = ++attempts === 1;
+      await choose(accounts).catch(() => { cancelled(signal.aborted); });
+      if (first) await hold.promise;
+      return config;
+    });
+    const { access, entries } = await setupFixture(setup);
+    const initial = await access.invoke({ type: "setupCloudflare", update: false });
+    const attempt = initial.cloudflareSetup!.id;
+    expect(access.status().cloudflareSetup?.step.kind).toBe("account");
+    expect((await access.invoke({ type: "cancelCloudflare", attempt })).cloudflareSetup?.step.kind).toBe("cancelling");
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledWith(true));
+    await expect(access.invoke({ type: "setupCloudflare", update: false })).rejects.toThrow("already in progress");
+    expect(setup).toHaveBeenCalledOnce();
+    hold.resolve();
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    expect(access.status().cloudflareError).toBeUndefined();
+    expect(entries.size).toBe(0);
+
+    const retry = await access.invoke({ type: "setupCloudflare", update: false });
+    expect(retry.cloudflareSetup!.id).not.toBe(attempt);
+    await access.invoke({ type: "cancelCloudflare", attempt });
+    expect(access.status().cloudflareSetup?.step.kind).toBe("account");
+    await access.terminate();
+    expect(cancelled).toHaveBeenCalledTimes(2);
+    expect(entries.size).toBe(0);
+  });
+
+  test.each(["success", "failure", "cancellation"] as const)("shows the revocation warning after %s", async outcome => {
+    const { access, entries } = await setupFixture(async ({ choose, onRevokeFailure }) => {
+      try {
+        if (outcome === "cancellation") await choose(accounts);
+        if (outcome === "failure") throw new CloudflareSetupError("Worker deployment failed.");
+        return config;
+      } finally {
+        onRevokeFailure();
+      }
+    });
+    const { cloudflareSetup } = await access.invoke({ type: "setupCloudflare", update: false });
+    if (outcome === "cancellation") await access.invoke({ type: "cancelCloudflare", attempt: cloudflareSetup!.id });
+    await vi.waitFor(() => expect(access.status().cloudflareSetup).toBeUndefined());
+    expect(access.status().cloudflareError).toContain("Cloudflare Profile → Access Management → Connected Applications");
+    if (outcome === "failure") expect(access.status().cloudflareError).toContain("Worker deployment failed.");
+    if (outcome === "success") {
+      expect(access.status().rtcOrigin).toBe(config.origin);
+      expect([...entries.values()].map(value => JSON.parse(value))).toEqual([config]);
+    } else {
+      expect(entries.size).toBe(0);
+    }
+  });
+
+  test("shows safe feedback and preserves a manual setup", async () => {
+    const setup = vi.fn()
+      .mockRejectedValueOnce(new Error(config.turnSecret))
+      .mockRejectedValueOnce(new CloudflareSetupError("Cloudflare approval expired."))
+      .mockResolvedValue(config);
+    const { access, vault, entries } = await setupFixture(setup);
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Cloudflare setup could not finish. Try again."));
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Cloudflare approval expired."));
+    vault.set.mockRejectedValueOnce(new Error(config.hostToken));
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().cloudflareError).toBe("Check Keychain access."));
+    expect(entries.size).toBe(0);
+    expect(access.status().rtcOrigin).toBeUndefined();
+    await access.invoke({ type: "saveRtc", config });
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await access.invoke({ type: "setupCloudflare", update: true });
+    expect(setup).toHaveBeenCalledTimes(3);
+    expect(access.status()).toMatchObject({ rtcOrigin: config.origin, rtcManaged: undefined, cloudflareError: undefined });
+  });
+
+  test("both Macs approve exact requests with their own credentials", async () => {
+    const managedFixture = await setupFixture(async () => config);
+    await managedFixture.access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(managedFixture.access.status().rtcManaged).toBe(true));
+    const managedPath = join(managedFixture.root, "remote-access.json");
+    const savedManaged = JSON.parse(await readFile(managedPath, "utf8"));
+    await managedFixture.access.terminate();
+    await writeFile(managedPath, JSON.stringify({ ...savedManaged, enabled: true }));
+    const managed = managedFixture.make();
+    const setup = vi.fn(async () => config);
+    const guest = await setupFixture(setup);
+    const registration = (await guest.access.invoke({ type: "beginMacEnrollment", origin: config.origin + "/", name: "研究の Mac 🐈" })).macEnrollment!;
+    expect(registration).toMatchObject({ origin: config.origin, step: "waiting", registration: { name: "研究の Mac 🐈" } });
+    expect(registration.registration.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(guest.entries.size).toBe(0);
+    expect((await guest.access.invoke({ type: "setEnabled", enabled: true })).enabled).toBe(false);
+    const another = config.origin.replace("account-name", "other-account");
+    expect((await guest.access.invoke({ type: "beginMacEnrollment", origin: another, name: "Changed" })).macEnrollment).toEqual(registration);
+
+    const other = await setupFixture(async () => config);
+    const otherRequest = (await other.access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Another Mac" })).macEnrollment!.registration;
+    const legacyList = [registration.registration, { id: "b".repeat(64), name: "Unrelated Mac" }];
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ macs: legacyList }))
+      .mockResolvedValueOnce(Response.json({ id: registration.registration.id }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: otherRequest.id }));
+    vi.stubGlobal("fetch", fetcher);
+    const finish = { type: "finishMacEnrollment", id: registration.registration.id };
+    await guest.access.invoke({ ...finish, id: "d".repeat(64) });
+    expect(fetcher).not.toHaveBeenCalled();
+    await guest.access.invoke(finish);
+    await vi.waitFor(() => expect(guest.access.status().macEnrollmentError).toContain("on a registered Mac"));
+    const firstHeaders = new Headers(fetcher.mock.calls[0]![1]!.headers);
+    const hostToken = firstHeaders.get("Authorization")!.slice("Bearer ".length);
+    const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+    expect(hostToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(registration.registration.id).toBe(sha256(sha256(hostToken)));
+    expect(fetcher.mock.calls[0]).toEqual([config.origin + "/macs/check", expect.objectContaining({ method: "POST", redirect: "error", credentials: "omit" })]);
+    expect(guest.entries.size).toBe(0);
+    expect(guest.access.status().macEnrollment).toEqual(registration);
+
+    const approval = await managed.invoke({ type: "approveMac", registration: registration.registration });
+    expect(approval.approvedMacID).toBe(registration.registration.id);
+    expect(approval).not.toHaveProperty("macs");
+    expect(JSON.stringify(approval)).not.toContain("Unrelated Mac");
+    const [approvalURL, approvalOptions] = fetcher.mock.calls[1]!;
+    expect(approvalURL).toBe(config.origin + "/macs/approve");
+    expect(new Headers(approvalOptions!.headers).get("Authorization")).toBe(`Bearer ${config.hostToken}`);
+    expect(JSON.parse(String(approvalOptions!.body))).toEqual(registration.registration);
+    await guest.access.invoke(finish);
+    await vi.waitFor(() => expect(guest.access.status().rtcRole).toBe("member"));
+    expect(fetcher.mock.calls[2]).toEqual([config.origin + "/macs/check", expect.objectContaining({ headers: { Authorization: `Bearer ${hostToken}` } })]);
+    expect(guest.entries.size).toBe(1);
+    expect(JSON.parse([...guest.entries.values()][0]!)).toEqual({ role: "member", origin: config.origin, hostToken });
+    expect(guest.access.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false, macEnrollment: undefined, devices: [] });
+    const settings = await readFile(join(guest.root, "remote-access.json"), "utf8");
+    for (const secret of [hostToken, sha256(hostToken), config.hostToken, config.turnSecret]) {
+      expect([settings, JSON.stringify(guest.access.status()), JSON.stringify(registration), JSON.stringify(approval)].join("\n")).not.toContain(secret);
+    }
+
+    await guest.access.terminate();
+    const reloaded = guest.make();
+    reloaded.start();
+    expect(reloaded.status()).toMatchObject({ rtcRole: "member", rtcOrigin: config.origin, enabled: false });
+    await reloaded.invoke({ type: "setupCloudflare", update: true });
+    await reloaded.invoke({ type: "setupCloudflare", update: false });
+    expect(setup).not.toHaveBeenCalled();
+    for (const mac of [managed, reloaded]) {
+      await expect(mac.invoke({ type: "listMacs" })).rejects.toThrow();
+      await expect(mac.invoke({ type: "revokeMac", id: registration.registration.id })).rejects.toThrow();
+    }
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const approveOther = { type: "approveMac", registration: otherRequest };
+    await expect(reloaded.invoke(approveOther)).rejects.toThrow("choose Update Worker");
+    expect((await reloaded.invoke(approveOther)).approvedMacID).toBe(otherRequest.id);
+    for (const [url, options] of fetcher.mock.calls.slice(3)) {
+      expect(url).toBe(config.origin + "/macs/approve");
+      expect(new Headers(options!.headers).get("Authorization")).toBe(`Bearer ${hostToken}`);
+      expect(JSON.parse(String(options!.body))).toEqual(otherRequest);
+    }
+    expect(managed.status().enabled).toBe(true);
+    await reloaded.invoke({ type: "forgetRtc" });
+    expect(guest.entries.size).toBe(0);
+    expect(reloaded.status()).toMatchObject({ rtcRole: undefined, rtcOrigin: undefined });
+  });
+
+  test("rejects malformed requests, cancels late replies, and expires an unsaved key", async () => {
+    let now = Date.now();
+    const { access, entries } = await setupFixture(async () => config, { clock: () => now });
+    const begin = { type: "beginMacEnrollment", origin: config.origin, name: "Guest Mac" };
+    for (const origin of [config.origin.replace("https:", "http:"), config.origin.replace("//", "//user@"),
+      config.origin + ":443", config.origin + "/path", config.origin + "/?query", config.origin + "#fragment",
+      config.origin.replace(".account-name", ".-invalid"), config.origin.replace(".account-name", ".nested.account"), "https://other.workers.dev"]) {
+      await expect(access.invoke({ ...begin, origin })).rejects.toThrow();
+    }
+    for (const name of ["", "  ", "Bad\u2028name", "Invisible\u200Fname", "🐈".repeat(65)]) {
+      await expect(access.invoke({ ...begin, name })).rejects.toThrow();
+    }
+    await expect(access.invoke({ ...begin, hostToken: "untrusted-extra-field" })).rejects.toThrow();
+    const response = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(response.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const first = (await access.invoke(begin)).macEnrollment!;
+    await access.invoke({ type: "finishMacEnrollment", id: first.registration.id });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await access.invoke({ type: "cancelMacEnrollment", id: first.registration.id });
+    expect(fetcher.mock.calls[0]![1]!.signal?.aborted).toBe(true);
+    expect(access.status().macEnrollment).toBeUndefined();
+
+    const second = (await access.invoke(begin)).macEnrollment!;
+    expect(first.registration.id).not.toBe(second.registration.id);
+    response.resolve(Response.json({ id: first.registration.id }));
+    now = second.expiresAt;
+    await access.invoke({ type: "finishMacEnrollment", id: second.registration.id });
+    expect(access.status().macEnrollment).toBeUndefined();
+    expect(access.status().macEnrollmentError).toContain("expired");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(entries.size).toBe(0);
+  });
+
+  test("rejects mismatched or redirected responses and rolls back failed settings saves", async () => {
+    const { access, entries, root } = await setupFixture(async () => config);
+    const enrollment = (await access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Mac" })).macEnrollment!;
+    const finish = { type: "finishMacEnrollment", id: enrollment.registration.id };
+    const redirected = Object.defineProperty(Response.json({ id: enrollment.registration.id }), "redirected", { value: true });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(redirected)
+      .mockResolvedValueOnce(Response.json({ id: "0".repeat(64) }))
+      .mockResolvedValueOnce(Response.json({ id: enrollment.registration.id }));
+    vi.stubGlobal("fetch", fetcher);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await access.invoke(finish);
+      await vi.waitFor(() => expect(access.status().macEnrollmentError).toContain("Could not verify"));
+      expect(entries.size).toBe(0);
+    }
+    await mkdir(join(root, "remote-access.json"));
+    await access.invoke(finish);
+    await vi.waitFor(() => expect(access.status().macEnrollmentError).toContain("settings folder is writable"));
+    expect(access.status()).toMatchObject({ enabled: false, rtcOrigin: undefined, rtcRole: undefined, macEnrollment: enrollment });
+    expect(entries.size).toBe(0);
+  });
+
+  test("offers a Worker update when approval is unsupported and keeps response errors private", async () => {
+    const { access } = await setupFixture(async () => config);
+    await access.invoke({ type: "setupCloudflare", update: false });
+    await vi.waitFor(() => expect(access.status().rtcManaged).toBe(true));
+    const registration = { id: "b".repeat(64), name: "Other Mac" };
+    const different = { id: "c".repeat(64), name: "Unrelated Mac" };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(config.turnSecret, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ id: different.id }))
+      .mockResolvedValueOnce(Response.json({ macs: [different] }))
+      .mockResolvedValueOnce(Response.json({ id: registration.id, hostToken: config.hostToken }))
+      .mockRejectedValueOnce(new Error(config.hostToken));
+    vi.stubGlobal("fetch", fetcher);
+    const approve = { type: "approveMac", registration };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(access.invoke(approve)).rejects.toThrow("choose Update Worker");
+    }
+    await expect(access.invoke(approve)).rejects.toThrow("Create a new request on the other Mac.");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(access.invoke(approve)).rejects.toThrow("Could not approve this registration request. Try again.");
+    }
+    expect(access.status().approvedMacID).toBeUndefined();
+  });
+
+  test("loads the member from Keychain on explicit enable and tears down pairing when access is revoked", async () => {
+    const entry = join(await fixture(), "member-rtc.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      const lines = createInterface({ input: process.stdin });
+      lines.on("line", line => {
+        const request = JSON.parse(line);
+        if (request.type === "configure" && request.rtc?.role === "member" && !request.rtc.turnID && !request.rtc.turnSecret) {
+          console.log(JSON.stringify({ type: "rtcState", state: "ready" }));
+        }
+        if (request.type === "pairing" && request.invitation?.length === 43) {
+          console.log(JSON.stringify({ type: "rtcState", state: "revoked" }));
+        }
+      });
+      lines.on("close", () => process.exit(0));
+    `);
+    const peer = { close: vi.fn(), send: vi.fn() };
+    const { access, make } = await setupFixture(async () => config, { entry, nodePath: process.execPath, peerFactory: () => peer });
+    const enrollment = (await access.invoke({ type: "beginMacEnrollment", origin: config.origin, name: "Mac" })).macEnrollment!;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: enrollment.registration.id })));
+    await access.invoke({ type: "finishMacEnrollment", id: enrollment.registration.id });
+    await vi.waitFor(() => expect(access.status().rtcRole).toBe("member"));
+    await access.terminate();
+    const reloaded = make();
+    reloaded.start();
+    expect(reloaded.status().phase).toEqual({ kind: "off" });
+    await reloaded.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(reloaded.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    const pairing = (await reloaded.invoke({ type: "startPairing" })).pairing;
+    expect(pairing?.code).toMatch(/^\d{8}$/);
+    expect(pairing?.address).toMatch(/\/#hvc=[0-9a-f]{64}\.[\w-]{43}$/);
+    await vi.waitFor(() => expect(reloaded.status().phase).toEqual({ kind: "problem", problem: { kind: "rtcRevoked" } }));
+    expect(reloaded.status()).toMatchObject({ pairing: undefined, openPages: 0 });
+    expect(peer.close).toHaveBeenCalledOnce();
+  });
 });
 
 afterAll(async () => {
@@ -191,59 +579,206 @@ describe("remote settings validation and Tailscale ownership", () => {
     await expect(stat(join(root, "remote-access.json"))).rejects.toThrow();
   });
 
-  test("disable waits behind in-flight setup and removes the mount it just created", async () => {
+  test("WebRTC uses only the personal Keychain settings, an expiring invitation and an isolated peer", async () => {
     const root = await fixture();
     const entry = join(root, "fixture.mjs");
+    const peerID = "0984EFEE-65C0-4D63-85C2-C6B15E038146";
     await writeFile(entry, `
       import { createInterface } from "node:readline";
       const lines = createInterface({ input: process.stdin });
-      let configured = false;
-      lines.on("line", (line) => {
+      lines.on("line", line => {
         const command = JSON.parse(line);
-        if (!configured && command.type === "configure") {
-          configured = true;
-          console.log(JSON.stringify({ type: "listening", port: command.port }));
+        if (command.type === "configure" && command.rtc && !command.port && command.rtc.turnID === "test-key-id") {
+          console.log(JSON.stringify({ type: "rtcState", state: "offline", httpStatus: 500 }));
+          console.log(JSON.stringify({ type: "rtcState", state: "ready" }));
+        }
+        if (command.type === "pairing" && command.invitation?.length === 43) {
+          console.log(JSON.stringify({ type: "rtcPeer", id: "${peerID}", packet: { op: "close" } }));
         }
       });
       lines.on("close", () => process.exit(0));
     `);
-    let finishServe: (() => void) | undefined;
-    let proxy: string | undefined;
-    const stopped = vi.fn();
-    const tailscale = new RemoteTailscale(async (args) => {
-      if (args[0] === "status") {
-        return JSON.stringify({ BackendState: "Running", Self: { DNSName: host }, CertDomains: [host] });
-      }
-      if (args[1] === "status") {
-        return JSON.stringify(proxy ? { Web: { [`${host}:443`]: { Handlers: { "/": { Proxy: proxy } } } } } : {});
-      }
-      if (args.at(-1) === "off") {
-        stopped();
-        proxy = undefined;
-      } else {
-        await new Promise<void>((resolve) => { finishServe = resolve; });
-        proxy = args.at(-1);
-      }
-      return "";
+    let secret: string | undefined;
+    const vault = { get: vi.fn(async () => secret), exists: async () => !!secret,
+      set: vi.fn(async (_: string, value: string) => { secret = value; }), remove: vi.fn(async () => { secret = undefined; }) };
+    const peer = { close: vi.fn(), send: vi.fn() };
+    const cli = vi.fn(() => undefined);
+    const phases: unknown[] = [];
+    function make() {
+      const access = new RemoteAccess({
+        root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
+        perform: async () => ({ ok: true }), findTailscale: cli, vault, peerFactory: () => peer,
+        onChange: () => { phases.push(access.status().phase); },
+      });
+      created.push(access);
+      return access;
+    }
+    const config = { origin: "https://test.example.com", hostToken: "a".repeat(64), turnID: "test-key-id", turnSecret: "b".repeat(64) };
+    const access = make();
+    expect(access.status().mode).toBe("tailscale");
+    for (const address of ["http://test.example.com", "https://test.example.com/path", "https://name@test.example.com"]) {
+      expect(remoteRequest.safeParse({ type: "saveRtc", config: { ...config, origin: address } }).success).toBe(false);
+    }
+    await access.invoke({ type: "saveRtc", config });
+    expect(vault.set).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(secret!)).toEqual(config);
+    expect(vault.get).not.toHaveBeenCalled();
+    await access.invoke({ type: "setEnabled", enabled: true });
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(phases).toContainEqual({ kind: "problem", problem: { kind: "rtcOffline", httpStatus: 500 } });
+    expect((await access.invoke({ type: "transport", mode: "webrtc" })).phase).toEqual({ kind: "ready", address: config.origin });
+    const first = await access.invoke({ type: "startPairing" });
+    expect(first.pairing?.address).toMatch(/^https:\/\/test.example.com\/#hvc=[a-f0-9]{64}\.[\w-]{43}$/);
+    await vi.waitFor(() => expect(peer.send).toHaveBeenCalledWith(peerID, { op: "close" }));
+    const persisted = await readFile(join(root, "remote-access.json"), "utf8");
+    expect(persisted).not.toContain("#hvc=");
+    for (const text of [config.turnID, config.turnSecret, config.hostToken]) {
+      expect(persisted).not.toContain(text);
+      expect(JSON.stringify(first)).not.toContain(text);
+    }
+    await access.terminate();
+    expect(peer.close).toHaveBeenCalledOnce();
+    const again = make();
+    again.start();
+    await vi.waitFor(() => expect(again.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(again.status().pairing).toBeUndefined();
+    expect((await again.invoke({ type: "startPairing" })).pairing?.address).not.toBe(first.pairing!.address);
+    await again.invoke({ type: "setEnabled", enabled: false });
+    await again.invoke({ type: "forgetRtc" });
+    expect(secret).toBeUndefined();
+    expect(again.status().rtcOrigin).toBeUndefined();
+    expect(cli).not.toHaveBeenCalled();
+  });
+
+  test("switches live transports, ends pending pairing and restores each network's devices", async () => {
+    const root = await fixture();
+    const entry = join(root, "transport.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      import { rmSync, writeFileSync } from "node:fs";
+      let listener;
+      createInterface({ input: process.stdin }).on("close", () => {
+        if (listener) setTimeout(() => rmSync(listener), 100);
+      }).on("line", line => {
+        const command = JSON.parse(line);
+        if (command.type !== "configure" || !command.devices) return;
+        if (!command.rtc) {
+          const port = ${JSON.stringify(join(root, "listener-"))} + command.port;
+          try {
+            writeFileSync(port, "", { flag: "wx" });
+            listener = port;
+          } catch {
+            console.log(JSON.stringify({ type: "failed", code: "portInUse", message: "Port is still in use" }));
+            return;
+          }
+        }
+        const ids = command.devices.map(device => device.id);
+        if (ids.length !== 1 || ids[0] !== (command.rtc ? "${threadID}" : "${projectID}")) return;
+        const event = command.rtc ? { type: "rtcState", state: "ready" } : { type: "listening", port: command.port };
+        console.log(JSON.stringify(event));
+      });
+    `);
+    const config = { origin: "https://rtc.example.com", hostToken: "a".repeat(64), turnID: "fixture-key", turnSecret: "b".repeat(64) };
+    const phone = { name: "Phone", login: "phone", pairedAt: 100, tokenHash: "0".repeat(64) };
+    const path = join(root, "remote-access.json");
+    await writeFile(path, JSON.stringify({ mode: "webrtc", enabled: true, rtcOrigin: config.origin, rtcManaged: true, port: 32100,
+      devices: [{ ...phone, id: projectID }, { ...phone, id: threadID, webrtc: true }] }));
+    const fake = tailscaleFixture();
+    const peer = { send: vi.fn(), close: vi.fn() };
+    const access = new RemoteAccess({
+      root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root), perform: async () => ({ ok: true }),
+      vault: { get: async () => JSON.stringify(config), exists: async () => true, set: vi.fn(), remove: vi.fn() },
+      peerFactory: () => peer, findTailscale: () => fake.cli,
+    });
+    created.push(access);
+    access.start();
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    const invite = (await access.invoke({ type: "startPairing" })).pairing;
+    expect(invite?.address).toBeDefined();
+    expect((await access.invoke({ type: "transport", mode: "webrtc" })).pairing).toEqual(invite);
+    expect(peer.close).not.toHaveBeenCalled();
+
+    expect(await access.invoke({ type: "transport", mode: "tailscale" })).toMatchObject({
+      mode: "tailscale", enabled: true, devices: [{ id: projectID }], pairing: undefined,
+    });
+    expect(peer.close).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: origin }));
+    expect(fake.mounts.get(443)).toBe("http://127.0.0.1:32100");
+    const pin = (await access.invoke({ type: "startPairing" })).pairing;
+    expect(pin?.code).toMatch(/^\d{8}$/);
+    expect(pin?.address).toBeUndefined();
+
+    const leaving = access.invoke({ type: "transport", mode: "webrtc" });
+    await Promise.all([leaving, access.invoke({ type: "transport", mode: "tailscale" })]);
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: origin }));
+    expect(fake.mounts.get(443)).toBe("http://127.0.0.1:32100");
+
+    expect(await access.invoke({ type: "transport", mode: "webrtc" })).toMatchObject({
+      mode: "webrtc", enabled: true, devices: [{ id: threadID }], pairing: undefined,
+    });
+    await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(fake.mounts.size).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      mode: "webrtc", enabled: true, rtcOrigin: config.origin, rtcManaged: true, port: 32100,
+      devices: [{ ...phone, id: projectID }, { ...phone, id: threadID, webrtc: true }],
+    });
+  });
+
+  async function pendingServe(rtcOrigin?: string) {
+    const root = await fixture();
+    const entry = join(root, "fixture.mjs");
+    await writeFile(entry, `
+      import { createInterface } from "node:readline";
+      createInterface({ input: process.stdin }).on("line", line => {
+        const command = JSON.parse(line);
+        if (command.type === "configure" && command.port && !command.origins.length) {
+          console.log(JSON.stringify({ type: "listening", port: command.port }));
+        }
+      });
+    `);
+    const path = join(root, "remote-access.json");
+    if (rtcOrigin) await writeFile(path, JSON.stringify({ rtcOrigin }));
+    const fake = tailscaleFixture();
+    const resume = Promise.withResolvers<void>();
+    const serve = fake.cli.serve.bind(fake.cli);
+    const pending = vi.spyOn(fake.cli, "serve").mockImplementationOnce(async (...args) => {
+      await resume.promise;
+      return serve(...args);
     });
     const access = new RemoteAccess({
       root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
-      perform: async () => ({ ok: true }), findTailscale: () => tailscale,
+      perform: async () => ({ ok: true }), findTailscale: () => fake.cli,
     });
     created.push(access);
     await access.invoke({ type: "setEnabled", enabled: true });
-    await vi.waitFor(() => expect(finishServe).toBeTypeOf("function"));
-    try {
-      const disabling = access.invoke({ type: "setEnabled", enabled: false });
-      expect(access.status().phase).toEqual({ kind: "off" });
-      finishServe?.();
-      await disabling;
-      expect(proxy).toBeUndefined();
-      expect(stopped).toHaveBeenCalledOnce();
-      expect(JSON.parse(await readFile(join(root, "remote-access.json"), "utf8"))).toMatchObject({ enabled: false });
-    } finally {
-      finishServe?.();
-    }
+    await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+    return { access, fake, finish: resume.resolve, path };
+  }
+
+  test.each(["disable", "select unconfigured WebRTC"])("%s retires an in-flight Tailscale mount", async action => {
+    const { access, fake, finish, path } = await pendingServe();
+    const mode = action === "disable" ? "tailscale" : "webrtc";
+    const stopped = access.invoke(action === "disable" ? { type: "setEnabled", enabled: false } : { type: "transport", mode });
+    const immediate = access.status();
+    finish();
+    expect(immediate).toMatchObject({ enabled: false, mode, phase: { kind: "off" } });
+    expect(await stopped).toMatchObject({ enabled: false, mode, phase: { kind: "off" } });
+    expect(fake.mounts.size).toBe(0);
+    expect(fake.calls.filter(args => args.at(-1) === "off")).toHaveLength(1);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ enabled: false, mode });
+  });
+
+  test.each(["disable", "terminate"])("%s during a switch keeps the replacement host off", async action => {
+    const { access, fake, finish } = await pendingServe("https://rtc.example.com");
+    const switching = access.invoke({ type: "transport", mode: "webrtc" });
+    const retry = await access.invoke({ type: "retry" });
+    const stopped = action === "disable" ? access.invoke({ type: "setEnabled", enabled: false }) : access.terminate();
+    finish();
+    await Promise.all([switching, stopped]);
+    expect(retry.phase).toEqual({ kind: "starting" });
+    expect(access.status()).toMatchObject({ mode: "webrtc", phase: { kind: "off" }, enabled: action === "terminate" });
+    expect(fake.mounts.size).toBe(0);
+    expect(fake.calls.filter(args => args.at(-1) === "off")).toHaveLength(1);
   });
 });
 

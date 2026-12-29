@@ -1,3 +1,5 @@
+import { phone, usingRtc } from "../peer/connection";
+import { PeerEvents } from "../peer/events";
 import type { AccountLimits, AppUpdate, Message, ThreadList, ThreadState, ThreadUpdate } from "../shared/protocol";
 
 // The page's copy of what the Mac shows: the thread list, and the conversation of the thread on screen. One event
@@ -49,7 +51,7 @@ const retryRefusedMs = 5_000;
 export class Live {
   private state: LiveState = emptyLive;
   private listeners = new Set<() => void>();
-  private source: EventSource | null = null;
+  private source: EventSource | PeerEvents | null = null;
   /** The thread the page shows, null for the list, undefined while no page listens. */
   private wanted: string | null | undefined;
   private lastEvent = 0;
@@ -114,7 +116,8 @@ export class Live {
   private open() {
     this.close();
     if (this.wanted === undefined) return;
-    const source = new EventSource(this.wanted ? `/api/events?thread=${this.wanted}` : "/api/events");
+    const path = this.wanted ? `/api/events?thread=${this.wanted}` : "/api/events";
+    const source = usingRtc ? new PeerEvents(path) : new EventSource(path);
     this.source = source;
     this.lastEvent = Date.now();
     const heard = () => {
@@ -161,6 +164,7 @@ export class Live {
     if (this.wanted === undefined || document.visibilityState !== "visible") return;
     if (!this.source || this.source.readyState === EventSource.CLOSED || Date.now() - this.lastEvent > quietLimitMs) {
       if (this.state.online) this.set({ online: false });
+      if (usingRtc && Date.now() - this.lastEvent > quietLimitMs) phone.reset();
       this.open();
     }
   };

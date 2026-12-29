@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { AppCommand, AppEvent } from "../shared/protocol";
 import { createGate } from "./gate";
 import { createHub } from "./hub";
+import { startRtc } from "./rtc";
 import { serve } from "./node";
 
 // The process the app starts while Settings → Remote access is on. Commands arrive on stdin and events leave on
@@ -31,6 +32,7 @@ export function startHost(moduleURL: string, app: (request: Request) => Promise<
   // The build puts the page's files beside the server's: dist/server/server.js and dist/client.
   const respond = createGate({ hub, app, clientDir: join(dirname(fileURLToPath(moduleURL)), "../client") });
   let server: Server | undefined;
+  let rtc: ReturnType<typeof startRtc> | undefined;
 
   function listen(port: number) {
     let listening = false;
@@ -57,14 +59,21 @@ export function startHost(moduleURL: string, app: (request: Request) => Promise<
       return;
     }
     try {
+      if (command.type === "configure" && (rtc || (server && command.rtc))) return;
       hub.handle(command);
-      if (command?.type === "configure" && !server) listen(Number(command.port) || 0);
+      if (command.type === "configure" && !server) {
+        if (command.rtc) rtc = startRtc({ config: command.rtc, hub, respond, emit });
+        else listen(Number(command.port) || 0);
+      } else if (command.type === "rtcPeer") rtc?.receive(command.id, command.packet);
+      else if (command.type === "pairing") rtc?.pairing(command.invitation);
+      else if (command.type === "revoke") rtc?.revoke(command.id);
     } catch (error) {
       // One command the server could not take does not end it for the devices.
       process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
     }
   });
   input.on("close", () => {
+    rtc?.close();
     hub.close();
     server?.closeAllConnections();
     server?.close();

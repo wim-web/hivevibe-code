@@ -15,6 +15,7 @@ const level = z.string().min(1).max(32);
 
 export const device = z.strictObject({
   id: uuid,
+  webrtc: z.literal(true).optional(),
   tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
   login: z.string().min(1).max(2048),
   name,
@@ -52,6 +53,19 @@ export const port = z.number().int().min(1).max(65535);
 
 const eventSchema = z.union([
   z.discriminatedUnion("type", [
+    z.discriminatedUnion("state", [
+      z.strictObject({ type: z.literal("rtcState"), state: z.enum(["ready", "turnFailed", "revoked"]) }),
+      z.strictObject({ type: z.literal("rtcState"), state: z.literal("offline"), httpStatus: z.int().min(400).max(599).optional() }),
+    ]),
+    z.strictObject({ type: z.literal("rtcPeer"), id: uuid, packet: z.discriminatedUnion("op", [
+      z.strictObject({ op: z.literal("offer"), ice: z.array(z.object({
+        urls: z.array(z.string().regex(/^(?:stun:stun|turns?:turn)\.cloudflare\.com:/)),
+        username: z.string().optional(), credential: z.string().optional(),
+      })) }),
+      z.strictObject({ op: z.literal("answer"), sdp: z.string().max(65536) }),
+      z.strictObject({ op: z.literal("send"), text: z.string().max(16384) }),
+      z.strictObject({ op: z.literal("close") }),
+    ]) }),
     z.strictObject({ type: z.literal("listening"), port }),
     z.strictObject({ type: z.literal("failed"), code: z.enum(["portInUse", "error"]), message: z.string() }),
     z.strictObject({ type: z.literal("paired"), device }),

@@ -1,11 +1,14 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import { deviceStorageKey, forgetAccess, readAccess } from "../peer/access";
+import { usingRtc } from "../peer/connection";
 import { arrangeThreads, pushSettings, rowAction, snoozeOptions, snoozeThread, unpairDevice, type Session } from "../api";
 import type { AccountLimits, AppUpdate, ProjectFolder, ShelfRow, SnoozeOption, ThreadGroup, ThreadList as ThreadListData, ThreadRow,
   ThreadStatus } from "../shared/protocol";
 import { AppUpdateSheet, updateLabel } from "./AppUpdateSheet";
 import { Icon } from "./icons";
+import { MacConnections, reloadMacHome } from "./MacConnections";
 import { emptyLive, live } from "./live";
 import { activeGroup, filtered, useProjectFilter } from "./projects";
 import { ProjectSheet } from "./ProjectSheet";
@@ -36,7 +39,7 @@ function useCollapsed() {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(["snoozed", "settled"]));
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(collapsedKey) ?? "null") as unknown;
+      const saved = JSON.parse(localStorage.getItem(deviceStorageKey(collapsedKey)) ?? "null") as unknown;
       if (Array.isArray(saved)) setCollapsed(new Set(saved.map(String)));
     } catch {
       // Private browsing: the folders open as they come.
@@ -47,7 +50,7 @@ function useCollapsed() {
     if (!next.delete(id)) next.add(id);
     setCollapsed(next);
     try {
-      localStorage.setItem(collapsedKey, JSON.stringify([...next]));
+      localStorage.setItem(deviceStorageKey(collapsedKey), JSON.stringify([...next]));
     } catch {
       // Kept for this visit only.
     }
@@ -177,7 +180,7 @@ export function ThreadListView({ session, list, limits = null, appUpdate, online
           </button>
         ) : null}
       </footer>
-      {panel === "settings" ? <DeviceSheet session={session} update={appUpdate} showUpdate={() => setPanel("update")} close={() => setPanel(null)} /> : null}
+      {panel === "settings" ? <DeviceSheet session={session} online={online} update={appUpdate} showUpdate={() => setPanel("update")} close={() => setPanel(null)} /> : null}
       {panel === "update" && appUpdate ? <AppUpdateSheet appName={session.appName} machine={list?.machine?.label ?? "Mac"}
         update={appUpdate} online={online} back={() => setPanel("settings")} close={() => setPanel(null)} /> : null}
       {panel === "projects" ? (
@@ -278,8 +281,8 @@ function Shelf({ title, kind, threads, closed, toggle, rows }: {
   );
 }
 
-function DeviceSheet({ session, close, update, showUpdate }: {
-  session: Session; close: () => void; update?: AppUpdate; showUpdate: () => void;
+function DeviceSheet({ session, online, close, update, showUpdate }: {
+  session: Session; online: boolean; close: () => void; update?: AppUpdate; showUpdate: () => void;
 }) {
   const t = useText();
   const router = useRouter();
@@ -288,12 +291,18 @@ function DeviceSheet({ session, close, update, showUpdate }: {
   const disconnect = async () => {
     if (!window.confirm(t("Disconnect this device? You will need a new pairing code to use it again.",
       "このデバイスの接続を解除しますか？もう一度使うには、新しいペアリングコードが必要です。"))) return;
+    const access = usingRtc ? readAccess() : undefined;
     try {
       await unpair();
     } catch {
       // The Mac may be gone; the next load finds out.
     }
     live.disconnect();
+    if (usingRtc) {
+      if (access) forgetAccess(access);
+      reloadMacHome();
+      return;
+    }
     await router.invalidate();
   };
   return (
@@ -303,9 +312,11 @@ function DeviceSheet({ session, close, update, showUpdate }: {
         <Icon name="refresh" size={18} /><span className="option-name">{t("App update", "アプリの更新")}</span>
         <small className="update-label">{updateLabel(update, t)}</small><Icon name="right" size={16} />
       </button> : null}
-      <p className="muted">{session.device ?? ""}</p>
+      {usingRtc ? <MacConnections unreachable={!online} /> : <p className="muted">{session.device ?? ""}</p>}
       <PushNotifications request={push} />
-      <button type="button" className="destructive" onClick={disconnect}>{t("Disconnect this device", "このデバイスの接続を解除")}</button>
+      {(!usingRtc || online) && <button type="button" className="destructive" onClick={disconnect}>
+        {usingRtc ? t("Unpair from this Mac", "この Mac とのペアリングを解除") : t("Disconnect this device", "このデバイスの接続を解除")}
+      </button>}
       <button type="button" onClick={close}>{t("Close", "閉じる")}</button>
     </Sheet>
   );
