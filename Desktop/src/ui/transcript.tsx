@@ -2,8 +2,9 @@ import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type Turn } from '../thread.ts'
-import { ThreadPill, type ThreadActions } from './overview.tsx'
-import type { ThreadView } from './thread-state.ts'
+import type { DelegationCommand, DelegationView } from '../delegation.ts'
+import type { ThreadActions } from './overview.tsx'
+import { DelegationApproval, DelegationRequest } from './delegation.tsx'
 import { Icon } from './shared/icons.tsx'
 import { Button, CopyButton } from './shared/controls.tsx'
 import { HandleButton, type Handling } from './handle-button.tsx'
@@ -38,19 +39,53 @@ const markdown: Components = {
   input: ({ checked }) => (checked ? '☑ ' : '☐ '),
 }
 
+function renderText(text: string) {
+  return (
+    <Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdown}>
+      {text}
+    </Markdown>
+  )
+}
+
 const Exchange = memo(function Exchange({
   turn,
   canRetry,
   retry,
+  approvals,
+  requests,
+  original,
+  adjustments,
+  withdraw,
+  feedback,
+  connections,
 }: {
   turn: Turn
   canRetry: boolean
   retry: (turn: Turn) => void
+  approvals?: ReactNode
+  requests?: ReactNode
+  original?: ReactNode
+  adjustments?: ReactNode
+  withdraw?: ReactNode
+  feedback?: ReactNode
+  connections?: () => void
 }) {
   const interrupted = turn.phase === 'failed' || turn.phase === 'cancelled'
+  const author =
+    turn.relay?.from === 'assistant'
+      ? 'Assistant からの依頼'
+      : turn.relay?.from === 'coordinator'
+        ? 'Coordinator からの依頼'
+        : 'HVC からの連絡'
   return (
     <article className="exchange" id={'turn-' + turn.id} tabIndex={-1}>
-      <div className="prompt" aria-label="あなた">
+      <div className="prompt" aria-label={turn.relay ? author : 'あなた'}>
+        {turn.relay && (
+          <div className="relay-header">
+            <b>{author}</b>
+            {original}
+          </div>
+        )}
         {!!turn.options?.files.length && (
           <div className="atts">
             {turn.options.files.map((f, i) => (
@@ -64,31 +99,39 @@ const Exchange = memo(function Exchange({
         {turn.prompt.text}
         <CopyButton label="依頼をコピー" text={() => turn.prompt.text} />
       </div>
+      {adjustments}
+      {approvals}
       {turn.reply && (
-        <div className="reply" aria-label="Piの返答">
-          <Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdown}>
-            {turn.reply.text}
-          </Markdown>
+        <div className="reply" aria-label="AIの返答">
+          {renderText(turn.reply.text)}
           <CopyButton label="返答をコピー" text={() => turn.reply?.text ?? ''} />
         </div>
       )}
-      {!turn.reply && turn.phase === 'running' && (
+      {feedback}
+      {!turn.reply && turn.phase === 'running' && !approvals && !requests && (
         <span className="dots" role="status" aria-label="返答を待っています">
           <i />
           <i />
           <i />
         </span>
       )}
-      {interrupted && (
+      {interrupted && !requests && (
         <div className={'notice ' + turn.phase} role={turn.phase === 'failed' ? 'alert' : 'status'}>
           <span>{turn.error || '停止しました'}</span>
-          {canRetry && (
+          {connections && turn.phase === 'failed' && /接続先|認証|モデル/.test(turn.error ?? '') && (
+            <Button label="接続先とモデルを開く" variant="action" icon="settings" onClick={connections}>
+              接続先とモデル
+            </Button>
+          )}
+          {canRetry && !turn.relay && (
             <Button label="再送" variant="action" icon="retry" className="retry" onClick={() => retry(turn)}>
               再送
             </Button>
           )}
         </div>
       )}
+      {withdraw}
+      {requests}
     </article>
   )
 })
@@ -96,7 +139,7 @@ const Exchange = memo(function Exchange({
 export const Transcript = memo(function Transcript({
   turns,
   position,
-  related,
+  delegation,
   actions,
   retry,
   pending,
@@ -104,8 +147,16 @@ export const Transcript = memo(function Transcript({
   markHandled,
   until,
   choose,
+  readOnly,
+  connections,
 }: Handling & {
-  related?: ThreadView[]
+  readOnly?: boolean
+  connections?: () => void
+  delegation?: {
+    view: DelegationView
+    threadId: string
+    command: (action: DelegationCommand) => void
+  }
   actions: ThreadActions
   until: number | null
   choose: (decision: Decision) => boolean
@@ -119,11 +170,118 @@ export const Transcript = memo(function Transcript({
   const initial = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
   const last = turns.at(-1)
-  // Resolve references locally. A model never receives another conversation implicitly.
-  const links =
-    last?.phase === 'completed'
-      ? related?.filter((t) => t.lastId && t.name.length >= 3 && last.reply?.text.includes(t.name))
-      : undefined
+  const requests =
+    delegation &&
+    Map.groupBy(
+      delegation.view.requests.filter(({ origin }) => origin.threadId === delegation.threadId),
+      ({ origin }) => origin.turnId,
+    )
+  const approvals =
+    delegation &&
+    Map.groupBy(
+      delegation.view.approvals.filter(({ threadId }) => threadId === delegation.threadId),
+      ({ turnId }) => turnId,
+    )
+  const lastDelegated = last && requests?.has(last.id)
+  const receipts = new Map<number, ReactNode>()
+  const emptyReplies = new Set(turns.filter((t) => t.phase === 'completed' && !t.reply).map((t) => t.id))
+  for (const r of delegation?.view.requests ?? []) {
+    if (!delegation) break
+    const linked = r.origin.threadId === delegation.threadId
+    const link = linked && (
+      <Button
+        variant="plain"
+        label="元の依頼を開く"
+        onClick={() => actions.open(r.origin.threadId, r.origin.turnId)}
+      >
+        元の依頼
+      </Button>
+    )
+    if (linked)
+      for (const id of r.followups ?? []) {
+        if (emptyReplies.has(id)) {
+          receipts.set(
+            id,
+            <div className="delegation-actions input-feedback">元の依頼に追記しました。{link}</div>,
+          )
+        }
+      }
+    const waiting = r.pendingTurns?.filter((m) => m.threadId === delegation.threadId)
+    for (const input of waiting ?? []) {
+      if (!r.active || r.stopping || input.threadId !== delegation.threadId) continue
+      receipts.set(
+        input.turnId,
+        <div className="delegation-actions input-feedback" role="status">
+          <span className="delegation-hint">
+            {input.state === 'deferred'
+              ? '前の発言の確認が終わるまで、この追記は保留です。'
+              : 'この発言はまだ依頼に反映されていません。'}
+          </span>
+          {link}
+          {input === waiting?.at(-1) && (
+            <Button
+              variant="action"
+              label="未反映の発言を確認して再開"
+              icon="retry"
+              onClick={() => delegation.command({ kind: 'resume', id: r.id })}
+            >
+              確認して再開
+            </Button>
+          )}
+        </div>,
+      )
+    }
+  }
+  const adjustments =
+    delegation &&
+    Map.groupBy(
+      delegation.view.requests
+        .flatMap((r) => r.adjustments ?? [])
+        .filter((m) => m.threadId === delegation.threadId),
+      (m) => m.turnId,
+    )
+  const origins = new Map(delegation?.view.requests.map((r) => [r.id, r.origin]))
+  const clarifications = new Map<number, string>()
+  for (const request of delegation?.view.requests ?? []) {
+    const message = request.pendingTarget
+    if (message && message.threadId === delegation?.threadId)
+      clarifications.set(message.turnId, message.messageId)
+  }
+  function withdrawButton(turnId: number) {
+    const id = clarifications.get(turnId)
+    if (!id || !delegation) return
+    return (
+      <div className="delegation-actions">
+        <Button
+          variant="action"
+          icon="undo"
+          label="この追記を取り消す"
+          onClick={() => delegation.command({ kind: 'withdraw-followup', threadId: delegation.threadId, id })}
+        >
+          この追記を取り消す
+        </Button>
+      </div>
+    )
+  }
+  const pendingMessages = delegation?.view.requests.flatMap((r) =>
+    r.active
+      ? r.tasks.filter((t) => t.threadId === delegation.threadId).flatMap((t) => t.pendingMessages ?? [])
+      : [],
+  )
+  function originLink(turn: Turn) {
+    const origin = turn.relay && origins.get(turn.relay.requestId)
+    return (
+      origin && (
+        <Button
+          label="元の依頼を開く"
+          variant="plain"
+          onClick={() => actions.open(origin.threadId, origin.turnId)}
+        >
+          元の依頼
+        </Button>
+      )
+    )
+  }
 
   function jump() {
     const scroller = viewport.current
@@ -157,7 +315,7 @@ export const Transcript = memo(function Transcript({
     } else jump()
     initial.current = false
   }, [last?.id, position])
-  useLayoutEffect(followUpdate, [last, state])
+  useLayoutEffect(followUpdate, [last, state, delegation?.view.revision])
   useLayoutEffect(() => {
     const scroller = viewport.current!
     const observer = new ResizeObserver(followUpdate)
@@ -184,22 +342,81 @@ export const Transcript = memo(function Transcript({
         {last ? (
           <div className="transcript">
             {turns.map((turn) => (
-              <Exchange key={turn.id} turn={turn} canRetry={!pending && turn === last} retry={retry} />
-            ))}
-            {!!links?.length && (
-              <div className="pills" aria-label="関連する作業">
-                {links.map((t) => (
-                  <ThreadPill key={t.id} thread={t} actions={actions} />
+              <Exchange
+                key={turn.id}
+                turn={turn}
+                canRetry={!readOnly && !pending && turn === last}
+                feedback={receipts.get(turn.id)}
+                connections={connections}
+                retry={retry}
+                original={originLink(turn)}
+                withdraw={withdrawButton(turn.id)}
+                adjustments={adjustments?.get(turn.id)?.map((m) => (
+                  <div key={m.messageId} className="prompt" aria-label="あなたの軌道修正">
+                    <div className="relay-header">
+                      <b>軌道修正</b>
+                    </div>
+                    {m.text}
+                    <CopyButton label="軌道修正をコピー" text={() => m.text} />
+                  </div>
                 ))}
+                approvals={
+                  delegation &&
+                  approvals
+                    ?.get(turn.id)
+                    ?.map((approval) => (
+                      <DelegationApproval
+                        key={approval.id}
+                        approval={approval}
+                        command={delegation.command}
+                      />
+                    ))
+                }
+                requests={
+                  delegation &&
+                  requests
+                    ?.get(turn.id)
+                    ?.map((request) => (
+                      <DelegationRequest
+                        key={request.id}
+                        request={request}
+                        approvals={delegation.view.approvals}
+                        command={delegation.command}
+                        open={actions.open}
+                        renderText={renderText}
+                      />
+                    ))
+                }
+              />
+            ))}
+            {pendingMessages?.map((m) => (
+              <div key={m.messageId} className="prompt reserved-prompt" aria-label="送信待ちの追記">
+                <div className="relay-header">
+                  <b>
+                    {
+                      {
+                        queued: '次の実行に予約',
+                        sending: '軌道修正を送信中',
+                        rejected: '未送信・受付拒否',
+                        uncertain: '到着未確認',
+                      }[m.state]
+                    }
+                  </b>
+                </div>
+                {m.text}
+                {m.files.length > 0 && <div className="delegation-hint">{m.files.join('、')}</div>}
               </div>
-            )}
-            {(state === 'attention' || state === 'failed') && (
-              <div className="finish">
-                <SnoozeButton choose={choose} />
-                <HandleButton id={last.id} state={state} markHandled={markHandled} />
-              </div>
-            )}
-            {state === 'later' && (
+            ))}
+            {!readOnly &&
+              !lastDelegated &&
+              !receipts.has(last.id) &&
+              (state === 'attention' || state === 'failed') && (
+                <div className="finish">
+                  <SnoozeButton choose={choose} />
+                  <HandleButton id={last.id} state={state} markHandled={markHandled} />
+                </div>
+              )}
+            {!readOnly && !lastDelegated && state === 'later' && (
               <div className="finish">
                 <SnoozeButton choose={choose} deferred until={until} />
                 <Button icon="undo" label="今すぐ戻す" variant="action" onClick={() => choose(null)}>
@@ -215,7 +432,7 @@ export const Transcript = memo(function Transcript({
         )}
       </div>
       <span className="voice" role="status">
-        {last?.phase === 'completed' && '返答が届きました'}
+        {!readOnly && !lastDelegated && last?.phase === 'completed' && last.reply && '返答が届きました'}
       </span>
       {showLatest && <Button icon="down" label="最新の発言へ" className="latest" onClick={jump} />}
     </main>

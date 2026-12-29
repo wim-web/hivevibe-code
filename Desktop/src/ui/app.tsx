@@ -41,13 +41,11 @@ function ThreadPanel({
   position,
   target,
   actions,
-  work,
 }: {
   item: Item
   position: Position
   target: Destination | null
   actions: ThreadActions
-  work: ThreadView[]
 }) {
   const phone = usePhone()
   const { view, turns, pending, error } = item
@@ -103,7 +101,6 @@ function ThreadPanel({
       {turns ? (
         <Transcript
           turns={turns}
-          related={isChat(view) ? work : undefined}
           actions={actions}
           position={position}
           retry={retry}
@@ -444,7 +441,6 @@ function App() {
             position={positions.current.get(selected.view.id)!}
             target={target}
             actions={actions}
-            work={work}
           />
         ) : (
           <ThreadOverview

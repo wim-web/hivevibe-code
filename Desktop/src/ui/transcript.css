@@ -1,3 +1,5 @@
+@import './delegation.css';
+
 main {
   position: relative;
   min-width: 0;
@@ -56,6 +58,10 @@ main {
   white-space: pre-wrap;
   line-height: 1.7;
   gap: var(--space-5);
+}
+.prompt.reserved-prompt {
+  background: var(--paper);
+  border: 1px dashed var(--mid);
 }
 .prompt > .copy {
   right: 100%;
@@ -166,6 +172,12 @@ pre code {
 .dots i:nth-child(3) {
   animation-delay: calc(2 * var(--hover));
 }
+.delegation-actions.input-feedback {
+  justify-content: flex-start;
+  gap: var(--space-8);
+  font-size: var(--type-ui);
+}
+
 .finish {
   display: flex;
   gap: var(--space-7);

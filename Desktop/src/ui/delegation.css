@@ -1,0 +1,124 @@
+.delegation-request {
+  display: grid;
+  gap: var(--space-10);
+  min-width: 0;
+}
+.relay-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  color: var(--sub);
+  font-size: var(--type-control);
+}
+.relay-header .button {
+  color: var(--bl);
+  padding: var(--space-4);
+}
+.report-inbox {
+  position: relative;
+}
+.report-inbox .count {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.report-list {
+  width: min(312px, calc(100vw - 48px));
+}
+.report-list .button {
+  display: grid;
+  width: 100%;
+  height: auto;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  padding: var(--space-10);
+  gap: var(--space-4);
+}
+.report-list .ellipsis {
+  width: 100%;
+  font-size: var(--type-control);
+  color: var(--sub);
+}
+.report-list .delegation-unread {
+  margin-inline-start: var(--space-8);
+}
+.delegation-tasks,
+.delegation-actions,
+.delegation-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.delegation-status {
+  justify-content: space-between;
+}
+.delegation-actions {
+  justify-content: flex-end;
+}
+.button.delegation-task {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--action-height);
+  padding-block: var(--space-4);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.delegation-task > span {
+  min-width: 0;
+}
+.delegation-task-role,
+.delegation-hint {
+  color: var(--sub);
+  font-size: var(--type-control);
+}
+.delegation-task-role {
+  flex: none;
+}
+.delegation-report,
+.delegation-approval {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-panel);
+}
+.delegation-approval {
+  border-color: var(--hl);
+  background: var(--honey-panel);
+}
+.delegation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6);
+  margin: 0;
+  font-size: var(--type-ui);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading);
+}
+.delegation-unread {
+  color: var(--bl);
+  font-size: var(--type-small);
+  font-weight: var(--weight-label);
+}
+.delegation-operation {
+  min-width: 0;
+  user-select: text;
+}
+.delegation-operation pre {
+  margin-top: var(--space-5);
+  padding: var(--space-7) var(--space-9);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--type-small)/var(--leading) var(--mono);
+}
+@media (max-width: 560px) {
+  :is(.delegation-tasks, .delegation-actions, .delegation-status) .button {
+    min-height: 44px;
+  }
+}
