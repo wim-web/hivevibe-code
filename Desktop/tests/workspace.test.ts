@@ -29,6 +29,7 @@ function start(path: string) {
       run(request) {
         const job = { ...request, ...Promise.withResolvers<Uint8Array>() }
         runs.push(job)
+        request.policy?.started?.()
         return job.promise
       },
     },
@@ -228,4 +229,128 @@ test('consultations and work retain their own scope, options and attachments on 
   assert.equal(next.workspace.list().at(-1)?.firstPrompt, 'note.md')
   assert.equal(next.workspace.read(coordinator.id).turns.length, 0)
   await next.workspace.close()
+})
+
+test('a saved failure, its answered resend and a later correction survive restart without double delivery', async (t) => {
+  const path = pathFor(t)
+  const initial = start(path)
+  const project = resolve(path, '..')
+  const coordinator = initial.workspace.project(project)
+  const assistant = initial.workspace.create({ role: 'assistant' }).id
+  assert.ok(initial.workspace.send(assistant, 'README の手順を確認して', 0).ok)
+  await initial.finish(
+    0,
+    JSON.stringify({
+      hvc: 'delegate',
+      targets: [
+        {
+          project,
+          goal: '手順を調べる',
+          conditions: '',
+          known: '',
+          open: '',
+          access: 'read',
+          review: 'none',
+        },
+      ],
+    }),
+  )
+  const receipt = initial.workspace.read(assistant).turns[0]!
+  assert.equal(receipt.phase, 'completed')
+  assert.ok(receipt.reply?.text.includes('手順を調べる'))
+  assert.equal(initial.runs[1]?.scope?.role, 'coordinator')
+  await initial.finish(
+    1,
+    JSON.stringify({
+      hvc: 'plan',
+      actions: [
+        {
+          kind: 'ask',
+          situation: '接続の修復が必要ですか？',
+          choices: [
+            { option: '修復', impact: '接続を調べる' },
+            { option: '保留', impact: '接続を変更しない' },
+          ],
+          recommendation: '保留',
+          reason: '確認待ち',
+        },
+      ],
+    }),
+  )
+  const request = initial.workspace.delegations().requests[0]!
+  const question = request.reports.find((r) => r.kind === 'question')!
+  const why = 'README の調査に接続は必要？'
+  assert.ok(initial.workspace.send(assistant, why, 1, undefined, undefined, 'attempt').ok)
+  await initial.finish(2, '{"hvc":"change"}')
+  assert.ok(initial.workspace.delegations().requests[0]!.pendingInput)
+  await initial.workspace.close()
+
+  const retry = start(path)
+  assert.equal(retry.runs.length, 0)
+  assert.equal(retry.workspace.read(assistant).turns[1]!.phase, 'failed')
+  assert.ok(retry.workspace.send(assistant, why, 2, undefined, undefined, 'retry').ok)
+  await retry.finish(0, '調査そのものには不要です。')
+  assert.equal(retry.workspace.delegations().requests[0]!.pendingInput, false)
+  await retry.workspace.close()
+
+  const continued = start(path)
+  const correction = '前提を訂正して調査だけ続けて'
+  const sendCorrection = () =>
+    continued.workspace.send(assistant, correction, 3, undefined, undefined, 'correction')
+  assert.equal(continued.runs.length, 0)
+  assert.ok(sendCorrection().ok)
+  await continued.finish(
+    0,
+    JSON.stringify({
+      hvc: 'change',
+      requestId: request.id,
+      intent: 'correct',
+      context: 'README を調査する',
+      reply: '  ',
+    }),
+  )
+  assert.ok(sendCorrection().ok)
+  assert.equal(continued.runs.length, 2)
+  assert.equal(continued.runs[1]!.scope?.role, 'coordinator')
+  assert.equal(continued.runs[1]!.prompt, 'README を調査する')
+  assert.equal(continued.workspace.read(coordinator.id).turns.length, 2)
+  await continued.finish(
+    1,
+    JSON.stringify({
+      hvc: 'plan',
+      supersedes: [question.id],
+      actions: [
+        { kind: 'start', title: '調査', instruction: 'README を読む', access: 'read', review: 'none' },
+      ],
+    }),
+  )
+  await continued.finish(
+    2,
+    JSON.stringify({
+      hvc: 'work',
+      status: 'complete',
+      text: '調査しました。',
+      checked: 'README',
+      unverified: '',
+    }),
+  )
+  await continued.finish(3, JSON.stringify({ hvc: 'summary', text: '確認済みです。' }))
+  await continued.finish(4, '手順を確認しました。')
+  await continued.workspace.close()
+
+  const saved = start(path)
+  const turns = saved.workspace.read(assistant).turns
+  assert.deepEqual(
+    turns.map((turn) => turn.phase),
+    ['completed', 'failed', 'completed', 'completed'],
+  )
+  assert.ok(turns[0]!.reply?.text.includes('手順を調べる'))
+  assert.ok(turns[3]!.reply?.text.includes('README を調査する'))
+  const result = saved.workspace.delegations().requests[0]!
+  assert.equal(result.id, request.id)
+  assert.equal(result.origin.turnId, 1)
+  assert.equal(result.reports.filter((r) => r.kind === 'completed').length, 1)
+  assert.equal(result.reports.find((r) => r.id === question.id)?.response, 'handled')
+  assert.equal(saved.runs.length, 0)
+  await saved.workspace.close()
 })

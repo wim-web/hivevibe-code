@@ -1,4 +1,4 @@
-import type { AttachmentWrite, Catalog, Selection, SendOptions } from './settings.ts'
+import type { AttachmentWrite, Catalog, Permission, Selection, SendOptions } from './settings.ts'
 import type { RoleSettings, RoleSettingsChange } from './role-settings.ts'
 import type { DelegationCommand, DelegationView } from './delegation.ts'
 
@@ -116,7 +116,15 @@ export interface ThreadBridge {
   respond?(action: DelegationCommand): Promise<CommandResult>
   read(threadId: ThreadId): Promise<Thread>
   search(query: string): Promise<SearchHit[]>
-  send(threadId: ThreadId, text: string, after: number, options?: SendOptions): Promise<CommandResult>
+  send(
+    threadId: ThreadId,
+    text: string,
+    after: number,
+    options?: SendOptions,
+    temporaryPermission?: Permission,
+    messageId?: string,
+    delivery?: TaskDelivery,
+  ): Promise<CommandResult>
   stop(threadId: ThreadId, turnId: number): Promise<CommandResult>
   onTurn(listener: (update: TurnUpdate) => void): () => void
 }
