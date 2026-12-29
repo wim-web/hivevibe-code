@@ -23,6 +23,8 @@
   --ok: color-mix(in srgb, var(--color-success, light-dark(#0f7d57, #66d9a8)) 92%, var(--ink));
   --ng: color-mix(in srgb, var(--color-danger, light-dark(#bd3535, #ff8a8a)) 90%, var(--ink));
   --bl: light-dark(#4353c9, #9fb0ff);
+  --violet: light-dark(#8857c9, #b38de9);
+  --shadow-toggle: 0 1px 2px #0002;
   --claude: #db7653;
 
   --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, 'Hiragino Sans', system-ui, sans-serif);

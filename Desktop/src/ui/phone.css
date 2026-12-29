@@ -115,10 +115,6 @@
 [data-phone] .history-panel .histories {
   max-height: none;
 }
-[data-phone] .history-panel .find input {
-  font-size: 16px;
-  height: 40px;
-}
 [data-phone] .transcript {
   padding: var(--space-16) var(--space-14);
 }

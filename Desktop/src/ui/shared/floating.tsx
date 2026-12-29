@@ -1,4 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type ComponentProps,
+  type RefObject,
+} from 'react'
 import { usePhone } from '../device.ts'
 import { createPortal } from 'react-dom'
 import { Button, type ButtonProps } from './controls.tsx'
@@ -23,8 +34,11 @@ interface PopoverProps {
   children: (close: () => void) => ReactNode
 }
 
+const ParentPanel = createContext<RefObject<HTMLDivElement | null> | null>(null)
+
 export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
   const phone = usePhone()
+  const parent = useContext(ParentPanel)
   const drag = useRef<number | null>(null)
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
@@ -38,7 +52,7 @@ export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
     if (!open) return
     const target = anchor.current!
     const box = panel.current!
-    const root = document.getElementById('root')
+    const root = parent ? null : document.getElementById('root')
     if (root && phone) root.inert = true
     const place = () => {
       if (!phone) position(box, target.getBoundingClientRect(), false, end)
@@ -56,7 +70,9 @@ export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
     window.addEventListener('resize', place)
     const first = phone
       ? box
-      : (box.querySelector<HTMLElement>('input') ?? box.querySelector<HTMLElement>('button:enabled'))
+      : (box.querySelector<HTMLElement>('input') ??
+        box.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]:enabled') ??
+        box.querySelector<HTMLElement>('button:enabled'))
     ;(first ?? box).focus({ preventScroll: true })
     return () => {
       if (root && phone) root.inert = false
@@ -65,7 +81,7 @@ export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
       document.removeEventListener('focusin', outside)
       window.removeEventListener('resize', place)
     }
-  }, [open, phone, end])
+  }, [open, phone, end, parent])
   const role = menu ? 'menu' : 'dialog'
   return (
     <>
@@ -137,10 +153,10 @@ export function Popover({ trigger, label, menu, children, end }: PopoverProps) {
                   </Button>
                 </header>
               )}
-              {children(close)}
+              <ParentPanel.Provider value={panel}>{children(close)}</ParentPanel.Provider>
             </div>
           </>,
-          document.body,
+          parent?.current ?? document.body,
         )}
     </>
   )
@@ -167,6 +183,19 @@ export function MenuItem({ close, select, label, ...props }: MenuItemProps) {
       {label}
     </Button>
   )
+}
+
+interface ModalProps extends Omit<ComponentProps<'dialog'>, 'ref' | 'open'> {
+  ref: RefObject<HTMLDialogElement | null>
+}
+
+export function Modal({ ref, ...props }: ModalProps) {
+  useLayoutEffect(() => {
+    const box = ref.current!
+    box.showModal()
+    return () => box.close()
+  }, [ref])
+  return createPortal(<dialog ref={ref} {...props} />, document.body)
 }
 
 interface ConfirmationProps {
@@ -197,8 +226,7 @@ export function Confirmation({
   const descriptionId = useId()
   useLayoutEffect(() => {
     const box = dialog.current!
-    box.showModal()
-    if (!anchor) return () => box.close()
+    if (!anchor) return
     const align = () => {
       const button = accept.current!
       const x = anchor.x + anchor.width / 2 - button.offsetLeft - button.offsetWidth / 2
@@ -213,7 +241,6 @@ export function Confirmation({
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', align)
-      box.close()
     }
   }, [anchor])
   function cancel() {
@@ -232,8 +259,8 @@ export function Confirmation({
       setPending(false)
     }
   }
-  return createPortal(
-    <dialog
+  return (
+    <Modal
       className={anchor ? 'confirmation' : 'confirmation centered'}
       ref={dialog}
       aria-labelledby={titleId}
@@ -255,8 +282,7 @@ export function Confirmation({
           {action}
         </Button>
       </div>
-    </dialog>,
-    document.body,
+    </Modal>
   )
 }
 

@@ -55,6 +55,22 @@ export function TextField({ className = '', ...props }: ComponentProps<'input'>)
   return <input type="text" className={'text-field ' + className} {...props} />
 }
 
+export function ChoiceField(
+  props: ComponentProps<'input'> & { type: 'checkbox' | 'radio'; checked: boolean },
+) {
+  return <input {...props} />
+}
+
+export function SearchField({ children, ...props }: Omit<ComponentProps<'input'>, 'type'>) {
+  return (
+    <label className="search-field">
+      <Icon name="search" size={16} />
+      <TextField type="search" {...props} />
+      {children}
+    </label>
+  )
+}
+
 export function TextArea({ className = '', ...props }: ComponentProps<'textarea'>) {
   return <textarea rows={1} className={'text-field text-area ' + className} {...props} />
 }

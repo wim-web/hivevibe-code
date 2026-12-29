@@ -145,6 +145,30 @@
 .text-field:disabled {
   opacity: 0.45;
 }
+.search-field {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 43px;
+  margin-inline: var(--space-12);
+  border-bottom: 1px solid var(--line2);
+  color: var(--sub);
+}
+.search-field:focus-within {
+  border-bottom-color: var(--mid);
+}
+.search-field svg {
+  flex: none;
+}
+.search-field .text-field {
+  color: var(--ink);
+}
+.bottom-sheet .search-field {
+  margin-inline: 0;
+}
+.bottom-sheet .search-field .text-field {
+  font-size: 16px;
+}
 .text-area {
   resize: none;
   field-sizing: content;
@@ -169,4 +193,62 @@
   border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
   border-top-color: currentColor;
   animation: spin var(--busy) linear infinite;
+}
+
+.select-trigger {
+  max-width: 100%;
+}
+.select-trigger.select-field {
+  height: var(--composer-button);
+  padding: 0 var(--space-10) 0 var(--space-11);
+  gap: var(--space-10);
+  font-size: var(--type-control);
+  font-weight: var(--weight-label);
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-icon);
+  background: var(--paper);
+}
+.select-field:is(:hover, [aria-expanded='true']):enabled {
+  background: var(--soft);
+  border-color: var(--sub);
+}
+.select-trigger .ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-trigger > svg {
+  flex: none;
+  color: var(--sub);
+  rotate: 90deg;
+}
+.select-options .button-menu > span {
+  overflow-wrap: anywhere;
+}
+.select-options .button-menu {
+  padding-block: var(--space-8);
+  justify-content: space-between;
+}
+.select-options small {
+  display: block;
+  font-size: var(--type-hint);
+  color: var(--sub);
+  margin-top: var(--space-2);
+  font-weight: 400;
+}
+.select-options .button[aria-checked='true'] {
+  font-weight: var(--weight-label);
+  background: var(--soft);
+}
+.select-searchable .select-options {
+  margin-top: var(--space-5);
+  max-height: min(45dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.select-empty {
+  padding: var(--space-9);
+  font-size: var(--type-hint);
+  color: var(--sub);
 }
