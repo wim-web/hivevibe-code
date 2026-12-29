@@ -62,3 +62,8 @@ export function serverRuntimePackages(root) {
   }
   return paths;
 }
+
+export function remoteRuntimePackages(root) {
+  // Account setup and prebuilt Worker deployment don't use the local Workers runtime or type generation.
+  return dependencyPaths(root, ["cf"], { omit: new Set(["@cloudflare/runtime-types", "miniflare"]) });
+}

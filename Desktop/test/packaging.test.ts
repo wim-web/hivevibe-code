@@ -56,12 +56,32 @@ beforeEach(() => {
     "node_modules/proper-lockfile": { version: "1.0.0" },
     ["node_modules/" + piSdk]: { version: "1.0.0", dev: true },
   };
+  const remotePackages = {
+    "node_modules/cf": {
+      version: "1.4.0", dev: true,
+      dependencies: {
+        "@cloudflare/build-output-utils": "1.0.0",
+        "@cloudflare/config": "1.0.0",
+        "@cloudflare/runtime-types": "1.0.0",
+        miniflare: "1.0.0",
+      },
+    },
+    "node_modules/@cloudflare/build-output-utils": { version: "1.0.0", dependencies: { "@cloudflare/config": "1.0.0" } },
+    "node_modules/@cloudflare/config": { version: "1.0.0", dependencies: { zod: "1.0.0" } },
+    "node_modules/@cloudflare/config/node_modules/zod": { version: "1.0.0" },
+    "node_modules/@cloudflare/runtime-types": { version: "1.0.0" },
+    "node_modules/miniflare": { version: "1.0.0", dependencies: { workerd: "1.0.0" } },
+    "node_modules/workerd": { version: "1.0.0" },
+    "node_modules/zod": { version: "2.0.0" },
+  };
   write("Desktop/package.json", { version: "3.2.1", scripts: { test: "excluded" }, devDependencies: { vitest: "excluded" } });
   write("Desktop/package-lock.json", { packages: desktopPackages });
   write("Server/package.json", { dependencies: serverDependencies, devDependencies: { [piSdk]: "1.0.0" } });
   write("Server/package-lock.json", { packages: serverPackages });
+  write("Remote/package-lock.json", { packages: remotePackages });
   for (const [path, pinned] of Object.entries(desktopPackages)) dependency("Desktop", path, pinned);
   for (const [path, pinned] of Object.entries(serverPackages)) dependency("Server", path, pinned);
+  for (const [path, pinned] of Object.entries(remotePackages)) dependency("Remote", path, pinned);
   dependency("Server", "node_modules/unused-agent");
   dependency("Desktop", "node_modules/bundled-ui");
   write("LICENSE-T3-Code", "T3 Code license fixture");
@@ -73,7 +93,8 @@ beforeEach(() => {
     `Desktop/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
     "Desktop/node_modules/node-pty/prebuilds/different-platform/pty.node",
     "Server/worker.ts", "Server/provider.ts", "Server/provider.test.ts",
-    "Remote/dist/server/server.js", "Remote/dist/client/assets/index.js",
+    "Remote/dist/server/server.js", "Remote/dist/client/assets/index.js", "Remote/worker/worker.mjs",
+    "Remote/node_modules/cf/bin/cf", "Remote/node_modules/cf/LICENSE-APACHE", "Remote/node_modules/cf/LICENSE-MIT",
   ]) write(path);
 });
 
@@ -104,17 +125,23 @@ test("stages the compiled application and pinned runtime dependencies", () => {
     "Server/worker.ts", "Server/provider.ts", "Server/package-lock.json",
     "Server/node_modules/ajv/package.json", "Server/node_modules/zod/package.json",
     "Server/node_modules/proper-lockfile/package.json",
-    "Remote/server/server.js", "Remote/client/assets/index.js",
+    "Remote/server/server.js", "Remote/client/assets/index.js", "Remote/worker/worker.mjs",
+    "Remote/node_modules/cf/bin/cf", "Remote/node_modules/cf/LICENSE-APACHE", "Remote/node_modules/cf/LICENSE-MIT",
+    "Remote/node_modules/@cloudflare/build-output-utils/package.json",
+    "Remote/node_modules/@cloudflare/config/package.json",
+    "Remote/node_modules/@cloudflare/config/node_modules/zod/package.json",
   ]) expect(existsSync(join(resources, path)), path).toBe(true);
   for (const path of [
     "app/node_modules/bundled-ui", "app/node_modules/@napi-rs/other-platform",
     "app/node_modules/node-pty/prebuilds/different-platform", "app/node_modules/koffi/tests", "app/node_modules/koffi/module.test.js",
-    "Server/provider.test.ts", "Server/node_modules/unused-agent", piSdkPath, "Remote/node_modules",
+    "Server/provider.test.ts", "Server/node_modules/unused-agent", piSdkPath,
+    "Remote/node_modules/@cloudflare/runtime-types", "Remote/node_modules/miniflare",
+    "Remote/node_modules/workerd", "Remote/node_modules/zod",
   ]) expect(existsSync(join(resources, path)), path).toBe(false);
   expect(existsSync(join(contents, "Helpers/node"))).toBe(false);
 });
 
-test("stages the release from a production dependency install", () => {
+test("stages the release without Server development dependencies", () => {
   rmSync(join(repository, piSdkPath), { recursive: true });
   stage(true);
   const resources = join(repository, "Test.app/Contents/Resources");

@@ -36,7 +36,7 @@ async function authorize(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method !== "GET") return new Response(null, { status: 405 });
     if (url.pathname === "/signal") {
@@ -45,7 +45,7 @@ export default {
       if (!role) return new Response(null, { status: 403 });
       const headers = new Headers(request.headers);
       headers.set("Sec-WebSocket-Protocol", role);
-      return env.SIGNAL.getByName("mac").fetch(request.url, { headers });
+      return ctx.exports.Signaling.getByName("mac").fetch(request.url, { headers });
     }
     if (url.pathname === "/frame") return new Response(preview, { headers: {
       ...originHeaders, "content-type": "text/html; charset=utf-8", "content-security-policy": previewPolicy,

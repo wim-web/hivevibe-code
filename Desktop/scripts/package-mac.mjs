@@ -8,11 +8,12 @@ import { signMacApp, signingIdentity, signingTool } from "./keychain.mjs";
 import { publishBundle } from "./publish-bundle.mjs";
 import { buildRuntime, electronBundle } from "./runtime.mjs";
 import { serverRuntimeFiles } from "../../scripts/fixtures/server-files.mjs";
-import { desktopRuntimePackages, nativePackages, serverRuntimePackages } from "./runtime-packages.mjs";
+import { desktopRuntimePackages, nativePackages, remoteRuntimePackages, serverRuntimePackages } from "./runtime-packages.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 const entries = ["main.cjs", "preload.cjs", "rtc-preload.cjs", "file-analysis-worker.cjs", "history-worker.cjs", "ui"];
+const worker = "worker/worker.mjs";
 const readJSON = path => JSON.parse(readFileSync(path, "utf8"));
 const command = (program, args) => execFileSync(program, args, { encoding: "utf8" });
 
@@ -39,13 +40,15 @@ function copyPackages(root, destination, paths) {
 export function stageRuntime({ repository = repositoryRoot, contents, release }) {
   const desktop = join(repository, "Desktop");
   const serverDir = join(repository, "Server");
-  const remoteDist = join(repository, "Remote/dist");
+  const remote = join(repository, "Remote");
   const resources = join(contents, "Resources");
   const app = join(resources, "app");
   const packagedServer = join(resources, "Server");
+  const packagedRemote = join(resources, "Remote");
   const version = release?.version ?? readJSON(join(desktop, "package.json")).version;
   const desktopPackages = desktopRuntimePackages(desktop);
   const serverPackages = serverRuntimePackages(serverDir);
+  const remotePackages = remoteRuntimePackages(remote);
 
   for (const entry of entries) copy(join(desktop, "dist", entry), join(app, "dist", entry));
   writeFileSync(join(app, "package.json"), `${JSON.stringify({
@@ -58,7 +61,9 @@ export function stageRuntime({ repository = repositoryRoot, contents, release })
   copy(join(serverDir, "package-lock.json"), join(packagedServer, "package-lock.json"));
   copyPackages(serverDir, packagedServer, serverPackages);
 
-  for (const folder of ["server", "client"]) copy(join(remoteDist, folder), join(resources, "Remote", folder));
+  for (const folder of ["server", "client"]) copy(join(remote, "dist", folder), join(packagedRemote, folder));
+  copy(join(remote, worker), join(packagedRemote, worker));
+  copyPackages(remote, packagedRemote, remotePackages);
   copy(join(repository, "LICENSE-T3-Code"), join(resources, "LICENSE-T3-Code"));
   return version;
 }
@@ -123,7 +128,8 @@ function verifyRuntime(contents, appName) {
   const node = join(contents, "Helpers/node");
   for (const path of [
     ...entries.filter(entry => entry !== "ui").map(entry => `app/dist/${entry}`),
-    "app/dist/ui/index.html", "Remote/server/server.js", "Server/worker.ts", "Server/agent-worker.ts",
+    "app/dist/ui/index.html", "Remote/server/server.js", `Remote/${worker}`, "Remote/node_modules/cf/bin/cf",
+    "Server/worker.ts", "Server/agent-worker.ts",
     "Server/package-lock.json",
   ]) {
     if (!statSync(join(resources, path)).isFile()) throw new Error(`Expected a bundled file at ${path}.`);
