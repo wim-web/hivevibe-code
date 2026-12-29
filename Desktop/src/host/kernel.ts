@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { delegationKernel, type DelegationKernel } from './delegation-kernel.ts'
 import type { Phase, Turn } from '../thread.ts'
 
 // Wire values shared with kernel/turn.rs. Zero is idle on input and rejection on output.
@@ -14,12 +15,15 @@ export type Decide = (
   event: TurnEvent,
 ) => Phase | null
 
-export function loadKernel(file: string): Decide {
+export type Kernel = Decide & { delegation: DelegationKernel; exports: WebAssembly.Exports }
+
+export function loadKernel(file: string): Kernel {
   const module = new WebAssembly.Module(readFileSync(file))
-  const { transition } = new WebAssembly.Instance(module).exports
+  const { exports } = new WebAssembly.Instance(module)
+  const { transition } = exports
   if (typeof transition !== 'function') throw new Error('Missing turn kernel')
   const byCode = new Map(Object.entries(phases).map(([phase, code]) => [code, phase as Phase]))
-  return (last, id, event) => {
+  const decide: Decide = (last, id, event) => {
     // WebAssembly would otherwise silently truncate or wrap the ID.
     if (!Number.isInteger(id) || id <= 0 || id > 0xffffffff) return null
     const result = transition(last?.id ?? 0, last ? phases[last.phase] : 0, id, events[event])
@@ -28,4 +32,5 @@ export function loadKernel(file: string): Decide {
     if (!phase) throw new Error('Unknown turn state')
     return phase
   }
+  return Object.assign(decide, { delegation: delegationKernel(exports), exports })
 }

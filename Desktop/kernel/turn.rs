@@ -62,6 +62,13 @@ mod kernel {
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(active =>
+        ensures active <==> phase == 1 && last != 0 && id == last,
+    ))]
+    pub(crate) fn running(last: u32, phase: u32, id: u32) -> bool {
+        transition(last, phase, id, UPDATE) == RUNNING
+    }
+
     #[cfg(verus_keep_ghost)]
     verus! {
         fn cancel_then_restart(a: u32, b: u32, late: u32)
@@ -80,3 +87,5 @@ mod kernel {
         }
     }
 }
+
+mod delegation;
