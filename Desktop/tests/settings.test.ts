@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
   applyRoleSettingsChange,
   defaultRoleSettings,
@@ -9,6 +10,8 @@ import {
   validRoleSettingsChange,
 } from '../src/role-settings.ts'
 import { offeredPermissions, validOptions, type Selection } from '../src/settings.ts'
+import { summarize, type Scope, type ThreadBridge, type Turn, type TurnUpdate } from '../src/thread.ts'
+import { ThreadStore } from '../src/ui/store.ts'
 
 const project = '/work/team/Shared'
 const sameName = '/work/personal/Shared'
@@ -295,4 +298,165 @@ test('legacy chat and unsupported automatic review resolve to supervised', () =>
     selection: undefined,
     workFolder: project,
   })
+})
+
+test('a temporary permission applies once and a transport retry retains the original submission ID', async () => {
+  const calls: Parameters<ThreadBridge['send']>[] = []
+  let emit: (update: TurnUpdate) => void
+  const scope: Scope = task
+  const bridge: ThreadBridge = {
+    list: async () => [{ ...summarize('task', '', null), scope, modelOverride: fast }],
+    read: async () => ({ id: 'task', turns: [] }),
+    create: async () => summarize('task', '', null),
+    search: async () => [],
+    stop: async () => ({ ok: true }),
+    onTurn(listener) {
+      emit = listener
+      return () => {}
+    },
+    roleSettings: async () => defaultRoleSettings(),
+    setThreadModel: async () => ({ ok: true }),
+    async send(...args) {
+      calls.push(args)
+      if (calls.length === 1 || calls.length === 4) throw new Error('lost response')
+      return { ok: true }
+    },
+  }
+  const store = new ThreadStore(bridge, { getItem: () => null, setItem() {}, removeItem() {} })
+  store.connect()
+  await setImmediate()
+
+  store.edit('task', '依頼')
+  store.setTemporaryPermission('task', 'edit')
+  await store.send('task')
+  assert.equal(store.getSnapshot().items[0]?.temporaryPermission, 'edit')
+  const turn: Turn = {
+    id: 1,
+    phase: 'completed',
+    error: null,
+    agent: { harness: 'pi', model: fast.id },
+    prompt: { role: 'user', text: '依頼' },
+    reply: { role: 'assistant', text: '完了しました。' },
+  }
+  emit!({ threadId: 'task', turn })
+  assert.equal(store.getSnapshot().items[0]?.view.lastId, 1)
+  await store.send('task')
+  assert.deepEqual(calls[1], calls[0])
+  assert.equal(calls[0]?.[3]?.selection, fast)
+  assert.equal(calls[0]?.[4], 'edit')
+  assert.equal(typeof calls[0]?.[5], 'string')
+  assert.equal(store.getSnapshot().items[0]?.temporaryPermission, undefined)
+
+  await store.setTaskModel('task', null)
+  store.edit('task', '依頼')
+  await store.send('task')
+  assert.equal(calls[2]?.[3]?.selection, undefined)
+  assert.equal(calls[2]?.[3]?.permission, 'ask')
+  assert.equal(calls[2]?.[4], undefined)
+  assert.notEqual(calls[2]?.[5], calls[0]?.[5])
+
+  const failed: Turn = { ...turn, id: 2, phase: 'failed', error: 'failed', reply: null }
+  await store.retry('task', failed)
+  assert.notEqual(calls[3]?.[5], calls[2]?.[5])
+  await store.retry('task', failed)
+  assert.deepEqual(calls[4], calls[3])
+})
+
+test('a lost send acknowledgement keeps the same origin ID through renderer reload and clears on edit', async () => {
+  const calls: Parameters<ThreadBridge['send']>[] = []
+  let lastId = 0
+  const bridge: ThreadBridge = {
+    list: async () => [{ ...summarize('origin', '', ''), scope: { role: 'assistant' }, lastId }],
+    roleSettings: async () => defaultRoleSettings(),
+    read: async (id) => ({ id, turns: [] }),
+    create: async () => summarize('origin', '', ''),
+    search: async () => [],
+    stop: async () => ({ ok: true }),
+    onTurn: () => () => {},
+    async send(...args) {
+      calls.push(args)
+      lastId = 1
+      if (calls.length < 3) throw new Error('lost acknowledgement')
+      return { ok: true }
+    },
+  }
+  const saved = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      saved.set(key, value)
+    },
+    removeItem: (key: string) => {
+      saved.delete(key)
+    },
+  }
+  const first = new ThreadStore(bridge, storage)
+  const disconnect = first.connect()
+  await setImmediate()
+  first.edit('origin', '一度だけ頼む')
+  await first.send('origin')
+  disconnect()
+  const next = new ThreadStore(bridge, storage)
+  next.connect()
+  await setImmediate()
+  await next.send('origin')
+  assert.equal(calls[0]?.[5], calls[1]?.[5])
+  assert.equal(calls[1]?.[2], 0)
+  next.edit('origin', '独立した依頼')
+  await next.send('origin')
+  assert.notEqual(calls[2]?.[5], calls[1]?.[5])
+  assert.equal(calls[2]?.[2], 1)
+  assert.equal(saved.has('origin:submission'), false)
+})
+
+test('previous task models migrate once, reset to inheritance, and never override a newer host selection', async () => {
+  const saved = new Map([
+    ['old:model', JSON.stringify(fast)],
+    ['host:model', JSON.stringify(fast)],
+  ])
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      saved.set(key, value)
+    },
+    removeItem: (key: string) => {
+      saved.delete(key)
+    },
+  }
+  const overrides = new Map([['host', model]])
+  const changes: string[] = []
+  const bridge: ThreadBridge = {
+    list: async () =>
+      ['old', 'host'].map((id) => ({
+        ...summarize(id, '', ''),
+        scope: task,
+        modelOverride: overrides.get(id),
+      })),
+    roleSettings: async () => defaultRoleSettings(),
+    read: async (id) => ({ id, turns: [] }),
+    create: async () => summarize('new', '', ''),
+    search: async () => [],
+    stop: async () => ({ ok: true }),
+    onTurn: () => () => {},
+    send: async () => ({ ok: true }),
+    async setThreadModel(id, selection) {
+      changes.push(id)
+      if (selection) overrides.set(id, selection)
+      else overrides.delete(id)
+      return { ok: true }
+    },
+  }
+  const first = new ThreadStore(bridge, storage)
+  const disconnect = first.connect()
+  await setImmediate()
+  assert.deepEqual(changes, ['old'])
+  assert.deepEqual(first.sendOptions(first.getSnapshot().items[0]!).selection, fast)
+  assert.deepEqual(first.sendOptions(first.getSnapshot().items[1]!).selection, model)
+  await first.setTaskModel('old', null)
+  disconnect()
+  const next = new ThreadStore(bridge, storage)
+  next.connect()
+  await setImmediate()
+  assert.equal(next.sendOptions(next.getSnapshot().items[0]!).selection, undefined)
+  assert.deepEqual(changes, ['old', 'old'])
 })

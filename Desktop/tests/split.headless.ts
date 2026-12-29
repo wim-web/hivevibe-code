@@ -12,6 +12,7 @@ import { History } from '../src/host/history.ts'
 import { loadKernel } from '../src/host/kernel.ts'
 import { piHarness } from '../src/host/pi.ts'
 import { catalog } from '../src/host/catalog.ts'
+import type { RegisterProject, RegisterResult } from '../src/project-registration.ts'
 import type { ThreadBridge, TurnUpdate } from '../src/thread.ts'
 
 // Exercise the built renderer, store, SQLite, kernel and RPC with a test CLI.
@@ -73,7 +74,15 @@ for (const phone of [false, true]) {
               : request,
           ),
         list: () => ws.list(),
-        openProject: () => ws.project(folder),
+        browseProject: () => folder,
+        addProject: async (request: RegisterProject): Promise<RegisterResult> => {
+          assert.equal(request.source, 'folder')
+          assert.equal(request.input, folder)
+          const summary = await ws.project(folder)
+          return summary
+            ? { ok: true, project: folder, items: [summary] }
+            : { ok: false, error: '追加できませんでした。' }
+        },
         catalog: () => catalog(root),
         create: ws.create.bind(ws),
         send: (...args: Parameters<ThreadBridge['send']>) =>
@@ -84,10 +93,19 @@ for (const phone of [false, true]) {
       }
       for (const [name, method] of Object.entries(api)) await page.exposeFunction(name, method)
       await page.addInitScript(() => {
-        const methods = window as unknown as ThreadBridge
+        const methods = window as unknown as ThreadBridge & {
+          browseProject: NonNullable<ThreadBridge['projects']>['browse']
+          addProject: NonNullable<ThreadBridge['projects']>['add']
+        }
         window.thread = {
           list: methods.list,
-          openProject: methods.openProject,
+          projects: {
+            browse: methods.browseProject,
+            add: methods.addProject,
+            catalog: async () => undefined,
+            cancel: async () => {},
+            droppedPath: () => '',
+          },
           catalog: methods.catalog,
           attachment: methods.attachment,
           create: methods.create,
@@ -183,8 +201,17 @@ for (const phone of [false, true]) {
       }
       await hit('一覧')
       await checkPlacement()
-      if (phone) await hit('プロジェクト')
-      await hit('プロジェクトを開く')
+      await hit('プロジェクトを追加')
+      await hit('フォルダ')
+      await hit('参照')
+      await page.waitForFunction(
+        (path) =>
+          Array.from(document.querySelectorAll('dialog input')).some(
+            (field) => (field as HTMLInputElement).value === path,
+          ),
+        folder,
+      )
+      await hit('追加')
       await hit('Coordinator とチャット')
       await editor.fill('作業の予定')
       await hit('送信')

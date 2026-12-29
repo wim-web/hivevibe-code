@@ -2,11 +2,18 @@ import { useState, useRef, useLayoutEffect } from 'react'
 import type { Layout } from './layout.ts'
 import { usePhone } from './device.ts'
 import { Button } from './shared/controls.tsx'
-import { Icon, ProjectIcon } from './shared/icons.tsx'
+import { Icon } from './shared/icons.tsx'
 import { ThreadFace } from './agent.tsx'
 import { HandleButton } from './handle-button.tsx'
 import { SnoozeButton } from './snooze-button.tsx'
-import { areaName, areaOf, needsResponse, type Decision, type ThreadView } from './thread-state.ts'
+import {
+  areaName,
+  areaOf,
+  needsResponse,
+  type Decision,
+  type ProjectIndex,
+  type ThreadView,
+} from './thread-state.ts'
 
 export interface ThreadActions {
   open: (id: string, turnId?: number) => void
@@ -37,17 +44,47 @@ export function projectQualifiers(
   return qualifiers
 }
 
-export function ProjectHeading({ open, area }: { open: () => void; area?: string }) {
+export function ProjectHeading({
+  open,
+  area,
+  projects,
+}: {
+  open: () => void
+  area?: string
+  projects?: ProjectIndex
+}) {
+  const name = areaName(area, projects)
+  const qualifier = area === undefined ? undefined : projectQualifiers(projects).get(area)
   return (
-    <Button variant="plain" label={areaName(area) + ' の一覧'} className="overview-title" onClick={open}>
-      <ProjectIcon />
-      <span className="ellipsis">{areaName(area)}</span>
+    <Button
+      variant="plain"
+      label={name + ' の一覧'}
+      aria-description={qualifier}
+      className="overview-title"
+      onClick={open}
+    >
+      <span className="project-tab-copy">
+        <span className="ellipsis">{name}</span>
+        {qualifier && <small className="ellipsis">{qualifier}</small>}
+      </span>
       <Icon name="chevron" />
     </Button>
   )
 }
 
-export function ThreadPill({ thread, actions }: { thread: ThreadView; actions: ThreadActions }) {
+export function ThreadPill({
+  thread,
+  actions,
+  projects,
+}: {
+  thread: ThreadView
+  actions: ThreadActions
+  projects?: ProjectIndex
+}) {
+  const path = areaOf(thread)
+  const project = path && projects?.get(path)
+  const qualifier = path && projectQualifiers(projects).get(path)
+  const projectLabel = project && (qualifier ? `${project.name} · ${qualifier}` : project.name)
   const label = !thread.lastId && thread.draft.trim() ? thread.draft.trim().slice(0, 40) : thread.name
   return (
     <div className={thread.state === 'later' ? 'pill-group deferred' : 'pill-group'}>
@@ -56,12 +93,14 @@ export function ThreadPill({ thread, actions }: { thread: ThreadView; actions: T
         className={'thread-pill ' + thread.state}
         label={label}
         hint={thread.preview || label}
+        aria-description={projectLabel || undefined}
         onClick={() => actions.open(thread.id)}
       >
         <ThreadFace thread={thread} />
         <span className="ellipsis" data-title={label}>
           {label}
         </span>
+        {projectLabel && <small className="search-project ellipsis">{projectLabel}</small>}
       </Button>
       {thread.state === 'running' && (
         <Button
@@ -165,6 +204,7 @@ export function ThreadOverview({
   area,
   board,
   offsets,
+  projects,
 }: {
   threads: ThreadView[]
   grouping: Layout['grouping']
@@ -172,6 +212,7 @@ export function ThreadOverview({
   area?: string
   board: (area: string) => void
   offsets: Map<string, number>
+  projects: ProjectIndex
 }) {
   const pane = useRef<HTMLElement>(null)
   const slot = JSON.stringify([area, grouping])
@@ -203,7 +244,7 @@ export function ThreadOverview({
     )
     return (
       <section className={kind === 'rest' ? 'project-group other-work' : 'project-group'} key={path}>
-        <ProjectHeading area={path} open={() => board(path)} />
+        <ProjectHeading area={path} projects={projects} open={() => board(path)} />
         {kind === 'rest' ? (
           pills
         ) : (
@@ -264,9 +305,11 @@ export function ThreadOverview({
                         <small className="ellipsis">
                           {t.draft
                             ? '下書き　' + t.draft
-                            : t.state === 'running'
-                              ? '返答中'
-                              : t.preview || 'まだメッセージはありません'}
+                            : t.readOnlyHistory
+                              ? 'Pi の履歴（読み取り専用）'
+                              : t.state === 'running'
+                                ? '返答中'
+                                : t.preview || 'まだメッセージはありません'}
                         </small>
                       </span>
                       <Icon name="chevron" size={15} />

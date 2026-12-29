@@ -10,12 +10,12 @@ function data(t: TestContext) {
   const profile = mkdtempSync(join(tmpdir(), 'hvc-multi-'))
   t.after(() => rmSync(profile, { force: true, recursive: true }))
   const requests = () =>
-    readFileSync(join(profile, 'thread', 'requests'), 'utf8')
+    readFileSync(join(profile, 'thread', 'workspace', 'requests'), 'utf8')
       .trim()
       .split('\n')
       .map((row) => JSON.parse(row))
   function release(letter: string) {
-    writeFileSync(join(profile, 'thread', 'release-hold-' + letter), '')
+    writeFileSync(join(profile, 'thread', 'workspace', 'release-hold-' + letter), '')
   }
   return { profile, requests, release }
 }
@@ -466,7 +466,7 @@ test(
       }
       assert.deepEqual(requests(), ['hold-A', 'hold-B', 'hold-C'])
       assert.equal(
-        readFileSync(join(profile, 'thread', 'aborts'), 'utf8')
+        readFileSync(join(profile, 'thread', 'workspace', 'aborts'), 'utf8')
           .trim()
           .split('\n').length,
         3,

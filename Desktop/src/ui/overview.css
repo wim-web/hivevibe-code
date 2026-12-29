@@ -24,10 +24,6 @@
   font-weight: 650;
   letter-spacing: -0.012em;
 }
-.overview-title .project-icon {
-  width: 26px;
-  height: 28px;
-}
 .overview-title > svg {
   margin-left: auto;
   color: var(--mid);

@@ -104,7 +104,6 @@ export interface ThreadBridge {
   providers?: import('./providers.ts').ProviderBridge
   list(): Promise<ThreadSummary[]>
   create(scope?: Scope): Promise<ThreadSummary>
-  openProject?(): Promise<ThreadSummary | null>
   attachment?(write: AttachmentWrite): Promise<string>
   catalog?(): Promise<Catalog>
   roleSettings?(): Promise<RoleSettings>

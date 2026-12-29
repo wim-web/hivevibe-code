@@ -1,27 +1,39 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type DragEventHandler } from 'react'
 import { AgentButton } from './agent.tsx'
-import { Button, TextField } from './shared/controls.tsx'
-import { Icon, ProjectIcon } from './shared/icons.tsx'
+import type { DelegationView } from '../delegation.ts'
+import { ReportInbox } from './delegation.tsx'
+import { Button, SearchField } from './shared/controls.tsx'
+import { Icon } from './shared/icons.tsx'
+import { projectQualifiers } from './overview.tsx'
 import { Popover } from './shared/floating.tsx'
 import { Tabs } from './tabs.tsx'
-import { areaName, areaOf, isChat, needsResponse, type ThreadView } from './thread-state.ts'
+import {
+  areaName,
+  areaOf,
+  isChat,
+  needsResponse,
+  type ProjectIndex,
+  type ThreadView,
+} from './thread-state.ts'
 import { usePhone } from './device.ts'
 import type { Layout } from './layout.ts'
 
 export interface Navigation {
-  open: (id: string, turnId?: number) => void
+  open: (id: string, turnId?: number, reportId?: string) => void
   close: (id: string) => void
   move: (id: string, index: number) => void
   create: () => void
   showOverview: () => void
   toggleWindows: () => void
   board: (area?: string) => void
-  folder: () => void
+  addProject?: (trigger: HTMLElement) => void
+  settings?: () => void
   back: () => void
   consult: (area?: string, fresh?: boolean) => void
   group: (grouping: Layout['grouping']) => void
 }
 interface Props {
+  delegations?: DelegationView
   threads: ThreadView[]
   tabs: ThreadView[]
   selected?: ThreadView
@@ -30,6 +42,8 @@ interface Props {
   windows: boolean
   creating: boolean
   nav: Navigation
+  projects: ProjectIndex
+  onProjectDrop?: DragEventHandler<HTMLElement>
 }
 function Bee({ active, count, open }: { active: boolean; count: number; open: () => void }) {
   return (
@@ -48,10 +62,25 @@ function Bee({ active, count, open }: { active: boolean; count: number; open: ()
   )
 }
 
-export function WorkspaceBar({ threads, tabs, selected, overview, area, windows, creating, nav }: Props) {
+export function WorkspaceBar({
+  threads,
+  tabs,
+  selected,
+  overview,
+  area,
+  windows,
+  creating,
+  nav,
+  delegations,
+  projects,
+  onProjectDrop,
+}: Props) {
   const phone = usePhone()
   const due = threads.filter((t) => !isChat(t) && needsResponse(t))
-  const groups = [...new Set(threads.map(areaOf).filter((g): g is string => g !== undefined))]
+  const groups = [...projects.keys()]
+  const qualifiers = projectQualifiers(projects)
+  const areaQualifier = area === undefined ? undefined : qualifiers.get(area)
+  const titleOf = (path?: string) => areaName(path, projects)
   const individual = !overview && !windows && selected
   const chat = overview && selected && isChat(selected)
   const bee = <Bee active={area === undefined && !windows} count={due.length} open={nav.showOverview} />
@@ -64,10 +93,23 @@ export function WorkspaceBar({ threads, tabs, selected, overview, area, windows,
       onClick={nav.toggleWindows}
     />
   )
-  const add = <Button label="プロジェクトを開く" icon="folder" disabled={creating} onClick={nav.folder} />
+  const inbox = delegations && <ReportInbox view={delegations} open={nav.open} />
+  const settings = nav.settings && (
+    <Button label="設定を開く" icon="settings" shortcut="⌘," onClick={nav.settings} />
+  )
+  const add = nav.addProject && (
+    <Button
+      label="プロジェクトを追加"
+      icon="plus"
+      className="project-add"
+      aria-haspopup="dialog"
+      data-project-register=""
+      onClick={(event) => nav.addProject?.(event.currentTarget)}
+    />
+  )
   if (phone)
     return (
-      <header className="phone-heading">
+      <header className="phone-heading" onDragOver={onProjectDrop} onDrop={onProjectDrop}>
         {area !== undefined && !windows ? (
           <Button icon="chevron" className="phone-back" label="戻る" onClick={nav.back} />
         ) : (
@@ -75,15 +117,41 @@ export function WorkspaceBar({ threads, tabs, selected, overview, area, windows,
         )}
         <div className="heading-copy">
           <strong className="ellipsis">
-            {windows ? '会話を探す' : individual ? selected.name : areaName(area)}
+            {windows ? '会話を探す' : individual ? selected.name : titleOf(area)}
           </strong>
-          {!windows && (chat || individual) && (
-            <small className="ellipsis">{individual ? areaName(area) : selected?.name}</small>
+          {!windows && (chat || individual || areaQualifier) && (
+            <small className="ellipsis">
+              {individual ? titleOf(area) : chat ? selected?.name : areaQualifier}
+            </small>
           )}
         </div>
-        {windows ? (
-          search
-        ) : chat ? (
+        {!windows && !chat && !!groups.length && (
+          <Popover label="プロジェクト" trigger={{ icon: 'folder', label: 'プロジェクト' }}>
+            {(close) => (
+              <>
+                {groups.map((path) => (
+                  <Button
+                    variant="menu"
+                    label={titleOf(path)}
+                    aria-description={qualifiers.get(path)}
+                    key={path}
+                    onClick={() => {
+                      close()
+                      nav.board(path)
+                    }}
+                  >
+                    <span className="project-candidate">
+                      <span className="ellipsis">{titleOf(path)}</span>
+                      {qualifiers.has(path) && <small className="ellipsis">{qualifiers.get(path)}</small>}
+                    </span>
+                  </Button>
+                ))}
+              </>
+            )}
+          </Popover>
+        )}
+        {add}
+        {!windows && chat ? (
           <Button
             label="新しい相談"
             icon="compose"
@@ -91,83 +159,62 @@ export function WorkspaceBar({ threads, tabs, selected, overview, area, windows,
             onClick={() => nav.consult(area, true)}
           />
         ) : (
-          <>
-            <Popover label="プロジェクト" trigger={{ icon: 'folder', label: 'プロジェクト' }}>
-              {(close) => (
-                <>
-                  {groups.map((g) => (
-                    <Button
-                      variant="menu"
-                      label={areaName(g)}
-                      key={g}
-                      onClick={() => {
-                        close()
-                        nav.board(g)
-                      }}
-                    >
-                      <ProjectIcon />
-                      {areaName(g)}
-                    </Button>
-                  ))}
-                  <hr />
-                  <Button
-                    variant="menu"
-                    label="プロジェクトを開く"
-                    icon="folder"
-                    onClick={() => {
-                      close()
-                      nav.folder()
-                    }}
-                  >
-                    プロジェクトを開く
-                  </Button>
-                </>
-              )}
-            </Popover>
-            {search}
-          </>
+          search
         )}
+        {inbox}
+        {settings}
         {area !== undefined && !windows && bee}
       </header>
     )
   return (
     <header className="workspace-bar">
-      <div className="project-row">
+      <div className="project-row" onDragOver={onProjectDrop} onDrop={onProjectDrop}>
         {bee}
-        <div className="projects">
-          {groups.map((path) => {
-            const current = path === area && !windows
-            const waiting = due.filter((t) => areaOf(t) === path)
-            const next = waiting[(waiting.findIndex((t) => t.id === selected?.id) + 1) % waiting.length]
-            return (
-              <div className="project" key={path} data-current={current}>
-                <Button
-                  variant="plain"
-                  label={areaName(path)}
-                  hint={path || undefined}
-                  aria-expanded={current}
-                  onClick={() => nav.board(path)}
-                >
-                  <ProjectIcon />
-                  <span className="ellipsis">{areaName(path)}</span>
-                </Button>
-                {next && (
-                  <Button
-                    variant="plain"
-                    className="count"
-                    label={path ? areaName(path) + 'の返事待ちの会話を開く' : '返事待ちの会話を開く'}
-                    onClick={() => nav.open(next.id, next.lastId)}
-                  >
-                    {waiting.length}
-                  </Button>
-                )}
-              </div>
-            )
-          })}
+        <div className="project-strip">
+          {!!groups.length && (
+            <div className="projects">
+              {groups.map((path) => {
+                const current = path === area && !windows
+                const title = titleOf(path)
+                const qualifier = qualifiers.get(path)
+                const waiting = due.filter((t) => areaOf(t) === path)
+                const next = waiting[(waiting.findIndex((t) => t.id === selected?.id) + 1) % waiting.length]
+                return (
+                  <div className="project" key={path} data-current={current}>
+                    <Button
+                      variant="plain"
+                      label={title}
+                      aria-description={qualifier}
+                      aria-expanded={current}
+                      onClick={() => nav.board(path)}
+                    >
+                      <span className="project-tab-copy">
+                        <span className="ellipsis">{title}</span>
+                        {qualifier && <small className="ellipsis">{qualifier}</small>}
+                      </span>
+                    </Button>
+                    {next && (
+                      <Button
+                        variant="plain"
+                        className="count"
+                        label={path ? title + 'の返事待ちの会話を開く' : '返事待ちの会話を開く'}
+                        onClick={() => nav.open(next.id, next.lastId)}
+                      >
+                        {waiting.length}
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {add}
         </div>
-        {add}
         {search}
+        {inbox}
+        {settings}
         <AgentButton
+          provider={selected?.provider}
           model={selected?.model ?? null}
           ring
           running={threads.some((t) => t.state === 'running')}
@@ -216,27 +263,23 @@ function History({ items, choose }: { items: ThreadView[]; choose: (t: ThreadVie
   )
   return (
     <div className="history-panel">
-      <label className="find">
-        <Icon name="search" size={15} />
-        <TextField
-          type="search"
-          aria-label="相談履歴を検索"
-          placeholder="相談履歴を検索"
-          value={query}
-          onChange={(e) => filter(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
-            if (e.key === 'Enter' && results[0]) {
-              e.preventDefault()
-              choose(results[0])
-            }
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              e.currentTarget.closest('.history-panel')?.querySelector('button')?.focus()
-            }
-          }}
-        />
-      </label>
+      <SearchField
+        aria-label="相談履歴を検索"
+        placeholder="相談履歴を検索"
+        value={query}
+        onChange={(e) => filter(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter' && results[0]) {
+            e.preventDefault()
+            choose(results[0])
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            e.currentTarget.closest('.history-panel')?.querySelector('button')?.focus()
+          }
+        }}
+      />
       <div className="histories">
         {results.map((t) => (
           <Button
@@ -265,6 +308,7 @@ export function Modes({
   area,
   current,
   history,
+  projects,
   grouping,
   creating,
 }: {
@@ -272,6 +316,7 @@ export function Modes({
   area?: string
   current?: ThreadView
   history: ThreadView[]
+  projects: ProjectIndex
   grouping: Layout['grouping']
   creating: boolean
 }) {
@@ -281,7 +326,7 @@ export function Modes({
   const hasDraft = history.some((t) => t.draft)
   return (
     <nav className="modebar" aria-label="画面の切り替え">
-      <div className="snooze-switch scope-switch" role="group" aria-label={areaName(area)}>
+      <div className="snooze-switch scope-switch" role="group" aria-label={areaName(area, projects)}>
         <Button
           variant="plain"
           label="一覧"

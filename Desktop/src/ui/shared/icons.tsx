@@ -112,17 +112,3 @@ export function AgentIcon({ model, size = 14 }: { model?: string | null; size?: 
     </svg>
   )
 }
-
-export function ProjectIcon() {
-  return (
-    <span className="project-icon">
-      <svg viewBox="0 0 26 28" aria-hidden="true">
-        <path
-          d="M11.3 1.6a3.4 3.4 0 0 1 3.4 0l7.6 4.4A3.4 3.4 0 0 1 24 9v10a3.4 3.4 0 0 1-1.7 3l-7.6 4.4a3.4 3.4 0 0 1-3.4 0L3.7 22A3.4 3.4 0 0 1 2 19V9a3.4 3.4 0 0 1 1.7-3Z"
-          strokeWidth="1.3"
-        />
-      </svg>
-      <Icon name="folder" size={12} stroke={2.2} />
-    </span>
-  )
-}

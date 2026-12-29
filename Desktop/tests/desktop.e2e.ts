@@ -13,7 +13,7 @@ test(
     const errors: string[] = []
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const requests = () =>
-      readFileSync(join(dir, 'thread', 'requests'), 'utf8')
+      readFileSync(join(dir, 'thread', 'workspace', 'requests'), 'utf8')
         .trim()
         .split('\n')
         .map((s) => JSON.parse(s))

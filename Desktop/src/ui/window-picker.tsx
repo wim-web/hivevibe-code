@@ -1,15 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SearchHit } from '../thread.ts'
-import type { ThreadView } from './thread-state.ts'
+import type { ProjectIndex, ThreadView } from './thread-state.ts'
 import { areaName, areaOf, isChat, needsResponse } from './thread-state.ts'
 import { formatTime } from './snooze.ts'
 import { Button, TextField } from './shared/controls.tsx'
 import { Icon } from './shared/icons.tsx'
 import { ThreadFace } from './agent.tsx'
-import { ProjectHeading, TextPreview, ThreadPill, type ThreadActions } from './overview.tsx'
+import {
+  ProjectHeading,
+  TextPreview,
+  ThreadPill,
+  projectQualifiers,
+  type ThreadActions,
+} from './overview.tsx'
 
 export function WindowPicker({
   threads,
+  projects,
   tabs,
   current,
   actions,
@@ -17,6 +24,7 @@ export function WindowPicker({
   resume,
 }: {
   threads: ThreadView[]
+  projects: ProjectIndex
   tabs: ThreadView[]
   current: string | null
   actions: ThreadActions
@@ -32,6 +40,7 @@ export function WindowPicker({
   const grid = useRef<HTMLDivElement>(null)
   const [outside, setOutside] = useState<{ count: number; below: boolean; target: HTMLElement } | null>(null)
   const term = query.trim().toLowerCase()
+  const qualifiers = projectQualifiers(projects)
   useEffect(() => {
     if (!term) return
     let live = true
@@ -53,9 +62,14 @@ export function WindowPicker({
   const match = (thread: ThreadView) =>
     !term ||
     latest.has(thread.id) ||
-    [thread.name, thread.draft, thread.model, areaName(areaOf(thread)), thread.scope?.role].some((value) =>
-      value?.toLowerCase().includes(term),
-    )
+    [
+      thread.name,
+      thread.draft,
+      thread.model,
+      areaName(areaOf(thread), projects),
+      areaOf(thread),
+      thread.scope?.role,
+    ].some((value) => value?.toLowerCase().includes(term))
   const visible = tabs.filter(match)
   const closed = threads.filter((t) => !tabIds.has(t.id) && match(t) && (!!term || !tabs.length || isChat(t)))
   const results = [...visible, ...closed]
@@ -100,6 +114,11 @@ export function WindowPicker({
               <div className="window-grid">
                 {visible.map((thread, i) => {
                   const due = needsResponse(thread)
+                  const path = areaOf(thread)
+                  const project = path && projects.get(path)
+                  const qualifier = path && qualifiers.get(path)
+                  const projectLabel =
+                    project && (qualifier ? `${project.name} · ${qualifier}` : project.name)
                   const snippet = latest.get(thread.id)?.text || thread.preview
                   return (
                     <article
@@ -111,10 +130,16 @@ export function WindowPicker({
                         <Button
                           variant="plain"
                           label={thread.name}
+                          aria-description={projectLabel || undefined}
                           className="window-open"
                           onClick={() => choose(thread)}
                         >
-                          <span className="ellipsis">{thread.name}</span>
+                          <span className="window-open-copy">
+                            <span className="ellipsis">{thread.name}</span>
+                            {projectLabel && (
+                              <small className="search-project ellipsis">{projectLabel}</small>
+                            )}
+                          </span>
                         </Button>
                         <Button
                           icon="close"
@@ -169,7 +194,11 @@ export function WindowPicker({
             <div className="pills" aria-label="その他の会話">
               {closed.map((thread, index) => (
                 <div className={selected === index + visible.length ? 'picked' : ''} key={thread.id}>
-                  <ThreadPill thread={thread} actions={{ ...actions, open: () => choose(thread) }} />
+                  <ThreadPill
+                    thread={thread}
+                    projects={projects}
+                    actions={{ ...actions, open: () => choose(thread) }}
+                  />
                 </div>
               ))}
             </div>

@@ -6,6 +6,7 @@ import {
   Menu,
   nativeTheme,
   powerMonitor,
+  safeStorage,
   type IpcMainInvokeEvent,
 } from 'electron'
 import { mkdirSync } from 'node:fs'
@@ -16,7 +17,13 @@ import { History } from './history.ts'
 import { loadKernel } from './kernel.ts'
 import { attachmentStore } from './attachments.ts'
 import { catalog } from './catalog.ts'
-import { piHarness } from './pi.ts'
+import { providerCatalog } from '../providers.ts'
+import { createProviders } from './providers.ts'
+import { providerVault } from './provider-vault.ts'
+import { providerHarness } from './provider-harness.ts'
+import { cliEnvironment } from './cli-environment.ts'
+import { validOptions } from '../settings.ts'
+import { projectRegistration } from './project-registration.ts'
 
 const name = 'HiveVibe Code Thread Preview'
 const profile = process.env.HVC_THREAD_DATA_DIR
@@ -29,6 +36,7 @@ app.setPath('userData', profile)
 
 let window: BrowserWindow | null = null
 let workspace: Workspace | undefined
+let closeProjects: (() => Promise<void>) | undefined
 let quitting = false
 let promptReady = false
 let promptSerial = 0
@@ -37,7 +45,7 @@ let activePrompt: number | undefined
 function finishQuit() {
   if (!workspace || quitting) return
   quitting = true
-  void workspace.close().finally(() => {
+  void Promise.allSettled([closeProjects?.(), workspace.close()]).then(() => {
     workspace = undefined
     app.quit()
   })
@@ -73,7 +81,7 @@ function requestQuit(event: Electron.Event) {
       defaultId: 0,
       cancelId: 0,
       message: '実行中の会話が' + count + '件あります',
-      detail: '終了するとPiの処理が止まります。途中の返答は残り、再起動後に「再送」でやり直せます。',
+      detail: '終了すると担当の処理が止まります。途中の返答は残り、再起動後に「再送」でやり直せます。',
     })
     .then(
       ({ response }) => respondToQuit(request, response === 1),
@@ -96,14 +104,26 @@ function start() {
   const root = join(profile, 'thread')
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const files = attachmentStore(root)
+  const db = new History(join(root, 'history.sqlite'))
+  const vault = providerVault(db, safeStorage)
+  const providers = createProviders({
+    root,
+    env: cliEnvironment(),
+    vault,
+    load: () => db.value('providers'),
+    save: (value) => db.setValue('providers', value),
+    pi: () => catalog(root),
+    inUse: (id): boolean => chat.usesProvider(id),
+    onBindingChanged: () => chat.providersChanged(),
+  })
   const chat = new Workspace(
-    new History(join(root, 'history.sqlite')),
+    db,
     loadKernel(join(__dirname, 'turn.wasm')),
-    piHarness(root, async (tool, detail) => {
+    providerHarness(root, providers, async (tool, detail) => {
       if (!window || window.isDestroyed() || quitting || detail.length > 8000) return false
       const result = await dialog.showMessageBox(window, {
         type: 'question',
-        message: 'Pi に ' + tool + ' の実行を許可しますか？',
+        message: tool + ' の実行を許可しますか？',
         detail,
         buttons: ['許可しない', '今回のみ許可'],
         defaultId: 0,
@@ -114,8 +134,23 @@ function start() {
     (turn) => {
       if (window && !window.isDestroyed()) window.webContents.send('thread:turn', turn)
     },
+    {
+      memoryRoot: join(root, 'memory'),
+      changed(view) {
+        if (window && !window.isDestroyed()) window.webContents.send('thread:delegations', view)
+      },
+    },
   )
   workspace = chat
+  let firstInventory: ReturnType<typeof providers.list> | undefined
+  function initializeProviders() {
+    return (firstInventory ??= providers.initial().catch((error) => {
+      firstInventory = undefined
+      throw error
+    }))
+  }
+  const projects = projectRegistration(chat)
+  closeProjects = projects.close
 
   ipcMain.handle('quit:ready', (event) => {
     authorize(event)
@@ -130,26 +165,74 @@ function start() {
     authorize(event)
     return chat.list()
   })
-  let listing: ReturnType<typeof catalog> | undefined
+  ipcMain.handle('thread:role-settings', (event) => {
+    authorize(event)
+    return chat.roleSettings()
+  })
+  ipcMain.handle('thread:update-role-settings', (event, change) => {
+    authorize(event)
+    return chat.updateRoleSettings(change)
+  })
+  ipcMain.handle('thread:model', (event, id, selection) => {
+    authorize(event)
+    return chat.setThreadModel(id, selection)
+  })
+  ipcMain.handle('thread:consult', (event, id) => {
+    authorize(event)
+    chat.consult(id)
+  })
+  ipcMain.handle('thread:delegations', (event) => {
+    authorize(event)
+    return chat.delegations()
+  })
+  ipcMain.handle('thread:respond', (event, action) => {
+    authorize(event)
+    return chat.respond(action)
+  })
+  ipcMain.handle('providers:list', (event, refresh: unknown) => {
+    authorize(event)
+    return refresh || firstInventory ? providers.list(refresh === true) : initializeProviders()
+  })
+  ipcMain.handle('providers:update', (event, change) => {
+    authorize(event)
+    return providers.update(change)
+  })
   ipcMain.handle('thread:catalog', async (event) => {
     authorize(event)
     try {
-      return await (listing ??= catalog(root))
+      return providerCatalog(await providers.list())
     } catch {
       return { models: [] }
-    } finally {
-      listing = undefined
     }
   })
-  ipcMain.handle('thread:project', async (event) => {
+  ipcMain.handle('projects:browse', async (event) => {
     authorize(event)
-    const result = await dialog.showOpenDialog(window!, {
-      title: 'プロジェクトを開く',
+    const defaultPath = await projects.initialFolder(chat.roleSettings().startFolder)
+    if (quitting || !window || window.isDestroyed()) return null
+    const result = await dialog.showOpenDialog(window, {
+      title: 'プロジェクトフォルダを選択',
+      defaultPath,
       properties: ['openDirectory'],
     })
     const folder = result.filePaths[0]
     if (result.canceled || !folder || quitting) return null
-    return chat.project(folder)
+    return folder
+  })
+  ipcMain.handle('projects:catalog', (event) => {
+    authorize(event)
+    return projects.catalog()
+  })
+  ipcMain.handle('projects:add', (event, request: unknown) => {
+    authorize(event)
+    return projects.add(request)
+  })
+  ipcMain.handle('projects:manage', (event, change: unknown) => {
+    authorize(event)
+    return projects.manage(change)
+  })
+  ipcMain.handle('projects:cancel', (event) => {
+    authorize(event)
+    return projects.cancel()
   })
   ipcMain.handle('thread:create', (event, scope) => {
     authorize(event)
@@ -171,11 +254,38 @@ function start() {
       throw new Error('添付を保存できませんでした。保存先を確認してください。')
     }
   })
-  ipcMain.handle('thread:send', (event, threadId, text, after, options) => {
-    authorize(event)
-    if (activePrompt !== undefined) return { ok: false, error: '終了の確認を閉じてから送信してください。' }
-    return files.send(options, () => chat.send(threadId, text, after, options))
-  })
+  ipcMain.handle(
+    'thread:send',
+    async (event, threadId, text, after, options, temporaryPermission, messageId, delivery) => {
+      authorize(event)
+      try {
+        const initial = await initializeProviders()
+        if (
+          !options?.selection &&
+          !providers.current() &&
+          initial.entries.some((entry) => entry.status === 'checking')
+        ) {
+          await providers.list()
+          if (!providers.current())
+            return {
+              ok: false,
+              error: '利用できるモデルがありません。「接続先とモデル」で確認してください。',
+            }
+        }
+      } catch {
+        return { ok: false, error: '接続先を読み込めません。接続先とモデルの設定を確認してください。' }
+      }
+      if (quitting) return { ok: false, error: 'アプリを終了しています。' }
+      if (activePrompt !== undefined) return { ok: false, error: '終了の確認を閉じてから送信してください。' }
+      if (typeof text !== 'string' || (options !== undefined && !validOptions(options)))
+        return { ok: false, error: '送信内容と設定を確認してください。' }
+      if (!vault.safeInput(text, options))
+        return { ok: false, error: '保存した認証情報が送信内容に含まれていないか確認してください。' }
+      return files.send(options, () =>
+        chat.send(threadId, text, after, options, temporaryPermission, messageId, delivery),
+      )
+    },
+  )
   ipcMain.handle('thread:stop', (event, threadId, turnId) => {
     authorize(event)
     return chat.stop(threadId, turnId)
@@ -242,6 +352,7 @@ function start() {
     if (promptReady) activePrompt = undefined
     promptReady = false
     files.reset()
+    void projects.cancel()
   }
   win.webContents.on('did-start-loading', resetPrompt)
   win.webContents.on('render-process-gone', resetPrompt)

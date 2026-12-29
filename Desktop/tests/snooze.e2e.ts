@@ -72,7 +72,7 @@ test(
       await page.getByRole('tab', { name: '確認してほしいこと', selected: true }).waitFor()
       await button(page, '片付ける').waitFor()
       assert.equal(
-        readFileSync(join(profile, 'thread', 'requests'), 'utf8').trim(),
+        readFileSync(join(profile, 'thread', 'workspace', 'requests'), 'utf8').trim(),
         JSON.stringify('確認してほしいこと'),
       )
       assert.deepEqual(errors, [])
