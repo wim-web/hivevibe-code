@@ -1,26 +1,103 @@
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { dirname, isAbsolute } from 'node:path'
 import { cliEnvironment } from './cli-environment.ts'
-import { ConversationError } from './harness.ts'
+import { ConversationError, type Steer, type SteerStatus } from './harness.ts'
 
 export type RecordValue = Record<string, unknown>
 export function isRecord(x: unknown): x is RecordValue {
   return typeof x === 'object' && x !== null && !Array.isArray(x)
 }
 
+// Pi's "queued" response does not guarantee delivery (rpc-commands.md, steer).
+export class Steering {
+  private pending?: {
+    id: string
+    message: string
+    queued: boolean
+    seen: boolean
+    receipt: Parameters<Steer>[1]
+  }
+
+  submit(
+    send: (command: RecordValue) => boolean,
+    input: Parameters<Steer>[0],
+    receipt: Parameters<Steer>[1],
+  ) {
+    if (this.pending) return false
+    const id = randomUUID()
+    const message = 'HVC 軌道修正（版 ' + input.version + '・' + id + '）\n' + input.text
+    this.pending = { id, message, queued: false, seen: false, receipt }
+    if (send({ id, type: 'steer', message })) return true
+    this.pending = undefined
+    return false
+  }
+
+  response(record: RecordValue) {
+    const pending = this.pending
+    if (!pending || record.id !== pending.id) return
+    if (record.success === true && isRecord(record.data) && record.data.disposition === 'queued') {
+      pending.queued = true
+      if (pending.seen) this.finish('received')
+    } else {
+      this.finish(
+        !pending.seen &&
+          (record.success === false || (isRecord(record.data) && record.data.disposition === 'handled'))
+          ? 'rejected'
+          : 'uncertain',
+      )
+    }
+  }
+
+  userMessage(content: unknown) {
+    const pending = this.pending
+    if (!pending || pending.seen) return false
+    const text =
+      Array.isArray(content) && content.length === 1 && isRecord(content[0]) && content[0].type === 'text'
+        ? content[0].text
+        : content
+    if (text !== pending.message) return false
+    pending.seen = true
+    if (pending.queued) this.finish('received')
+    return true
+  }
+
+  get awaitingResponse() {
+    return !!this.pending && !this.pending.queued
+  }
+
+  finish(status: SteerStatus) {
+    const pending = this.pending
+    this.pending = undefined
+    pending?.receipt(status)
+  }
+}
+
 interface RpcOptions {
   cwd: string
   file: string
+  binary?: string
+  credential?: { name: string; value: string }
   args?: string[]
-  tools?: boolean
+  tools?: readonly string[]
+  spawned?(pid: number): void
   signal: AbortSignal
-  receive: (event: RecordValue, send: (command: RecordValue) => void) => 'done' | void
+  receive: (event: RecordValue, send: (command: RecordValue) => boolean) => 'done' | void
 }
 
 // Pi session events have no command ID. One process per Turn binds even late
 // notifications to their original Turn and gives each attempt a private file.
-export function runRpc({ cwd, file, signal, receive, args = [], tools = false }: RpcOptions): Promise<void> {
-  const binary = process.env.HVC_PI_BINARY || 'pi'
+export function runRpc({
+  cwd,
+  file,
+  signal,
+  receive,
+  args = [],
+  tools = [],
+  spawned,
+  binary = process.env.HVC_PI_BINARY || 'pi',
+  credential,
+}: RpcOptions): Promise<void> {
   if (binary !== 'pi' && !isAbsolute(binary))
     throw new ConversationError('Piの実行ファイルは絶対パスで指定してください。')
   signal.throwIfAborted()
@@ -34,7 +111,7 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
       '--session-dir',
       dirname(file),
       '--offline',
-      ...(tools ? ['--tools', 'read,edit,write,bash'] : ['--no-tools']),
+      ...(tools.length ? ['--tools', tools.join(',')] : ['--no-tools']),
       ...args,
       '--no-mcp',
       '--no-extensions',
@@ -45,7 +122,11 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
     ],
     {
       cwd,
-      env: { ...cliEnvironment(), PI_TELEMETRY: '0' },
+      env: {
+        ...cliEnvironment(),
+        PI_TELEMETRY: '0',
+        ...(credential ? { PI_CODING_AGENT_DIR: dirname(file), [credential.name]: credential.value } : {}),
+      },
       stdio: ['pipe', 'pipe', 'ignore'],
       detached: process.platform !== 'win32',
     },
@@ -57,6 +138,7 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
     let drainTimer: NodeJS.Timeout | undefined
     const timeout = () => finish(new ConversationError('Piの応答が途切れました。接続を確認してください。'))
     let deadline = setTimeout(timeout, 30_000)
+    const confirmations = new Set<unknown>()
 
     function terminate() {
       if (!child.pid) return
@@ -78,7 +160,16 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
     }
 
     function send(command: RecordValue) {
-      if (!closing) child.stdin.write(JSON.stringify(command) + '\n')
+      if (closing) return false
+      if (
+        command.type === 'extension_ui_response' &&
+        confirmations.delete(command.id) &&
+        !confirmations.size
+      ) {
+        deadline = setTimeout(timeout, 180_000)
+      }
+      child.stdin.write(JSON.stringify(command) + '\n')
+      return true
     }
     function cancel() {
       send({ id: 'stop', type: 'abort' })
@@ -124,7 +215,13 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
           buffer = buffer.slice(end + 1)
           if (!isRecord(record) || typeof record.type !== 'string') throw new Error()
           clearTimeout(deadline)
-          deadline = setTimeout(timeout, 180_000)
+          if (record.type === 'extension_ui_request' && record.method === 'confirm') {
+            if (typeof record.id !== 'string' || !record.id || confirmations.has(record.id)) throw new Error()
+            confirmations.add(record.id)
+          }
+          if (!confirmations.size) deadline = setTimeout(timeout, 180_000)
+          else if (record.type === 'agent_settled')
+            throw new ConversationError('操作の確認中に実行が終了しました。')
           if (receive(record, send) === 'done') finish()
         }
       } catch (error) {
@@ -135,6 +232,11 @@ export function runRpc({ cwd, file, signal, receive, args = [], tools = false }:
         )
       }
     })
-    send({ id: 'state', type: 'get_state' })
+    try {
+      if (child.pid) spawned?.(child.pid)
+      send({ id: 'state', type: 'get_state' })
+    } catch {
+      finish(new ConversationError('実行情報を保存できませんでした。'))
+    }
   })
 }

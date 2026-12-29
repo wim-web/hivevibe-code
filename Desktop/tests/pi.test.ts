@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { Progress } from '../src/host/harness.ts'
+import type { Progress, RunPolicy } from '../src/host/harness.ts'
 import { piHarness } from '../src/host/pi.ts'
 
 function fixture(t: TestContext, binary = resolve('tests/pi-fixture.mjs')) {
@@ -200,3 +200,116 @@ test('Pi gets the saved path of an arbitrary binary attachment, never an image o
   assert.deepEqual(requests, [expected, expected])
   assert.deepEqual(readFileSync(path), Buffer.from([80, 75, 0, 1, 255]))
 })
+
+test('chat-only Pi reads indexed memory through the host and receives no filesystem tools', async (t) => {
+  const { dir, harness } = fixture(t)
+  const { ScopedMemory, memoryInstructions } = await import('../src/host/memory.ts')
+  const wasm = new WebAssembly.Module(readFileSync(new URL('../dist/turn.wasm', import.meta.url)))
+  const memory = new ScopedMemory(new WebAssembly.Instance(wasm).exports, join(dir, 'memory'))
+  const scope = { role: 'task', project: dir } as const
+  const assistant = { role: 'assistant' } as const
+  assert.equal(
+    memory.compareAndSave(scope, memory.read(scope), [
+      { action: 'decide', key: 'inbox-filters', text: 'FULL NOTE BODY' },
+    ]).ok,
+    true,
+  )
+  assert.equal(
+    memory.compareAndSave(assistant, memory.read(assistant), [
+      { action: 'decide', key: 'private', text: 'OTHER SCOPE BODY' },
+    ]).ok,
+    true,
+  )
+
+  const basis = memory.read(scope)
+  let result = ''
+  await harness.run({
+    prompt: 'memory-check',
+    scope,
+    session: undefined,
+    signal: new AbortController().signal,
+    options: { permission: 'chat', files: [] },
+    progress: (update) => {
+      if (update.type === 'reply') result = update.text
+    },
+    policy: {
+      system: memoryInstructions(basis),
+      readOnly: false,
+      readMemory: (target) => memory.readDetail(scope, basis, target),
+      authorize: async () => assert.fail('memory reads do not request permission for filesystem tools'),
+    },
+  })
+  assert.deepEqual(JSON.parse(result), [
+    {
+      ok: true,
+      detail: {
+        key: 'inbox-filters',
+        topic: 'inbox filters',
+        version: 1,
+        status: 'decision',
+        text: 'FULL NOTE BODY',
+      },
+    },
+    { ok: false, reason: 'invalid' },
+    { ok: false, reason: 'invalid' },
+  ])
+  assert.equal(memory.compareAndSave(scope, basis, [{ action: 'forget', key: 'inbox-filters' }]).ok, true)
+})
+
+function managed(
+  harness: ReturnType<typeof piHarness>,
+  prompt: string,
+  started: NonNullable<RunPolicy['started']>,
+  replies: string[] = [],
+) {
+  return harness.run({
+    prompt,
+    session: undefined,
+    signal: new AbortController().signal,
+    policy: { system: '', readOnly: true, authorize: async () => false, started },
+    progress(event) {
+      if (event.type === 'reply') replies.push(event.text)
+    },
+  })
+}
+
+for (const prompt of ['reverse', 'queued', 'handled', 'only-event', 'only-ack', 'wrong-id']) {
+  test('a managed Pi start requires both pieces of evidence: ' + prompt, async (t) => {
+    const { harness } = fixture(t)
+    let starts = 0
+    const run = managed(harness, prompt, () => {
+      starts++
+    })
+    if (prompt === 'reverse') await run
+    else await assert.rejects(run, prompt === 'handled' ? /コマンド/ : /確認できません/)
+    assert.equal(starts, Number(prompt === 'reverse'))
+  })
+}
+
+for (const scenario of ['normal', 'late-ack', 'refuse', 'lost', 'stale']) {
+  test('Pi correlates steering with a fresh user and assistant message: ' + scenario, async (t) => {
+    const { harness, dir } = fixture(t)
+    const replies: string[] = []
+    const statuses: string[] = []
+    const run = managed(
+      harness,
+      'steer-' + scenario,
+      (steer) => {
+        assert.ok(steer?.({ messageId: 'm', version: 2, text: 'JPEG' }, (status) => statuses.push(status)))
+      },
+      replies,
+    )
+    if (scenario === 'stale') await assert.rejects(run, /完了しません/)
+    else await run
+    assert.equal(
+      JSON.parse(readFileSync(join(dir, 'steers'), 'utf8'))
+        .split('\n')
+        .at(-1),
+      'JPEG',
+    )
+    assert.deepEqual(statuses, [
+      scenario === 'refuse' ? 'rejected' : scenario === 'lost' ? 'uncertain' : 'received',
+    ])
+    if (scenario === 'normal' || scenario === 'late-ack') assert.equal(replies.at(-1), 'corrected answer')
+  })
+}

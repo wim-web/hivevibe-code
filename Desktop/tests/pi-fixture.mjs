@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -44,8 +45,26 @@ const assistant = (text, reason, error) =>
     },
   })
 
-async function receive({ type, id, message }) {
+let steerScenario
+const hooks = new Map()
+const tools = new Map()
+const responses = new Map()
+function bridge(title, placeholder) {
+  return new Promise((resolve) => {
+    const id = 'fixture-input-' + responses.size
+    responses.set(id, resolve)
+    event({ type: 'extension_ui_request', method: 'input', id, title, placeholder })
+  })
+}
+
+async function receive({ type, id, message, value, confirmed }) {
   const response = (data) => event({ id, type: 'response', command: type, success: true, data })
+  if (type === 'extension_ui_response') {
+    const respond = responses.get(id)
+    responses.delete(id)
+    respond?.(confirmed ?? value)
+    return
+  }
   if (type === 'get_available_models') {
     response({ models })
     return
@@ -53,16 +72,18 @@ async function receive({ type, id, message }) {
   if (type === 'get_state') {
     if (args.includes('-e')) {
       const extension = await import(args[args.indexOf('-e') + 1])
-      const events = {}
-      extension.default({ on: (name, callback) => (events[name] = callback) })
-      events.session_start(
+      extension.default({
+        on: (name, callback) => hooks.set(name, callback),
+        registerTool: (tool) => tools.set(tool.name, tool),
+      })
+      hooks.get('session_start')(
         {},
         { ui: { notify: (message) => event({ type: 'extension_ui_request', method: 'notify', message }) } },
       )
-      if (events.before_provider_request)
+      if (hooks.has('before_provider_request'))
         appendFileSync(
           'tiers',
-          JSON.stringify(events.before_provider_request({ payload: { model: model.id } })) + '\n',
+          JSON.stringify(hooks.get('before_provider_request')({ payload: { model: model.id } })) + '\n',
         )
     }
     response({
@@ -76,6 +97,29 @@ async function receive({ type, id, message }) {
     appendFileSync('aborts', 'abort\n')
     response({})
     process.exit(0)
+  }
+  if (type === 'steer') {
+    appendFileSync('steers', JSON.stringify(message) + '\n')
+    const queued = () => response({ disposition: 'queued' })
+    const user = () =>
+      event({ type: 'message_start', message: { role: 'user', content: [{ type: 'text', text: message }] } })
+    if (steerScenario === 'refuse')
+      event({ type: 'response', command: type, id, success: false, error: 'refused' })
+    else if (steerScenario === 'late-ack') user()
+    else queued()
+    assistant('old answer', 'stop')
+    event({ type: 'queue_update', steering: [], followUp: [] })
+    if (steerScenario !== 'refuse' && steerScenario !== 'lost') {
+      if (steerScenario !== 'late-ack') user()
+      if (steerScenario !== 'stale') {
+        event({ type: 'message_start', message: { role: 'assistant' } })
+        assistant('corrected answer', 'stop')
+      }
+    }
+    writeFileSync(file, JSON.stringify([...history, message]))
+    event({ type: 'agent_settled', aborted: false })
+    if (steerScenario === 'late-ack') queued()
+    return
   }
   if (type !== 'prompt') process.exit(2)
   appendFileSync('requests', JSON.stringify(message) + '\n')
@@ -92,8 +136,25 @@ async function receive({ type, id, message }) {
     event({ type: 'response', command: type, id, success: false, error: '401 CLI_PRIVATE_DATA' })
     return
   }
-  response({ disposition: 'started' })
-  event({ type: 'agent_start' })
+  if (['reverse', 'queued', 'handled', 'only-event', 'wrong-id'].includes(message))
+    event({ type: 'agent_start' })
+  if (message === 'wrong-id')
+    event({
+      id: 'other',
+      type: 'response',
+      command: 'prompt',
+      success: true,
+      data: { disposition: 'started' },
+    })
+  if (message !== 'only-event' && message !== 'wrong-id') {
+    response({ disposition: message === 'queued' || message === 'handled' ? message : 'started' })
+  }
+  if (message !== 'only-ack') event({ type: 'agent_start' })
+  if (message.startsWith('steer-')) {
+    steerScenario = message.slice(6)
+    return
+  }
+  if (message === 'only-event' || message === 'wrong-id') process.exit(1)
   event({ type: 'message_start', message: { role: 'assistant' } })
   if (message === 'fail' || message === 'retry') {
     assistant('', 'error', '429 CLI_PRIVATE_DATA')
@@ -131,6 +192,43 @@ async function receive({ type, id, message }) {
     await pause(140)
   }
   let text = '受信 ' + message
+  if (message === 'pending-confirmation') {
+    const ui = {
+      confirm: (title, payload) =>
+        new Promise((resolve) => {
+          responses.set('operation', resolve)
+          event({ type: 'extension_ui_request', method: 'confirm', id: 'operation', title, message: payload })
+        }),
+    }
+    const result = await hooks.get('tool_call')({ toolName: 'read', input: { path: 'README' } }, { ui })
+    text = result?.block ? 'denied' : 'approved'
+  }
+  if (message === 'memory-check') {
+    const tool = tools.get('hvc_read_memory')
+    assert.ok(tool)
+    assert.equal(args[args.indexOf('--tools') + 1], 'hvc_read_memory')
+    assert.ok(args.includes('--no-mcp') && args.includes('--no-extensions'))
+    const system = hooks.get('before_agent_start')({ systemPrompt: 'base' }).systemPrompt
+    assert.match(system, /inbox-filters/)
+    assert.doesNotMatch(system, /FULL NOTE BODY|OTHER SCOPE BODY/)
+    const gate = hooks.get('tool_call')
+    for (const toolName of ['read', 'bash', 'edit', 'write'])
+      assert.equal((await gate({ toolName }, {})).block, true)
+    assert.equal(await gate({ toolName: tool.name }, {}), undefined)
+
+    assistant('', 'toolUse')
+    const result = await tool.execute('test', { key: 'inbox-filters', version: 1 }, undefined, undefined, {
+      ui: { input: bridge },
+    })
+    const foreign = await bridge(tool.name, JSON.stringify({ key: 'private', version: 1 }))
+    const path = await bridge(
+      tool.name,
+      JSON.stringify({ key: 'inbox-filters', version: 1, path: '../leak' }),
+    )
+    assert.equal(await bridge('unrelated', '{}'), undefined)
+    text = JSON.stringify([JSON.parse(result.content[0].text), JSON.parse(foreign), JSON.parse(path)])
+    event({ type: 'message_start', message: { role: 'assistant' } })
+  }
   if (message === 'こんにちは') text = 'わかりました。取りかかります。'
   if (message === 'context') text = history.join(' → ')
   if (message === 'long') text = '1行目\n\n' + '長い会話の段落です。\n\n'.repeat(65)
