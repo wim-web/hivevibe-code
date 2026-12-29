@@ -8,6 +8,7 @@ import {
   type Progress,
   type RunPolicy,
 } from './harness.ts'
+import { LiveQuestions } from './live-questions.ts'
 import type { ThreadHistory } from './history.ts'
 import type { Decide, TurnEvent } from './kernel.ts'
 
@@ -17,11 +18,16 @@ const rejected: CommandResult = {
   error: '会話の状態が変わりました。最新の発言を確認してください。',
 }
 
+function publicProgress(text: string) {
+  const boundary = text.search(/\{|```|~~~|(?:^|\n)[ \t]*(?:`{1,2}|~{1,2})$/)
+  return (boundary < 0 ? text : text.slice(0, boundary)).trimEnd()
+}
+
 export interface Invocation {
   relay?: Turn['relay']
   policy: RunPolicy
   admitted(): void
-  projectReply(raw: string): string
+  projectReply(raw: string, questions?: string): string
   onHarnessExit(turn: Turn, uncertain?: boolean): void
 }
 
@@ -31,6 +37,11 @@ export class Conversation {
   private readonly harness: Harness
   private readonly publish: (turn: Turn) => void
   private readonly pending = new Set<Promise<void>>()
+  private readonly questions = new LiveQuestions(() => {
+    if (this.last?.live && this.last.live.question !== this.questions.current) {
+      this.broadcast({ ...this.last, live: { ...this.last.live, question: this.questions.current } })
+    }
+  })
   private last: Turn | undefined
   private active?: AbortController
   private unsaved = false
@@ -73,7 +84,7 @@ export class Conversation {
 
   read(): Thread {
     const thread = this.history.read()
-    if (this.unsaved && this.last) thread.turns[thread.turns.length - 1] = this.last
+    if (this.last && (this.unsaved || this.last.live)) thread.turns[thread.turns.length - 1] = this.last
     return thread
   }
 
@@ -106,6 +117,7 @@ export class Conversation {
       return { ok: false, error: storageError }
     }
     this.unsaved = false
+    turn.live = { startedAt: Date.now() }
     this.last = turn
     this.active = new AbortController()
     this.publish(turn)
@@ -133,20 +145,41 @@ export class Conversation {
         policy: invocation?.policy,
         session,
         signal,
+        ask: (questions, requestSignal) =>
+          this.last?.id === id && this.last.live
+            ? this.questions.ask(questions, requestSignal ? AbortSignal.any([signal, requestSignal]) : signal)
+            : Promise.resolve({ status: 'cancelled' }),
         progress: (event) => {
+          if (signal.aborted || this.last?.id !== id) return
           const { type, text, model } = event
-          if (invocation) {
-            if (type === 'reply') proposal = event
+          const agent = { harness: turn.agent.harness, model }
+          if (type === 'reply' && invocation) {
+            proposal = event
             return
           }
-          this.advance(id, type, {
-            reply: text ? { role: 'assistant', text } : null,
-            agent: { harness: turn.agent.harness, model },
-          })
+          const reply = text ? { role: 'assistant' as const, text } : null
+          if (type === 'update') {
+            if (!this.last.live) return
+            const live = {
+              ...this.last.live,
+              activity: event.activity,
+              text: invocation ? publicProgress(text) || undefined : undefined,
+            }
+            if (!invocation && (this.last.reply?.text !== reply?.text || this.last.agent.model !== model))
+              this.advance(id, type, { live, reply, agent })
+            else if (
+              this.last.live.activity !== live.activity ||
+              this.last.live.text !== live.text ||
+              this.last.agent.model !== model
+            )
+              this.broadcast({ ...this.last, live, agent })
+            return
+          }
+          this.advance(id, type, { reply, agent })
         },
       })
       if (invocation && proposal && !signal.aborted && this.last?.id === id && this.running) {
-        const text = invocation.projectReply(proposal.text)
+        const text = invocation.projectReply(proposal.text, proposal.questions)
         this.advance(id, 'reply', {
           reply: text ? { role: 'assistant', text } : null,
           agent: { harness: turn.agent.harness, model: proposal.model },
@@ -170,7 +203,7 @@ export class Conversation {
   private advance(
     id: number,
     event: Exclude<TurnEvent, 'start'>,
-    changes: Partial<Pick<Turn, 'reply' | 'agent' | 'error'>>,
+    changes: Partial<Pick<Turn, 'reply' | 'agent' | 'error' | 'live'>>,
     session?: Uint8Array,
   ) {
     const phase = this.decide(this.last, id, event, changes.reply?.text)
@@ -185,11 +218,23 @@ export class Conversation {
       this.unsaved = true
       this.active?.abort()
     }
+    if (next.phase !== 'running') delete next.live
+    this.broadcast(next)
+    if (!next.live) this.questions.cancel()
+    return true
+  }
+
+  private broadcast(next: Turn) {
     this.last = next
     // The first event and explicit transcript reads already carry the attachments.
     // Avoid cloning megabytes of file contents for each text delta.
     this.publish(next.options?.files.length ? { ...next, options: undefined } : next)
-    return true
+  }
+
+  answer(turnId: number, requestId: string, values: unknown): CommandResult {
+    if (this.last?.id !== turnId || !this.last.live || !this.questions.answer(requestId, values))
+      return rejected
+    return { ok: true }
   }
 
   stop(id: number): CommandResult {

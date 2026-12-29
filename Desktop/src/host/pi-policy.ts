@@ -2,15 +2,17 @@ import type { Permission } from '../settings.ts'
 import type { RunPolicy } from './harness.ts'
 import { memoryReadTool } from './memory.ts'
 
-// Loaded explicitly for this process only. Automatic extension loading stays off.
 // The host waits for session_start before letting a prompt reach the agent.
 export function policy(
   permission: Permission,
   fast: boolean,
   run?: Pick<RunPolicy, 'system' | 'readOnly' | 'readMemory'>,
   inspect = false,
+  credentialProvider?: string,
+  extensionId?: string,
 ) {
-  return `export default function(pi) {
+  return `${credentialProvider ? "import { createReadStream } from 'node:fs'" : ''}
+export default function(pi) {
  const permission=${JSON.stringify(permission)}
  const managed=${!!run}
  ${
@@ -49,17 +51,39 @@ export function policy(
  })`
      : ''
  }
- ${run ? `pi.on('before_agent_start',event=>({systemPrompt:event.systemPrompt+'\\n\\n'+${JSON.stringify(run.system)}}))` : ''}
+ ${
+   run?.system
+     ? `pi.on('before_agent_start',({systemPromptOptions: options})=>{
+     const instructions=${JSON.stringify(run.system)}
+     options.appendSystemPrompt=[options.appendSystemPrompt,instructions].filter(Boolean).join('\\n\\n')
+     if(options.forceSystemPrompt!==undefined)return {systemPrompt:options.forceSystemPrompt+'\\n\\n'+instructions}
+   })`
+     : ''
+ }
  pi.on('tool_call',async(event,ctx)=>{
    ${inspect ? "if(event.toolName==='inspect')return" : ''}
    ${run?.readMemory ? 'if(event.toolName===memoryTool)return' : ''}
-   if(permission==='chat'||(${!!run?.readOnly} && event.toolName!=='read'))return {block:true,terminate:true,reason:'Tools disabled'}
+   if(permission==='chat'||(${!!run?.readOnly} && !['read','grep','find','ls'].includes(event.toolName)))return {block:true,terminate:true,reason:'Tools disabled'}
    if(!managed && permission==='full')return
-   if(!managed && permission==='edit'&&['read','write','edit'].includes(event.toolName))return
-   const ok=await ctx.ui.confirm(event.toolName,JSON.stringify(event.input,null,2))
+   if(!managed && permission==='edit'&&['read','grep','find','ls','write','edit'].includes(event.toolName))return
+   const ok=await ctx.ui.confirm(${JSON.stringify(extensionId ? extensionId + ':' : '')}+event.toolName,JSON.stringify(event.input,null,2))
    if(!ok)return {block:true,reason:'User declined this action'}
  })
  ${fast ? `pi.on('before_provider_request',event=>({...event.payload,service_tier:'priority'}))` : ''}
- pi.on('session_start',(_,ctx)=>ctx.ui.notify('hvc-policy-ready','info'))
+ pi.on('session_start',async(_,ctx)=>{
+   ${
+     credentialProvider
+       ? `try {
+       const parts=[]
+       for await(const part of createReadStream('',{fd:3}))parts.push(part)
+       await ctx.modelRegistry.runtime.setRuntimeApiKey(${JSON.stringify(credentialProvider)}, Buffer.concat(parts).toString('utf8'))
+     } catch {
+       ctx.ui.notify('hvc-credential-failed','error')
+       return
+     }`
+       : ''
+   }
+   ctx.ui.notify(${JSON.stringify(extensionId ?? 'hvc-policy-ready')},'info')
+ })
 }`
 }

@@ -291,6 +291,25 @@ function start() {
       )
     },
   )
+  ipcMain.handle('thread:answer', (event, threadId, turnId, requestId, values) => {
+    authorize(event)
+    if (
+      values !== null &&
+      (!Array.isArray(values) ||
+        values.length > 12 ||
+        !values.every((answer: unknown) => {
+          const parts = Array.isArray(answer) ? answer : [answer]
+          return (
+            parts.length <= 100 &&
+            parts.every(
+              (text: unknown) => typeof text === 'string' && text.length <= 4000 && vault.safeInput(text),
+            )
+          )
+        }))
+    )
+      return { ok: false, error: '回答の内容を確認してください。' }
+    return chat.answer(threadId, turnId, requestId, values)
+  })
   ipcMain.handle('thread:stop', (event, threadId, turnId) => {
     authorize(event)
     return chat.stop(threadId, turnId)

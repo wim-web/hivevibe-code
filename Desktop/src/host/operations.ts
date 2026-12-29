@@ -16,10 +16,16 @@ import {
 import { transitions } from './assignments.ts'
 import type { ReviewContext } from './owner-scope.ts'
 
+const readers = new Set(['read', 'grep', 'ls', 'find'])
+
 function permissionFor(permission: Permission, tool: string, readOnly: boolean) {
-  const available = readOnly ? ['read', 'inspect'] : ['read', 'edit', 'write', 'bash']
-  if (permission === 'chat' || !available.includes(tool)) return 'deny'
-  if (permission === 'full' || (permission === 'edit' && tool !== 'bash' && tool !== 'inspect'))
+  if (permission === 'chat' || !tool) return 'deny'
+  if (readOnly && !readers.has(tool) && tool !== 'inspect') return 'deny'
+  if (!readOnly && tool === 'inspect') return 'deny'
+  if (
+    permission === 'full' ||
+    (permission === 'edit' && (readers.has(tool) || tool === 'write' || tool === 'edit'))
+  )
     return 'allow'
   return 'ask'
 }
@@ -77,13 +83,13 @@ export class Operations {
     return { r, d, w }
   }
 
-  private active(a: Attempt, tool: string) {
+  private active(a: Attempt, tool: string, watchingSession = false) {
     const current = this.state.active.find((run) => run.threadId === a.threadId)
     if (current?.id !== a.id || current.slot.phase !== 2 || current.recovery !== 0) return false
     if (!a.requestId) return true
     const { r, d, w } = this.work(a)
     if (!r || !d || r.published || r.cancelled || r.paused || r.scopeQuestion || d.stopped) return false
-    const read = tool === 'read' || tool === 'inspect'
+    const read = readers.has(tool) || tool === 'inspect'
     if (pendingDecision(this.control, r, d, a.workId) && !(read && (a.probe || a.purpose === 'assess')))
       return false
     if (
@@ -96,19 +102,24 @@ export class Operations {
         (!(w && revisedWrite(d, w)) && (d.brief.access === 'read' || w?.readOnly)))
     )
       return false
-    return (
-      !a.workId ||
-      (!!w &&
-        !w.cancel &&
-        w.version === a.version &&
-        (!a.review || (!w.cancelReview && w.review?.phase === 3)))
-    )
+    if (!a.workId) return true
+    if (!w || w.cancel || (a.review && w.cancelReview)) return false
+    if (watchingSession) {
+      const pending = (a.review ? w.review : w)?.queued?.[0]
+      if (
+        pending?.steering === 'sending' &&
+        pending.steeringAttemptId === a.id &&
+        pending.version === w.version
+      )
+        return true
+    }
+    return w.version === a.version && (!a.review || w.review?.phase === 3)
   }
 
   // Native tools run inside the provider process. Revoking the attempt must
   // also stop that process, since there is no per-command callback to reject.
   watchNative(a: Attempt, readOnly: boolean, currentSettings: () => boolean, revoke: () => void) {
-    const valid = () => currentSettings() && this.active(a, readOnly ? 'read' : 'bash')
+    const valid = () => currentSettings() && this.active(a, readOnly ? 'read' : 'bash', true)
     if (!valid()) return revoke()
     this.native.set(a.id, { valid, revoke })
   }

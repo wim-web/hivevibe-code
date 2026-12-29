@@ -11,8 +11,30 @@ await Promise.all([
     outExtension: { '.js': '.cjs' },
     bundle: true,
     external: ['electron'],
+    plugins: [
+      {
+        name: 'claude-sdk-esm',
+        setup(ctx) {
+          ctx.onResolve({ filter: /^\.\/agents\/claude-agent\.ts$/ }, () => ({
+            path: './claude-agent.mjs',
+            external: true,
+          }))
+        },
+      },
+    ],
     platform: 'node',
     format: 'cjs',
+    target: 'node24',
+  }),
+  build({
+    entryPoints: ['src/host/agents/claude-agent.ts'],
+    outfile: 'dist/claude-agent.mjs',
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    banner: {
+      js: "import {createRequire as hvcRequire} from 'node:module'; const require=hvcRequire(import.meta.url);",
+    },
     target: 'node24',
   }),
   build({

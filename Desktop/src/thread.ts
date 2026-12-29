@@ -16,6 +16,12 @@ export interface Message<Role extends 'user' | 'assistant'> {
 
 export type Phase = 'running' | 'answered' | 'completed' | 'cancelled' | 'failed'
 
+export interface PendingQuestion {
+  id: string
+  questions: import('./host/agents/agent-adapter.ts').Question[]
+}
+export type QuestionValues = (string | string[])[] | null
+
 export interface Turn {
   id: number
   relay?: { requestId: string; from: 'assistant' | 'coordinator' | 'system' }
@@ -24,6 +30,7 @@ export interface Turn {
   prompt: Message<'user'>
   reply: Message<'assistant'> | null
   phase: Phase
+  live?: { startedAt: number; text?: string; activity?: string; question?: PendingQuestion }
   error: string | null
 }
 
@@ -143,6 +150,12 @@ export interface ThreadBridge {
     temporaryPermission?: Permission,
     messageId?: string,
     delivery?: TaskDelivery,
+  ): Promise<CommandResult>
+  answer?(
+    threadId: ThreadId,
+    turnId: number,
+    requestId: string,
+    values: QuestionValues,
   ): Promise<CommandResult>
   stop(threadId: ThreadId, turnId: number): Promise<CommandResult>
   onTurn(listener: (update: TurnUpdate) => void): () => void

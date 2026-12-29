@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DelegationCommand, DelegationView } from '../src/delegation.ts'
-import type { Turn } from '../src/thread.ts'
+import type { QuestionValues, Turn } from '../src/thread.ts'
 import { Composer } from '../src/ui/composer.tsx'
 import { PhoneContext, useDevice } from '../src/ui/device.ts'
 import { Transcript } from '../src/ui/transcript.tsx'
@@ -14,6 +14,7 @@ export interface DelegationFixture {
   commands: DelegationCommand[]
   opened: Destination[]
   sent: { threadId: string; text: string }[]
+  answers?: { threadId: string; turnId: number; requestId: string; values: QuestionValues }[]
   navigate?: (id: string) => void
   replace?: (view: DelegationView) => void
 }
@@ -56,6 +57,10 @@ function Fixture() {
           turns={turns}
           position={position}
           open={open}
+          answer={async (turnId, requestId, values) => {
+            bridge.answers?.push({ threadId: destination.id, turnId, requestId, values })
+            return { ok: true }
+          }}
           retry={() => {}}
           pending={false}
           delegation={{ view, threadId: destination.id, command: (action) => bridge.commands.push(action) }}

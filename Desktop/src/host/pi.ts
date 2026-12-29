@@ -1,13 +1,32 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { ConversationError, UnconfirmedStart, type Harness } from './harness.ts'
+import { join, resolve } from 'node:path'
+import { activityLabel as safeLabel, ConversationError, UnconfirmedStart, type Harness } from './harness.ts'
 import { validSelection, type Selection } from '../settings.ts'
 import { attachmentPath } from './attachments.ts'
 import { fastModels } from './catalog.ts'
+import { otherAgentSkills, prepareKeyProfile } from './pi-launch.ts'
 import { policy } from './pi-policy.ts'
 import { inspectCommand } from './agent-call.ts'
 import { memoryReadTool } from './memory.ts'
 import { isRecord, runRpc, Steering, type RecordValue } from './pi-rpc.ts'
+
+function activityLabel(tool: string, args: unknown) {
+  const keys: Record<string, string> = {
+    bash: 'command',
+    powershell: 'command',
+    inspect: 'command',
+    read: 'path',
+    edit: 'path',
+    write: 'path',
+    ls: 'path',
+    grep: 'pattern',
+    find: 'pattern',
+  }
+  const value = isRecord(args) && Object.hasOwn(keys, tool) ? args[keys[tool]!] : undefined
+  const detail = typeof value === 'string' && value.trim().split(/[\r\n]/, 1)[0]
+  return (detail ? tool + ' ' + detail : tool).slice(0, 200)
+}
 
 function providerError(message: unknown, selection?: Selection) {
   const detail = typeof message === 'string' ? message : ''
@@ -39,9 +58,13 @@ export function piHarness(
 ): Harness {
   return {
     name: 'pi',
-    async run({ prompt, session, signal, progress, options, scope, policy: run }) {
+    async run({ prompt, session, signal: parentSignal, progress, options, scope, policy: run }) {
+      const nativeExtensions = options?.permission === 'full' && !run?.readOnly && !runtime?.credential
+      const revoke = nativeExtensions ? new AbortController() : undefined
+      const signal = revoke ? AbortSignal.any([parentSignal, revoke.signal]) : parentSignal
+      const extensionId = nativeExtensions ? 'hvc-' + randomUUID() : undefined
       const dir = await mkdtemp(join(cwd, 'run-'))
-      const file = join(dir, 'thread.jsonl')
+      const file = resolve(dir, 'thread.jsonl')
       let model: string | null = null
       let activeModel: Selection | undefined
       let text = ''
@@ -60,6 +83,7 @@ export function piHarness(
         run?.started?.(
           (input, receipt) => !settled && !signal.aborted && steering.submit(send, input, receipt),
         )
+        if (revoke) run?.nativeStarted?.(() => revoke.abort())
         if (answered) progress({ type: 'reply', text, model })
       }
 
@@ -83,12 +107,24 @@ export function piHarness(
         const { permission = 'chat', selection, files = [] } = options ?? {}
         const args: string[] = [...(runtime?.args ?? [])]
         const tools = permission !== 'chat'
-        if (runtime?.credential && (tools || run?.readMemory))
-          throw new ConversationError('認証情報を安全に渡せないため、送信を中止しました。')
-        const toolNames = tools ? (run?.readOnly ? ['read'] : ['read', 'edit', 'write', 'bash']) : []
         const inspect = tools && !!run?.readOnly && process.platform === 'darwin'
-        if (inspect) toolNames.push('inspect')
-        if (run?.readMemory) toolNames.push(memoryReadTool)
+        const scopedTools = [
+          ...(tools && run?.readOnly ? ['read', 'grep', 'find', 'ls'] : []),
+          ...(inspect ? ['inspect'] : []),
+          ...(run?.readMemory ? [memoryReadTool] : []),
+        ]
+        const toolArgs =
+          tools && !run?.readOnly
+            ? run?.readMemory
+              ? ['--tools', '+' + memoryReadTool]
+              : []
+            : scopedTools.length
+              ? ['--tools', scopedTools.join(',')]
+              : ['--no-tools']
+        if (runtime?.credential) {
+          if (!selection) throw new ConversationError('認証するモデルを選び直してください。')
+          await prepareKeyProfile(dir, selection.provider, tools)
+        }
         const project = scope && scope.role !== 'assistant' ? scope.project : undefined
         const role =
           scope?.role === 'assistant' ? 'Assistant' : scope?.role === 'coordinator' ? 'Coordinator' : null
@@ -104,10 +140,14 @@ export function piHarness(
         const fast = selection?.fast ?? false
         if (fast && (selection?.provider !== 'openai-codex' || !(await fastModels()).has(selection.id)))
           throw new ConversationError('このモデルではFastを使用できません。Standardを選んでください。')
-        let ready = !tools && !fast && !run
+        let ready = !tools && !fast && !run && !runtime?.credential
         if (!ready) {
           const path = join(dir, 'policy.mjs')
-          await writeFile(path, policy(permission, fast, run, inspect), { mode: 0o600 })
+          await writeFile(
+            path,
+            policy(permission, fast, run, inspect, runtime?.credential && selection?.provider, extensionId),
+            { mode: 0o600 },
+          )
           args.push('-e', path)
         }
         const images = files
@@ -130,18 +170,27 @@ export function piHarness(
             .join('\n\n') || '添付画像を確認してください。'
         const workingDirectory = run?.directory ?? project ?? (tools ? join(cwd, 'workspace') : cwd)
         if (!project && tools) await mkdir(workingDirectory, { recursive: true, mode: 0o700 })
+        if (tools && !args.includes('--no-skills') && !args.includes('-ns'))
+          args.push(...(await otherAgentSkills(workingDirectory)))
         await runRpc({
           cwd: workingDirectory,
           binary: runtime?.binary,
           credential: runtime?.credential,
-          tools: toolNames,
+          toolArgs,
+          nativeResources: tools,
+          nativeExtensions,
           spawned: run?.spawned,
           args,
           file,
           signal,
           receive(record, send) {
             if (record.type === 'extension_ui_request') {
-              if (record.method === 'notify' && record.message === 'hvc-policy-ready') ready = true
+              if (record.method === 'notify' && record.message === (extensionId ?? 'hvc-policy-ready'))
+                ready = true
+              if (record.method === 'notify' && record.message === 'hvc-credential-failed')
+                throw new ConversationError(
+                  'Pi に保存済みキーを設定できません。Pi のバージョンを確認してください。',
+                )
               if (record.method === 'input' && typeof record.id === 'string' && record.id) {
                 const response = { type: 'extension_ui_response', id: record.id }
                 const target = record.placeholder
@@ -172,6 +221,12 @@ export function piHarness(
                   } else send({ ...response, value: JSON.stringify(run.readMemory!(params)) })
                 }
               }
+              if (
+                nativeExtensions &&
+                ['select', 'editor'].includes(String(record.method)) &&
+                typeof record.id === 'string'
+              )
+                send({ type: 'extension_ui_response', id: record.id, cancelled: true })
               if (record.method === 'confirm') {
                 const respond = (confirmed: boolean) =>
                   send({ type: 'extension_ui_response', id: record.id, confirmed })
@@ -183,9 +238,18 @@ export function piHarness(
                   typeof record.message !== 'string'
                 )
                   respond(false)
-                else if (run) {
+                else if (extensionId && !record.title.startsWith(extensionId + ':')) {
+                  void confirmTool?.(record.title, record.message).then(respond, () => respond(false))
+                  if (!confirmTool) respond(false)
+                } else if (run) {
                   void run
-                    .authorize(record.title, workingDirectory, record.message, signal, activeModel)
+                    .authorize(
+                      extensionId ? record.title.slice(extensionId.length + 1) : record.title,
+                      workingDirectory,
+                      record.message,
+                      signal,
+                      activeModel,
+                    )
                     .then(respond, () => respond(false))
                 } else if (confirmTool)
                   void confirmTool(
@@ -220,7 +284,10 @@ export function piHarness(
               if (record.id !== 'state' || record.command !== 'get_state' || sent) return
               if (record.success !== true) throw providerError(record.error, selection)
               const data = isRecord(record.data) ? record.data : {}
-              if (session && !(typeof data.messageCount === 'number' && data.messageCount > 0)) {
+              if (
+                data.sessionFile !== file ||
+                (session && !(typeof data.messageCount === 'number' && data.messageCount > 0))
+              ) {
                 throw new ConversationError('前回の会話をPiで復元できなかったため、送信を止めました。')
               }
               if (!isRecord(data.model) || typeof data.model.id !== 'string') {
@@ -283,6 +350,13 @@ export function piHarness(
               if (typeof message.model === 'string') model = message.model
               failure = undefined
               text = ''
+            }
+            if (record.type === 'tool_execution_start' && typeof record.toolName === 'string') {
+              clearTimeout(timer)
+              timer = undefined
+              const activity = safeLabel(activityLabel(record.toolName, record.args))
+              const event = { type: 'update' as const, text, model, activity }
+              progress(event)
             }
             if (record.type === 'message_update') {
               const part = record.assistantMessageEvent

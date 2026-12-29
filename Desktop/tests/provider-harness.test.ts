@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import type { Harness } from '../src/host/harness.ts'
 import { providerHarness } from '../src/host/provider-harness.ts'
 import { providerVault } from '../src/host/provider-vault.ts'
-import { decodeAgentSession } from '../src/host/agent-call.ts'
+import type { AgentOpenOptions, TurnInput } from '../src/host/agents/agent-adapter.ts'
 import type { ProviderRuntime } from '../src/host/providers.ts'
 import type { ProviderKind } from '../src/providers.ts'
 import type { Turn } from '../src/thread.ts'
@@ -38,7 +38,11 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     args: [],
   }
   const calls: string[] = []
-  const modes: unknown[] = []
+  const opened: AgentOpenOptions[] = []
+  let missing = false
+  const turns: TurnInput[] = []
+  const updates: string[] = []
+  const events: string[] = []
   const replies: string[] = []
   const confirmations: string[] = []
   let start = 0
@@ -48,6 +52,7 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
     signal: new AbortController().signal,
     progress: (p) => {
       if (p.type === 'reply') replies.push(p.text)
+      else updates.push(p.activity ?? p.text)
     },
     options: { selection, permission: 'ask', files: [] },
   }
@@ -65,22 +70,47 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
       confirmations.push(tool, detail)
       return true
     },
-    async (data) => {
-      assert.equal(data.selection.provider, kind)
-      calls.push(data.text)
-      modes.push(data.mode)
-      data.onStart(3)
-      return answer(data.text)
+    async (family, options) => {
+      assert.equal(family, kind)
+      opened.push(options)
+      let lost = false
+      return {
+        supportsImages: true,
+        async prepare() {
+          lost = missing
+        },
+        get lostSession() {
+          return lost
+        },
+        async turn(turn: TurnInput) {
+          events.push('turn')
+          turns.push(turn)
+          calls.push(turn.text)
+          if (!options.privateTurn) options.host.saveSession('native-thread-1')
+          turn.onText('まず手元を確認します。')
+          turn.onActivity('command -v dsh')
+          return { text: await answer(turn.text, options) }
+        },
+        async close() {
+          events.push('close')
+        },
+      }
     },
   )
-  let answer = (s: string): string => (s ? 'model answer' : '')
+  let answer: (text: string, options: AgentOpenOptions) => Promise<string> = async () => 'model answer'
   return {
     harness,
     dir,
     input,
     selection,
     confirmations,
-    modes,
+    opened,
+    updates,
+    events,
+    turns,
+    loseSession: () => {
+      missing = true
+    },
     calls,
     replies,
     runtime,
@@ -102,27 +132,50 @@ async function scenario(t: TestContext, kind: ProviderKind, override?: Selection
   }
 }
 
-test('Codex uses native tools in the chosen workspace, keeping private checks isolated', async (t) => {
-  const f = await scenario(t, 'codex')
-  f.policy()
-  for (const [permission, readOnly, mode] of [
-    ['full', false, 'full'],
-    ['full', true, 'read'],
-    ['auto', false, 'search'],
-    ['ask', false, 'search'],
-    ['edit', true, 'search'],
-    ['chat', true, undefined],
-  ] as const) {
-    f.input.options!.permission = permission
-    f.input.policy!.readOnly = readOnly
+for (const provider of ['codex', 'claude'] as const) {
+  test(
+    provider + ' uses the native session with raw input, separate instructions and native permissions',
+    async (t) => {
+      const f = await scenario(t, provider)
+      f.policy()
+      f.input.prompt = 'dshのテストをしたい'
+      for (const [permission, mode] of [
+        ['auto', 'auto'],
+        ['ask', 'supervised'],
+        ['edit', 'autoAcceptEdits'],
+        ['full', 'fullAccess'],
+      ] as const) {
+        f.input.options!.permission = permission
+        f.input.session = await f.harness.run(f.input)
+        const launched = f.opened.at(-1)!
+        assert.equal(launched.permission, mode)
+        assert.equal(launched.cwd, f.dir)
+        assert.equal(launched.session, f.calls.length === 1 ? undefined : 'native-thread-1')
+        assert.match(launched.instructions!, /role policy/)
+        assert.equal(f.calls.at(-1), f.input.prompt)
+        assert.deepEqual(f.updates.slice(-2), ['まず手元を確認します。', 'command -v dsh'])
+        assert.doesNotMatch(Buffer.from(f.input.session).toString(), /dsh|model answer|role policy/)
+        f.input.prompt = 'はい'
+      }
+      assert.equal(f.started(), 4)
+      assert.equal(f.replies.length, 4)
+      assert.equal(f.events.at(-1), 'close')
+    },
+  )
+
+  test(provider + ' isolates private calls and never resumes them for the next user', async (t) => {
+    const f = await scenario(t, provider)
+    f.policy()
+    f.input.session = await f.harness.run(f.input)
+    f.input.options!.permission = 'chat'
+    f.input.policy!.readOnly = true
     await f.harness.run(f.input)
-    assert.equal(f.modes.at(-1), mode)
-    const prompt = f.calls.at(-1)!
-    assert.match(prompt, /role policy/)
-    if (permission === 'full' || permission === 'chat') assert.doesNotMatch(prompt, /hvcTool/)
-    else assert.match(prompt, /hvcTool/)
-  }
-})
+    const call = f.opened[1]!
+    assert.ok(call.privateTurn)
+    assert.equal(call.session, undefined)
+    assert.equal(await call.host.approve({ tool: 'bash', details: 'pwd' }), false)
+  })
+}
 
 test('a saved Claude selection can omit effort after the CLI starts reporting levels', async (t) => {
   const f = await scenario(t, 'claude')
@@ -147,26 +200,23 @@ test('a direct model switch carries visible history but not foreign session byte
   assert.match(f.calls[0]!, /prior answer/)
   assert.doesNotMatch(f.calls[0]!, /private provider|failed input/)
   assert.deepEqual(f.replies, ['model answer'])
-  assert.equal(decodeAgentSession(session)?.length, 2)
+  assert.doesNotMatch(Buffer.from(session).toString(), /prior answer/)
   f.runtime.entry.enabled = false
   await assert.rejects(f.harness.run(f.input), /接続先/)
   assert.equal(f.calls.length, 1)
 })
 
-test('unscoped direct native reads require owner confirmation and bind the current selection', async (t) => {
+test('native approval requests reach the owner once with the original operation', async (t) => {
   const f = await scenario(t, 'claude')
-  f.setAnswer((text) => {
-    if (f.calls.length > 1) return '確認済み'
-    const nonce = /"hvcTool":"([^"]+)"/.exec(text)?.[1]
-    return JSON.stringify({ hvcTool: nonce, tool: 'read', input: { path: 'README' } })
+  f.setAnswer(async (_text, options) => {
+    const allowed = await options.host.approve({ tool: 'Read', details: 'README' })
+    return allowed ? '確認済み' : '拒否'
   })
-  await mkdir(join(f.dir, 'workspace'), { recursive: true })
-  await writeFile(join(f.dir, 'workspace', 'README'), 'document')
   await f.harness.run(f.input)
-  assert.equal(f.confirmations[0], 'read')
+  assert.equal(f.confirmations[0], 'Read')
   assert.match(f.confirmations[1]!, /README/)
   assert.deepEqual(f.replies, ['確認済み'])
-  assert.match(f.calls[1]!, /document/)
+  assert.equal(f.calls.length, 1)
 })
 
 test('local image permission and endpoint credential reach only the explicit local request', async (t) => {
@@ -290,26 +340,13 @@ test('saved credentials never appear in the renderer payload or outgoing text, n
   assert.ok(vault.safeInput(key))
 })
 
-test('an automatic review in a projectless thread uses a separate tool-free invocation', async (t) => {
+test('Codex auto delegates automatic review to the provider in a projectless thread', async (t) => {
   const f = await scenario(t, 'codex')
-  const folder = join(f.dir, 'workspace')
-  await mkdir(folder, { recursive: true })
-  await writeFile(join(folder, 'README'), 'automatic review test input')
   f.input.options!.permission = 'auto'
-  f.setAnswer((text) => {
-    if (f.calls.length === 1) {
-      const hvcTool = /"hvcTool":"([^"]+)"/.exec(text)?.[1]
-      return JSON.stringify({ hvcTool, tool: 'read', input: { path: 'README' } })
-    }
-    if (f.calls.length === 2) return '{"review":"allow"}'
-    return '完了'
-  })
   await f.harness.run(f.input)
-  assert.equal(f.calls.length, 3)
-  assert.deepEqual(f.modes, ['search', undefined, 'search'])
-  assert.doesNotMatch(f.calls[1]!, /hvcTool/)
-  assert.match(f.calls[1]!, /operation/)
-  assert.match(f.calls[2]!, /automatic review test input/)
+  assert.equal(f.opened[0]!.cwd, join(f.dir, 'workspace'))
+  assert.equal(f.opened[0]!.permission, 'auto')
+  assert.equal(f.calls.length, 1)
   assert.equal(f.confirmations.length, 0)
 })
 
@@ -358,4 +395,66 @@ test('disabling a projectless Pi provider cancels a pending operation even after
   await run.run(f.input)
   assert.equal(revision, 2)
   assert.deepEqual(f.replies, ['denied'])
+})
+
+test('a missing provider session transfers public context without invoking skills in old chat or files', async (t) => {
+  const f = await scenario(t, 'claude')
+  f.input.session = await f.harness.run(f.input)
+  f.loseSession()
+  f.input.history = () =>
+    [{ phase: 'completed', prompt: { text: '$old' }, reply: { text: 'context only' } }] as Turn[]
+  f.input.prompt = 'use $new'
+  f.input.options!.files = [{ type: 'text', name: 'example.txt', data: '$attachment' }]
+  await f.harness.run(f.input)
+  const last = f.turns.at(-1)!
+  assert.match(last.text, /context only/)
+  assert.match(last.text, /\$attachment/)
+  assert.equal(last.text.slice(last.mentions!.from, last.mentions!.to), 'use $new')
+})
+
+test('private rechecks use completed public context in a separate session', async (t) => {
+  const f = await scenario(t, 'codex')
+  f.input.session = await f.harness.run(f.input)
+  f.input.history = () =>
+    [
+      { phase: 'completed', prompt: { text: 'original request' }, reply: { text: 'awaiting choice' } },
+    ] as Turn[]
+  f.input.options!.permission = 'chat'
+  f.input.prompt = 'yes'
+  await f.harness.run(f.input)
+  assert.equal(f.opened.at(-1)!.session, undefined)
+  assert.match(f.calls.at(-1)!, /original request/)
+  assert.equal(f.turns.at(-1)?.mentions?.to, 0)
+})
+
+test('native questions forward to the active turn and never ask for a tool approval', async (t) => {
+  const f = await scenario(t, 'codex')
+  f.input.ask = async (questions) => ({
+    status: 'answered',
+    answers: [{ questionID: '1', text: questions[0]!.prompt + 'OK' }],
+  })
+  f.setAnswer(async (_text, opts) => {
+    const result = await opts.host.ask([{ header: 'Confirm', prompt: '試しますか？' }])
+    return result.answers?.[0]?.text ?? 'unanswered'
+  })
+  await f.harness.run(f.input)
+  assert.deepEqual(f.replies, ['試しますか？OK'])
+  assert.deepEqual(f.confirmations, [])
+})
+
+test('Pi keeps a native session only for the original connection and working directory', async (t) => {
+  const f = await scenario(t, 'pi', { provider: 'anthropic', id: 'fixture', effort: 'off', fast: false })
+  f.runtime.binary = fileURLToPath(new URL('./pi-fixture.mjs', import.meta.url))
+  f.input.prompt = 'private tool result'
+  f.input.session = await f.harness.run(f.input)
+  f.input.prompt = 'context'
+  f.input.session = await f.harness.run(f.input)
+  assert.equal(f.replies.at(-1), 'private tool result')
+  f.policy()
+  f.input.history = () =>
+    [{ phase: 'completed', prompt: { text: 'visible' }, reply: { text: 'prior reply' } }] as Turn[]
+  f.input.prompt = 'new folder'
+  f.input.session = await f.harness.run(f.input)
+  assert.match(f.replies.at(-1)!, /prior reply/)
+  assert.doesNotMatch(Buffer.from(f.input.session).toString(), /private tool result/)
 })

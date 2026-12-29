@@ -35,6 +35,8 @@ const bridge: ThreadBridge = {
   search: (query) => ipcRenderer.invoke('thread:search', query),
   send: (id, text, after, options, permission, messageId, delivery) =>
     ipcRenderer.invoke('thread:send', id, text, after, options, permission, messageId, delivery),
+  answer: (id, turnId, requestId, values) =>
+    ipcRenderer.invoke('thread:answer', id, turnId, requestId, values),
   stop: (id, turnId) => ipcRenderer.invoke('thread:stop', id, turnId),
   onTurn(listener) {
     const receive = (_event: IpcRendererEvent, update: TurnUpdate) => listener(update)

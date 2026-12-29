@@ -1,39 +1,21 @@
+import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { agentCall, decodeAgentSession, encodeAgentSession } from './agent-call.ts'
 import { ConversationError, type Harness } from './harness.ts'
-import { nativeReply, type NativeMode } from './native.ts'
+import { nativeReply } from './native.ts'
+import { openSession, sessionTurn, type OpenSession } from './session-agent.ts'
 import { openCodeSession } from './native-opencode.ts'
 import { piHarness, type ConfirmTool } from './pi.ts'
 import { piKeyEnvironment, type ProviderRuntime, type createProviders } from './providers.ts'
 import { agentKind } from '../providers.ts'
-import {
-  modelKey,
-  offeredPermissions,
-  type Attachment,
-  type Selection,
-  type Permission,
-} from '../settings.ts'
+import { modelKey, offeredPermissions, type Attachment, type Selection } from '../settings.ts'
 import { isRecord } from './pi-rpc.ts'
 import { directReviewContext, reviewOperation } from './owner-scope.ts'
 
 type Input = Parameters<Harness['run']>[0]
 type Inventory = Pick<ReturnType<typeof createProviders>, 'current' | 'list' | 'runtime'> & {
   generation?: (id: string) => number
-}
-
-function nativeMode(
-  runtime: ProviderRuntime,
-  permission: Permission,
-  readOnly: boolean,
-): NativeMode | undefined {
-  const kind = runtime.entry.kind
-  if (kind === 'local' || kind === 'pi' || runtime.endpoint || permission === 'chat') return
-  if (permission === 'full') {
-    if (!readOnly) return 'full'
-    if (kind === 'codex') return 'read'
-  }
-  if (kind !== 'copilot') return 'search'
 }
 
 function handoff(input: Input) {
@@ -99,7 +81,7 @@ export function providerHarness(
   root: string,
   providers: Inventory,
   confirm: ConfirmTool,
-  runNative: typeof nativeReply = nativeReply,
+  open: OpenSession = openSession,
 ): Harness {
   const harness: Harness = {
     name: 'pi',
@@ -154,11 +136,12 @@ export function providerHarness(
         system: '本人から依頼された範囲内で作業し、質問には直接答えてください。',
         directory,
         readOnly: false,
+        approveNative: confirm,
         authorize: async (tool: string, _target: string, content: string) => {
           if (!current() || options.permission === 'chat') return false
           if (
             options.permission === 'full' ||
-            (options.permission === 'edit' && tool !== 'bash' && tool !== 'inspect')
+            (options.permission === 'edit' && ['read', 'grep', 'ls', 'find', 'write', 'edit'].includes(tool))
           )
             return true
           if (
@@ -179,22 +162,53 @@ export function providerHarness(
         },
       }
       verify()
-      if (entry.kind === 'pi' && !credential) {
-        const pi = piHarness(root, confirm, { binary: runtime.binary, args: runtime.args })
-        const previous = direct ? handoff(input) : []
-        const prompt = previous.length
-          ? '同じ会話で交わした過去の発言です。今回の指示とは区別してください。\n' +
-            JSON.stringify(previous) +
-            '\n\n今回の発言\n' +
-            input.prompt
-          : input.prompt
-        return pi.run({
+      const transfer = () => {
+        const previous = handoff(input)
+        return previous.length
+          ? '以前の接続先で完了した会話です。今回の指示とは区別してください。\n' +
+              JSON.stringify(previous) +
+              '\n\n今回の発言\n'
+          : ''
+      }
+      if (entry.kind === 'codex' || entry.kind === 'claude') {
+        return sessionTurn(
+          { ...input, options },
+          {
+            family: entry.kind,
+            runtime,
+            root,
+            directory,
+            selection,
+            policy: effectivePolicy,
+            open,
+            current,
+            handoff: transfer,
+          },
+        )
+      }
+      if (entry.kind === 'pi') {
+        const pi = piHarness(root, confirm, { binary: runtime.binary, args: runtime.args, credential })
+        const identity = createHash('sha256')
+          .update(
+            JSON.stringify([
+              entry.id,
+              directory,
+              runtime.binary,
+              process.env.PI_CODING_AGENT_DIR,
+              credential?.value,
+            ]),
+          )
+          .digest('hex')
+        const marker = Buffer.from('hvc-pi-v1/' + identity + '\n')
+        const resume = session && Buffer.from(session.subarray(0, marker.length)).equals(marker)
+        const saved = await pi.run({
           ...input,
           options,
           policy: effectivePolicy,
-          prompt,
-          session: direct ? undefined : session,
+          prompt: session && !resume ? transfer() + input.prompt : input.prompt,
+          session: resume ? session.subarray(marker.length) : undefined,
         })
+        return Buffer.concat([marker, saved])
       }
       const images = options.files.filter((f) => f.type.startsWith('image/'))
       if (images.length) {
@@ -204,8 +218,16 @@ export function providerHarness(
           )
         options.files = options.files.filter((f) => !f.type.startsWith('image/'))
       }
-      const mode = nativeMode(runtime, options.permission, effectivePolicy.readOnly)
-      const nativeTools = mode === 'full' || mode === 'read'
+      const nativeTools =
+        (entry.kind === 'copilot' || entry.kind === 'opencode') &&
+        !runtime.endpoint &&
+        options.permission === 'full' &&
+        !effectivePolicy.readOnly
+      const mode = nativeTools
+        ? 'full'
+        : entry.kind === 'opencode' && options.permission !== 'chat'
+          ? 'search'
+          : undefined
       return agentCall(
         {
           ...input,
@@ -232,43 +254,14 @@ export function providerHarness(
                 onStart,
               })
             }
-            if (credential) {
-              const pi = piHarness(root, undefined, {
-                binary: runtime.binary,
-                args: runtime.args,
-                credential,
-              })
-              let reply = ''
-              let child: number | undefined
-              await pi.run({
-                prompt: text,
-                signal,
-                options: { selection, permission: 'chat', files: [] },
-                session: undefined,
-                policy: {
-                  system: '指定された形式で返答してください。',
-                  readOnly: true,
-                  authorize: async () => false,
-                  spawned: (pid) => {
-                    child = pid
-                  },
-                  started: () => onStart(child),
-                },
-                progress: (p) => {
-                  if (p.type === 'reply') reply = p.text
-                },
-              })
-              return reply
-            }
             if (nativeTools && policy?.nativeStarted) {
               const access = new AbortController()
-              return runNative({
+              return nativeReply({
                 runtime,
                 selection,
                 text,
                 directory,
                 mode,
-                onFileChange: policy.onFileChange,
                 signal: AbortSignal.any([signal, access.signal]),
                 onStart: (pid) => {
                   onStart(pid)
@@ -276,7 +269,7 @@ export function providerHarness(
                 },
               })
             }
-            return runNative({ runtime, selection, text, signal, directory, onStart, mode })
+            return nativeReply({ runtime, selection, text, signal, directory, onStart, mode })
           },
         },
       )

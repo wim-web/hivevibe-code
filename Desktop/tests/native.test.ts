@@ -59,147 +59,17 @@ async function setup(t: TestContext, kind: ProviderEntry['kind'], id: string = k
   return { input, calls, pids, fixture }
 }
 
-test('Codex sends only text on stdin and clears credentials belonging to the default account', async (t) => {
-  const { input, calls, pids } = await setup(t, 'codex', 'codex--work')
-  const original = process.env.OPENAI_API_KEY
-  process.env.OPENAI_API_KEY = 'ambient-secret'
-  t.after(() => {
-    if (original === undefined) delete process.env.OPENAI_API_KEY
-    else process.env.OPENAI_API_KEY = original
+for (const kind of ['codex', 'claude'] as const) {
+  test(kind + ' cannot start through the one-shot CLI adapter', async (t) => {
+    const { input, calls, pids } = await setup(t, kind, kind + '--work')
+    await assert.rejects(nativeReply(input), /専用/)
+    assert.deepEqual(pids, [])
+    assert.deepEqual(await calls(), [])
   })
-  assert.equal(await nativeReply(input), 'Codex answer')
-  const call = (await calls())[0]!
-  assert.deepEqual(pids, [call.pid])
-  assert.equal(call.prompt, input.text)
-  assert.ok(call.args.every((arg) => !arg.includes('request-text')))
-  assert.equal(call.codexHome, input.runtime.home)
-  assert.equal(call.codexKey, undefined)
-  assert.equal(call.mode, 0o700)
-  assert.notEqual(call.cwd, input.directory)
-  assert.ok(call.args.includes('--ignore-user-config'))
-  assert.ok(call.args.includes('--ephemeral'))
-  assert.ok(call.args.includes('read-only'))
-  assert.ok(call.args.includes('features.shell_tool=false'))
-  assert.ok(call.args.includes('features.browser_use_external=false'))
-  assert.ok(call.args.includes('approval_policy="never"'))
-  assert.ok(call.args.includes('model_reasoning_effort="high"'))
-  assert.ok(call.args.includes('service_tier="fast"'))
-  await assert.rejects(readFile(call.cwd), { code: 'ENOENT' })
-})
-
-test('Codex starts with supported feature names and returns the reply after a CLI warning', async (t) => {
-  const { input, calls } = await setup(t, 'codex')
-  assert.equal(await nativeReply({ ...input, text: 'warning' }), 'Codex answer')
-  const { args } = (await calls())[0]!
-  assert.ok(args.includes('features.view_image=false'))
-  assert.ok(args.includes('features.browser_use=false'))
-  assert.ok(!args.some((arg) => /^(tools\.view_image|features\.(view_image_tool|skills))=/.test(arg)))
-})
-
-test('Codex full access runs native tools in the assigned worktree and returns the final answer', async (t) => {
-  const { input, calls } = await setup(t, 'codex', 'codex--work')
-  const changed: string[] = []
-  assert.equal(
-    await nativeReply({
-      ...input,
-      mode: 'full',
-      onFileChange: (file) => changed.push(file),
-      text: 'tools:command_execution,file_change,mcp_tool_call,web_search',
-    }),
-    'Result after tools',
-  )
-  assert.deepEqual(changed, ['notes.md'])
-  const [call] = await calls()
-  assert.equal(call!.cwd, input.directory)
-  assert.equal(call!.codexHome, input.runtime.home)
-  assert.ok(call!.args.includes('danger-full-access'))
-  assert.ok(call!.args.includes('live'))
-  assert.ok(!call!.args.includes('--ignore-user-config'))
-  assert.ok(!call!.args.includes('mcp_servers={}'))
-  assert.ok(!call!.args.includes('features.shell_tool=false'))
-})
-
-test('Codex read access can inspect the worktree and search with native read-only permissions', async (t) => {
-  const { input, calls } = await setup(t, 'codex')
-  const env = process.env
-  process.env = { ...env, CODEX_EXEC_SERVER_URL: 'http://127.0.0.1:1', CODEX_PERMISSION_PROFILE: 'ambient' }
-  t.after(() => {
-    process.env = env
-  })
-  assert.equal(
-    await nativeReply({
-      ...input,
-      mode: 'read',
-      text: 'tools:command_execution,tool_call=view_image,web_search',
-    }),
-    'Result after tools',
-  )
-  const [call] = await calls()
-  assert.notEqual(call!.cwd, input.directory)
-  assert.equal(call!.args[call!.args.indexOf('--cd') + 1], input.directory)
-  assert.equal(call!.codexExecServer, undefined)
-  assert.equal(call!.codexPermissionProfile, undefined)
-  for (const flag of [
-    '--ignore-user-config',
-    '--ignore-rules',
-    'read-only',
-    'approval_policy="never"',
-    'live',
-    'features.plugins=false',
-    'features.hooks=false',
-    'mcp_servers={}',
-  ])
-    assert.ok(call!.args.includes(flag), flag)
-  assert.ok(!call!.args.includes('features.shell_tool=false'))
-  await assert.rejects(nativeReply({ ...input, mode: 'read', text: 'tools:mcp_tool_call' }), /許可/)
-})
-
-test('Codex managed commands use an isolated work directory and only native web search', async (t) => {
-  const { input, calls } = await setup(t, 'codex')
-  assert.equal(
-    await nativeReply({ ...input, mode: 'search', text: 'tools:web_search' }),
-    'Result after tools',
-  )
-  const [call] = await calls()
-  assert.notEqual(call!.cwd, input.directory)
-  assert.ok(call!.args.includes('features.shell_tool=false'))
-  assert.ok(call!.args.includes('live'))
-  await assert.rejects(readFile(call!.cwd), { code: 'ENOENT' })
-  await assert.rejects(nativeReply({ ...input, mode: 'search', text: 'tools:command_execution' }), /許可/)
-  await assert.rejects(nativeReply({ ...input, text: 'tools:web_search' }), /許可/)
-})
-
-test('Codex requires a fresh reply after native tool activity', async (t) => {
-  const { input } = await setup(t, 'codex')
-  await assert.rejects(
-    nativeReply({ ...input, mode: 'full', text: 'tools:command_execution,missing-answer' }),
-    /有効な応答/,
-  )
-  await assert.rejects(
-    nativeReply({ ...input, mode: 'full', text: 'tools:command_execution,commentary-only' }),
-    /有効な応答/,
-  )
-})
-
-test('Codex accepts a completed retry and reports failures without exposing CLI messages', async (t) => {
-  const { input } = await setup(t, 'codex')
-  assert.equal(await nativeReply({ ...input, text: 'reconnect' }), 'Codex answer')
-  for (const [text, reason] of [
-    ['401 Unauthorized', '認証'],
-    ['429 Too Many Requests', '利用上限'],
-    ['model_not_found', 'モデル'],
-    ['error sending request', '接続'],
-  ] as const) {
-    await assert.rejects(nativeReply({ ...input, text: 'failed:' + text }), (error: Error) => {
-      assert.ok(error.message.includes(reason))
-      assert.doesNotMatch(error.message, /private-data/)
-      return true
-    })
-  }
-})
+}
 
 test('native replies find the same Aqua setup as discovery when Finder has no shell variables', async (t) => {
-  const { input, calls } = await setup(t, 'codex')
+  const { input, calls } = await setup(t, 'copilot')
   const config = join(input.directory, 'config')
   const aqua = join(config, 'aquaproj-aqua')
   await mkdir(aqua, { recursive: true })
@@ -215,46 +85,13 @@ test('native replies find the same Aqua setup as discovery when Finder has no sh
   }
 })
 
-test('Claude disables tools, MCP, hooks, slash commands and persisted sessions', async (t) => {
-  const { input, calls } = await setup(t, 'claude', 'claude--personal')
-  const original = process.env.ANTHROPIC_API_KEY
-  process.env.ANTHROPIC_API_KEY = 'ambient-secret'
-  t.after(() => {
-    if (original === undefined) delete process.env.ANTHROPIC_API_KEY
-    else process.env.ANTHROPIC_API_KEY = original
-  })
-  input.runtime.args = ['--verbose']
-  assert.equal(await nativeReply(input), 'Claude answer')
-  const call = (await calls())[0]!
-  assert.equal(call.prompt, input.text)
-  assert.equal(call.claudeHome, input.runtime.home)
-  assert.equal(call.claudeKey, undefined)
-  assert.equal(call.claudeMcp, 'false')
-  assert.equal(call.args[call.args.indexOf('--tools') + 1], '')
-  assert.equal(call.args[call.args.indexOf('--setting-sources') + 1], '')
-  assert.equal(call.args[call.args.indexOf('--mcp-config') + 1], '{"mcpServers":{}}')
-  assert.equal(call.args[call.args.indexOf('--effort') + 1], 'high')
-  assert.deepEqual(JSON.parse(call.args[call.args.indexOf('--settings') + 1]!), {
-    disableAllHooks: true,
-    fastMode: true,
-  })
-  for (const arg of [
-    '--strict-mcp-config',
-    '--disable-slash-commands',
-    '--no-session-persistence',
-    '--no-chrome',
-  ]) {
-    assert.ok(call.args.includes(arg), arg)
-  }
-})
-
 test('invalid options, a project-controlled executable and pre-cancellation start no providers', async (t) => {
-  const { input, calls, pids, fixture } = await setup(t, 'codex')
-  const bad = join(input.directory, 'codex.mjs')
+  const { input, calls, pids, fixture } = await setup(t, 'copilot')
+  const bad = join(input.directory, 'copilot.mjs')
   await writeFile(bad, '#!' + process.execPath + '\n' + fixture)
   await chmod(bad, 0o700)
   await assert.rejects(
-    nativeReply({ ...input, runtime: { ...input.runtime, args: ['--config', 'features.shell_tool=true'] } }),
+    nativeReply({ ...input, runtime: { ...input.runtime, args: ['--allow-all'] } }),
     /起動引数/,
   )
   await assert.rejects(nativeReply({ ...input, runtime: { ...input.runtime, binary: bad } }), /実行ファイル/)
@@ -266,19 +103,17 @@ test('invalid options, a project-controlled executable and pre-cancellation star
   assert.deepEqual(await calls(), [])
 })
 
-test('failed replies never expose CLI output and replies reporting provider tool use fail', async (t) => {
-  const { input } = await setup(t, 'codex')
-  for (const text of ['raw-failure', 'completed-tool']) {
-    await assert.rejects(nativeReply({ ...input, text }), (error: Error) => {
-      assert.doesNotMatch(error.message, /private-|sensitive-output/)
-      assert.match(error.message, /失敗|許可/)
-      return true
-    })
-  }
+test('failed replies never expose CLI output', async (t) => {
+  const { input } = await setup(t, 'copilot')
+  await assert.rejects(nativeReply({ ...input, text: 'raw-failure' }), (error: Error) => {
+    assert.doesNotMatch(error.message, /private-/)
+    assert.match(error.message, /失敗/)
+    return true
+  })
 })
 
 test('cancellation kills a busy provider and releases its temporary directory', async (t) => {
-  const { input, calls } = await setup(t, 'codex')
+  const { input, calls } = await setup(t, 'copilot')
   const stop = new AbortController()
   let pid: number | undefined
   const reply = nativeReply({
@@ -294,7 +129,7 @@ test('cancellation kills a busy provider and releases its temporary directory', 
       const [call] = await calls()
       assert.ok(call)
       assert.equal(call.pid, pid)
-      assert.equal(call.prompt, 'hang')
+      assert.equal(call.prompt, 'HVC request\nhang')
     },
     { timeout: 5000 },
   )
@@ -309,8 +144,8 @@ test('cancellation kills a busy provider and releases its temporary directory', 
 })
 
 test('a stale descendant holding stdout cannot keep a completed reply open', { timeout: 5000 }, async (t) => {
-  const { input, calls } = await setup(t, 'codex')
-  assert.equal(await nativeReply({ ...input, text: 'stale-pipe' }), 'Codex answer')
+  const { input, calls } = await setup(t, 'copilot')
+  assert.equal(await nativeReply({ ...input, text: 'stale-pipe' }), 'Copilot answer')
   const [call, record] = await calls()
   assert.equal(typeof record?.descendant, 'number')
   assert.throws(() => process.kill(call!.pid, 0), { code: 'ESRCH' })
@@ -403,6 +238,10 @@ test('Copilot uses an isolated noninteractive session without tool or plugin acc
   const [call] = await copilot.calls()
   assert.equal(call?.prompt, 'HVC request\n' + copilot.input.text)
   assert.ok(!call?.args.some((x) => x.includes('request-text')))
+  assert.deepEqual(copilot.pids, [call!.pid])
+  assert.equal(call!.mode, 0o700)
+  assert.notEqual(call!.cwd, copilot.input.directory)
+  await assert.rejects(readFile(call!.cwd), { code: 'ENOENT' })
   assert.equal(call?.copilotAllowAll, undefined)
   assert.match(String(call?.copilotHome), /hvc-native-.*\/copilot$/)
   for (const flag of [
@@ -426,28 +265,6 @@ test('external OpenCode fails explicitly before spawning', async (t) => {
     /外部サーバー/,
   )
   assert.deepEqual(await opencode.calls(), [])
-})
-
-test('Claude exposes full workspace tools or isolated WebSearch using the assigned account', async (t) => {
-  const { input, calls } = await setup(t, 'claude', 'claude--work')
-  for (const mode of ['full', 'search'] as const) {
-    assert.equal(await nativeReply({ ...input, mode }), 'Claude answer')
-    const call = (await calls()).at(-1)!
-    const tools = call.args[call.args.indexOf('--tools') + 1]
-    const allowed = call.args[call.args.indexOf('--allowedTools') + 1]
-    assert.equal(call.claudeHome, input.runtime.home)
-    assert.equal(JSON.parse(call.args[call.args.indexOf('--settings') + 1]!).disableAllHooks, true)
-    if (mode === 'full') {
-      assert.equal(call.cwd, input.directory)
-      assert.equal(call.claudeScrub, '1')
-      assert.equal(tools, 'default')
-      for (const tool of ['Bash', 'Read', 'Edit', 'WebSearch']) assert.ok(allowed?.split(',').includes(tool))
-    } else {
-      assert.notEqual(call.cwd, input.directory)
-      assert.equal(tools, 'WebSearch')
-      assert.equal(allowed, 'WebSearch')
-    }
-  }
 })
 
 test('Copilot grants full workspace tools without forwarding login tokens to its shell', async (t) => {

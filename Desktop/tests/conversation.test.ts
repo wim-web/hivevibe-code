@@ -268,3 +268,117 @@ test('settlement rejects an answered turn whose current reply has become blank',
   assert.equal(chat.session(), undefined)
   await close()
 })
+
+test('scoped progress reaches an open or reopened transcript while the final decision stays private', async () => {
+  const { chat, attempts, updates, last, history, close } = setup()
+  const projected: string[] = []
+  const decision = '{"memory":{"private":"private-decision"},"hvc":"answer","text":"調査しました。"}'
+  chat.send('調査して', 0, undefined, {
+    policy: { system: 'private-policy', readOnly: true, authorize: async () => false },
+    admitted() {},
+    projectReply(raw) {
+      projected.push(raw)
+      return JSON.parse(raw).text
+    },
+    onHarnessExit() {},
+  })
+  const startedAt = last().live?.startedAt
+  assert.equal(typeof startedAt, 'number')
+  const attempt = attempts[0]!
+  const text = 'ファイルを探します。\n\n設定も確認します。'
+  attempt.progress({ type: 'update', text, model: 'codex', activity: 'rg --files' })
+  assert.deepEqual(last().live, { startedAt, text, activity: 'rg --files' })
+  assert.equal(updates.at(-1)?.live?.activity, 'rg --files')
+  assert.equal(last().agent.model, 'codex')
+  assert.equal(history.latest()?.live, undefined)
+  assert.equal(history.latest()?.reply, null)
+  for (const suffix of ['{', decision.slice(0, 36), '`', '``', '```json\n' + decision]) {
+    attempt.progress({ type: 'update', text: text + '\n\n' + suffix, model: 'codex' })
+    assert.equal(last().live?.text, text)
+    assert.equal(last().live?.activity, undefined)
+    assert.equal(last().reply, null)
+  }
+  attempt.progress({ type: 'reply', text: decision, model: 'codex' })
+  assert.deepEqual(projected, [])
+  assert.equal(last().phase, 'running')
+  attempt.resolve(context)
+  await setImmediate()
+  assert.deepEqual(projected, [decision])
+  assert.equal(last().reply?.text, '調査しました。')
+  assert.equal(last().live, undefined)
+  assert.equal(last().phase, 'completed')
+  assert.doesNotMatch(JSON.stringify(updates), /private-|\x22hvc\x22/)
+  await close()
+})
+
+test('stopping a scoped turn clears its activity and rejects later progress', async () => {
+  const { chat, attempts, last, updates, close } = setup()
+  chat.send('調査して', 0, undefined, {
+    policy: { system: '', readOnly: true, authorize: async () => false },
+    admitted() {},
+    projectReply() {
+      throw new Error('unexpected decision')
+    },
+    onHarnessExit() {},
+  })
+  const a = attempts[0]!
+  a.progress({ type: 'update', text: '確認します。', activity: 'ls', model: null })
+  assert.equal(last().live?.activity, 'ls')
+  chat.stop(1)
+  assert.equal(last().live, undefined)
+  assert.equal(last().reply, null)
+  chat.send('次の作業', 1)
+  const b = attempts[1]!
+  b.progress({ type: 'update', text: '次を探します。', activity: 'pwd', model: null })
+  const size = updates.length
+  a.progress({ type: 'update', text: '前の作業', activity: 'ls', model: null })
+  a.resolve(context)
+  await setImmediate()
+  assert.equal(updates.length, size)
+  assert.equal(last().live?.activity, 'pwd')
+  b.reject(new Error('failed'))
+  await setImmediate()
+  assert.equal(last().live, undefined)
+  await close()
+})
+
+test('native questions belong to one live turn and request, expose only question fields, and resolve once', async () => {
+  const { chat, attempts, history, last, close } = setup()
+  chat.send('choose', 0)
+  const run = attempts[0]!
+  const options = [{ label: 'A', description: 'First', private: 'private-option' }, { label: 'B' }]
+  const first = run.ask!([
+    { header: 'Select', prompt: 'Which?', options },
+    { header: '', prompt: 'Why?' },
+  ])
+  const request = last().live!.question!
+  const controller = new AbortController()
+  const second = run.ask!([{ header: '', prompt: 'Next?' }], controller.signal)
+  assert.equal(last().live!.question!.id, request.id)
+  assert.doesNotMatch(JSON.stringify(request), /private-option/)
+  assert.equal(history.latest()?.live, undefined)
+  run.progress({ type: 'update', text: 'working', model: null })
+  assert.equal(last().live!.question!.id, request.id)
+  assert.equal(chat.answer(2, request.id, [['A'], 'why']).ok, false)
+  assert.equal(chat.answer(1, 'other', [['A'], 'why']).ok, false)
+  assert.equal(chat.answer(1, request.id, [['A', 'B'], 'why']).ok, false)
+  assert.equal(chat.answer(1, request.id, [['C'], 'why']).ok, false)
+  assert.equal(chat.answer(1, request.id, [['A'], 'why']).ok, true)
+  assert.deepEqual(await first, {
+    status: 'answered',
+    answers: [
+      { questionID: '1', selected: ['A'] },
+      { questionID: '2', text: 'why' },
+    ],
+  })
+  assert.equal(chat.answer(1, request.id, null).ok, false)
+  assert.equal(last().live!.question!.questions[0]?.prompt, 'Next?')
+  controller.abort()
+  assert.deepEqual(await second, { status: 'cancelled' })
+  assert.equal(last().live?.question, undefined)
+  const third = run.ask!([{ header: '', prompt: 'stop?' }])
+  chat.stop(1)
+  assert.deepEqual(await third, { status: 'cancelled' })
+  run.resolve(context)
+  await close()
+})

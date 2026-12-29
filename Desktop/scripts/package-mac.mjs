@@ -36,7 +36,16 @@ try {
   const dir = join(staging, 'app')
   mkdirSync(dir)
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, productName, version, main: 'main.cjs' }))
-  for (const file of ['main.cjs', 'preload.cjs', 'turn.wasm', 'index.html', 'app.js', 'app.css', 'bee.svg']) {
+  for (const file of [
+    'main.cjs',
+    'preload.cjs',
+    'claude-agent.mjs',
+    'turn.wasm',
+    'index.html',
+    'app.js',
+    'app.css',
+    'bee.svg',
+  ]) {
     copyFileSync(join('dist', file), join(dir, file))
   }
   copyFileSync('../LICENSE-T3-Code', join(dir, 'LICENSE-T3-Code'))

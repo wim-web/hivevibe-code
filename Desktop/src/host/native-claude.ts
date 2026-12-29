@@ -2,27 +2,24 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { Readable } from 'node:stream'
-import { validSelection, type Model, type Selection } from '../settings.ts'
-import type { NativeMode } from './native.ts'
+import { validSelection, type Model } from '../settings.ts'
 import { ConversationError } from './harness.ts'
-import { nativeBinary, nativeEnv, outputLimit, runNative, stdoutText } from './native-process.ts'
+import { nativeBinary, nativeEnv, outputLimit, runNative } from './native-process.ts'
 import { claudeAccountEnv, model, record } from './provider-discovery.ts'
 
 const label = 'Claude Code'
 const efforts = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
 const discoveryFailed = () => new ConversationError('Claude Codeのモデル一覧を取得できませんでした。')
 
-function configure(env: NodeJS.ProcessEnv, provider: string, home?: string) {
-  if (home) {
-    if (provider !== 'claude') {
-      for (const key of claudeAccountEnv) delete env[key]
-      for (const key of Object.keys(env)) {
-        if (/^(ANTHROPIC_|CLAUDE_CODE_(OAUTH|API_KEY|USE_|CUSTOM_OAUTH|SECURESTORAGE_CONFIG_DIR$))/.test(key))
-          delete env[key]
-      }
+function configure(env: NodeJS.ProcessEnv, provider: string, home: string) {
+  if (provider !== 'claude') {
+    for (const key of claudeAccountEnv) delete env[key]
+    for (const key of Object.keys(env)) {
+      if (/^(ANTHROPIC_|CLAUDE_CODE_(OAUTH|API_KEY|USE_|CUSTOM_OAUTH|SECURESTORAGE_CONFIG_DIR$))/.test(key))
+        delete env[key]
     }
-    env.CLAUDE_CONFIG_DIR = home
   }
+  env.CLAUDE_CONFIG_DIR = home
   Object.assign(env, {
     ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     CLAUDE_CODE_AUTO_CONNECT_IDE: '0',
@@ -31,34 +28,6 @@ function configure(env: NodeJS.ProcessEnv, provider: string, home?: string) {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
   })
-}
-
-function claudeArgs(options: string[], fastMode?: boolean, mode?: NativeMode) {
-  const allowed =
-    mode === 'full'
-      ? 'Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,WebSearch'
-      : mode === 'search'
-        ? 'WebSearch'
-        : ''
-  return [
-    '--print',
-    ...options,
-    '--settings',
-    JSON.stringify({ disableAllHooks: true, fastMode }),
-    '--tools',
-    mode === 'full' ? 'default' : allowed,
-    ...(allowed ? ['--allowedTools', allowed] : []),
-    '--disable-slash-commands',
-    '--no-session-persistence',
-    '--no-chrome',
-    '--mcp-config',
-    '{"mcpServers":{}}',
-    '--strict-mcp-config',
-    '--permission-mode',
-    'dontAsk',
-    '--setting-sources',
-    '',
-  ]
 }
 
 function modelList(provider: string, rows: unknown[]): Model[] {
@@ -143,7 +112,28 @@ export async function discoverClaudeModels(
     if (nativeBinary(binary, 'claude', cwd, processEnv) !== binary) throw discoveryFailed()
     Object.assign(processEnv, { TMPDIR: cwd, TEMP: cwd, TMP: cwd, NO_COLOR: '1' })
     configure(processEnv, id, home)
-    const args = claudeArgs(['--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json'])
+    const args = [
+      '--print',
+      '--verbose',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--settings',
+      '{"disableAllHooks":true}',
+      '--tools',
+      '',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+      '--no-chrome',
+      '--mcp-config',
+      '{"mcpServers":{}}',
+      '--strict-mcp-config',
+      '--permission-mode',
+      'dontAsk',
+      '--setting-sources',
+      '',
+    ]
     const input =
       JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) +
       '\n'
@@ -154,45 +144,4 @@ export async function discoverClaudeModels(
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => {})
   }
-}
-
-export async function claudeReply(
-  command: Omit<Parameters<typeof runNative>[0], 'args'>,
-  selection: Selection,
-  extra: string[],
-  fast: boolean,
-  home?: string,
-  mode?: NativeMode,
-) {
-  if (mode === 'full') command.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '1'
-  configure(command.env, selection.provider, home)
-  const args = claudeArgs(
-    [
-      ...extra,
-      '--input-format',
-      'text',
-      '--output-format',
-      'json',
-      '--model',
-      selection.id,
-      ...(efforts.has(selection.effort) ? ['--effort', selection.effort] : []),
-    ],
-    fast,
-    mode,
-  )
-  return runNative({ ...command, args }, async ({ stdout, exited }) => {
-    const output = await stdoutText(stdout, label)
-    if ((await exited) !== 0)
-      throw new ConversationError('Claude Codeの応答に失敗しました。CLIの認証と設定を確認してください。')
-    const value = JSON.parse(output)
-    const answer = Array.isArray(value) ? value.findLast((item) => item?.type === 'result') : value
-    if (
-      answer?.type === 'result' &&
-      answer.is_error === false &&
-      typeof answer.result === 'string' &&
-      answer.result.trim()
-    )
-      return answer.result
-    throw new ConversationError('Claude Codeから有効な応答を受け取れませんでした。')
-  })
 }

@@ -74,10 +74,9 @@ test('Pi isolates the host decision prompt and keeps review and chat tool restri
           handlers[name] = fn
         },
       })
-      assert.equal(
-        handlers.before_agent_start!({ systemPrompt: '役割' }).systemPrompt,
-        '役割\n\n' + instructions,
-      )
+      const systemPromptOptions = { appendSystemPrompt: '役割' }
+      handlers.before_agent_start!({ systemPromptOptions })
+      assert.equal(systemPromptOptions.appendSystemPrompt, '役割\n\n' + instructions)
       for (const toolName of ['read', 'edit', 'write', 'bash']) {
         const approvals: string[] = []
         const result = await handlers.tool_call!(

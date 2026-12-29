@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import type { Writable } from 'node:stream'
 import { dirname, isAbsolute } from 'node:path'
 import { cliEnvironment } from './cli-environment.ts'
 import { ConversationError, type Steer, type SteerStatus } from './harness.ts'
@@ -79,7 +80,9 @@ interface RpcOptions {
   binary?: string
   credential?: { name: string; value: string }
   args?: string[]
-  tools?: readonly string[]
+  toolArgs?: string[]
+  nativeResources?: boolean
+  nativeExtensions?: boolean
   spawned?(pid: number): void
   signal: AbortSignal
   receive: (event: RecordValue, send: (command: RecordValue) => boolean) => 'done' | void
@@ -93,7 +96,9 @@ export function runRpc({
   signal,
   receive,
   args = [],
-  tools = [],
+  toolArgs = ['--no-tools'],
+  nativeResources = false,
+  nativeExtensions = false,
   spawned,
   binary = process.env.HVC_PI_BINARY || 'pi',
   credential,
@@ -101,6 +106,11 @@ export function runRpc({
   if (binary !== 'pi' && !isAbsolute(binary))
     throw new ConversationError('Piの実行ファイルは絶対パスで指定してください。')
   signal.throwIfAborted()
+  const env: NodeJS.ProcessEnv = { ...cliEnvironment(), PI_TELEMETRY: '0' }
+  if (credential) {
+    env.PI_CODING_AGENT_DIR = dirname(file)
+    delete env[credential.name]
+  }
   const child = spawn(
     binary,
     [
@@ -111,26 +121,22 @@ export function runRpc({
       '--session-dir',
       dirname(file),
       '--offline',
-      ...(tools.length ? ['--tools', tools.join(',')] : ['--no-tools']),
+      ...toolArgs,
       ...args,
-      '--no-mcp',
-      '--no-extensions',
-      '--no-skills',
-      '--no-context-files',
-      '--no-prompt-templates',
-      '--no-approve',
+      ...(nativeExtensions ? [] : ['--no-mcp', '--no-extensions']),
+      ...(nativeResources
+        ? []
+        : ['--no-skills', '--no-context-files', '--no-prompt-templates', '--no-approve']),
     ],
     {
       cwd,
-      env: {
-        ...cliEnvironment(),
-        PI_TELEMETRY: '0',
-        ...(credential ? { PI_CODING_AGENT_DIR: dirname(file), [credential.name]: credential.value } : {}),
-      },
-      stdio: ['pipe', 'pipe', 'ignore'],
+      env,
+      stdio: ['pipe', 'pipe', 'ignore', credential ? 'pipe' : 'ignore'],
       detached: process.platform !== 'win32',
     },
   )
+  const stdin = child.stdin!
+  const stdout = child.stdout!
   return new Promise((resolve, reject) => {
     let closing = false
     let failure: Error | undefined
@@ -155,7 +161,7 @@ export function runRpc({
       closing = true
       failure = error
       clearTimeout(deadline)
-      child.stdin.end()
+      stdin.end()
       killTimer = setTimeout(terminate, 1500)
     }
 
@@ -168,7 +174,7 @@ export function runRpc({
       ) {
         deadline = setTimeout(timeout, 180_000)
       }
-      child.stdin.write(JSON.stringify(command) + '\n')
+      stdin.write(JSON.stringify(command) + '\n')
       return true
     }
     function cancel() {
@@ -180,15 +186,20 @@ export function runRpc({
     child.once('error', () =>
       finish(new ConversationError('Piを起動できません。インストール先を確認してください。')),
     )
-    child.stdin.on('error', disconnected)
-    child.stdout.on('error', disconnected)
+    if (credential) {
+      const pipe = child.stdio[3] as Writable
+      pipe.on('error', disconnected)
+      pipe.end(credential.value)
+    }
+    stdin.on('error', disconnected)
+    stdout.on('error', disconnected)
     child.once('exit', () => {
       // A wrapper's descendant may hold stdout open after Pi exits. Allow final
       // records to drain, then release the pipes so closing the app cannot hang.
       drainTimer = setTimeout(() => {
         terminate()
-        child.stdin.destroy()
-        child.stdout.destroy()
+        stdin.destroy()
+        stdout.destroy()
       }, 250)
     })
     child.once('close', (code) => {
@@ -205,7 +216,7 @@ export function runRpc({
     // Split only on LF. Unicode separators such as U+2028 are valid text in JSON.
     const decoder = new TextDecoder('utf-8', { fatal: true })
     let buffer = ''
-    child.stdout.on('data', (chunk: Buffer) => {
+    stdout.on('data', (chunk: Buffer) => {
       if (closing) return
       try {
         buffer += decoder.decode(chunk, { stream: true })

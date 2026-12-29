@@ -2534,6 +2534,15 @@ test('a live correction is delivered in the existing attempt and only that attem
   s.assign()
   const a = s.running('work').job.attempt
   const source = { threadId: a.threadId, turnId: a.turnId + 1, messageId: 'correction' }
+  let revoked = false
+  s.workflow.operations.watchNative(
+    a,
+    false,
+    () => true,
+    () => {
+      revoked = true
+    },
+  )
   const resend = () =>
     s.workflow.send(source, { role: 'task', project }, 'JPEGだけ', undefined, undefined, [], 'interrupt')
   assert.ok(resend().ok)
@@ -2543,7 +2552,9 @@ test('a live correction is delivered in the existing attempt and only that attem
   assert.equal(s.request().tasks[1]?.pendingMessages?.[0]?.state, 'sending')
   assert.equal(work().instructionPhase, 1)
   assert.equal(a.version, 1)
+  assert.equal(revoked, false)
   receipt('received')
+  assert.equal(revoked, false)
   assert.deepEqual(
     s.request().adjustments?.map((i) => [i.threadId, i.turnId, i.text]),
     [[a.threadId, a.turnId, 'JPEGだけ']],
@@ -2652,11 +2663,22 @@ test('a live review correction can only replace its own review report', () => {
   s.finish('work', done())
   const a = s.running('review').job.attempt
   const source = { threadId: a.threadId, turnId: a.turnId + 1, messageId: 'review-correction' }
+  let revoked = false
+  s.workflow.operations.watchNative(
+    a,
+    true,
+    () => true,
+    () => {
+      revoked = true
+    },
+  )
   assert.ok(
     s.workflow.send(source, { role: 'task', project }, 'JPEGも照合', undefined, undefined, [], 'interrupt')
       .ok,
   )
+  assert.equal(revoked, false)
   receipt!('received')
+  assert.equal(revoked, false)
   const work = () => s.state().requests[0]!.deliveries[0]!.works[0]!
   assert.equal(work().review?.phase, 3)
   s.finish('review', done('JPEGを照合'))

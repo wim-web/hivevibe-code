@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
 
@@ -76,10 +76,34 @@ async function receive({ type, id, message, value, confirmed }) {
         on: (name, callback) => hooks.set(name, callback),
         registerTool: (tool) => tools.set(tool.name, tool),
       })
-      hooks.get('session_start')(
+      let installedCredential = false
+      await hooks.get('session_start')(
         {},
-        { ui: { notify: (message) => event({ type: 'extension_ui_request', method: 'notify', message }) } },
+        {
+          modelRegistry: {
+            runtime: {
+              async setRuntimeApiKey(provider, value) {
+                installedCredential = true
+                assert.equal(provider, model.provider)
+                if (args.includes('--fixture-no-key-api')) throw new Error('runtime unavailable')
+                if (args.includes('--fixture-expect-credential')) assert.equal(value, 'hvc-fixture-saved-key')
+                assert.ok(!Object.values(process.env).includes(value))
+                assert.ok(!process.argv.includes(value))
+                assert.equal(
+                  execFileSync(
+                    process.execPath,
+                    ['-p', 'Object.values(process.env).includes("hvc-fixture-saved-key")'],
+                    { encoding: 'utf8' },
+                  ).trim(),
+                  'false',
+                )
+              },
+            },
+          },
+          ui: { notify: (message) => event({ type: 'extension_ui_request', method: 'notify', message }) },
+        },
       )
+      if (args.includes('--fixture-expect-credential')) assert.equal(installedCredential, true)
       if (hooks.has('before_provider_request'))
         appendFileSync(
           'tiers',
@@ -87,6 +111,7 @@ async function receive({ type, id, message, value, confirmed }) {
         )
     }
     response({
+      sessionFile: file,
       model,
       thinkingLevel: args.includes('--thinking') ? args[args.indexOf('--thinking') + 1] : 'medium',
       messageCount: history.length,
@@ -203,10 +228,51 @@ async function receive({ type, id, message, value, confirmed }) {
     const result = await hooks.get('tool_call')({ toolName: 'read', input: { path: 'README' } }, { ui })
     text = result?.block ? 'denied' : 'approved'
   }
+  if (message === 'extensions-on' || message === 'extensions-off') {
+    const enabled = message === 'extensions-on'
+    assert.equal(!args.includes('--no-extensions'), enabled)
+    assert.equal(!args.includes('--no-mcp'), enabled)
+    assert.ok(!enabled || (!args.includes('--approve') && !args.includes('--no-approve')))
+    assert.ok(hooks.has('tool_call'))
+    const ui = {
+      confirm: (title, message) =>
+        new Promise((resolve) => {
+          responses.set('native-tool', resolve)
+          event({ type: 'extension_ui_request', method: 'confirm', id: 'native-tool', title, message })
+        }),
+    }
+    if (enabled) {
+      const result = await hooks.get('tool_call')(
+        { toolName: 'mcp__demo__list', input: { count: 1 } },
+        { ui },
+      )
+      assert.equal(result?.block, true)
+    }
+  }
+  if (message === 'native-tools') {
+    for (const flag of [
+      '--no-tools',
+      '--no-context-files',
+      '--no-prompt-templates',
+      '--no-skills',
+      '--no-approve',
+    ])
+      assert.ok(!args.includes(flag), flag)
+    assert.ok(!args.includes('--tools'))
+    const systemPromptOptions = { appendSystemPrompt: 'native instructions', selectedTools: ['grep'] }
+    assert.equal(hooks.get('before_agent_start')({ systemPrompt: 'base', systemPromptOptions }), undefined)
+    assert.equal(systemPromptOptions.appendSystemPrompt, 'native instructions\n\nrole instructions')
+    delta('途中')
+    event({ type: 'tool_execution_start', toolName: 'read', args: { path: 'README' } })
+    event({ type: 'tool_execution_start', toolName: 'grep', args: { pattern: 'needle', path: '.' } })
+  }
   if (message === 'inspect-check') {
     const inspect = tools.get('inspect')
     assert.ok(inspect)
-    assert.equal(args[args.indexOf('--tools') + 1], 'read,inspect')
+    assert.deepEqual(
+      new Set(args[args.indexOf('--tools') + 1].split(',')),
+      new Set(['read', 'find', 'grep', 'ls', 'inspect']),
+    )
     assert.equal((await hooks.get('tool_call')({ toolName: 'bash' }, {})).block, true)
     assert.equal(await hooks.get('tool_call')({ toolName: 'inspect' }, {}), undefined)
     const result = await inspect.execute('test', { command: 'printf pi-ok' }, undefined, undefined, {
@@ -219,7 +285,9 @@ async function receive({ type, id, message, value, confirmed }) {
     assert.ok(tool)
     assert.equal(args[args.indexOf('--tools') + 1], 'hvc_read_memory')
     assert.ok(args.includes('--no-mcp') && args.includes('--no-extensions'))
-    const system = hooks.get('before_agent_start')({ systemPrompt: 'base' }).systemPrompt
+    const systemPromptOptions = { appendSystemPrompt: 'base' }
+    hooks.get('before_agent_start')({ systemPrompt: 'base', systemPromptOptions })
+    const system = systemPromptOptions.appendSystemPrompt
     assert.match(system, /inbox-filters/)
     assert.doesNotMatch(system, /FULL NOTE BODY|OTHER SCOPE BODY/)
     const gate = hooks.get('tool_call')

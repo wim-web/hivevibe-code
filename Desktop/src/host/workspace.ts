@@ -417,6 +417,13 @@ export class Workspace {
     )
   }
 
+  answer(threadId: ThreadId, turnId: number, requestId: string, values: unknown): CommandResult {
+    const chat = this.conversations.get(threadId)
+    if (!chat || this.closing || this.isDetached(chat.scope))
+      return { ok: false, error: 'この質問は終了しました。' }
+    return chat.answer(turnId, requestId, values)
+  }
+
   stop(threadId: ThreadId, turnId: number): CommandResult {
     if (this.snapshotIds.has(threadId)) return readOnlyHistory
     const chat = this.get(threadId)
@@ -485,6 +492,7 @@ export class Workspace {
       )
     }
     const policy: RunPolicy = {
+      turnContext: JSON.stringify(job.context),
       system: decisionPrompt(
         a.purpose,
         job.context,
@@ -505,6 +513,16 @@ export class Workspace {
       nativeStarted: (revoke) =>
         this.delegation.operations.watchNative(a, job.readOnly, currentSettings, revoke),
       onFileChange,
+      approveNative: (tool, details, signal) =>
+        this.delegation.operations.authorize(
+          a,
+          permission === 'chat' ? 'chat' : 'ask',
+          job.readOnly,
+          tool,
+          directory ?? 'Assistant',
+          details || tool,
+          () => currentSettings() && !signal.aborted,
+        ),
       started: (steer) =>
         hooks.started(
           steer &&
@@ -583,9 +601,13 @@ export class Workspace {
           : undefined,
       policy,
       admitted,
-      projectReply: (raw) => {
+      projectReply: (raw, questions) => {
         if (a.slot.phase !== 2) throw new UnconfirmedStart()
-        proposal = parseProposal(a.purpose, raw)
+        if (!raw.trim() && questions && (a.purpose === 'work' || a.purpose === 'review')) {
+          proposal = { hvc: 'work', status: 'question', text: questions, checked: '', unverified: '' }
+          return questions
+        }
+        proposal = parseProposal(a.purpose, raw || questions || '')
         if (proposal.hvc === 'work') proposal.changedFiles?.forEach(onFileChange)
         if (proposal.memory && memory && snapshot) {
           let result
@@ -604,7 +626,8 @@ export class Workspace {
               }[result.reason],
             )
         }
-        return displayReply(proposal, control)
+        const visible = displayReply(proposal, control)
+        return raw && questions ? visible + '\n\n' + questions : visible
       },
       onHarnessExit: (turn, uncertain) => {
         finished.abort()

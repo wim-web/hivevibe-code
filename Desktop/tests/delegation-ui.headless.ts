@@ -533,3 +533,90 @@ test('an earlier blank handoff and a deferred correction show status at the affe
     { kind: 'resume', id: 'request' },
   ])
 })
+
+test('live assistant text precedes the ticking work status and current command', async (t) => {
+  const browser = await launchHeadless()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 360, height: 600 } })
+  page.setDefaultTimeout(3000)
+  const start = new Date('2026-01-01T00:00:00Z')
+  await page.clock.install({ time: start })
+  await page.clock.pauseAt(new Date(start.getTime() + 1000))
+  const active = turn(1, '設定を調べてください。', null)
+  active.live = {
+    startedAt: start.getTime() - 87_000,
+    text: '対象のファイルを探します。\n\n続いて設定を確認します。',
+    activity: 'rg -n 設定 Desktop/src',
+  }
+  const state = {
+    ...fixture,
+    initial: { revision: 1, approvals: [], requests: [] },
+    threads: { origin: [active] },
+  }
+  await page.addInitScript((s) => (window.delegationFixture = s), state)
+  await page.goto(pathToFileURL(join(output, 'index.html')).href)
+  const timer = page.getByRole('timer')
+  await page.getByText('作業中 1分 28秒', { exact: true }).waitFor()
+  const progress = page.getByText('続いて設定を確認します。', { exact: true })
+  const command = page.getByText(active.live.activity!, { exact: true })
+  const top = async (element: typeof timer) => (await element.boundingBox())!.y
+  assert.ok((await top(progress)) < (await top(timer)))
+  assert.ok((await top(timer)) < (await top(command)))
+  assert.equal(await timer.evaluate((e) => getComputedStyle(e).borderBottomStyle), 'solid')
+  assert.equal(
+    await page.locator('.work-activity .spinner').evaluate((e) => getComputedStyle(e).animationName),
+    'spin',
+  )
+  await page.clock.fastForward(1000)
+  assert.equal(await timer.innerText(), '作業中 1分 29秒')
+  await page.evaluate(() => {
+    const bridge = window.delegationFixture
+    const [active] = bridge.threads.origin!
+    bridge.threads.origin = [{ ...active!, live: undefined, phase: 'cancelled' }]
+    bridge.replace!({ ...bridge.initial, revision: 2 })
+  })
+  await page.getByText('停止しました', { exact: true }).waitFor()
+  assert.equal(await timer.count(), 0)
+  assert.equal(await command.count(), 0)
+})
+
+test('a native question accepts option selections and a typed reply inside the active turn', async (t) => {
+  const browser = await launchHeadless()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 360, height: 650 } })
+  const active = turn(7, '設定を選びたい', null)
+  active.live = {
+    startedAt: 0,
+    question: {
+      id: 'choose',
+      questions: [
+        {
+          header: '対象',
+          prompt: 'どのファイルですか？',
+          multiSelect: true,
+          options: [{ label: 'A' }, { label: 'B' }],
+        },
+        { header: '形式', prompt: '見せ方を教えてください。' },
+      ],
+    },
+  }
+  const state = {
+    ...fixture,
+    initial: { revision: 1, approvals: [], requests: [] },
+    threads: { origin: [active] },
+    answers: [],
+  }
+  await page.addInitScript((s) => (window.delegationFixture = s), state)
+  await page.goto(pathToFileURL(join(output, 'index.html')).href)
+  const form = page.getByRole('form', { name: '担当からの質問' })
+  const send = form.getByRole('button', { name: '回答を送信' })
+  assert.ok(await send.isDisabled())
+  await form.getByRole('checkbox', { name: 'A', exact: true }).check()
+  await form.getByRole('checkbox', { name: 'B', exact: true }).check()
+  await form.getByRole('textbox', { name: '見せ方を教えてください。への回答' }).fill('表で')
+  await send.click()
+  assert.deepEqual(await page.evaluate(() => window.delegationFixture.answers), [
+    { threadId: 'origin', turnId: 7, requestId: 'choose', values: [['A', 'B'], '表で'] },
+  ])
+  assert.deepEqual(await page.evaluate(() => window.delegationFixture.commands), [])
+})

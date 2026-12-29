@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -346,3 +354,146 @@ for (const scenario of ['normal', 'late-ack', 'refuse', 'lost', 'stale']) {
     if (scenario === 'normal' || scenario === 'late-ack') assert.equal(replies.at(-1), 'corrected answer')
   })
 }
+
+test('Pi appends role instructions to its native profile and streams each tool call before the reply', async (t) => {
+  const { harness } = fixture(t)
+  const updates: Progress[] = []
+  await harness.run({
+    prompt: 'native-tools',
+    session: undefined,
+    signal: new AbortController().signal,
+    policy: { system: 'role instructions', readOnly: false, authorize: async () => true },
+    options: { permission: 'ask', files: [] },
+    progress: (update) => updates.push(update),
+  })
+  assert.deepEqual(
+    updates.filter((update) => 'activity' in update),
+    [
+      { type: 'update', text: '途中', model: 'fixture', activity: 'read README' },
+      { type: 'update', text: '途中', model: 'fixture', activity: 'grep needle' },
+    ],
+  )
+  assert.equal(updates.at(-1)?.type, 'reply')
+})
+
+test('Pi installs the saved key in memory while tools still go through host approval', async (t) => {
+  const { dir } = fixture(t)
+  const harness = piHarness(dir, undefined, {
+    args: ['--fixture-expect-credential'],
+    credential: { name: 'ANTHROPIC_API_KEY', value: 'hvc-fixture-saved-key' },
+  })
+  const asked: string[] = []
+  const updates: Progress[] = []
+  const session = await harness.run({
+    prompt: 'pending-confirmation',
+    session: undefined,
+    signal: new AbortController().signal,
+    policy: {
+      system: '',
+      readOnly: false,
+      authorize: async (tool) => {
+        asked.push(tool)
+        return false
+      },
+    },
+    options: {
+      permission: 'ask',
+      files: [],
+      selection: { provider: 'anthropic', id: 'fixture', effort: 'medium', fast: false },
+    },
+    progress: (update) => updates.push(update),
+  })
+  assert.deepEqual(asked, ['read'])
+  assert.equal(updates.at(-1)?.text, 'denied')
+  assert.doesNotMatch(Buffer.from(session).toString(), /hvc-fixture-saved-key/)
+})
+
+test('Pi stops before sending if the installed version cannot accept in-memory credentials', async (t) => {
+  const { dir } = fixture(t)
+  const harness = piHarness(dir, undefined, {
+    args: ['--fixture-no-key-api'],
+    credential: { name: 'ANTHROPIC_API_KEY', value: 'fixture' },
+  })
+  await assert.rejects(
+    harness.run({
+      prompt: 'never sent',
+      session: undefined,
+      signal: new AbortController().signal,
+      progress: () => {},
+      policy: { directory: dir, system: 'role', readOnly: false, authorize: async () => true },
+      options: {
+        permission: 'ask',
+        files: [],
+        selection: { provider: 'anthropic', id: 'fixture', effort: 'medium', fast: false },
+      },
+    }),
+    /保存済みキー/,
+  )
+  assert.deepEqual(readdirSync(dir), [])
+})
+
+test('Pi discovers project Claude and Codex skills only within the trusted repository', async (t) => {
+  const { otherAgentSkills } = await import('../src/host/pi-launch.ts')
+  const { dir } = fixture(t)
+  const root = realpathSync(dir)
+  const repo = join(root, 'repo')
+  const sub = join(repo, 'sub')
+  const projectSkill = join(repo, '.claude', 'skills')
+  const nestedSkill = join(sub, '.codex', 'skills')
+  const outside = join(root, '.codex', 'skills')
+  for (const folder of [outside, projectSkill, nestedSkill, join(repo, '.git')])
+    mkdirSync(folder, { recursive: true })
+  const oldHome = process.env.PI_CODING_AGENT_DIR
+  process.env.PI_CODING_AGENT_DIR = root
+  t.after(() => {
+    if (oldHome === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = oldHome
+  })
+  assert.ok(!(await otherAgentSkills(sub)).includes(projectSkill))
+  writeFileSync(join(root, 'trust.json'), JSON.stringify({ [repo]: true }))
+  const trusted = await otherAgentSkills(sub)
+  assert.ok(trusted.includes(projectSkill) && trusted.includes(nestedSkill))
+  assert.ok(!trusted.includes(outside))
+  writeFileSync(join(root, 'trust.json'), JSON.stringify({ [repo]: true, [sub]: false }))
+  assert.ok(!(await otherAgentSkills(sub)).includes(nestedSkill))
+})
+
+test('Pi loads native packages and MCP only for full, writable, signed-in turns and keeps host authorization', async (t) => {
+  const { dir } = fixture(t)
+  for (const [permission, readOnly, key, enabled] of [
+    ['full', false, false, true],
+    ['full', true, false, false],
+    ['full', false, true, false],
+    ['ask', false, false, false],
+    ['edit', false, false, false],
+    ['auto', false, false, false],
+    ['chat', false, false, false],
+  ] as const) {
+    let approval = ''
+    const harness = piHarness(dir, undefined, {
+      args: [],
+      credential: key ? { name: 'ANTHROPIC_API_KEY', value: 'hvc-fixture-saved-key' } : undefined,
+    })
+    await harness.run({
+      prompt: enabled ? 'extensions-on' : 'extensions-off',
+      session: undefined,
+      signal: new AbortController().signal,
+      policy: {
+        directory: dir,
+        system: 'role',
+        readOnly,
+        authorize: async (tool) => {
+          approval = tool
+          return false
+        },
+      },
+      options: {
+        permission,
+        files: [],
+        selection: { provider: 'anthropic', id: 'fixture', effort: 'medium', fast: false },
+      },
+      progress: () => {},
+    })
+    assert.equal(approval, enabled ? 'mcp__demo__list' : '')
+  }
+})

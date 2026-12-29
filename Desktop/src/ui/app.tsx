@@ -121,6 +121,10 @@ function ThreadPanel({
       {turns ? (
         <Transcript
           turns={turns}
+          answer={
+            window.thread.answer &&
+            ((turnId, requestId, values) => window.thread.answer!(id, turnId, requestId, values))
+          }
           connections={
             window.thread.providers ? () => openSettings({ role: 'assistant', providers: true }) : undefined
           }

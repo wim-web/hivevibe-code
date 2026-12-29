@@ -1,9 +1,12 @@
 import type { Scope, Turn } from '../thread.ts'
+import type { Question, QuestionResult } from './agents/agent-adapter.ts'
 import type { Permission, Selection, SendOptions } from '../settings.ts'
 import type { MemoryReadResult } from './memory.ts'
 export interface Progress {
   type: 'update' | 'reply'
   text: string
+  activity?: string
+  questions?: string
   model: string | null
 }
 
@@ -15,6 +18,7 @@ export type Steer = (
 
 export interface RunPolicy {
   system: string
+  turnContext?: string
   directory?: string
   readOnly: boolean
   readMemory?(target: unknown): MemoryReadResult
@@ -28,6 +32,7 @@ export interface RunPolicy {
   spawned?(pid: number): void
   started?(steer?: Steer): void
   nativeStarted?(revoke: () => void): void
+  approveNative?(tool: string, details: string, signal: AbortSignal): Promise<boolean>
   onFileChange?(path: string): void
 }
 
@@ -36,6 +41,7 @@ export interface Harness {
   current?(): Selection | undefined
   generation?(id: string): number
   run(input: {
+    ask?(questions: Question[], signal?: AbortSignal): Promise<QuestionResult>
     history?: () => Turn[]
     prompt: string
     options?: SendOptions
@@ -54,4 +60,15 @@ export class UnconfirmedStart extends ConversationError {
   constructor(detail = '') {
     super(detail + '担当がこの依頼を開始したか確認できません。実行状況を確認してから再開してください。')
   }
+}
+
+export function activityLabel(label: string) {
+  const line = label.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+  if (
+    /\b(bearer|authorization|password|access.token|api.key)\b|[\w_]*(?:TOKEN|PASSWORD|SECRET|KEY)\s*=|sk-[\w-]{16}/i.test(
+      line,
+    )
+  )
+    return 'ツールを実行中'
+  return line.slice(0, 240)
 }

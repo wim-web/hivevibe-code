@@ -1,10 +1,11 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { type Turn } from '../thread.ts'
 import type { DelegationCommand, DelegationView } from '../delegation.ts'
 import type { ThreadActions } from './overview.tsx'
 import { DelegatedWork, DelegationApproval, visibleDelegationWork } from './delegation.tsx'
+import { AgentQuestion, type SubmitAnswer } from './agent-question.tsx'
 import { Icon } from './shared/icons.tsx'
 import { Button, CopyButton } from './shared/controls.tsx'
 
@@ -44,6 +45,34 @@ function renderText(text: string) {
   )
 }
 
+function WorkStatus({ live, approval }: { live: Turn['live']; approval: boolean }) {
+  const startedAt = live?.startedAt
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (startedAt === undefined) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [startedAt])
+  const seconds = Math.max(0, Math.floor((now - (startedAt ?? now)) / 1000))
+  const elapsed =
+    seconds < 60
+      ? seconds + '秒'
+      : seconds < 3600
+        ? Math.floor(seconds / 60) + '分 ' + String(seconds % 60).padStart(2, '0') + '秒'
+        : Math.floor(seconds / 3600) + '時間 ' + String(Math.floor(seconds / 60) % 60).padStart(2, '0') + '分'
+  return (
+    <div className="work-status">
+      <div className="work-elapsed" role="timer">
+        作業中{startedAt !== undefined && ' ' + elapsed}
+      </div>
+      <div className="work-activity" role="status">
+        <span className="spinner" aria-hidden="true" />
+        <span>{live?.activity || (approval ? '承認待ち' : '思考中')}</span>
+      </div>
+    </div>
+  )
+}
+
 const Exchange = memo(function Exchange({
   turn,
   canRetry,
@@ -55,7 +84,9 @@ const Exchange = memo(function Exchange({
   withdraw,
   feedback,
   connections,
+  answer,
 }: {
+  answer?: SubmitAnswer
   turn: Turn
   canRetry: boolean
   retry: (turn: Turn) => void
@@ -67,6 +98,7 @@ const Exchange = memo(function Exchange({
   feedback?: ReactNode
   connections?: () => void
 }) {
+  const text = turn.reply?.text || turn.live?.text
   const interrupted = turn.phase === 'failed' || turn.phase === 'cancelled'
   const author =
     turn.relay?.from === 'assistant'
@@ -98,20 +130,24 @@ const Exchange = memo(function Exchange({
       </div>
       {adjustments}
       {approvals}
-      {turn.reply && (
-        <div className="reply" aria-label="AIの返答">
-          {renderText(turn.reply.text)}
-          <CopyButton label="返答をコピー" text={() => turn.reply?.text ?? ''} />
+      {text && (
+        <div className="reply" aria-label={turn.reply ? 'AIの返答' : 'AIの進捗'}>
+          {renderText(text)}
+          <CopyButton label="返答をコピー" text={() => text} />
         </div>
       )}
       {feedback}
-      {!turn.reply && turn.phase === 'running' && !approvals && !work && (
-        <span className="dots" role="status" aria-label="返答を待っています">
-          <i />
-          <i />
-          <i />
-        </span>
-      )}
+      {turn.phase === 'running' &&
+        (turn.live?.question && answer ? (
+          <AgentQuestion
+            key={turn.live.question.id}
+            request={turn.live.question}
+            turnId={turn.id}
+            submit={answer}
+          />
+        ) : (
+          <WorkStatus live={turn.live} approval={!!approvals} />
+        ))}
       {interrupted && !work && (
         <div className={'notice ' + turn.phase} role={turn.phase === 'failed' ? 'alert' : 'status'}>
           <span>{turn.error || '停止しました'}</span>
@@ -142,7 +178,9 @@ export const Transcript = memo(function Transcript({
   pending,
   readOnly,
   connections,
+  answer,
 }: {
+  answer?: SubmitAnswer
   readOnly?: boolean
   connections?: () => void
   delegation?: {
@@ -339,6 +377,7 @@ export const Transcript = memo(function Transcript({
                 canRetry={!readOnly && !pending && turn === last}
                 feedback={receipts.get(turn.id)?.content}
                 connections={connections}
+                answer={readOnly ? undefined : answer}
                 retry={retry}
                 original={originLink(turn)}
                 withdraw={withdrawButton(turn.id)}
