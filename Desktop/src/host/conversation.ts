@@ -1,6 +1,13 @@
 import { validOptions, type SendOptions } from '../settings.ts'
+import { providerKind } from '../providers.ts'
 import { isActive, summarize, MAX_INPUT, type CommandResult, type Thread, type Turn } from '../thread.ts'
-import { ConversationError, type Harness } from './harness.ts'
+import {
+  ConversationError,
+  UnconfirmedStart,
+  type Harness,
+  type Progress,
+  type RunPolicy,
+} from './harness.ts'
 import type { ThreadHistory } from './history.ts'
 import type { Decide, TurnEvent } from './kernel.ts'
 
@@ -8,6 +15,14 @@ const storageError = '会話を保存できませんでした。空き容量と�
 const rejected: CommandResult = {
   ok: false,
   error: '会話の状態が変わりました。最新の発言を確認してください。',
+}
+
+export interface Invocation {
+  relay?: Turn['relay']
+  policy: RunPolicy
+  admitted(): void
+  projectReply(raw: string): string
+  onHarnessExit(turn: Turn, uncertain?: boolean): void
 }
 
 export class Conversation {
@@ -36,6 +51,14 @@ export class Conversation {
     return this.history.scope
   }
 
+  session() {
+    return this.history.session()
+  }
+
+  at(id: number) {
+    return this.last?.id === id ? this.last : this.history.at(id)
+  }
+
   get running() {
     return isActive(this.last)
   }
@@ -54,7 +77,7 @@ export class Conversation {
     return thread
   }
 
-  send(text: string, after: number, options?: SendOptions): CommandResult {
+  send(text: string, after: number, options?: SendOptions, invocation?: Invocation): CommandResult {
     if (options !== undefined && !validOptions(options))
       return { ok: false, error: '添付または送信設定を確認してください。' }
     if (typeof text !== 'string' || (!text.trim() && !options?.files.length) || text.length > MAX_INPUT) {
@@ -67,8 +90,9 @@ export class Conversation {
     const turn: Turn = {
       id,
       phase,
+      ...(invocation?.relay ? { relay: invocation.relay } : {}),
       ...(options ? { options } : {}),
-      agent: { harness: this.harness.name, model: null },
+      agent: { harness: providerKind(options?.selection?.provider), model: null },
       prompt: { role: 'user', text },
       reply: null,
       error: null,
@@ -77,7 +101,7 @@ export class Conversation {
     try {
       if (this.unsaved && this.last) this.history.save(this.last)
       session = this.history.session()
-      this.history.save(turn)
+      this.history.save(turn, undefined, invocation?.admitted)
     } catch {
       return { ok: false, error: storageError }
     }
@@ -85,35 +109,61 @@ export class Conversation {
     this.last = turn
     this.active = new AbortController()
     this.publish(turn)
-    const task = this.run(turn, session, this.active.signal)
+    const task = this.run(turn, session, this.active.signal, invocation)
     this.pending.add(task)
     void task.finally(() => this.pending.delete(task))
     return { ok: true }
   }
 
-  private async run(turn: Turn, session: Uint8Array | undefined, signal: AbortSignal) {
+  private async run(
+    turn: Turn,
+    session: Uint8Array | undefined,
+    signal: AbortSignal,
+    invocation?: Invocation,
+  ) {
     const id = turn.id
+    let proposal: Progress | undefined
+    let uncertain = false
     try {
       const context = await this.harness.run({
         prompt: turn.prompt.text,
+        history: () => this.read().turns.filter((t) => t.id < id && t.phase === 'completed'),
         options: turn.options,
         scope: this.history.scope,
+        policy: invocation?.policy,
         session,
         signal,
-        progress: ({ type, text, model }) => {
+        progress: (event) => {
+          const { type, text, model } = event
+          if (invocation) {
+            if (type === 'reply') proposal = event
+            return
+          }
           this.advance(id, type, {
             reply: text ? { role: 'assistant', text } : null,
-            agent: { harness: this.harness.name, model },
+            agent: { harness: turn.agent.harness, model },
           })
         },
       })
+      if (invocation && proposal && !signal.aborted && this.last?.id === id && this.running) {
+        const text = invocation.projectReply(proposal.text)
+        this.advance(id, 'reply', {
+          reply: text ? { role: 'assistant', text } : null,
+          agent: { harness: turn.agent.harness, model: proposal.model },
+        })
+      }
       if (!this.advance(id, 'settle', {}, context)) {
-        this.advance(id, 'fail', { error: 'Piから返答が届きませんでした。' })
+        this.advance(id, 'fail', {
+          error: 'モデルから返答が届きませんでした。接続先と実行状況を確認してください。',
+        })
       }
     } catch (error) {
+      uncertain = error instanceof UnconfirmedStart
       this.advance(id, 'fail', {
-        error: error instanceof ConversationError ? error.message : 'Piとの接続が切れました。',
+        error: error instanceof ConversationError ? error.message : 'モデルとの接続が切れました。',
       })
+    } finally {
+      if (invocation && this.last?.id === id) invocation.onHarnessExit(this.last, uncertain)
     }
   }
 

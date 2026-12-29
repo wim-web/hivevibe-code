@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import type { Ledger, Source } from './delegation-state.ts'
+import type { ProjectDisplay } from '../project-registration.ts'
+import { providerKind } from '../providers.ts'
 import {
   FIRST_THREAD,
   type Scope,
@@ -12,6 +15,7 @@ import {
 
 interface Row {
   options: string | null
+  relay: string | null
   id: number
   phase: Phase
   model: string | null
@@ -21,18 +25,21 @@ interface Row {
 }
 
 function asTurn(row: Row): Turn {
+  const options: Turn['options'] = row.options ? JSON.parse(row.options) : undefined
   return {
     id: row.id,
     phase: row.phase,
-    ...(row.options ? { options: JSON.parse(row.options) } : {}),
+    ...(options ? { options } : {}),
+    ...(row.relay ? { relay: JSON.parse(row.relay) } : {}),
     error: row.error,
-    agent: { harness: 'pi', model: row.model },
+    agent: { harness: providerKind(options?.selection?.provider), model: row.model },
     prompt: { role: 'user', text: row.prompt },
     reply: row.reply === null ? null : { role: 'assistant', text: row.reply },
   }
 }
 
 function transaction(db: DatabaseSync, write: () => void) {
+  if (db.isTransaction) return write()
   db.exec('BEGIN IMMEDIATE')
   try {
     write()
@@ -81,6 +88,11 @@ function initialize(db: DatabaseSync) {
   })
 }
 
+export interface ProjectRecord {
+  display: ProjectDisplay
+  detached: boolean
+}
+
 export class History {
   private readonly db: DatabaseSync
 
@@ -98,6 +110,40 @@ export class History {
        CREATE TABLE IF NOT EXISTS turn_options (
         thread_id TEXT NOT NULL, id INTEGER NOT NULL, options TEXT NOT NULL,
         PRIMARY KEY(thread_id,id), FOREIGN KEY(thread_id,id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS workspace_settings (
+        name TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS turn_relay (
+        thread_id TEXT NOT NULL, id INTEGER NOT NULL, relay TEXT NOT NULL CHECK(json_valid(relay)),
+        PRIMARY KEY(thread_id,id), FOREIGN KEY(thread_id,id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS submitted_messages (
+        message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id INTEGER NOT NULL,
+        UNIQUE(thread_id,turn_id), FOREIGN KEY(thread_id,turn_id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS accepted_inputs (
+        message_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS delegated_requests (
+        id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id INTEGER NOT NULL,
+        report_id TEXT UNIQUE, data TEXT NOT NULL CHECK(json_valid(data)),
+        UNIQUE(thread_id,turn_id), FOREIGN KEY(thread_id,turn_id) REFERENCES thread_turns(thread_id,id)
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS project_display (
+        project TEXT PRIMARY KEY, name TEXT NOT NULL,
+        icon TEXT NOT NULL CHECK(icon IN ('folder','honey','tool','book'))
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS project_registration (
+        project TEXT PRIMARY KEY REFERENCES project_display(project), folder TEXT,
+        detached INTEGER NOT NULL CHECK(detached IN (0,1))
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS pi_history_snapshots (
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id), title TEXT NOT NULL
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS execution_slots (
+        thread_id TEXT PRIMARY KEY, attempt_id TEXT UNIQUE NOT NULL,
+        data TEXT NOT NULL CHECK(json_valid(data))
        ) STRICT;`)
     } catch (error) {
       this.db.close()
@@ -105,10 +151,79 @@ export class History {
     }
   }
 
+  providerUsed(id: string) {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM turn_options
+      WHERE json_extract(options, '$.selection.provider') = ? LIMIT 1`,
+      )
+      .get(id)
+  }
+
+  value(key: string): unknown {
+    const data = this.db.prepare('SELECT data FROM workspace_settings WHERE name=?').get(key)?.data
+    return typeof data === 'string' ? JSON.parse(data) : undefined
+  }
+
+  setValue(key: string, data: unknown) {
+    this.db
+      .prepare(
+        'INSERT INTO workspace_settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data',
+      )
+      .run(key, JSON.stringify(data))
+  }
+
+  recordMessage(messageId: string, threadId: string, turnId: number) {
+    this.db.prepare('INSERT INTO submitted_messages VALUES (?,?,?)').run(messageId, threadId, turnId)
+  }
+
+  receipt(messageId: string) {
+    const accepted = this.db
+      .prepare('SELECT fingerprint FROM accepted_inputs WHERE message_id=?')
+      .get(messageId)
+    return (
+      accepted ??
+      this.db.prepare('SELECT thread_id,turn_id FROM submitted_messages WHERE message_id=?').get(messageId)
+    )
+  }
+
+  ledger(): Ledger {
+    const requests = this.db.prepare('SELECT data FROM delegated_requests ORDER BY rowid').all()
+    const active = this.db.prepare('SELECT data FROM execution_slots').all()
+    return {
+      requests: requests.map((row) => JSON.parse(String(row.data))),
+      active: active.map((row) => JSON.parse(String(row.data))),
+    }
+  }
+
+  saveLedger(state: Ledger, accepted?: Source) {
+    transaction(this.db, () => {
+      if (accepted?.fingerprint)
+        this.db
+          .prepare('INSERT INTO accepted_inputs VALUES (?,?)')
+          .run(accepted.messageId, accepted.fingerprint)
+      const save = this.db.prepare(`
+        INSERT INTO delegated_requests VALUES (?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET report_id=excluded.report_id, data=excluded.data
+        WHERE delegated_requests.data<>excluded.data
+      `)
+      for (const r of state.requests)
+        save.run(r.id, r.origin.threadId, r.origin.turnId, r.published ?? null, JSON.stringify(r))
+      this.db.exec('DELETE FROM execution_slots')
+      const slot = this.db.prepare('INSERT INTO execution_slots VALUES (?,?,?)')
+      for (const a of state.active) slot.run(a.threadId, a.id, JSON.stringify(a))
+    })
+  }
+
   threads(): ThreadHistory[] {
     return this.db
       .prepare(
-        'SELECT id,role,project FROM threads LEFT JOIN thread_scope ON thread_id=id ORDER BY threads.rowid',
+        `
+        SELECT id,role,project,title FROM threads
+        LEFT JOIN thread_scope ON thread_scope.thread_id=id
+        LEFT JOIN pi_history_snapshots ON pi_history_snapshots.thread_id=id
+        ORDER BY threads.rowid
+        `,
       )
       .all()
       .map(
@@ -121,19 +236,70 @@ export class History {
               : row.role === 'assistant'
                 ? { role: 'assistant' }
                 : { role: row.role as 'task' | 'coordinator', project: String(row.project) },
+            typeof row.title === 'string' ? row.title : undefined,
           ),
       )
   }
 
+  projectDisplays(): Map<string, ProjectRecord> {
+    const rows = this.db
+      .prepare(
+        `
+      SELECT d.project,d.name,d.icon,r.folder,r.detached FROM project_display d
+      LEFT JOIN project_registration r ON d.project=r.project
+    `,
+      )
+      .all()
+    return new Map(
+      rows.map(({ project, name, icon, folder, detached }) => [
+        String(project),
+        {
+          display: {
+            name: String(name),
+            icon: icon as ProjectDisplay['icon'],
+            ...(typeof folder === 'string' ? { folder } : {}),
+          },
+          detached: detached === 1,
+        },
+      ]),
+    )
+  }
+
+  registerProject(project: string, { display, detached }: ProjectRecord, needsCoordinator: boolean) {
+    let coordinator: ThreadHistory | undefined
+    transaction(this.db, () => {
+      if (needsCoordinator) coordinator = this.create({ role: 'coordinator', project })
+      this.db
+        .prepare(
+          `
+        INSERT INTO project_display VALUES (?,?,?)
+        ON CONFLICT(project) DO UPDATE SET name=excluded.name
+      `,
+        )
+        .run(project, display.name, display.icon)
+      this.db
+        .prepare(
+          `
+        INSERT INTO project_registration VALUES (?,?,?)
+        ON CONFLICT(project) DO UPDATE SET folder=excluded.folder, detached=excluded.detached
+      `,
+        )
+        .run(project, display.folder ?? null, Number(detached))
+    })
+    return { coordinator }
+  }
+
+  private insertThread(id: string, scope?: Scope) {
+    this.db.prepare('INSERT INTO threads VALUES (?)').run(id)
+    if (scope)
+      this.db
+        .prepare('INSERT INTO thread_scope VALUES(?,?,?)')
+        .run(id, scope.role, scope.role === 'assistant' ? null : scope.project)
+  }
+
   create(scope?: Scope): ThreadHistory {
     const id = randomUUID()
-    transaction(this.db, () => {
-      this.db.prepare('INSERT INTO threads VALUES (?)').run(id)
-      if (scope)
-        this.db
-          .prepare('INSERT INTO thread_scope VALUES(?,?,?)')
-          .run(id, scope.role, scope.role === 'assistant' ? null : scope.project)
-    })
+    transaction(this.db, () => this.insertThread(id, scope))
     return new ThreadHistory(this.db, id, scope)
   }
 
@@ -172,16 +338,22 @@ export class ThreadHistory {
   private readonly db: DatabaseSync
   readonly id: ThreadId
   readonly scope?: Scope
-  constructor(db: DatabaseSync, id: ThreadId, scope?: Scope) {
+  private readonly snapshotTitle?: string
+  constructor(db: DatabaseSync, id: ThreadId, scope?: Scope, snapshotTitle?: string) {
+    this.snapshotTitle = snapshotTitle
     this.scope = scope
     this.db = db
     this.id = id
   }
 
+  get readOnlyHistory() {
+    return this.snapshotTitle !== undefined
+  }
+
   read(): Thread {
     const rows = this.db
       .prepare(
-        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) WHERE thread_id=? ORDER BY id',
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? ORDER BY id',
       )
       .all(this.id) as unknown as Row[]
     return { id: this.id, turns: rows.map(asTurn) }
@@ -190,13 +362,23 @@ export class ThreadHistory {
   latest(): Turn | undefined {
     const row = this.db
       .prepare(
-        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) WHERE thread_id=? ORDER BY id DESC LIMIT 1',
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? ORDER BY id DESC LIMIT 1',
       )
       .get(this.id)
     return row ? asTurn(row as unknown as Row) : undefined
   }
 
+  at(id: number): Turn | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM thread_turns LEFT JOIN turn_options USING(thread_id,id) LEFT JOIN turn_relay USING(thread_id,id) WHERE thread_id=? AND id=?',
+      )
+      .get(this.id, id)
+    return row ? asTurn(row as unknown as Row) : undefined
+  }
+
   firstPrompt(): string {
+    if (this.snapshotTitle !== undefined) return this.snapshotTitle
     return String(
       this.db
         .prepare(
@@ -220,8 +402,9 @@ export class ThreadHistory {
       Uint8Array | undefined
   }
 
-  save(turn: Turn, session?: Uint8Array) {
-    if (turn.phase === 'completed' && !session?.length) throw new Error('Missing Pi session')
+  save(turn: Turn, session?: Uint8Array, admitted?: () => void) {
+    if (this.readOnlyHistory) throw new Error('Imported Pi history is read-only')
+    if (turn.phase === 'completed' && !session?.length) throw new Error('Missing conversation session')
     transaction(this.db, () => {
       this.db
         .prepare(
@@ -250,6 +433,12 @@ export class ThreadHistory {
           .prepare('INSERT OR REPLACE INTO thread_sessions (thread_id,session) VALUES (?,?)')
           .run(this.id, session)
       }
+      if (turn.relay && turn.phase === 'running') {
+        this.db
+          .prepare('INSERT OR IGNORE INTO turn_relay VALUES (?,?,?)')
+          .run(this.id, turn.id, JSON.stringify(turn.relay))
+      }
+      admitted?.()
     })
   }
 }
