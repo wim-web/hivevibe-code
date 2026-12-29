@@ -34,6 +34,19 @@ const messageID = "assistant-1";
 const created: RemoteAccess[] = [];
 const temporary: string[] = [];
 
+test("only accepts HTTP error statuses on offline signaling events", () => {
+  const event = { type: "rtcState", state: "offline" };
+  for (const httpStatus of [undefined, 400, 500, 599]) {
+    expect(serverEvent(JSON.stringify({ ...event, httpStatus }))).toEqual({ ...event, httpStatus });
+  }
+  for (const httpStatus of [399, 600, 500.5, "500", null]) {
+    expect(serverEvent(JSON.stringify({ ...event, httpStatus }))).toBeUndefined();
+  }
+  for (const state of ["ready", "revoked", "turnFailed"]) {
+    expect(serverEvent(JSON.stringify({ ...event, state, httpStatus: 500 }))).toBeUndefined();
+  }
+});
+
 async function fixture() {
   const folder = await mkdtemp(join(tmpdir(), "hvc-remote-test-"));
   temporary.push(folder);
@@ -539,6 +552,7 @@ describe("remote settings validation and Tailscale ownership", () => {
       lines.on("line", line => {
         const command = JSON.parse(line);
         if (command.type === "configure" && command.rtc && !command.port && command.rtc.turnID === "test-key-id") {
+          console.log(JSON.stringify({ type: "rtcState", state: "offline", httpStatus: 500 }));
           console.log(JSON.stringify({ type: "rtcState", state: "ready" }));
         }
         if (command.type === "pairing" && command.invitation?.length === 43) {
@@ -552,10 +566,12 @@ describe("remote settings validation and Tailscale ownership", () => {
       set: vi.fn(async (_: string, value: string) => { secret = value; }), remove: vi.fn(async () => { secret = undefined; }) };
     const peer = { close: vi.fn(), send: vi.fn() };
     const cli = vi.fn(() => undefined);
+    const phases: unknown[] = [];
     function make() {
       const access = new RemoteAccess({
         root, nodePath: process.execPath, entry, snapshot: () => makeSnapshot(root),
         perform: async () => ({ ok: true }), findTailscale: cli, vault, peerFactory: () => peer,
+        onChange: () => { phases.push(access.status().phase); },
       });
       created.push(access);
       return access;
@@ -572,6 +588,7 @@ describe("remote settings validation and Tailscale ownership", () => {
     expect(vault.get).not.toHaveBeenCalled();
     await access.invoke({ type: "setEnabled", enabled: true });
     await vi.waitFor(() => expect(access.status().phase).toEqual({ kind: "ready", address: config.origin }));
+    expect(phases).toContainEqual({ kind: "problem", problem: { kind: "rtcOffline", httpStatus: 500 } });
     expect((await access.invoke({ type: "transport", mode: "tailscale" })).mode).toBe("webrtc");
     const first = await access.invoke({ type: "startPairing" });
     expect(first.pairing?.address).toMatch(/^https:\/\/test.example.com\/#hvc=[a-f0-9]{64}\.[\w-]{43}$/);

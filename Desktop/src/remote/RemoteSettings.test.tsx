@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { setLanguage } from "../i18n";
 import type { RemoteRequest, RemoteResponse } from "./contract";
 import { RemoteSettings } from "./RemoteSettings";
 
@@ -146,6 +147,29 @@ function macSettingsFixture(invoke: (request: RemoteRequest) => Promise<RemoteRe
     },
   };
 }
+
+it.each([
+  [500, /Worker returned HTTP 500.*automatically.*deploy/i, /Worker が HTTP 500.*自動.*公開直後/],
+  [401, /refused.*HTTP 401.*automatically/i, /接続を拒否.*HTTP 401.*自動/],
+  [403, /refused.*HTTP 403.*automatically/i, /接続を拒否.*HTTP 403.*自動/],
+  [404, /Worker returned HTTP 404.*automatically/i, /Worker が HTTP 404.*自動/],
+  [undefined, /Worker.*reconnecting automatically/i, /Worker.*自動.*接続/],
+] as const)("shows the signaling failure and retry guidance for HTTP %s", async (httpStatus, en, ja) => {
+  const { host, draw, clear } = macSettingsFixture(async () => rtcOff);
+  try {
+    for (const [locale, message] of [["en", en], ["ja", ja]] as const) {
+      setLanguage(locale);
+      await draw({ ...rtcOff, enabled: true, rtcOrigin: macOrigin,
+        phase: { kind: "problem", problem: { kind: "rtcOffline", httpStatus } } });
+      const status = host.querySelector('[role="status"]')?.textContent;
+      expect(status).toMatch(message);
+      expect(status).not.toMatch(/URL|token|トークン/i);
+    }
+  } finally {
+    setLanguage(navigator.language);
+    await clear();
+  }
+});
 
 it("copies a public registration request, waits for the owner and leaves access off", async () => {
   const awaiting: RemoteResponse = { ...rtcOff, macEnrollment: { origin: macOrigin, registration: mac, expiresAt: Date.now() + 600_000, step: "waiting" } };

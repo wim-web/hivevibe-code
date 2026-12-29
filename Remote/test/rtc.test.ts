@@ -1,4 +1,8 @@
+import { channel, hasSubscribers } from "node:diagnostics_channel";
+import { once } from "node:events";
 import { rmSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fromCrossJSON, toJSONAsync } from "seroval";
 import { afterEach, expect, test, vi } from "vitest";
 import { cloudflareIce, startRtc } from "../src/host/rtc";
@@ -131,6 +135,53 @@ test("only opens a peer for a fresh authenticated response and seals TURN and SD
   await vi.waitFor(() => expect(output.at(-1)).toMatchObject({ id: replay, packet: { op: "close" } }));
   rtc.pairing();
   expect(output.at(-1)).toMatchObject({ id, packet: { op: "close" } });
+});
+
+test("reports the signaling handshake's HTTP status and retries without carrying over another socket's response", async () => {
+  const { hub, respond } = await fixture();
+  const responses: ServerResponse[] = [];
+  const server = createServer((_request, response) => { responses.push(response); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  cleanup.push(() => { server.close(); server.closeAllConnections(); });
+  const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const connect = (url: string, protocols: string[]) => new WebSocket(url.replace(/^http:/, "ws:"), protocols);
+  const emit = vi.fn();
+  const subscribed = hasSubscribers("undici:request:headers");
+  const rtc = startRtc({ config: { ...config, origin }, hub, respond, connect, emit, credentials: async () => ice });
+  cleanup.push(rtc.close);
+  await vi.waitFor(() => expect(responses).toHaveLength(1));
+  responses[0]!.writeHead(500).end();
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "rtcState", state: "offline", httpStatus: 500 }));
+  expect(hasSubscribers("undici:request:headers")).toBe(subscribed);
+
+  await vi.waitFor(() => expect(responses).toHaveLength(2), { timeout: 3000 });
+  const other = connect(origin + "/signal", []);
+  const rejected = once(other, "error");
+  await vi.waitFor(() => expect(responses).toHaveLength(3));
+  responses[2]!.writeHead(403).end();
+  await rejected;
+  responses[1]!.destroy();
+  await vi.waitFor(() => expect(emit).toHaveBeenLastCalledWith({ type: "rtcState", state: "offline" }));
+  expect(hasSubscribers("undici:request:headers")).toBe(subscribed);
+});
+
+test("keeps the handshake status when Undici retries the same WebSocket over HTTP/1.1", async () => {
+  const { hub, respond } = await fixture();
+  const request = { origin, path: "/signal", upgrade: "websocket", headers: ["sec-websocket-key", "socket-a"] };
+  const socket = { close() {} } as WebSocket;
+  const emit = vi.fn();
+  const host = startRtc({ config, hub, respond, emit, credentials: async () => ice, connect: () => {
+    channel("undici:request:create").publish({ request });
+    return socket;
+  } });
+  cleanup.push(host.close);
+  await vi.waitFor(() => expect(socket.onerror).toBeTypeOf("function"));
+  const received = channel("undici:request:headers");
+  received.publish({ request: { ...request, headers: [...request.headers] }, response: { statusCode: 500 } });
+  received.publish({ request: { ...request, headers: ["sec-websocket-key", "socket-b"] }, response: { statusCode: 403 } });
+  socket.onerror!.call(socket, new Event("error"));
+  expect(emit).toHaveBeenCalledWith({ type: "rtcState", state: "offline", httpStatus: 500 });
 });
 
 test("limits TURN requests to Cloudflare and never passes the long-lived secret to peers", async () => {
